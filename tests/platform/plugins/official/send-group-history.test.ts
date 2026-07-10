@@ -2,14 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PluginAction } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { createArchiveHistoryOnJoinHooks } from '../../../../src/plugins/official/archive-history-on-join/hooks';
-import { archiveHistoryOnJoinManifest } from '../../../../src/plugins/official/archive-history-on-join/manifest';
-import { parseArchiveHistoryOnJoinConfig } from '../../../../src/plugins/official/archive-history-on-join/config';
+import { createSendGroupHistoryHooks } from '../../../../src/plugins/official/send-group-history/hooks';
+import { sendGroupHistoryManifest } from '../../../../src/plugins/official/send-group-history/manifest';
+import { parseSendGroupHistoryConfig } from '../../../../src/plugins/official/send-group-history/config';
 import { runtimeContext } from './testUtils';
 
-describe('official.archive-history-on-join', () => {
+describe('official.send-group-history', () => {
   it('defaults policy preparation on without enabling delivery', () => {
-    expect(parseArchiveHistoryOnJoinConfig({})).toMatchObject({
+    expect(parseSendGroupHistoryConfig({})).toMatchObject({
       enabled: false,
       ensureArchivePolicy: true,
       sendOnJoin: true,
@@ -20,9 +20,9 @@ describe('official.archive-history-on-join', () => {
 
   it('does nothing when disabled', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument());
-    const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
-      pluginId: archiveHistoryOnJoinManifest.pluginId,
-      manifest: archiveHistoryOnJoinManifest,
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
       config: { enabled: false },
       exportChatArchive
     }));
@@ -33,9 +33,9 @@ describe('official.archive-history-on-join', () => {
 
   it('ignores membership requests before admission', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument());
-    const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
-      pluginId: archiveHistoryOnJoinManifest.pluginId,
-      manifest: archiveHistoryOnJoinManifest,
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
       config: { enabled: true },
       exportChatArchive
     }));
@@ -49,9 +49,9 @@ describe('official.archive-history-on-join', () => {
       filename: 'launch-group-archive.html',
       messageCount: 12
     }));
-    const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
-      pluginId: archiveHistoryOnJoinManifest.pluginId,
-      manifest: archiveHistoryOnJoinManifest,
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
       config: { enabled: true, introText: 'Catch up here.' },
       exportChatArchive
     }));
@@ -78,7 +78,7 @@ describe('official.archive-history-on-join', () => {
       },
       expect.objectContaining({
         type: 'audit.record',
-        action: 'archive-history-on-join.sent',
+        action: 'send-group-history.sent',
         metadataJson: expect.objectContaining({ messageCount: 12 })
       })
     ]);
@@ -86,9 +86,9 @@ describe('official.archive-history-on-join', () => {
 
   it('sends on approved membership requests without sending on request events', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument());
-    const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
-      pluginId: archiveHistoryOnJoinManifest.pluginId,
-      manifest: archiveHistoryOnJoinManifest,
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
       config: { enabled: true, introText: '' },
       exportChatArchive
     }));
@@ -101,9 +101,9 @@ describe('official.archive-history-on-join', () => {
 
   it('honors per-action toggles', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument());
-    const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
-      pluginId: archiveHistoryOnJoinManifest.pluginId,
-      manifest: archiveHistoryOnJoinManifest,
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
       config: { enabled: true, sendOnAdd: false },
       exportChatArchive
     }));
@@ -114,9 +114,9 @@ describe('official.archive-history-on-join', () => {
 
   it('skips empty archives', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument({ messageCount: 0 }));
-    const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
-      pluginId: archiveHistoryOnJoinManifest.pluginId,
-      manifest: archiveHistoryOnJoinManifest,
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
       config: { enabled: true },
       exportChatArchive
     }));
@@ -125,7 +125,7 @@ describe('official.archive-history-on-join', () => {
 
     expect(actions).toEqual([expect.objectContaining({
       type: 'audit.record',
-      action: 'archive-history-on-join.skipped',
+      action: 'send-group-history.skipped',
       metadataJson: expect.objectContaining({
         reason: 'empty-archive',
         messageCount: 0,
@@ -137,9 +137,9 @@ describe('official.archive-history-on-join', () => {
   it('sends archive documents without applying a plugin size ceiling', async () => {
     const buffer = Buffer.from('<html>large</html>');
     const exportChatArchive = vi.fn(async () => archiveDocument({ buffer }));
-    const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
-      pluginId: archiveHistoryOnJoinManifest.pluginId,
-      manifest: archiveHistoryOnJoinManifest,
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
       config: { enabled: true, introText: '' },
       exportChatArchive
     }));
@@ -153,7 +153,7 @@ describe('official.archive-history-on-join', () => {
       }),
       expect.objectContaining({
         type: 'audit.record',
-        action: 'archive-history-on-join.sent',
+        action: 'send-group-history.sent',
         metadataJson: expect.objectContaining({ sizeBytes: buffer.length })
       })
     ]);
@@ -161,10 +161,10 @@ describe('official.archive-history-on-join', () => {
 
   it('dedupes duplicate participant events for the same user and group', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument());
-    const ephemeralStore = new MemoryPluginEphemeralStore(archiveHistoryOnJoinManifest.pluginId);
-    const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
-      pluginId: archiveHistoryOnJoinManifest.pluginId,
-      manifest: archiveHistoryOnJoinManifest,
+    const ephemeralStore = new MemoryPluginEphemeralStore(sendGroupHistoryManifest.pluginId);
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
       config: { enabled: true, introText: '' },
       ephemeralStore,
       exportChatArchive
@@ -176,7 +176,7 @@ describe('official.archive-history-on-join', () => {
 
     expect(first.some((action) => action.type === 'message.sendDocument')).toBe(true);
     expect(second).toEqual([expect.objectContaining({
-      action: 'archive-history-on-join.skipped',
+      action: 'send-group-history.skipped',
       metadataJson: expect.objectContaining({ reason: 'duplicate-event' })
     })]);
     expect(exportChatArchive).toHaveBeenCalledTimes(1);
@@ -186,10 +186,10 @@ describe('official.archive-history-on-join', () => {
     const exportChatArchive = vi.fn()
       .mockRejectedValueOnce(new Error('export failed'))
       .mockResolvedValueOnce(archiveDocument());
-    const ephemeralStore = new MemoryPluginEphemeralStore(archiveHistoryOnJoinManifest.pluginId);
-    const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
-      pluginId: archiveHistoryOnJoinManifest.pluginId,
-      manifest: archiveHistoryOnJoinManifest,
+    const ephemeralStore = new MemoryPluginEphemeralStore(sendGroupHistoryManifest.pluginId);
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
       config: { enabled: true, introText: '' },
       ephemeralStore,
       exportChatArchive
@@ -200,7 +200,7 @@ describe('official.archive-history-on-join', () => {
     const second = await hookActions(hooks.onParticipantChange?.(event));
 
     expect(first).toEqual([expect.objectContaining({
-      action: 'archive-history-on-join.failed',
+      action: 'send-group-history.failed',
       metadataJson: { reason: 'export failed' }
     })]);
     expect(second.some((action) => action.type === 'message.sendDocument')).toBe(true);
@@ -214,7 +214,7 @@ async function hookActions(value: Promise<PluginAction[] | void> | PluginAction[
 
 function participantEvent(overrides: Partial<PluginParticipantChangeEvent> = {}): PluginParticipantChangeEvent {
   return {
-    pluginId: archiveHistoryOnJoinManifest.pluginId,
+    pluginId: sendGroupHistoryManifest.pluginId,
     scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',

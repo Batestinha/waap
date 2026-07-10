@@ -9,12 +9,12 @@ import { I18nService } from '../../../../src/platform/i18n';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
-import { eventsPlugin } from '../../../../src/plugins/official/events';
-import { eventsManifest, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/events/manifest';
-import { eventsDatabase, getEvent, insertEvent, newEventId, type StoredEventRecord } from '../../../../src/plugins/official/events/store';
+import { eventsPlugin } from '../../../../src/plugins/official/community-events';
+import { eventsManifest, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
+import { eventsDatabase, getEvent, insertEvent, newEventId, type StoredEventRecord } from '../../../../src/plugins/official/community-events/store';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 
-describe('official.events command flow startup', () => {
+describe('official.community-events command flow startup', () => {
   it('starts group event setup in the phone private chat for LID actors', async () => {
     const router = new CommandRouter({
       authorize: vi.fn().mockResolvedValue({
@@ -80,7 +80,7 @@ describe('official.events command flow startup', () => {
 
     expect(result.response).toMatchObject({
       kind: 'text',
-      text: eventsManifest.defaultMessages['official.events.startedPrivate']
+      text: eventsManifest.defaultMessages['official.community-events.startedPrivate']
     });
     expect(flowEngine.startFlow).toHaveBeenCalledWith(expect.objectContaining({
       scopeId: 'scope-1',
@@ -140,7 +140,7 @@ describe('official.events command flow startup', () => {
       chatId: '118000720031768@lid',
       kind: 'text',
       payload: {
-        text: eventsManifest.defaultMessages['official.events.permissionDenied']
+        text: eventsManifest.defaultMessages['official.community-events.permissionDenied']
       }
     });
   });
@@ -162,7 +162,7 @@ describe('official.events command flow startup', () => {
 
         expect(result.response).toMatchObject({
           kind: 'text',
-          text: eventsManifest.defaultMessages['official.events.cancel.started']
+          text: eventsManifest.defaultMessages['official.community-events.cancel.started']
         });
         await completeCancelFlow(harness);
 
@@ -209,7 +209,7 @@ describe('official.events command flow startup', () => {
 
         expect(result.response).toMatchObject({
           kind: 'text',
-          text: eventsManifest.defaultMessages['official.events.cancel.permissionDenied']
+          text: eventsManifest.defaultMessages['official.community-events.cancel.permissionDenied']
         });
         expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
         expect(getEvent(harness.db, eventId)?.eventStatus).toBe('scheduled');
@@ -369,7 +369,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
     botProfileId: 'profile-1',
     pluginId: EVENTS_PLUGIN_ID,
     declarations: eventsDatabases,
-    packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+    packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
   });
   const registry = createPluginDatabaseRegistry({
     rootDir,

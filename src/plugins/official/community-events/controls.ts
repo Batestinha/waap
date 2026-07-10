@@ -11,16 +11,16 @@ function control(
   configurable = true
 ): ControlDescriptor {
   return defineControl({
-    id: `plugin.official.events.${path}`,
+    id: `plugin.official.community-events.${path}`,
     label,
     description,
     plane: 'plugin-scope-config',
     domain: 'official-plugin-settings',
-    section: 'Events',
+    section: 'Community Events',
     order,
     visibility: 'bot_admin',
     configurable,
-    storage: { kind: 'plugin-scope-config', pluginId: 'official.events', path },
+    storage: { kind: 'plugin-scope-config', pluginId: 'official.community-events', path },
     schema,
     ui,
     restartRequirement: 'NO_RESTART',
@@ -37,25 +37,25 @@ export const eventsControls: ControlDescriptor[] = [
   control('timezone', 'Timezone', 'IANA timezone used when users enter event date and time without an offset.', 20, { type: 'string' }, { widget: 'text' }),
   control('eventProfiles', 'Event profiles', 'Event profile definitions managed by the event profile builder.', 60, { type: 'array', items: { type: 'object' } }, {
     widget: 'builder',
-    builderId: 'official.events.event-profiles.v1',
+    builderId: 'official.community-events.event-profiles.v1',
     builderEndpoints: {
-      options: '/api/v1/plugins/official.events/profiles/:scopeId/options',
-      calendarState: '/api/v1/plugins/official.events/calendar/:scopeId/:calendarId',
-      configureFunnel: '/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/funnel',
-      rotateToken: '/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/token'
+      options: '/api/v1/plugins/official.community-events/profiles/:scopeId/options',
+      calendarState: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId',
+      configureFunnel: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel',
+      rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'
     }
   }),
   control('calendars', 'Event calendars', 'Reusable calendar export resources managed by the event profile builder.', 65, { type: 'array', items: { type: 'object' } }, {
     widget: 'builder',
-    builderId: 'official.events.event-profiles.v1',
+    builderId: 'official.community-events.event-profiles.v1',
     hideWhenBuilderMounted: true
   }),
-  control('adoption', 'Adopt existing event', 'Adopt an existing WhatsApp poll or event group into official.events lifecycle management.', 70, { type: 'object', properties: {} }, {
+  control('adoption', 'Adopt existing event', 'Adopt an existing WhatsApp poll or event group into official.community-events lifecycle management.', 70, { type: 'object', properties: {} }, {
     widget: 'builder',
-    builderId: 'official.events.adoption.v1',
+    builderId: 'official.community-events.adoption.v1',
     builderEndpoints: {
-      options: '/api/v1/plugins/official.events/adoptions/:scopeId/options',
-      adopt: '/api/v1/plugins/official.events/adoptions'
+      options: '/api/v1/plugins/official.community-events/adoptions/:scopeId/options',
+      adopt: '/api/v1/plugins/official.community-events/adoptions'
     },
     hideWhenBuilderMounted: true
   }, false),

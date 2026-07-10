@@ -1,8 +1,8 @@
 const path = require('node:path');
 
 const candidates = [
-  '/app/dist/src/plugins/official/archive-history-on-join',
-  path.resolve(__dirname, '../../../../dist/src/plugins/official/archive-history-on-join')
+  '/app/dist/src/plugins/official/send-group-history',
+  path.resolve(__dirname, '../../../../dist/src/plugins/official/send-group-history')
 ];
 
 for (const candidate of candidates) {

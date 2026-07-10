@@ -68,7 +68,7 @@ Commands:
 
 Notes: captcha is deterministic and local. Pending captcha state uses the ephemeral store; longer-lived rules/probation state uses plugin data records.
 
-## `official.archive-history-on-join`
+## `official.send-group-history`
 
 Distribution: official catalog, not bundled.
 
@@ -141,9 +141,9 @@ Commands:
 - `/pin`
 - `/unpin`
 
-Notes: subgroup creation and profile changes still require the bot to have the relevant WhatsApp community or child-group admin capability. The plugin owns the shared community subgroup creation policy used by first-party subgroup creators such as `official.events`.
+Notes: subgroup creation and profile changes still require the bot to have the relevant WhatsApp community or child-group admin capability. The plugin owns the shared community subgroup creation policy used by first-party subgroup creators such as `official.community-events`.
 
-## `official.events`
+## `official.community-events`
 
 Distribution: official catalog, not bundled.
 

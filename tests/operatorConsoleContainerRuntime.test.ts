@@ -182,8 +182,8 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
       pluginInstallations: [
         {
-          pluginId: 'official.archive-history-on-join',
-          packageManifestJson: officialCatalogPackageWithControlPaths('archive-history-on-join', [])
+          pluginId: 'official.send-group-history',
+          packageManifestJson: officialCatalogPackageWithControlPaths('send-group-history', [])
         },
         {
           pluginId: 'official.piwigo-gallery',
@@ -195,10 +195,10 @@ describe('operator console container runtime catalog', () => {
 
     const controls = await service.listControls();
     const pathsByPlugin = pluginControlPathsByPlugin(controls);
-    const archiveSendOnJoin = await service.controlValue('plugin.official.archive-history-on-join.sendOnJoin', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const archiveSendOnJoin = await service.controlValue('plugin.official.send-group-history.sendOnJoin', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
     const piwigoAnnouncementGroup = await service.controlValue('plugin.official.piwigo-gallery.announcementGroupWid', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
 
-    expect(pathsByPlugin.get('official.archive-history-on-join')).toEqual(expect.arrayContaining(['sendOnJoin', 'dedupeTtlSeconds']));
+    expect(pathsByPlugin.get('official.send-group-history')).toEqual(expect.arrayContaining(['sendOnJoin', 'dedupeTtlSeconds']));
     expect(pathsByPlugin.get('official.piwigo-gallery')).toEqual(expect.arrayContaining(['announcementGroupWid', 'newAlbumAnnouncementDelayMinutes']));
     expect(archiveSendOnJoin).toMatchObject({ effectiveValue: true, source: 'default' });
     expect(piwigoAnnouncementGroup).toMatchObject({ effectiveValue: '', source: 'default' });

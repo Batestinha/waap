@@ -14,14 +14,14 @@ import type { PluginCommandContext } from '../../../../src/platform/pluginRuntim
 import type { GroupCapabilities, PollVoteUpdate } from '../../../../src/platform/transport/transportTypes';
 import { parseCommunitySubgroupsConfig } from '../../../../src/plugins/official/community-subgroups/config';
 import { COMMUNITY_SUBGROUPS_PLUGIN_ID } from '../../../../src/plugins/official/community-subgroups/manifest';
-import { adoptEventLifecycle } from '../../../../src/plugins/official/events/adoption';
-import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/events/config';
-import { createEventsHooks } from '../../../../src/plugins/official/events/hooks';
-import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/events/manifest';
-import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/events/flow';
-import { parseEventDateTime } from '../../../../src/plugins/official/events/datetime';
-import { eventJsonLogPath } from '../../../../src/plugins/official/events/log';
-import { renderIcs } from '../../../../src/plugins/official/events/ics';
+import { adoptEventLifecycle } from '../../../../src/plugins/official/community-events/adoption';
+import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+import { createEventsHooks } from '../../../../src/plugins/official/community-events/hooks';
+import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
+import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/community-events/flow';
+import { parseEventDateTime } from '../../../../src/plugins/official/community-events/datetime';
+import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
+import { renderIcs } from '../../../../src/plugins/official/community-events/ics';
 import {
   eventsDatabase,
   getEvent,
@@ -31,9 +31,9 @@ import {
   listVotes,
   newEventId,
   type StoredEventRecord
-} from '../../../../src/plugins/official/events/store';
+} from '../../../../src/plugins/official/community-events/store';
 
-describe('official.events', () => {
+describe('official.community-events', () => {
   it('validates its manifest and renders the default climbing profile', () => {
     expect(() => validatePluginManifest(eventsManifest)).not.toThrow();
     const config = parseEventsConfig({});
@@ -84,21 +84,21 @@ describe('official.events', () => {
   it('localizes the built-in climbing event profile before building the flow', () => {
     const t = (key: string, params?: Record<string, unknown>) => {
       const messages: Record<string, string> = {
-        'official.events.flow.profile': 'Que tipo de evento?',
-        'official.events.flow.datetimePrompt': '{prompt} (quando?)',
-        'official.events.flow.confirm': 'Criar?\n\n{summary}',
-        'official.events.flow.yes': 'Sim',
-        'official.events.flow.no': 'Nao',
-        'official.events.flow.complete': 'A criar.',
-        'official.events.profile.climbing.label': 'Escalada',
-        'official.events.profile.climbing.question.place': 'Onde',
-        'official.events.profile.climbing.question.startsAt': 'Quando',
-        'official.events.profile.climbing.question.style': 'Estilo de escalada',
-        'official.events.profile.climbing.poll.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy} Por: {creatorDisplayName}',
-        'official.events.profile.climbing.group.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}',
-        'official.events.profile.climbing.responseClass.event_group_member': 'Membro do grupo do evento',
-        'official.events.profile.climbing.poll.option.going': 'Vou',
-        'official.events.profile.climbing.poll.option.ride': 'Preciso de boleia'
+        'official.community-events.flow.profile': 'Que tipo de evento?',
+        'official.community-events.flow.datetimePrompt': '{prompt} (quando?)',
+        'official.community-events.flow.confirm': 'Criar?\n\n{summary}',
+        'official.community-events.flow.yes': 'Sim',
+        'official.community-events.flow.no': 'Nao',
+        'official.community-events.flow.complete': 'A criar.',
+        'official.community-events.profile.climbing.label': 'Escalada',
+        'official.community-events.profile.climbing.question.place': 'Onde',
+        'official.community-events.profile.climbing.question.startsAt': 'Quando',
+        'official.community-events.profile.climbing.question.style': 'Estilo de escalada',
+        'official.community-events.profile.climbing.poll.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy} Por: {creatorDisplayName}',
+        'official.community-events.profile.climbing.group.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}',
+        'official.community-events.profile.climbing.responseClass.event_group_member': 'Membro do grupo do evento',
+        'official.community-events.profile.climbing.poll.option.going': 'Vou',
+        'official.community-events.profile.climbing.poll.option.ride': 'Preciso de boleia'
       };
       const template = messages[key] ?? key;
       return template.replace(/\{([A-Za-z0-9_]+)\}/g, (_match, name: string) => String(params?.[name] ?? ''));
@@ -290,7 +290,7 @@ describe('official.events', () => {
         botProfileId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -381,8 +381,8 @@ describe('official.events', () => {
     });
     const definition = createEventFlowDefinition({
       t: (key, params) => {
-        if (key === 'official.events.flow.datetimePrompt') return `${params?.prompt}`;
-        if (key === 'official.events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
+        if (key === 'official.community-events.flow.datetimePrompt') return `${params?.prompt}`;
+        if (key === 'official.community-events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
         return key;
       },
       profiles: [profile],
@@ -429,10 +429,10 @@ describe('official.events', () => {
     });
     const definition = createEventFlowDefinition({
       t: (key, params) => {
-        if (key === 'official.events.flow.datetimePrompt') return `${params?.prompt}`;
-        if (key === 'official.events.flow.timePrompt') return `What time on ${params?.date}?`;
-        if (key === 'official.events.flow.confirmSummary') return `${params?.profile}\nWhen: ${params?.startsAt}`;
-        if (key === 'official.events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
+        if (key === 'official.community-events.flow.datetimePrompt') return `${params?.prompt}`;
+        if (key === 'official.community-events.flow.timePrompt') return `What time on ${params?.date}?`;
+        if (key === 'official.community-events.flow.confirmSummary') return `${params?.profile}\nWhen: ${params?.startsAt}`;
+        if (key === 'official.community-events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
         return key;
       },
       profiles: [profile],
@@ -477,8 +477,8 @@ describe('official.events', () => {
     const initialData = eventInitialFlowData([profile], undefined);
     const definition = createEventFlowDefinition({
       t: (key, params) => {
-        if (key === 'official.events.flow.datetimePrompt') return `${params?.prompt}`;
-        if (key === 'official.events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
+        if (key === 'official.community-events.flow.datetimePrompt') return `${params?.prompt}`;
+        if (key === 'official.community-events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
         return key;
       },
       profiles: [profile],
@@ -500,7 +500,7 @@ describe('official.events', () => {
         botProfileId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -676,7 +676,7 @@ describe('official.events', () => {
           type: 'plugin.enqueueJob',
           jobName: EVENTS_JOBS.cleanup
         }));
-        const calendarPath = path.join(rootDir, 'profile-1', 'official.events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
+        const calendarPath = path.join(rootDir, 'profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
         expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra: Saturday\\, 11-07-26');
 
         await hooks.onPluginJob?.({
@@ -725,7 +725,7 @@ describe('official.events', () => {
         botProfileId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -835,7 +835,7 @@ describe('official.events', () => {
         botProfileId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -914,7 +914,7 @@ describe('official.events', () => {
           payload: { eventId: result.event.id },
           dedupeKey: `${EVENTS_JOBS.close}:${result.event.id}`
         }));
-        const calendarPath = path.join(rootDir, 'profile-1', 'official.events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
+        const calendarPath = path.join(rootDir, 'profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
         expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra: Saturday\\, 11-07-26');
       } finally {
         registry.closeAll();
@@ -932,7 +932,7 @@ describe('official.events', () => {
         botProfileId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -1000,7 +1000,7 @@ describe('official.events', () => {
         botProfileId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -1081,7 +1081,7 @@ describe('official.events', () => {
         botProfileId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -1148,7 +1148,7 @@ describe('official.events', () => {
         botProfileId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -1271,7 +1271,7 @@ describe('official.events', () => {
         botProfileId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,

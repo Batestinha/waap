@@ -11,16 +11,16 @@ function control(
   defaultValue?: unknown
 ): ControlDescriptor {
   return defineControl({
-    id: `plugin.official.archive-history-on-join.${path}`,
+    id: `plugin.official.send-group-history.${path}`,
     label,
     description,
     plane: 'plugin-scope-config',
     domain: 'official-plugin-settings',
-    section: 'Archive History On Join',
+    section: 'Send Group History',
     order,
     visibility: 'bot_admin',
     configurable: true,
-    storage: { kind: 'plugin-scope-config', pluginId: 'official.archive-history-on-join', path },
+    storage: { kind: 'plugin-scope-config', pluginId: 'official.send-group-history', path },
     schema,
     ui,
     ...(defaultValue !== undefined ? { defaultValue } : {}),
@@ -33,13 +33,13 @@ function control(
   });
 }
 
-export const archiveHistoryOnJoinControls: ControlDescriptor[] = [
+export const sendGroupHistoryControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Send existing archived group history to new members.', 10, { type: 'boolean' }, {
     widget: 'toggle',
-    builderId: 'official.archive-history-on-join.prepare-history.v1',
+    builderId: 'official.send-group-history.prepare-history.v1',
     builderEndpoints: {
-      state: '/api/v1/plugins/official.archive-history-on-join/:scopeId/preparation',
-      ensurePolicy: '/api/v1/operator-console/actions/official.archive-history-on-join.ensureArchivePolicy',
+      state: '/api/v1/plugins/official.send-group-history/:scopeId/preparation',
+      ensurePolicy: '/api/v1/operator-console/actions/official.send-group-history.ensureArchivePolicy',
       replay: '/api/v1/operator-console/actions/chatArchive.replayNow'
     }
   }, false),

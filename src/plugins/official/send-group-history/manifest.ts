@@ -1,20 +1,20 @@
 import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
-import { archiveHistoryOnJoinConfigSchema } from './config';
-import { archiveHistoryOnJoinMessages } from './messages';
+import { sendGroupHistoryConfigSchema } from './config';
+import { sendGroupHistoryMessages } from './messages';
 
-export const archiveHistoryOnJoinManifest: PluginManifest = {
-  pluginId: 'official.archive-history-on-join',
+export const sendGroupHistoryManifest: PluginManifest = {
+  pluginId: 'official.send-group-history',
   kind: 'managed_group',
   version: '0.1.0',
   coreApiRange: '>=0.2.0',
-  messageNamespace: 'official.archive-history-on-join',
-  descriptionKey: 'official.archive-history-on-join.description',
-  defaultMessages: archiveHistoryOnJoinMessages,
+  messageNamespace: 'official.send-group-history',
+  descriptionKey: 'official.send-group-history.description',
+  defaultMessages: sendGroupHistoryMessages,
   commands: [],
   eventSubscriptions: ['participant.change'],
   requiredPermissions: ['plugin.configure'],
   requiredBotCapabilities: [],
-  configSchema: archiveHistoryOnJoinConfigSchema,
+  configSchema: sendGroupHistoryConfigSchema,
   dangerousActions: [],
   backgroundJobs: [],
   assistant: {

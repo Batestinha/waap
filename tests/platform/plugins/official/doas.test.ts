@@ -399,7 +399,7 @@ describe('official.doas', () => {
       groupWid: 'group@g.us',
       question: 'Climbing?',
       options: ['Yes', 'No'],
-      sourcePluginId: 'official.events'
+      sourcePluginId: 'official.community-events'
     })).resolves.toEqual({ messageId: 'mock-poll-1' });
 
     expect(transport.sentMessages).toContainEqual({

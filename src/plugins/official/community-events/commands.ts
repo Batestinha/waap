@@ -91,9 +91,9 @@ export function registerEventsCommands(context: PluginCommandContext): void {
     const config = parseEventsConfig(await runtime.configFor(requireScopeId(ctx), ctx.message.senderWid));
     return {
       handled: true,
-      text: ctx.t('official.events.status', {
+      text: ctx.t('official.community-events.status', {
         enabled: String(config.enabled),
-        profiles: config.eventProfiles.map((profile) => profile.id).join(',') || ctx.t('official.events.none'),
+        profiles: config.eventProfiles.map((profile) => profile.id).join(',') || ctx.t('official.community-events.none'),
         timezone: config.timezone
       })
     };
@@ -124,16 +124,16 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
   const scopeId = requireScopeId(ctx);
   const config = parseEventsConfig(await runtime.configFor(scopeId, ctx.message.senderWid));
   if (!config.enabled) {
-    return { handled: true, text: ctx.t('official.events.disabled') };
+    return { handled: true, text: ctx.t('official.community-events.disabled') };
   }
   if (config.eventProfiles.length === 0) {
-    return { handled: true, text: ctx.t('official.events.notConfigured') };
+    return { handled: true, text: ctx.t('official.community-events.notConfigured') };
   }
   const eventProfiles = localizeDefaultEventProfiles(config.eventProfiles, ctx.t);
   const defaultAnnouncementGroupWid = await context.communityAnnouncementGroupWidForScope?.(scopeId) ||
     ctx.groupWid;
   if (!defaultAnnouncementGroupWid && !eventProfiles.some((profile) => profile.announcementGroupWid)) {
-    return { handled: true, text: ctx.t('official.events.notConfigured') };
+    return { handled: true, text: ctx.t('official.community-events.notConfigured') };
   }
 
   const prefill = parseEventPrefillArgs(ctx.remainingArgs ?? ctx.command.args, eventProfiles);
@@ -178,8 +178,8 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     return {
       handled: true,
       text: ctx.message.context === 'group'
-        ? ctx.t('official.events.privateStartFailed')
-        : ctx.t('official.events.startFailed')
+        ? ctx.t('official.community-events.privateStartFailed')
+        : ctx.t('official.community-events.startFailed')
     };
   }
   const draft: EventDraft = {
@@ -203,8 +203,8 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
   return {
     handled: true,
     text: ctx.message.context === 'group'
-      ? ctx.t('official.events.startedPrivate')
-      : ctx.t('official.events.started')
+      ? ctx.t('official.community-events.startedPrivate')
+      : ctx.t('official.community-events.started')
   };
 }
 
@@ -225,10 +225,10 @@ async function startEventCancelFlow(context: PluginCommandContext, ctx: CommandC
   });
 
   if (resolution.status === 'none') {
-    return { handled: true, text: ctx.t('official.events.cancel.noEvents') };
+    return { handled: true, text: ctx.t('official.community-events.cancel.noEvents') };
   }
   if (resolution.status === 'permission_denied') {
-    return { handled: true, text: ctx.t('official.events.cancel.permissionDenied') };
+    return { handled: true, text: ctx.t('official.community-events.cancel.permissionDenied') };
   }
 
   const preselectedEventId = resolution.candidates.length === 1 ? resolution.candidates[0]?.id : undefined;
@@ -248,7 +248,7 @@ async function startEventCancelFlow(context: PluginCommandContext, ctx: CommandC
       ...(preselectedEventId ? { initialData: { [EVENT_CANCEL_SELECT_STEP_ID]: preselectedEventId } } : {})
     });
   } catch {
-    return { handled: true, text: ctx.t('official.events.cancel.startFailed') };
+    return { handled: true, text: ctx.t('official.community-events.cancel.startFailed') };
   }
 
   await runtime.dataStore.set(eventCancelDraftKey(scopeId, flowSessionId), {
@@ -262,7 +262,7 @@ async function startEventCancelFlow(context: PluginCommandContext, ctx: CommandC
     candidateEventIds: resolution.candidates.map((event) => event.id),
     createdAt: new Date().toISOString()
   } satisfies EventCancelDraft);
-  return { handled: true, text: ctx.t('official.events.cancel.started') };
+  return { handled: true, text: ctx.t('official.community-events.cancel.started') };
 }
 
 function registerEventCancelFlowCompletionHandler(
@@ -286,24 +286,24 @@ function registerEventCancelFlowCompletionHandler(
     await runtime.dataStore.delete(eventCancelDraftKey(snapshot.scopeId, lock.flowSessionId));
 
     if (!eventCancelFlowConfirmed(snapshot)) {
-      await activeTransport.sendText(draft.chatId, t('official.events.cancel.cancelled'));
+      await activeTransport.sendText(draft.chatId, t('official.community-events.cancel.cancelled'));
       return true;
     }
 
     const eventId = eventCancelFlowSelectedEventId(snapshot);
     if (!eventId || !draft.candidateEventIds.includes(eventId)) {
-      await activeTransport.sendText(draft.chatId, t('official.events.cancel.invalid'));
+      await activeTransport.sendText(draft.chatId, t('official.community-events.cancel.invalid'));
       return true;
     }
 
     const db = eventsDatabase(runtime.databases);
     const event = getEvent(db, eventId);
     if (!event) {
-      await activeTransport.sendText(draft.chatId, t('official.events.cancel.invalid'));
+      await activeTransport.sendText(draft.chatId, t('official.community-events.cancel.invalid'));
       return true;
     }
     if (!await eventCancellationAllowed(context, { event, actorWids: draft.actorAliases })) {
-      await activeTransport.sendText(draft.chatId, t('official.events.cancel.permissionDenied'));
+      await activeTransport.sendText(draft.chatId, t('official.community-events.cancel.permissionDenied'));
       return true;
     }
 
@@ -318,20 +318,20 @@ function registerEventCancelFlowCompletionHandler(
       }
     });
     if (result.status === 'cancelled') {
-      await activeTransport.sendText(draft.chatId, t('official.events.cancel.done', {
+      await activeTransport.sendText(draft.chatId, t('official.community-events.cancel.done', {
         title: eventDisplayTitle(event),
         eventId: event.id
       }));
       return true;
     }
     if (result.status === 'not_cancellable') {
-      await activeTransport.sendText(draft.chatId, t('official.events.cancel.notCancellable', {
+      await activeTransport.sendText(draft.chatId, t('official.community-events.cancel.notCancellable', {
         title: eventDisplayTitle(event),
         status: eventLifecycleLabel(event)
       }));
       return true;
     }
-    await activeTransport.sendText(draft.chatId, t('official.events.cancel.failed', {
+    await activeTransport.sendText(draft.chatId, t('official.community-events.cancel.failed', {
       title: eventDisplayTitle(event),
       reason: result.reason
     }));
@@ -349,7 +349,7 @@ function createEventCancelFlowDefinition(input: {
     steps[EVENT_CANCEL_SELECT_STEP_ID] = {
       id: EVENT_CANCEL_SELECT_STEP_ID,
       kind: 'choice',
-      prompt: input.t('official.events.cancel.select'),
+      prompt: input.t('official.community-events.cancel.select'),
       options: input.candidates.map((event) => ({
         label: eventChoiceLabel(event, input.t),
         value: event.id
@@ -363,8 +363,8 @@ function createEventCancelFlowDefinition(input: {
   steps[EVENT_CANCEL_CONFIRM_STEP_ID] = {
     id: EVENT_CANCEL_CONFIRM_STEP_ID,
     kind: 'choice',
-    prompt: input.t('official.events.cancel.confirm', { summary: '' }),
-    promptForState: (state) => input.t('official.events.cancel.confirm', {
+    prompt: input.t('official.community-events.cancel.confirm', { summary: '' }),
+    promptForState: (state) => input.t('official.community-events.cancel.confirm', {
       summary: eventCancelConfirmationSummary({
         state,
         candidates: input.candidates,
@@ -373,20 +373,20 @@ function createEventCancelFlowDefinition(input: {
       })
     }),
     options: [
-      { label: input.t('official.events.flow.yes'), value: 'yes' },
-      { label: input.t('official.events.flow.no'), value: 'no' }
+      { label: input.t('official.community-events.flow.yes'), value: 'yes' },
+      { label: input.t('official.community-events.flow.no'), value: 'no' }
     ],
     minSelections: 1,
     maxSelections: 1,
     presentation: 'text'
   };
   return {
-    flowType: `official.events.cancel.${randomUUID()}`,
+    flowType: `official.community-events.cancel.${randomUUID()}`,
     t: input.t,
     initialStepId: input.preselectedEventId ? EVENT_CANCEL_CONFIRM_STEP_ID : EVENT_CANCEL_SELECT_STEP_ID,
     context: 'either',
     timeoutMinutes: 10,
-    completionReply: input.t('official.events.cancel.complete'),
+    completionReply: input.t('official.community-events.cancel.complete'),
     steps
   };
 }
@@ -512,7 +512,7 @@ function eventCancelConfirmationSummary(input: {
   if (!event) {
     return '';
   }
-  return input.t('official.events.cancel.summary', {
+  return input.t('official.community-events.cancel.summary', {
     title: eventDisplayTitle(event),
     startsAt: eventStartsAtLabel(event),
     status: eventLifecycleLabel(event),
@@ -521,7 +521,7 @@ function eventCancelConfirmationSummary(input: {
 }
 
 function eventChoiceLabel(event: StoredEventRecord, t: CommandContext['t']): string {
-  return t('official.events.cancel.choiceLabel', {
+  return t('official.community-events.cancel.choiceLabel', {
     title: eventDisplayTitle(event),
     startsAt: eventStartsAtLabel(event),
     status: eventLifecycleLabel(event),
@@ -600,13 +600,13 @@ function registerEventFlowCompletionHandlers(
       }
       await runtime.dataStore.delete(eventDraftKey(snapshot.scopeId, lock.flowSessionId));
       if (!eventFlowConfirmed(snapshot, profile)) {
-        await activeTransport.sendText(draft.chatId, t('official.events.cancelled'));
+        await activeTransport.sendText(draft.chatId, t('official.community-events.cancelled'));
         return true;
       }
 
       const answers = eventFlowAnswers(snapshot, profile, draft.timezone);
       if (!answers) {
-        await activeTransport.sendText(draft.chatId, t('official.events.invalid'));
+        await activeTransport.sendText(draft.chatId, t('official.community-events.invalid'));
         return true;
       }
       const permission = eventProfilePermission(profile);
@@ -619,12 +619,12 @@ function registerEventFlowCompletionHandlers(
         ...(draft.groupWid ? { groupWid: draft.groupWid } : {})
       });
       if (!permissionAllowed) {
-        await activeTransport.sendText(draft.chatId, t('official.events.permissionDenied'));
+        await activeTransport.sendText(draft.chatId, t('official.community-events.permissionDenied'));
         return true;
       }
       const announcementGroupWid = profile.announcementGroupWid || draft.defaultAnnouncementGroupWid;
       if (!announcementGroupWid) {
-        await activeTransport.sendText(draft.chatId, t('official.events.notConfigured'));
+        await activeTransport.sendText(draft.chatId, t('official.community-events.notConfigured'));
         return true;
       }
       try {
@@ -752,7 +752,7 @@ function registerEventFlowCompletionHandlers(
           payload: { eventId },
           dedupeKey: `${EVENTS_JOBS.close}:${eventId}`
         });
-        await activeTransport.sendText(draft.chatId, t('official.events.pollPublished'));
+        await activeTransport.sendText(draft.chatId, t('official.community-events.pollPublished'));
       } catch (error) {
         await appendEventJsonLog(context, {
           action: 'event.publish_failed',
@@ -763,7 +763,7 @@ function registerEventFlowCompletionHandlers(
             reason: error instanceof Error ? error.message : String(error)
           }
         });
-        await activeTransport.sendText(draft.chatId, t('official.events.publishFailed', {
+        await activeTransport.sendText(draft.chatId, t('official.community-events.publishFailed', {
           reason: error instanceof Error ? error.message : String(error)
         }));
       }
@@ -816,8 +816,8 @@ function eventCommand(input: {
       requiresConfirmation: true
     },
     help: {
-      familyKey: 'official.events.help.family',
-      descriptionKey: 'official.events.help.command',
+      familyKey: 'official.community-events.help.family',
+      descriptionKey: 'official.community-events.help.command',
       usage: input.usage
     }
   };

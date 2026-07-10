@@ -20,11 +20,11 @@ import {
 const officialPluginIds = [
   'official.moderation-basic',
   'official.onboarding-rules',
-  'official.archive-history-on-join',
+  'official.send-group-history',
   'official.scheduler-announcements',
   'official.community-subgroups',
   'official.doas',
-  'official.events',
+  'official.community-events',
   'official.piwigo-gallery',
   'official.climbing-guide',
   'official.insights',
@@ -127,12 +127,12 @@ describe('official plugin registry', () => {
           expect(input).toMatchObject({
             where: {
               status: PluginInstallationStatus.INSTALLED,
-              pluginId: { in: ['official.archive-history-on-join', 'official.community-subgroups', 'official.events', 'official.piwigo-gallery', 'official.climbing-guide'] }
+              pluginId: { in: ['official.send-group-history', 'official.community-subgroups', 'official.community-events', 'official.piwigo-gallery', 'official.climbing-guide'] }
             },
             select: { pluginId: true }
           });
           return [
-            { pluginId: 'official.events' },
+            { pluginId: 'official.community-events' },
             { pluginId: 'vendor.other' },
             { pluginId: 'official.piwigo-gallery' }
           ];
@@ -141,7 +141,7 @@ describe('official plugin registry', () => {
     };
 
     await expect(installedOfficialCatalogPlugins(db as never)).resolves.toEqual([
-      expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'official.events' }) }),
+      expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'official.community-events' }) }),
       expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'official.piwigo-gallery' }) })
     ]);
   });

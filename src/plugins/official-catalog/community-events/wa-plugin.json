@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "pluginId": "official.events",
-  "name": "Events",
+  "pluginId": "official.community-events",
+  "name": "Community Events",
   "description": "Guided event polls, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
   "version": "0.1.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
-  "messageNamespace": "official.events",
-  "descriptionKey": "official.events.description",
+  "messageNamespace": "official.community-events",
+  "descriptionKey": "official.community-events.description",
   "commands": [
     "/event",
     "/event status",
@@ -89,102 +89,102 @@
     ],
     "controls": [
       {
-        "id": "plugin.official.events.enabled",
+        "id": "plugin.official.community-events.enabled",
         "path": "enabled",
         "label": "Enabled",
         "description": "Enable guided event creation in this scope.",
-        "section": "Events",
+        "section": "Community Events",
         "order": 10,
         "schema": { "type": "boolean" },
         "ui": { "widget": "toggle" }
       },
       {
-        "id": "plugin.official.events.timezone",
+        "id": "plugin.official.community-events.timezone",
         "path": "timezone",
         "label": "Timezone",
         "description": "IANA timezone used when users enter event date and time without an offset.",
-        "section": "Events",
+        "section": "Community Events",
         "order": 20,
         "schema": { "type": "string" },
         "ui": { "widget": "text" }
       },
       {
-        "id": "plugin.official.events.eventProfiles",
+        "id": "plugin.official.community-events.eventProfiles",
         "path": "eventProfiles",
         "label": "Event profiles",
         "description": "Event profile definitions managed by the event profile builder.",
-        "section": "Events",
+        "section": "Community Events",
         "order": 60,
         "schema": { "type": "array", "items": { "type": "object" } },
         "ui": {
           "widget": "builder",
-          "builderId": "official.events.event-profiles.v1",
+          "builderId": "official.community-events.event-profiles.v1",
           "builderEndpoints": {
-            "options": "/api/v1/plugins/official.events/profiles/:scopeId/options",
-            "calendarState": "/api/v1/plugins/official.events/calendar/:scopeId/:calendarId",
-            "configureFunnel": "/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/funnel",
-            "rotateToken": "/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/token"
+            "options": "/api/v1/plugins/official.community-events/profiles/:scopeId/options",
+            "calendarState": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId",
+            "configureFunnel": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel",
+            "rotateToken": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token"
           }
         }
       },
       {
-        "id": "plugin.official.events.calendars",
+        "id": "plugin.official.community-events.calendars",
         "path": "calendars",
         "label": "Event calendars",
         "description": "Reusable calendar export resources managed by the event profile builder.",
-        "section": "Events",
+        "section": "Community Events",
         "order": 65,
         "schema": { "type": "array", "items": { "type": "object" } },
         "ui": {
           "widget": "builder",
-          "builderId": "official.events.event-profiles.v1",
+          "builderId": "official.community-events.event-profiles.v1",
           "hideWhenBuilderMounted": true
         }
       },
       {
-        "id": "plugin.official.events.adoption",
+        "id": "plugin.official.community-events.adoption",
         "path": "adoption",
         "label": "Adopt existing event",
-        "description": "Adopt an existing WhatsApp poll or event group into official.events lifecycle management.",
-        "section": "Events",
+        "description": "Adopt an existing WhatsApp poll or event group into official.community-events lifecycle management.",
+        "section": "Community Events",
         "order": 70,
         "schema": { "type": "object", "properties": {} },
         "ui": {
           "widget": "builder",
-          "builderId": "official.events.adoption.v1",
+          "builderId": "official.community-events.adoption.v1",
           "builderEndpoints": {
-            "options": "/api/v1/plugins/official.events/adoptions/:scopeId/options",
-            "adopt": "/api/v1/plugins/official.events/adoptions"
+            "options": "/api/v1/plugins/official.community-events/adoptions/:scopeId/options",
+            "adopt": "/api/v1/plugins/official.community-events/adoptions"
           },
           "hideWhenBuilderMounted": true
         }
       },
       {
-        "id": "plugin.official.events.cleanup.retryDelaysMinutes",
+        "id": "plugin.official.community-events.cleanup.retryDelaysMinutes",
         "path": "cleanup.retryDelaysMinutes",
         "label": "Cleanup retry delays",
         "description": "Retry delays, in minutes, for subgroup transcript capture or deletion failures.",
-        "section": "Events",
+        "section": "Community Events",
         "order": 80,
         "schema": { "type": "array", "items": { "type": "number" } },
         "ui": { "widget": "number" }
       },
       {
-        "id": "plugin.official.events.cleanup.lastFailureMessage",
+        "id": "plugin.official.community-events.cleanup.lastFailureMessage",
         "path": "cleanup.lastFailureMessage",
         "label": "Cleanup failure",
         "description": "Most recent subgroup transcript capture or deletion failure.",
-        "section": "Events",
+        "section": "Community Events",
         "order": 90,
         "schema": { "type": "string" },
         "ui": { "widget": "text" }
       },
       {
-        "id": "plugin.official.events.cleanup.lastFailureAt",
+        "id": "plugin.official.community-events.cleanup.lastFailureAt",
         "path": "cleanup.lastFailureAt",
         "label": "Cleanup failure time",
         "description": "ISO timestamp for the most recent subgroup cleanup failure.",
-        "section": "Events",
+        "section": "Community Events",
         "order": 100,
         "schema": { "type": "string" },
         "ui": { "widget": "text" }

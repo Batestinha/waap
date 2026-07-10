@@ -133,7 +133,7 @@ interface VoteRow extends PluginDatabaseRow {
 
 export function eventsDatabase(registry: PluginDatabaseRegistry | undefined): PluginDatabase {
   if (!registry) {
-    throw new Error('official.events requires its plugin database registry.');
+    throw new Error('official.community-events requires its plugin database registry.');
   }
   return registry.open(EVENTS_DATABASE);
 }

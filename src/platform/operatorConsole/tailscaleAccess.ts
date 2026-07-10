@@ -23,7 +23,7 @@ const TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT = 8443;
 const TAILSCALE_LEGACY_SERVE_HTTP_PORT = 80;
 const TAILSCALE_SERVE_TIMEOUT_MS = 20_000;
 const LOGIN_URL_PATTERN = /https:\/\/login\.tailscale\.com\/[A-Za-z0-9/?=._~:+-]+/;
-const EVENTS_CALENDAR_FEED_PATH_PATTERN = /^\/api\/v1\/plugins\/official\.events\/calendar\/[^/?]+\/[^/?]+\/[^/?]+\.ics$/;
+const EVENTS_CALENDAR_FEED_PATH_PATTERN = /^\/api\/v1\/plugins\/official\.community-events\/calendar\/[^/?]+\/[^/?]+\/[^/?]+\.ics$/;
 
 export interface CommandResult {
   status: number;

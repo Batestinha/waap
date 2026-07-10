@@ -16,7 +16,7 @@ import { whatsappSessionLocalAuthPath, loadProfileSettings, normalizeCreateProfi
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
-import { parseEventsConfig } from '../src/plugins/official/events/config';
+import { parseEventsConfig } from '../src/plugins/official/community-events/config';
 
 const tempDirs: string[] = [];
 
@@ -113,8 +113,8 @@ describe('operator console', () => {
     expect(runtimeBridgeErrorMessage({
       statusCode: 404,
       error: 'Not Found',
-      message: 'Unknown runtime admin action: official.events.adopt'
-    })).toBe('Unknown runtime admin action: official.events.adopt');
+      message: 'Unknown runtime admin action: official.community-events.adopt'
+    })).toBe('Unknown runtime admin action: official.community-events.adopt');
   });
 
   it('builds a manifest from registered modules', () => {
@@ -224,7 +224,7 @@ describe('operator console', () => {
     ]));
     expect(manifest.modules.find((module) => module.id === 'plugins')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        id: 'official.archive-history-on-join.ensureArchivePolicy',
+        id: 'official.send-group-history.ensureArchivePolicy',
         title: 'Ensure archive policy',
         domain: 'official-plugin-settings',
         runtime: 'operator-console'
@@ -597,7 +597,7 @@ describe('operator console', () => {
     const db = {
       pluginInstallation: {
         findMany: vi.fn(async () => [{
-          pluginId: 'official.events',
+          pluginId: 'official.community-events',
           status: 'INSTALLED',
           installedAt: new Date('2026-07-01T00:00:00.000Z')
         }])
@@ -660,7 +660,7 @@ describe('operator console', () => {
       }
     }];
 
-    const response = await service.patchControl('plugin.official.events.eventProfiles', {
+    const response = await service.patchControl('plugin.official.community-events.eventProfiles', {
       value: eventProfiles,
       runtimeBindingId: 'runtime-1',
       scopeId: 'scope-1'
@@ -1345,7 +1345,7 @@ describe('operator console', () => {
 
   it('serves official events calendar subscriptions through scoped tokens', async () => {
     const repoRoot = makeTempDir();
-    const calendarPath = path.join(repoRoot, 'bot-profile-1', 'official.events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
+    const calendarPath = path.join(repoRoot, 'bot-profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
     mkdirSync(path.dirname(calendarPath), { recursive: true });
     writeFileSync(calendarPath, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'utf8');
     const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
@@ -1390,13 +1390,13 @@ describe('operator console', () => {
     await expect(operations.eventsCalendarSubscriptionInfo({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' })).resolves.toMatchObject({
       calendarId: 'events',
       tokenConfigured: true,
-      url: 'https://console.example.test/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
+      url: 'https://console.example.test/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
     });
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-empty', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
-    expect(readFileSync(path.join(repoRoot, 'bot-profile-1', 'official.events', 'calendar-exports', 'calendar', 'scope-empty', 'events.ics'), 'utf8'))
+    expect(readFileSync(path.join(repoRoot, 'bot-profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-empty', 'events.ics'), 'utf8'))
       .toContain('END:VCALENDAR');
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
       .rejects.toMatchObject({ statusCode: 403 });
@@ -1406,7 +1406,7 @@ describe('operator console', () => {
       runtimeBindingId: 'runtime-1',
       botProfileId: 'bot-profile-1'
     }));
-    expect(manager.configure).toHaveBeenCalledWith('official.events', 'scope-1', expect.objectContaining({
+    expect(manager.configure).toHaveBeenCalledWith('official.community-events', 'scope-1', expect.objectContaining({
       calendars: [expect.objectContaining({
         id: 'events',
         subscriptionToken: expect.any(String)
@@ -1427,14 +1427,14 @@ describe('operator console', () => {
         calendarId: 'events',
         enabled: true,
         tokenConfigured: true,
-        url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
+        url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
       })),
       rotateEventsCalendarSubscriptionToken: vi.fn(async () => ({
         scopeId: 'scope-1',
         calendarId: 'events',
         enabled: true,
         tokenConfigured: true,
-        url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics?token=next-token'
+        url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=next-token'
       })),
       officialEventsProfileOptions: vi.fn(async () => ({
         scopeId: 'scope-1',
@@ -1469,10 +1469,10 @@ describe('operator console', () => {
         loggedIn: true,
         funnel: true,
         configuredNow: false,
-        privateUrl: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
-        publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
+        privateUrl: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
+        publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
         publicOrigin: 'https://wa-bot-operator-console.example.ts.net:8443',
-        path: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics',
+        path: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics',
         loginUrl: null,
         tailscaleIp: '100.64.0.10',
         dnsName: 'wa-bot-operator-console.example.ts.net',
@@ -1499,27 +1499,27 @@ describe('operator console', () => {
 
     const stateResponse = await server.inject({
       method: 'GET',
-      url: '/api/v1/plugins/official.events/calendar/scope-1/events?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events?runtimeBindingId=runtime-1',
       headers
     });
     const rotateResponse = await server.inject({
       method: 'POST',
-      url: '/api/v1/plugins/official.events/calendar/scope-1/events/token?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/token?runtimeBindingId=runtime-1',
       headers
     });
     const configureFunnelResponse = await server.inject({
       method: 'POST',
-      url: '/api/v1/plugins/official.events/calendar/scope-1/events/funnel?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/funnel?runtimeBindingId=runtime-1',
       headers
     });
     const profileOptionsResponse = await server.inject({
       method: 'GET',
-      url: '/api/v1/plugins/official.events/profiles/scope-1/options?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/profiles/scope-1/options?runtimeBindingId=runtime-1',
       headers
     });
     const adoptionOptionsResponse = await server.inject({
       method: 'GET',
-      url: '/api/v1/plugins/official.events/adoptions/scope-1/options?runtimeBindingId=runtime-1&profileId=climbing',
+      url: '/api/v1/plugins/official.community-events/adoptions/scope-1/options?runtimeBindingId=runtime-1&profileId=climbing',
       headers
     });
     await server.close();
@@ -1540,11 +1540,11 @@ describe('operator console', () => {
       groupOptions: [{ value: 'event-group@g.us', label: 'Bouldering Crew' }]
     });
     expect(stateResponse.json()).toMatchObject({
-      publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
+      publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
       calendarFunnel: {
         funnel: true,
         configuredNow: false,
-        path: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics'
+        path: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics'
       }
     });
     expect(operations.eventsCalendarSubscriptionInfo).toHaveBeenCalledWith({
@@ -1552,13 +1552,13 @@ describe('operator console', () => {
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     });
-    expect(tailscale.calendarFunnelState).toHaveBeenCalledWith('/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics?token=calendar-token');
-    expect(tailscale.ensureCalendarFunnel).toHaveBeenCalledWith('/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics?token=calendar-token');
-    expect(operations.auditOperatorConsoleSystemAction).toHaveBeenCalledWith('official.events.calendar.funnel.configured', {
+    expect(tailscale.calendarFunnelState).toHaveBeenCalledWith('/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token');
+    expect(tailscale.ensureCalendarFunnel).toHaveBeenCalledWith('/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token');
+    expect(operations.auditOperatorConsoleSystemAction).toHaveBeenCalledWith('official.community-events.calendar.funnel.configured', {
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1',
-      path: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics'
+      path: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics'
     });
     expect(operations.rotateEventsCalendarSubscriptionToken).toHaveBeenCalledWith({
       scopeId: 'scope-1',
@@ -1601,11 +1601,11 @@ describe('operator console', () => {
 
     const response = await server.inject({
       method: 'GET',
-      url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
+      url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
     });
     const downloadResponse = await server.inject({
       method: 'GET',
-      url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics?token=calendar-token&disposition=attachment'
+      url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token&disposition=attachment'
     });
     await server.close();
 
@@ -1735,7 +1735,7 @@ describe('operator console', () => {
   it('splits plugin acquisition and installed-plugin management surfaces', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
-    const eventsControls = readFileSync(path.resolve('src/plugins/official/events/controls.ts'), 'utf8');
+    const eventsControls = readFileSync(path.resolve('src/plugins/official/community-events/controls.ts'), 'utf8');
     const assistantControls = readFileSync(path.resolve('src/plugins/official/nl-assistant/controls.ts'), 'utf8');
     const schemaForm = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/SchemaForm.tsx'), 'utf8');
     const pluginsPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/plugins/PluginsPage.tsx'), 'utf8');
@@ -1799,18 +1799,18 @@ describe('operator console', () => {
     expect(builderHost).toContain('EVENTS_TEMPLATE_TOKEN_MIME');
     expect(builderHost).toContain('Response Classes');
     expect(builderHost).toContain('Poll Options');
-    expect(app).not.toContain("props.pluginId === 'official.events'");
+    expect(app).not.toContain("props.pluginId === 'official.community-events'");
     expect(app).not.toContain("props.pluginId === 'official.nl-assistant'");
-    expect(eventsControls).toContain("builderId: 'official.events.event-profiles.v1'");
-    expect(eventsControls).not.toContain("builderId: 'official.events.calendar-subscription.v1'");
+    expect(eventsControls).toContain("builderId: 'official.community-events.event-profiles.v1'");
+    expect(eventsControls).not.toContain("builderId: 'official.community-events.calendar-subscription.v1'");
     expect(eventsControls).toContain('Adopt an existing WhatsApp poll or event group');
     expect(eventsControls).not.toContain('poll/group pair');
-    expect(eventsControls).toContain("options: '/api/v1/plugins/official.events/adoptions/:scopeId/options'");
-    expect(eventsControls).toContain("options: '/api/v1/plugins/official.events/profiles/:scopeId/options'");
-    expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.events/calendar/:scopeId/:calendarId'");
-    expect(eventsControls).toContain("configureFunnel: '/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/funnel'");
-    expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/token'");
-    expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.events/calendar/:scopeId'");
+    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/adoptions/:scopeId/options'");
+    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/profiles/:scopeId/options'");
+    expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId'");
+    expect(eventsControls).toContain("configureFunnel: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel'");
+    expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
+    expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
     expect(assistantControls).toContain("test: '/api/v1/plugins/official.nl-assistant/model-provider/test'");
     expect(builderHost).toContain('builderEndpoint(props.control');
@@ -1835,7 +1835,7 @@ describe('operator console', () => {
     expect(operationsService).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
     expect(botRuntimeMain).toContain("mode: z.enum(['poll', 'group'])");
     expect(botRuntimeMain).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
-    expect(builderHost).not.toContain('/api/v1/plugins/official.events/calendar/');
+    expect(builderHost).not.toContain('/api/v1/plugins/official.community-events/calendar/');
     expect(builderHost).not.toContain('/api/v1/plugins/official.nl-assistant/model-provider/test');
     expect(schemaForm).toContain("descriptor.ui.widget === 'builder'");
     expect(schemaForm).toContain('dedicated builder');
@@ -1999,13 +1999,13 @@ describe('operator console', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
     const actions = readFileSync(path.resolve('src/platform/operatorConsole/actionDefinitions.ts'), 'utf8');
-    const controls = readFileSync(path.resolve('src/plugins/official/archive-history-on-join/controls.ts'), 'utf8');
+    const controls = readFileSync(path.resolve('src/plugins/official/send-group-history/controls.ts'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain("withQueryParams('/api/v1/groups/tree', { runtimeBindingId, includeInactive: true })");
     expect(app).toContain('function ArchiveHistoryBackfillCard');
-    expect(app).toContain('function ArchiveHistoryOnJoinPreparePanel');
-    expect(app).toContain("official.archive-history-on-join.prepare-history.v1");
+    expect(app).toContain('function SendGroupHistoryPreparePanel');
+    expect(app).toContain("official.send-group-history.prepare-history.v1");
     expect(app).toContain('Managed Group History Backfill');
     expect(app).toContain('Prepare History');
     expect(app).toContain('Ensure archive policy');
@@ -2023,10 +2023,10 @@ describe('operator console', () => {
     expect(app).toContain('archiveChatSelectOptions(sections)');
     expect(app).toContain('Retired Children Groups');
     expect(app).toContain('Retired Standalone Groups');
-    expect(actions).toContain("id: 'official.archive-history-on-join.ensureArchivePolicy'");
-    expect(controls).toContain("builderId: 'official.archive-history-on-join.prepare-history.v1'");
+    expect(actions).toContain("id: 'official.send-group-history.ensureArchivePolicy'");
+    expect(controls).toContain("builderId: 'official.send-group-history.prepare-history.v1'");
     expect(controls).toContain("control('ensureArchivePolicy'");
-    expect(modules).toContain('/api/v1/plugins/official.archive-history-on-join/:scopeId/preparation');
+    expect(modules).toContain('/api/v1/plugins/official.send-group-history/:scopeId/preparation');
     expect(app).not.toContain('/api/v1/groups?filter=ENROLLED');
     expect(app).not.toContain('/api/v1/chat/archive-replay');
     expect(app).not.toContain('Community Grouping');

@@ -4,7 +4,7 @@ import {
   eventDateDraft,
   formatEventDateTime,
   parseEventDateTimeInput
-} from '../../../../src/plugins/official/events/datetime';
+} from '../../../../src/plugins/official/community-events/datetime';
 import {
   isNaturalDateParserReadyForLocale,
   readyNaturalDateParserForLocale
@@ -17,7 +17,7 @@ const base = {
   now
 };
 
-describe('official.events datetime parsing', () => {
+describe('official.community-events datetime parsing', () => {
   it('parses strict local and ISO date/times in the scope timezone', () => {
     expect(parseEventDateTimeInput('2026-07-11 09:30', base)).toMatchObject({
       status: 'ok',

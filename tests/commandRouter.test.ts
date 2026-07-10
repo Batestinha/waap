@@ -101,13 +101,13 @@ describe('CommandRouter', () => {
     } as never);
     router.register('scoped', 'run', async (context) => ({
       handled: true,
-      text: `${context.locale}:${context.t('official.events.flow.profile')}`
+      text: `${context.locale}:${context.t('official.community-events.flow.profile')}`
     }));
 
     await expect(route(router, '/scoped run')).resolves.toMatchObject({
       handled: true,
       scopeId: 'scope-1',
-      response: { kind: 'text', text: 'pt:pt:official.events.flow.profile' }
+      response: { kind: 'text', text: 'pt:pt:official.community-events.flow.profile' }
     });
     expect(resolveLocale).toHaveBeenCalledTimes(2);
     expect(resolveLocale.mock.calls[0]?.[0]?.scopeId).toBeUndefined();

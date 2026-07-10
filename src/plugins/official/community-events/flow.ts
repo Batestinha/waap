@@ -53,7 +53,7 @@ export function createEventFlowDefinition(input: {
     [EVENT_PROFILE_STEP_ID]: {
       id: EVENT_PROFILE_STEP_ID,
       kind: 'choice',
-      prompt: input.t('official.events.flow.profile'),
+      prompt: input.t('official.community-events.flow.profile'),
       options: input.profiles.map((profile) => ({ label: profile.label, value: profile.id })),
       minSelections: 1,
       maxSelections: 1,
@@ -90,7 +90,7 @@ export function createEventFlowDefinition(input: {
         id: stepId,
         kind: 'text',
         prompt: question.type === EVENT_DATETIME_QUESTION_TYPE
-          ? input.t('official.events.flow.datetimePrompt', { prompt: question.prompt })
+          ? input.t('official.community-events.flow.datetimePrompt', { prompt: question.prompt })
           : question.prompt,
         nextStepId,
         ...(question.type === EVENT_DATETIME_QUESTION_TYPE
@@ -109,13 +109,13 @@ export function createEventFlowDefinition(input: {
     steps[confirmStepId(profile)] = {
       id: confirmStepId(profile),
       kind: 'choice',
-      prompt: input.t('official.events.flow.confirm', { summary: profile.label }),
-      promptForState: (state) => input.t('official.events.flow.confirm', {
+      prompt: input.t('official.community-events.flow.confirm', { summary: profile.label }),
+      promptForState: (state) => input.t('official.community-events.flow.confirm', {
         summary: eventConfirmationSummary(state, profile, timezone, input.t)
       }),
       options: [
-        { label: input.t('official.events.flow.yes'), value: 'yes' },
-        { label: input.t('official.events.flow.no'), value: 'no' }
+        { label: input.t('official.community-events.flow.yes'), value: 'yes' },
+        { label: input.t('official.community-events.flow.no'), value: 'no' }
       ],
       minSelections: 1,
       maxSelections: 1,
@@ -124,14 +124,14 @@ export function createEventFlowDefinition(input: {
   }
 
   return {
-    flowType: `official.events.create.${randomUUID()}`,
+    flowType: `official.community-events.create.${randomUUID()}`,
     t: input.t,
     initialStepId: initialProfile
       ? firstMissingQuestionStepId(initialProfile, initialData) ?? confirmStepId(initialProfile)
       : EVENT_PROFILE_STEP_ID,
     context: 'either',
     timeoutMinutes: 30,
-    completionReply: input.t('official.events.flow.complete'),
+    completionReply: input.t('official.community-events.flow.complete'),
     steps
   };
 }
@@ -356,7 +356,7 @@ function resolveDateTimeQuestionInput(input: {
           [input.input.step.id]: eventDateDraft(parsed)
         }
       },
-      reply: input.t('official.events.flow.timePrompt', { date: parsed.promptDate })
+      reply: input.t('official.community-events.flow.timePrompt', { date: parsed.promptDate })
     };
   }
   return {
@@ -415,7 +415,7 @@ function eventConfirmationSummary(state: FlowState, profile: EventProfile, timez
   if (!answers) {
     return profile.label;
   }
-  return t('official.events.flow.confirmSummary', {
+  return t('official.community-events.flow.confirmSummary', {
     profile: profile.label,
     startsAt: formatEventDateTime(answers.startsAt, timezone)
   });
@@ -423,13 +423,13 @@ function eventConfirmationSummary(state: FlowState, profile: EventProfile, timez
 
 function dateTimeErrorMessage(t: TranslateFn, reason: string): string {
   if (reason === 'past') {
-    return t('official.events.flow.datetimePast');
+    return t('official.community-events.flow.datetimePast');
   }
   if (reason === 'too_far') {
-    return t('official.events.flow.datetimeTooFar');
+    return t('official.community-events.flow.datetimeTooFar');
   }
   if (reason === 'unsupported_locale') {
-    return t('official.events.flow.datetimeUnsupportedLocale');
+    return t('official.community-events.flow.datetimeUnsupportedLocale');
   }
-  return t('official.events.flow.datetimeInvalid');
+  return t('official.community-events.flow.datetimeInvalid');
 }

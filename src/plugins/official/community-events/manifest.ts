@@ -2,7 +2,7 @@ import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
 import { eventsConfigSchema } from './config';
 import { eventsMessages } from './messages';
 
-export const EVENTS_PLUGIN_ID = 'official.events';
+export const EVENTS_PLUGIN_ID = 'official.community-events';
 export const EVENTS_DATABASE = 'events';
 
 export const EVENTS_JOBS = {
@@ -28,8 +28,8 @@ export const eventsManifest: PluginManifest = {
   kind: 'managed_group',
   version: '0.1.0',
   coreApiRange: '>=0.2.0',
-  messageNamespace: 'official.events',
-  descriptionKey: 'official.events.description',
+  messageNamespace: 'official.community-events',
+  descriptionKey: 'official.community-events.description',
   defaultMessages: eventsMessages,
   commands: [
     '/event',

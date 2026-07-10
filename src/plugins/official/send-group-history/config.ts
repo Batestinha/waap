@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT = 'Here is the archived history for this group.';
 
-export const archiveHistoryOnJoinConfigSchema = z.object({
+export const sendGroupHistoryConfigSchema = z.object({
   enabled: z.boolean().default(false),
   sendOnJoin: z.boolean().default(true),
   sendOnAdd: z.boolean().default(true),
@@ -12,8 +12,8 @@ export const archiveHistoryOnJoinConfigSchema = z.object({
   dedupeTtlSeconds: z.number().int().positive().default(86_400)
 }).default({});
 
-export type ArchiveHistoryOnJoinConfig = z.infer<typeof archiveHistoryOnJoinConfigSchema>;
+export type SendGroupHistoryConfig = z.infer<typeof sendGroupHistoryConfigSchema>;
 
-export function parseArchiveHistoryOnJoinConfig(value: unknown): ArchiveHistoryOnJoinConfig {
-  return archiveHistoryOnJoinConfigSchema.parse(value);
+export function parseSendGroupHistoryConfig(value: unknown): SendGroupHistoryConfig {
+  return sendGroupHistoryConfigSchema.parse(value);
 }

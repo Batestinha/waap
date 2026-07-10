@@ -97,7 +97,7 @@ interface EventCalendarDraft {
   subscriptionToken: string;
 }
 
-registerOperatorControlBuilder('official.events.event-profiles.v1', (props) => (
+registerOperatorControlBuilder('official.community-events.event-profiles.v1', (props) => (
   <OfficialEventsProfileBuilder
     control={props.control}
     config={props.config}
@@ -109,7 +109,7 @@ registerOperatorControlBuilder('official.events.event-profiles.v1', (props) => (
   />
 ));
 
-registerOperatorControlBuilder('official.events.adoption.v1', (props) => (
+registerOperatorControlBuilder('official.community-events.adoption.v1', (props) => (
   <OfficialEventsAdoptionPanel
     control={props.control}
     config={props.config}
@@ -121,8 +121,8 @@ registerOperatorControlBuilder('official.events.adoption.v1', (props) => (
   />
 ));
 
-registerOperatorControlBuilder('official.archive-history-on-join.prepare-history.v1', (props) => (
-  <ArchiveHistoryOnJoinPreparePanel
+registerOperatorControlBuilder('official.send-group-history.prepare-history.v1', (props) => (
+  <SendGroupHistoryPreparePanel
     control={props.control}
     config={props.config}
     scopeId={builderContextValue(props.context, 'scopeId')}
@@ -712,7 +712,7 @@ function EventAdoptionResultSummary(props: { result: JsonRecord }): ReactElement
   );
 }
 
-function ArchiveHistoryOnJoinPreparePanel(props: {
+function SendGroupHistoryPreparePanel(props: {
   control: ControlValueResponse;
   config: JsonRecord;
   scopeId: string;

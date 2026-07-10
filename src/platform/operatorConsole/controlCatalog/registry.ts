@@ -9,7 +9,7 @@ import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
-import { eventProfilePermission, parseEventsConfig } from '../../../plugins/official/events/config';
+import { eventProfilePermission, parseEventsConfig } from '../../../plugins/official/community-events/config';
 import { BUNDLED_PLUGIN_SOURCES, getOfficialPluginManifest, getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
@@ -35,7 +35,7 @@ const controlPatchSchema = z.object({
   scopeId: z.string().min(1).optional()
 });
 
-const EVENTS_PROFILE_CONTROL_ID = 'plugin.official.events.eventProfiles';
+const EVENTS_PROFILE_CONTROL_ID = 'plugin.official.community-events.eventProfiles';
 
 interface RuntimeControlContext {
   runtimeBindingId: string;
@@ -160,7 +160,7 @@ export class ControlCatalogService {
         where: { action },
         create: {
           action,
-          description: `Allows ${action} for official.events.`
+          description: `Allows ${action} for official.community-events.`
         },
         update: {}
       });

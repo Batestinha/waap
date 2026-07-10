@@ -31,7 +31,7 @@ export function eventJsonLogPath(appConfig: AppConfig, scopeId: string): string 
   return path.resolve(
     appConfig.PLUGIN_DATABASE_DIR,
     sanitizePathSegment(appConfig.BOT_PROFILE_ID),
-    'official.events',
+    'official.community-events',
     'logs',
     `${sanitizePathSegment(scopeId)}.jsonl`
   );

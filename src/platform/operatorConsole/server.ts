@@ -235,7 +235,7 @@ function controlRequiresRuntime(control: ControlDescriptor): boolean {
 }
 
 function isEventsCalendarSubscriptionRequest(url: string): boolean {
-  return /^\/api\/v1\/plugins\/official\.events\/calendar\/[^/?]+\/[^/?]+\/[^/?]+\.ics(?:\?|$)/.test(url);
+  return /^\/api\/v1\/plugins\/official\.community-events\/calendar\/[^/?]+\/[^/?]+\/[^/?]+\.ics(?:\?|$)/.test(url);
 }
 
 async function selectedLifecycleEnvFile(profiles: OperatorConsoleProfileService, body: unknown): Promise<string> {

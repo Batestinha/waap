@@ -430,7 +430,7 @@ async function setCleanupFailureStatus(
       }
     });
   } catch (error) {
-    context.logger.warn({ error, scopeId }, 'Unable to persist official.events cleanup failure status');
+    context.logger.warn({ error, scopeId }, 'Unable to persist official.community-events cleanup failure status');
   }
 }
 
@@ -534,7 +534,7 @@ async function appendJsonLog(
   try {
     await appendScopeEventJsonLog({ appConfig: context.config, entry });
   } catch (error) {
-    context.logger.warn({ error, action: entry.action, scopeId: entry.scopeId }, 'Unable to append official.events JSONL log');
+    context.logger.warn({ error, action: entry.action, scopeId: entry.scopeId }, 'Unable to append official.community-events JSONL log');
   }
 }
 

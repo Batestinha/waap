@@ -3,16 +3,16 @@ import type { PluginRuntimeContext } from '../../../platform/pluginRuntime/runti
 import type { PluginParticipantChangeEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
 import {
   DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
-  parseArchiveHistoryOnJoinConfig,
-  type ArchiveHistoryOnJoinConfig
+  parseSendGroupHistoryConfig,
+  type SendGroupHistoryConfig
 } from './config';
 
-const pluginId = 'official.archive-history-on-join';
+const pluginId = 'official.send-group-history';
 
-export function createArchiveHistoryOnJoinHooks(context: PluginRuntimeContext): PluginRuntimeHooks {
+export function createSendGroupHistoryHooks(context: PluginRuntimeContext): PluginRuntimeHooks {
   return {
     async onParticipantChange(event) {
-      const config = parseArchiveHistoryOnJoinConfig(await context.configFor(event.scopeId, event.actorWid));
+      const config = parseSendGroupHistoryConfig(await context.configFor(event.scopeId, event.actorWid));
       if (!config.enabled || !shouldSendForEvent(event, config)) {
         return;
       }
@@ -54,7 +54,7 @@ export function createArchiveHistoryOnJoinHooks(context: PluginRuntimeContext): 
               type: 'message.sendText',
               chatId: userWid,
               text: introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
-                ? t('official.archive-history-on-join.introText')
+                ? t('official.send-group-history.introText')
                 : introText
             });
           }
@@ -69,7 +69,7 @@ export function createArchiveHistoryOnJoinHooks(context: PluginRuntimeContext): 
           });
           actions.push({
             type: 'audit.record',
-            action: 'archive-history-on-join.sent',
+            action: 'send-group-history.sent',
             targetJson: target(event, userWid),
             metadataJson: {
               filename: document.filename,
@@ -81,7 +81,7 @@ export function createArchiveHistoryOnJoinHooks(context: PluginRuntimeContext): 
           await context.ephemeralStore.delete(dedupeKey);
           actions.push({
             type: 'audit.record',
-            action: 'archive-history-on-join.failed',
+            action: 'send-group-history.failed',
             targetJson: target(event, userWid),
             metadataJson: { reason: errorMessage(error) }
           });
@@ -93,7 +93,7 @@ export function createArchiveHistoryOnJoinHooks(context: PluginRuntimeContext): 
   };
 }
 
-function shouldSendForEvent(event: PluginParticipantChangeEvent, config: ArchiveHistoryOnJoinConfig): boolean {
+function shouldSendForEvent(event: PluginParticipantChangeEvent, config: SendGroupHistoryConfig): boolean {
   if (event.action === 'join') {
     return config.sendOnJoin;
   }
@@ -118,7 +118,7 @@ function auditSkipped(
 ): PluginAction {
   return {
     type: 'audit.record',
-    action: 'archive-history-on-join.skipped',
+    action: 'send-group-history.skipped',
     targetJson: target(event, userWid),
     metadataJson: { reason, ...metadata }
   };

@@ -85,11 +85,11 @@ import {
   parseNativeControlValue
 } from '../whatsappControls/nativeControls';
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
-import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../plugins/official/events/manifest';
-import { parseEventsConfig } from '../../plugins/official/events/config';
-import { writeScopeCalendar } from '../../plugins/official/events/ics';
-import { eventsDatabase, listCalendarEvents } from '../../plugins/official/events/store';
-import { parseArchiveHistoryOnJoinConfig } from '../../plugins/official/archive-history-on-join/config';
+import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../plugins/official/community-events/manifest';
+import { parseEventsConfig } from '../../plugins/official/community-events/config';
+import { writeScopeCalendar } from '../../plugins/official/community-events/ics';
+import { eventsDatabase, listCalendarEvents } from '../../plugins/official/community-events/store';
+import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
 
 const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'GroupRegistry',
@@ -105,7 +105,7 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
 ] as const;
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
-const ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID = 'official.archive-history-on-join';
+const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 
 const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1).optional())
   .transform((value) => value || undefined);
@@ -200,10 +200,10 @@ const eventAdoptionInputSchema = selectedRuntimeSchema.extend({
   subgroupChatId: groupChatIdSchema.optional(),
   subgroupTitle: z.string().trim().min(1).optional()
 }).strict();
-const archiveHistoryOnJoinScopeParamsSchema = z.object({
+const sendGroupHistoryScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
-const archiveHistoryOnJoinScopeContextSchema = archiveHistoryOnJoinScopeParamsSchema.merge(selectedRuntimeSchema);
+const sendGroupHistoryScopeContextSchema = sendGroupHistoryScopeParamsSchema.merge(selectedRuntimeSchema);
 
 type ChatArchiveBrowseInput = z.infer<typeof chatArchiveBrowseInputSchema>;
 type ChatArchiveDeleteInput = z.infer<typeof chatArchiveDeleteInputSchema>;
@@ -1110,30 +1110,30 @@ export class OperatorConsoleOperationsService {
   async enablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
     const context = await this.resolveRuntimeContext(input);
     const result = await this.pluginStore.enable(input.pluginId, input.scopeId, context);
-    if (input.pluginId !== ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID) {
+    if (input.pluginId !== SEND_GROUP_HISTORY_PLUGIN_ID) {
       return result;
     }
 
     const manager = await this.pluginStore.createPluginManager(context);
-    const config = parseArchiveHistoryOnJoinConfig((await manager.resolveConfig(input.pluginId, input.scopeId)).config);
+    const config = parseSendGroupHistoryConfig((await manager.resolveConfig(input.pluginId, input.scopeId)).config);
     if (!config.ensureArchivePolicy) {
       return {
         ...result,
-        archiveHistoryPreparation: await this.archiveHistoryOnJoinPreparationState({
+        archiveHistoryPreparation: await this.sendGroupHistoryPreparationState({
           runtimeBindingId: context.runtimeBindingId,
           scopeId: input.scopeId
         })
       };
     }
 
-    const archivePolicy = await this.ensureArchiveHistoryOnJoinPolicy({
+    const archivePolicy = await this.ensureSendGroupHistoryPolicy({
       runtimeBindingId: context.runtimeBindingId,
       scopeId: input.scopeId
     });
     return {
       ...result,
       archivePolicy,
-      archiveHistoryPreparation: await this.archiveHistoryOnJoinPreparationState({
+      archiveHistoryPreparation: await this.sendGroupHistoryPreparationState({
         runtimeBindingId: context.runtimeBindingId,
         scopeId: input.scopeId
       })
@@ -1563,8 +1563,8 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.pluginScope.parse(body);
         return { text: await (await this.pluginStore.createPluginManager(context)).status(input.pluginId, input.scopeId) };
       }
-      case 'official.archive-history-on-join.ensureArchivePolicy':
-        return this.ensureArchiveHistoryOnJoinPolicy(archiveHistoryOnJoinScopeContextSchema.parse(body ?? {}));
+      case 'official.send-group-history.ensureArchivePolicy':
+        return this.ensureSendGroupHistoryPolicy(sendGroupHistoryScopeContextSchema.parse(body ?? {}));
       case 'plugin.verify':
         return this.verifyPlugin(actionSchemas.pluginId.parse(body));
       case 'plugin.trust':
@@ -1980,7 +1980,7 @@ export class OperatorConsoleOperationsService {
     return uniqueStrings(result);
   }
 
-  private async archiveHistoryOnJoinGroups(context: SelectedRuntimeContext, scopeIds: string[]) {
+  private async sendGroupHistoryGroups(context: SelectedRuntimeContext, scopeIds: string[]) {
     const communityGroups = await this.db.groupRegistry.findMany({
       where: {
         runtimeBindingId: context.runtimeBindingId,
@@ -2535,7 +2535,7 @@ export class OperatorConsoleOperationsService {
       ...candidate,
       subscriptionToken: token
     })));
-    await this.auditOperatorConsoleAction('official.events.calendar.token.rotated', { scopeId, calendarId, runtimeBindingId });
+    await this.auditOperatorConsoleAction('official.community-events.calendar.token.rotated', { scopeId, calendarId, runtimeBindingId });
     return {
       scopeId,
       calendarId,
@@ -2614,8 +2614,8 @@ export class OperatorConsoleOperationsService {
   async adoptOfficialEvent(input: unknown = {}) {
     const parsed = eventAdoptionInputSchema.parse(input ?? {});
     const { runtimeBindingId, ...runtimeBody } = parsed;
-    const result = await this.executeRuntimeBridgeActionForBinding('official.events.adopt', runtimeBody, runtimeBindingId);
-    await this.auditOperatorConsoleAction('official.events.adopted', {
+    const result = await this.executeRuntimeBridgeActionForBinding('official.community-events.adopt', runtimeBody, runtimeBindingId);
+    await this.auditOperatorConsoleAction('official.community-events.adopted', {
       runtimeBindingId,
       scopeId: parsed.scopeId,
       mode: parsed.mode,
@@ -2656,13 +2656,13 @@ export class OperatorConsoleOperationsService {
     };
   }
 
-  async archiveHistoryOnJoinPreparationState(input: unknown = {}) {
-    const parsed = archiveHistoryOnJoinScopeContextSchema.parse(input ?? {});
+  async sendGroupHistoryPreparationState(input: unknown = {}) {
+    const parsed = sendGroupHistoryScopeContextSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
       return {
-        pluginId: ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID,
+        pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
         scopeId: parsed.scopeId,
         enabled: false,
         ensureArchivePolicy: true,
@@ -2674,15 +2674,15 @@ export class OperatorConsoleOperationsService {
     }
 
     const manager = await this.pluginStore.createPluginManager(context);
-    const config = parseArchiveHistoryOnJoinConfig(
-      (await manager.resolveConfig(ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID, parsed.scopeId)).config
+    const config = parseSendGroupHistoryConfig(
+      (await manager.resolveConfig(SEND_GROUP_HISTORY_PLUGIN_ID, parsed.scopeId)).config
     );
     const runtimeConfig = this.runtimeConfigForRuntime(context);
     const policy = await runtimeConfig.chatArchivePolicy(this.configForRuntime(context));
     const lineageScopeIds = await this.scopeLineageIds(context, parsed.scopeId);
     const targetScopeIds = await this.scopeDescendantIds(context, parsed.scopeId);
     const policyStatus = archivePolicyStatus(policy, lineageScopeIds);
-    const groups = await this.archiveHistoryOnJoinGroups(context, targetScopeIds);
+    const groups = await this.sendGroupHistoryGroups(context, targetScopeIds);
     const archive = this.chatArchiveForRuntime(context);
     const archiveSummaries = new Map((await archive.listChats({
       chatIds: groups.map((group) => group.chatId)
@@ -2732,9 +2732,9 @@ export class OperatorConsoleOperationsService {
     }));
 
     return {
-      pluginId: ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID,
+      pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
       scopeId: parsed.scopeId,
-      enabled: await manager.isEnabled(ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID, parsed.scopeId),
+      enabled: await manager.isEnabled(SEND_GROUP_HISTORY_PLUGIN_ID, parsed.scopeId),
       ensureArchivePolicy: config.ensureArchivePolicy,
       archivePolicy: policyStatus,
       groups: groupRows,
@@ -2743,8 +2743,8 @@ export class OperatorConsoleOperationsService {
     };
   }
 
-  async ensureArchiveHistoryOnJoinPolicy(input: unknown = {}) {
-    const parsed = archiveHistoryOnJoinScopeContextSchema.parse(input ?? {});
+  async ensureSendGroupHistoryPolicy(input: unknown = {}) {
+    const parsed = sendGroupHistoryScopeContextSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
     await this.assertScopeForRuntime(context, parsed.scopeId);
     const runtimeConfig = this.runtimeConfigForRuntime(context);
@@ -2769,9 +2769,9 @@ export class OperatorConsoleOperationsService {
     const archivePolicy = archivePolicyStatus(policy, lineageScopeIds);
     await new PrismaAuditLogger(this.db).record({
       scopeId: parsed.scopeId,
-      action: 'archive-history-on-join.policy-ensured',
+      action: 'send-group-history.policy-ensured',
       targetJson: {
-        pluginId: ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID,
+        pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
         scopeId: parsed.scopeId,
         runtimeBindingId: context.runtimeBindingId
       },
@@ -2827,7 +2827,7 @@ export class OperatorConsoleOperationsService {
   }
 
   private eventsCalendarSubscriptionUrl(scopeId: string, calendarId: string, runtimeBindingId: string, token: string): string {
-    const url = new URL(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(runtimeBindingId)}/${encodeURIComponent(scopeId)}/${encodeURIComponent(calendarId)}.ics`, this.operatorConsolePublicOrigin());
+    const url = new URL(`/api/v1/plugins/official.community-events/calendar/${encodeURIComponent(runtimeBindingId)}/${encodeURIComponent(scopeId)}/${encodeURIComponent(calendarId)}.ics`, this.operatorConsolePublicOrigin());
     url.searchParams.set('token', token);
     return url.toString();
   }

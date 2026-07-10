@@ -1,8 +1,8 @@
 const path = require('node:path');
 
 const candidates = [
-  '/app/dist/src/plugins/official/events',
-  path.resolve(__dirname, '../../../../dist/src/plugins/official/events')
+  '/app/dist/src/plugins/official/community-events',
+  path.resolve(__dirname, '../../../../dist/src/plugins/official/community-events')
 ];
 
 for (const candidate of candidates) {

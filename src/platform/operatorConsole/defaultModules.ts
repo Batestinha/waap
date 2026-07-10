@@ -127,10 +127,10 @@ const eventProfileOptionsScopeContextSchema = eventProfileOptionsScopeParamsSche
 const eventAdoptionScopeContextSchema = eventProfileOptionsScopeParamsSchema.merge(runtimeBindingQuerySchema).extend({
   profileId: z.preprocess(firstQueryValue, z.string().trim().min(1))
 });
-const archiveHistoryOnJoinScopeParamsSchema = z.object({
+const sendGroupHistoryScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
-const archiveHistoryOnJoinScopeContextSchema = archiveHistoryOnJoinScopeParamsSchema.merge(runtimeBindingQuerySchema);
+const sendGroupHistoryScopeContextSchema = sendGroupHistoryScopeParamsSchema.merge(runtimeBindingQuerySchema);
 
 const assistantProviderTestSchema = z.object({
   provider: z.enum(ASSISTANT_MODEL_PROVIDERS),
@@ -331,12 +331,12 @@ function platformSettingsModule(): OperatorConsoleModule {
       });
       server.get('/api/v1/chat/archive-policy', async (request) => deps.operations.chatArchivePolicy(request.query ?? {}));
       server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
-      server.get('/api/v1/plugins/official.events/profiles/:scopeId/options', async (request) =>
+      server.get('/api/v1/plugins/official.community-events/profiles/:scopeId/options', async (request) =>
         deps.operations.officialEventsProfileOptions(eventProfileOptionsScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         })));
-      server.get('/api/v1/plugins/official.events/calendar/:scopeId/:calendarId', async (request) => {
+      server.get('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId', async (request) => {
         const context = eventCalendarScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
@@ -349,7 +349,7 @@ function platformSettingsModule(): OperatorConsoleModule {
           calendarFunnel: funnel
         };
       });
-      server.post('/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/funnel', async (request) => {
+      server.post('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel', async (request) => {
         const context = eventCalendarScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
@@ -357,7 +357,7 @@ function platformSettingsModule(): OperatorConsoleModule {
         const info = await deps.operations.eventsCalendarSubscriptionInfo(context);
         const funnel = await deps.tailscale.ensureCalendarFunnel(info.url);
         if (funnel.configuredNow) {
-          await deps.operations.auditOperatorConsoleSystemAction('official.events.calendar.funnel.configured', {
+          await deps.operations.auditOperatorConsoleSystemAction('official.community-events.calendar.funnel.configured', {
             scopeId: context.scopeId,
             calendarId: context.calendarId,
             runtimeBindingId: context.runtimeBindingId,
@@ -370,19 +370,19 @@ function platformSettingsModule(): OperatorConsoleModule {
           calendarFunnel: funnel
         };
       });
-      server.post('/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/token', async (request) =>
+      server.post('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token', async (request) =>
         deps.operations.rotateEventsCalendarSubscriptionToken(eventCalendarScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         })));
-      server.get('/api/v1/plugins/official.events/adoptions/:scopeId/options', async (request) =>
+      server.get('/api/v1/plugins/official.community-events/adoptions/:scopeId/options', async (request) =>
         deps.operations.officialEventsAdoptionOptions(eventAdoptionScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         })));
-      server.post('/api/v1/plugins/official.events/adoptions', async (request) =>
+      server.post('/api/v1/plugins/official.community-events/adoptions', async (request) =>
         deps.operations.adoptOfficialEvent(request.body ?? {}));
-      server.get('/api/v1/plugins/official.events/calendar/:runtimeBindingId/:scopeId/:calendarId.ics', async (request, reply) => {
+      server.get('/api/v1/plugins/official.community-events/calendar/:runtimeBindingId/:scopeId/:calendarId.ics', async (request, reply) => {
         const document = await deps.operations.eventsCalendarSubscriptionDocument(request.params, request.query);
         reply.header('Content-Disposition', `${document.disposition}; filename="${document.filename}"`);
         reply.type(document.mimeType);
@@ -1135,8 +1135,8 @@ function pluginsModule(): OperatorConsoleModule {
       server.post('/api/v1/plugins/scopes/config', async (request) =>
         deps.operations.configurePluginScope(pluginScopeConfigBodySchema.parse(request.body))
       );
-      server.get('/api/v1/plugins/official.archive-history-on-join/:scopeId/preparation', async (request) =>
-        deps.operations.archiveHistoryOnJoinPreparationState(archiveHistoryOnJoinScopeContextSchema.parse({
+      server.get('/api/v1/plugins/official.send-group-history/:scopeId/preparation', async (request) =>
+        deps.operations.sendGroupHistoryPreparationState(sendGroupHistoryScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         }))

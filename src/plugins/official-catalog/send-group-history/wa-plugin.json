@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "pluginId": "official.archive-history-on-join",
-  "name": "Archive History On Join",
+  "pluginId": "official.send-group-history",
+  "name": "Send Group History",
   "description": "Send existing archived group history to new members as a private HTML document.",
   "kind": "managed_group",
   "version": "0.1.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
-  "messageNamespace": "official.archive-history-on-join",
-  "descriptionKey": "official.archive-history-on-join.description",
+  "messageNamespace": "official.send-group-history",
+  "descriptionKey": "official.send-group-history.description",
   "commands": [],
   "eventSubscriptions": [
     "participant.change"
@@ -50,79 +50,79 @@
     ],
     "controls": [
       {
-        "id": "plugin.official.archive-history-on-join.enabled",
+        "id": "plugin.official.send-group-history.enabled",
         "path": "enabled",
         "label": "Enabled",
         "description": "Send existing archived group history to new members.",
-        "section": "Archive History On Join",
+        "section": "Send Group History",
         "order": 10,
         "schema": { "type": "boolean" },
         "ui": {
           "widget": "toggle",
-          "builderId": "official.archive-history-on-join.prepare-history.v1",
+          "builderId": "official.send-group-history.prepare-history.v1",
           "builderEndpoints": {
-            "state": "/api/v1/plugins/official.archive-history-on-join/:scopeId/preparation",
-            "ensurePolicy": "/api/v1/operator-console/actions/official.archive-history-on-join.ensureArchivePolicy",
+            "state": "/api/v1/plugins/official.send-group-history/:scopeId/preparation",
+            "ensurePolicy": "/api/v1/operator-console/actions/official.send-group-history.ensureArchivePolicy",
             "replay": "/api/v1/operator-console/actions/chatArchive.replayNow"
           }
         }
       },
       {
-        "id": "plugin.official.archive-history-on-join.sendOnJoin",
+        "id": "plugin.official.send-group-history.sendOnJoin",
         "path": "sendOnJoin",
         "label": "Direct joins",
         "description": "Send history when WhatsApp reports a direct join.",
-        "section": "Archive History On Join",
+        "section": "Send Group History",
         "order": 20,
         "schema": { "type": "boolean" },
         "ui": { "widget": "toggle" }
       },
       {
-        "id": "plugin.official.archive-history-on-join.sendOnAdd",
+        "id": "plugin.official.send-group-history.sendOnAdd",
         "path": "sendOnAdd",
         "label": "Admin-added members",
         "description": "Send history when a member is added by an admin.",
-        "section": "Archive History On Join",
+        "section": "Send Group History",
         "order": 30,
         "schema": { "type": "boolean" },
         "ui": { "widget": "toggle" }
       },
       {
-        "id": "plugin.official.archive-history-on-join.sendOnApproval",
+        "id": "plugin.official.send-group-history.sendOnApproval",
         "path": "sendOnApproval",
         "label": "Approved requests",
         "description": "Send history after an admin approves a membership request.",
-        "section": "Archive History On Join",
+        "section": "Send Group History",
         "order": 40,
         "schema": { "type": "boolean" },
         "ui": { "widget": "toggle" }
       },
       {
-        "id": "plugin.official.archive-history-on-join.ensureArchivePolicy",
+        "id": "plugin.official.send-group-history.ensureArchivePolicy",
         "path": "ensureArchivePolicy",
         "label": "Ensure archive policy",
         "description": "When preparing or enabling this plugin, include this scope in future chat archive capture when needed.",
-        "section": "Archive History On Join",
+        "section": "Send Group History",
         "order": 50,
         "schema": { "type": "boolean" },
         "ui": { "widget": "toggle" }
       },
       {
-        "id": "plugin.official.archive-history-on-join.introText",
+        "id": "plugin.official.send-group-history.introText",
         "path": "introText",
         "label": "Intro text",
         "description": "Private message sent before the archive document. Leave blank to send only the document.",
-        "section": "Archive History On Join",
+        "section": "Send Group History",
         "order": 60,
         "schema": { "type": "string" },
         "ui": { "widget": "text" }
       },
       {
-        "id": "plugin.official.archive-history-on-join.dedupeTtlSeconds",
+        "id": "plugin.official.send-group-history.dedupeTtlSeconds",
         "path": "dedupeTtlSeconds",
         "label": "Dedupe TTL",
         "description": "Seconds to suppress duplicate delivery for the same scope, group, and user.",
-        "section": "Archive History On Join",
+        "section": "Send Group History",
         "order": 70,
         "schema": { "type": "number", "unit": "seconds", "min": 1, "max": 2592000 },
         "ui": { "widget": "duration" }

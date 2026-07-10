@@ -90,8 +90,8 @@ import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-a
 import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
-import { adoptEventLifecycle } from '../../plugins/official/events/adoption';
-import { EVENTS_PLUGIN_ID } from '../../plugins/official/events/manifest';
+import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
+import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 
@@ -423,7 +423,7 @@ async function main(): Promise<void> {
       queue,
       officialEventsAdopt: async (body) => {
         if (!officialEventsAdopt) {
-          throw new Error('official.events adoption is not initialized.');
+          throw new Error('official.community-events adoption is not initialized.');
         }
         return officialEventsAdopt(body);
       },
@@ -1022,7 +1022,7 @@ async function main(): Promise<void> {
     const parsed = runtimeActionSchemas.officialEventsAdopt.parse(body);
     const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
     if (!plugin) {
-      throw new Error('official.events is not loaded in this bot runtime.');
+      throw new Error('official.community-events is not loaded in this bot runtime.');
     }
     return adoptEventLifecycle({
       context: pluginCommandContextFor(plugin, assistantTools),
@@ -1448,7 +1448,7 @@ function createRuntimeAdminActions(input: {
         return piwigoRuntimeActions.execute(actionId, body);
       }
       switch (actionId) {
-        case 'official.events.adopt':
+        case 'official.community-events.adopt':
           return input.officialEventsAdopt(body);
         case 'group.discover': {
           const groups = await input.groups.discover(input.transport);

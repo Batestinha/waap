@@ -552,9 +552,9 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
 
   action({
-    id: 'official.archive-history-on-join.ensureArchivePolicy',
+    id: 'official.send-group-history.ensureArchivePolicy',
     title: 'Ensure archive policy',
-    description: 'Include a managed scope in future chat archive capture for archive-history-on-join preparation.',
+    description: 'Include a managed scope in future chat archive capture for send-group-history preparation.',
     domain: 'official-plugin-settings',
     commands: [],
     mutation: 'durable',

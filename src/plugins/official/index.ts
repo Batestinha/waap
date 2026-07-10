@@ -3,16 +3,16 @@ import type { BotPlugin } from '../../platform/pluginRuntime/types';
 import type { PluginRuntimeSource } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
 import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
 import { defineOfficialPlugins } from './languageCatalog';
-import { archiveHistoryOnJoinControls } from './archive-history-on-join/controls';
-import { archiveHistoryOnJoinPlugin } from './archive-history-on-join';
+import { sendGroupHistoryControls } from './send-group-history/controls';
+import { sendGroupHistoryPlugin } from './send-group-history';
 import { climbingGuideControls } from './climbing-guide/controls';
 import { climbingGuidePlugin } from './climbing-guide';
 import { communitySubgroupsControls } from './community-subgroups/controls';
 import { communitySubgroupsPlugin } from './community-subgroups';
 import { doasControls } from './doas/controls';
 import { doasPlugin } from './doas';
-import { eventsControls } from './events/controls';
-import { eventsPlugin } from './events';
+import { eventsControls } from './community-events/controls';
+import { eventsPlugin } from './community-events';
 import { insightsControls } from './insights/controls';
 import { insightsPlugin } from './insights';
 import { moderationBasicControls } from './moderation-basic/controls';
@@ -29,11 +29,11 @@ import { schedulerAnnouncementsPlugin } from './scheduler-announcements';
 const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
   officialPluginSource(moderationBasicPlugin, 'moderation-basic'),
   officialPluginSource(onboardingRulesPlugin, 'onboarding-rules'),
-  officialPluginSource(archiveHistoryOnJoinPlugin, 'archive-history-on-join'),
+  officialPluginSource(sendGroupHistoryPlugin, 'send-group-history'),
   officialPluginSource(schedulerAnnouncementsPlugin, 'scheduler-announcements'),
   officialPluginSource(communitySubgroupsPlugin, 'community-subgroups'),
   officialPluginSource(doasPlugin, 'doas'),
-  officialPluginSource(eventsPlugin, 'events'),
+  officialPluginSource(eventsPlugin, 'community-events'),
   officialPluginSource(piwigoGalleryPlugin, 'piwigo-gallery'),
   officialPluginSource(climbingGuidePlugin, 'climbing-guide'),
   officialPluginSource(insightsPlugin, 'insights'),
@@ -44,7 +44,7 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = defineOfficialPlugins(OFFICIAL_PLUG
 export const OFFICIAL_PLUGIN_SOURCES: PluginRuntimeSource[] = OFFICIAL_PLUGIN_SOURCE_ENTRIES;
 
 export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
-  archiveHistoryOnJoinPlugin,
+  sendGroupHistoryPlugin,
   communitySubgroupsPlugin,
   eventsPlugin,
   piwigoGalleryPlugin,
@@ -60,7 +60,7 @@ export const BUNDLED_OFFICIAL_PLUGIN_SOURCES: PluginRuntimeSource[] = officialPl
 export const OFFICIAL_PLUGIN_CONTROLS = [
   ...moderationBasicControls,
   ...onboardingRulesControls,
-  ...archiveHistoryOnJoinControls,
+  ...sendGroupHistoryControls,
   ...schedulerAnnouncementsControls,
   ...communitySubgroupsControls,
   ...doasControls,
@@ -72,7 +72,7 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
 ];
 
 export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
-  ...archiveHistoryOnJoinControls,
+  ...sendGroupHistoryControls,
   ...communitySubgroupsControls,
   ...eventsControls,
   ...piwigoGalleryControls,
@@ -98,8 +98,8 @@ function officialPluginSourcesFor(plugins: BotPlugin[]): PluginRuntimeSource[] {
 }
 
 export {
-  archiveHistoryOnJoinControls,
-  archiveHistoryOnJoinPlugin,
+  sendGroupHistoryControls,
+  sendGroupHistoryPlugin,
   climbingGuideControls,
   climbingGuidePlugin,
   communitySubgroupsControls,

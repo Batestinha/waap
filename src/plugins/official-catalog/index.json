@@ -4,8 +4,8 @@
   "generatedAt": "2026-07-07T00:00:00.000Z",
   "plugins": [
     {
-      "pluginId": "official.archive-history-on-join",
-      "name": "Archive History On Join",
+      "pluginId": "official.send-group-history",
+      "name": "Send Group History",
       "description": "Send existing archived group history to new members as a private HTML document.",
       "trust": "official",
       "category": "community",
@@ -19,7 +19,7 @@
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
-            "uri": "file:///app/src/plugins/official-catalog/archive-history-on-join"
+            "uri": "file:///app/src/plugins/official-catalog/send-group-history"
           },
           "commands": [],
           "eventSubscriptions": ["participant.change"],
@@ -40,79 +40,79 @@
             ],
             "controls": [
               {
-                "id": "plugin.official.archive-history-on-join.enabled",
+                "id": "plugin.official.send-group-history.enabled",
                 "path": "enabled",
                 "label": "Enabled",
                 "description": "Send existing archived group history to new members.",
-                "section": "Archive History On Join",
+                "section": "Send Group History",
                 "order": 10,
                 "schema": { "type": "boolean" },
                 "ui": {
                   "widget": "toggle",
-                  "builderId": "official.archive-history-on-join.prepare-history.v1",
+                  "builderId": "official.send-group-history.prepare-history.v1",
                   "builderEndpoints": {
-                    "state": "/api/v1/plugins/official.archive-history-on-join/:scopeId/preparation",
-                    "ensurePolicy": "/api/v1/operator-console/actions/official.archive-history-on-join.ensureArchivePolicy",
+                    "state": "/api/v1/plugins/official.send-group-history/:scopeId/preparation",
+                    "ensurePolicy": "/api/v1/operator-console/actions/official.send-group-history.ensureArchivePolicy",
                     "replay": "/api/v1/operator-console/actions/chatArchive.replayNow"
                   }
                 }
               },
               {
-                "id": "plugin.official.archive-history-on-join.sendOnJoin",
+                "id": "plugin.official.send-group-history.sendOnJoin",
                 "path": "sendOnJoin",
                 "label": "Direct joins",
                 "description": "Send history when WhatsApp reports a direct join.",
-                "section": "Archive History On Join",
+                "section": "Send Group History",
                 "order": 20,
                 "schema": { "type": "boolean" },
                 "ui": { "widget": "toggle" }
               },
               {
-                "id": "plugin.official.archive-history-on-join.sendOnAdd",
+                "id": "plugin.official.send-group-history.sendOnAdd",
                 "path": "sendOnAdd",
                 "label": "Admin-added members",
                 "description": "Send history when a member is added by an admin.",
-                "section": "Archive History On Join",
+                "section": "Send Group History",
                 "order": 30,
                 "schema": { "type": "boolean" },
                 "ui": { "widget": "toggle" }
               },
               {
-                "id": "plugin.official.archive-history-on-join.sendOnApproval",
+                "id": "plugin.official.send-group-history.sendOnApproval",
                 "path": "sendOnApproval",
                 "label": "Approved requests",
                 "description": "Send history after an admin approves a membership request.",
-                "section": "Archive History On Join",
+                "section": "Send Group History",
                 "order": 40,
                 "schema": { "type": "boolean" },
                 "ui": { "widget": "toggle" }
               },
               {
-                "id": "plugin.official.archive-history-on-join.ensureArchivePolicy",
+                "id": "plugin.official.send-group-history.ensureArchivePolicy",
                 "path": "ensureArchivePolicy",
                 "label": "Ensure archive policy",
                 "description": "When preparing or enabling this plugin, include this scope in future chat archive capture when needed.",
-                "section": "Archive History On Join",
+                "section": "Send Group History",
                 "order": 50,
                 "schema": { "type": "boolean" },
                 "ui": { "widget": "toggle" }
               },
               {
-                "id": "plugin.official.archive-history-on-join.introText",
+                "id": "plugin.official.send-group-history.introText",
                 "path": "introText",
                 "label": "Intro text",
                 "description": "Private message sent before the archive document. Leave blank to send only the document.",
-                "section": "Archive History On Join",
+                "section": "Send Group History",
                 "order": 60,
                 "schema": { "type": "string" },
                 "ui": { "widget": "text" }
               },
               {
-                "id": "plugin.official.archive-history-on-join.dedupeTtlSeconds",
+                "id": "plugin.official.send-group-history.dedupeTtlSeconds",
                 "path": "dedupeTtlSeconds",
                 "label": "Dedupe TTL",
                 "description": "Seconds to suppress duplicate delivery for the same scope, group, and user.",
-                "section": "Archive History On Join",
+                "section": "Send Group History",
                 "order": 70,
                 "schema": { "type": "number", "unit": "seconds", "min": 1, "max": 2592000 },
                 "ui": { "widget": "duration" }
@@ -353,8 +353,8 @@
       ]
     },
     {
-      "pluginId": "official.events",
-      "name": "Events",
+      "pluginId": "official.community-events",
+      "name": "Community Events",
       "description": "Guided event polls, event subgroup lifecycle, and scoped calendar export for managed communities.",
       "trust": "official",
       "category": "community",
@@ -368,7 +368,7 @@
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
-            "uri": "file:///app/src/plugins/official-catalog/events"
+            "uri": "file:///app/src/plugins/official-catalog/community-events"
           },
           "commands": [
             "/event",
@@ -409,102 +409,102 @@
             ],
             "controls": [
               {
-                "id": "plugin.official.events.enabled",
+                "id": "plugin.official.community-events.enabled",
                 "path": "enabled",
                 "label": "Enabled",
                 "description": "Enable guided event creation in this scope.",
-                "section": "Events",
+                "section": "Community Events",
                 "order": 10,
                 "schema": { "type": "boolean" },
                 "ui": { "widget": "toggle" }
               },
               {
-                "id": "plugin.official.events.timezone",
+                "id": "plugin.official.community-events.timezone",
                 "path": "timezone",
                 "label": "Timezone",
                 "description": "IANA timezone used when users enter event date and time without an offset.",
-                "section": "Events",
+                "section": "Community Events",
                 "order": 20,
                 "schema": { "type": "string" },
                 "ui": { "widget": "text" }
               },
               {
-                "id": "plugin.official.events.eventProfiles",
+                "id": "plugin.official.community-events.eventProfiles",
                 "path": "eventProfiles",
                 "label": "Event profiles",
                 "description": "Event profile definitions managed by the event profile builder.",
-                "section": "Events",
+                "section": "Community Events",
                 "order": 60,
                 "schema": { "type": "array", "items": { "type": "object" } },
                 "ui": {
                   "widget": "builder",
-                  "builderId": "official.events.event-profiles.v1",
+                  "builderId": "official.community-events.event-profiles.v1",
                   "builderEndpoints": {
-                    "options": "/api/v1/plugins/official.events/profiles/:scopeId/options",
-                    "calendarState": "/api/v1/plugins/official.events/calendar/:scopeId/:calendarId",
-                    "configureFunnel": "/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/funnel",
-                    "rotateToken": "/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/token"
+                    "options": "/api/v1/plugins/official.community-events/profiles/:scopeId/options",
+                    "calendarState": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId",
+                    "configureFunnel": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel",
+                    "rotateToken": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token"
                   }
                 }
               },
               {
-                "id": "plugin.official.events.calendars",
+                "id": "plugin.official.community-events.calendars",
                 "path": "calendars",
                 "label": "Event calendars",
                 "description": "Reusable calendar export resources managed by the event profile builder.",
-                "section": "Events",
+                "section": "Community Events",
                 "order": 65,
                 "schema": { "type": "array", "items": { "type": "object" } },
                 "ui": {
                   "widget": "builder",
-                  "builderId": "official.events.event-profiles.v1",
+                  "builderId": "official.community-events.event-profiles.v1",
                   "hideWhenBuilderMounted": true
                 }
               },
               {
-                "id": "plugin.official.events.adoption",
+                "id": "plugin.official.community-events.adoption",
                 "path": "adoption",
                 "label": "Adopt existing event",
-                "description": "Adopt an existing WhatsApp poll or event group into official.events lifecycle management.",
-                "section": "Events",
+                "description": "Adopt an existing WhatsApp poll or event group into official.community-events lifecycle management.",
+                "section": "Community Events",
                 "order": 70,
                 "schema": { "type": "object", "properties": {} },
                 "ui": {
                   "widget": "builder",
-                  "builderId": "official.events.adoption.v1",
+                  "builderId": "official.community-events.adoption.v1",
                   "builderEndpoints": {
-                    "options": "/api/v1/plugins/official.events/adoptions/:scopeId/options",
-                    "adopt": "/api/v1/plugins/official.events/adoptions"
+                    "options": "/api/v1/plugins/official.community-events/adoptions/:scopeId/options",
+                    "adopt": "/api/v1/plugins/official.community-events/adoptions"
                   },
                   "hideWhenBuilderMounted": true
                 }
               },
               {
-                "id": "plugin.official.events.cleanup.retryDelaysMinutes",
+                "id": "plugin.official.community-events.cleanup.retryDelaysMinutes",
                 "path": "cleanup.retryDelaysMinutes",
                 "label": "Cleanup retry delays",
                 "description": "Retry delays, in minutes, for subgroup transcript capture or deletion failures.",
-                "section": "Events",
+                "section": "Community Events",
                 "order": 80,
                 "schema": { "type": "array", "items": { "type": "number" } },
                 "ui": { "widget": "number" }
               },
               {
-                "id": "plugin.official.events.cleanup.lastFailureMessage",
+                "id": "plugin.official.community-events.cleanup.lastFailureMessage",
                 "path": "cleanup.lastFailureMessage",
                 "label": "Cleanup failure",
                 "description": "Most recent subgroup transcript capture or deletion failure.",
-                "section": "Events",
+                "section": "Community Events",
                 "order": 90,
                 "schema": { "type": "string" },
                 "ui": { "widget": "text" }
               },
               {
-                "id": "plugin.official.events.cleanup.lastFailureAt",
+                "id": "plugin.official.community-events.cleanup.lastFailureAt",
                 "path": "cleanup.lastFailureAt",
                 "label": "Cleanup failure time",
                 "description": "ISO timestamp for the most recent subgroup cleanup failure.",
-                "section": "Events",
+                "section": "Community Events",
                 "order": 100,
                 "schema": { "type": "string" },
                 "ui": { "widget": "text" }

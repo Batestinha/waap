@@ -32,7 +32,7 @@ export function scopeCalendarPath(appConfig: AppConfig, calendar: EventCalendarR
   const root = path.resolve(
     appConfig.PLUGIN_DATABASE_DIR,
     sanitizePathSegment(appConfig.BOT_PROFILE_ID),
-    'official.events',
+    'official.community-events',
     CALENDAR_EXPORT_ROOT
   );
   const directory = safeRelativeDirectory(calendar.directory);
@@ -47,7 +47,7 @@ export function renderIcs(events: StoredEventRecord[], now = new Date()): string
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//whatsapp-bot-platform//official.events//EN',
+    'PRODID:-//whatsapp-bot-platform//official.community-events//EN',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     ...events.flatMap((event) => renderEvent(event, now)),
@@ -61,7 +61,7 @@ function renderEvent(event: StoredEventRecord, now: Date): string[] {
   const endsAt = new Date(startsAt.getTime() + event.calendarDurationMinutes * 60_000);
   return [
     'BEGIN:VEVENT',
-    `UID:${escapeText(`${event.id}@official.events.whatsapp-bot-platform`)}`,
+    `UID:${escapeText(`${event.id}@official.community-events.whatsapp-bot-platform`)}`,
     `DTSTAMP:${formatUtc(now)}`,
     `DTSTART:${formatUtc(startsAt)}`,
     `DTEND:${formatUtc(endsAt)}`,

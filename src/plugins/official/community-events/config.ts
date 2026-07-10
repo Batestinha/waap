@@ -275,13 +275,13 @@ export function calendarResourceForProfile(config: EventsConfig, profile: EventP
 function localizedDefaultClimbingEventProfile(profile: EventProfile, t: TranslateFn): EventProfile {
   return {
     ...profile,
-    label: localizeIfDefault(profile.label, defaultClimbingEventProfile.label, () => t('official.events.profile.climbing.label')),
+    label: localizeIfDefault(profile.label, defaultClimbingEventProfile.label, () => t('official.community-events.profile.climbing.label')),
     questions: profile.questions.map((question) => ({
       ...question,
       prompt: localizeIfDefault(
         question.prompt,
         defaultQuestionByKey(question.key)?.prompt,
-        () => t(`official.events.profile.climbing.question.${question.key}`)
+        () => t(`official.community-events.profile.climbing.question.${question.key}`)
       )
     })),
     poll: {
@@ -289,14 +289,14 @@ function localizedDefaultClimbingEventProfile(profile: EventProfile, t: Translat
       titleTemplate: localizeIfDefault(
         profile.poll.titleTemplate,
         defaultClimbingEventProfile.poll.titleTemplate,
-        () => t('official.events.profile.climbing.poll.titleTemplate')
+        () => t('official.community-events.profile.climbing.poll.titleTemplate')
       ),
       responseClasses: profile.poll.responseClasses.map((responseClass) => ({
         ...responseClass,
         label: localizeIfDefault(
           responseClass.label,
           defaultResponseClassById(responseClass.id)?.label,
-          () => t(`official.events.profile.climbing.responseClass.${responseClass.id}`)
+          () => t(`official.community-events.profile.climbing.responseClass.${responseClass.id}`)
         )
       })),
       options: profile.poll.options.map((option) => ({
@@ -304,7 +304,7 @@ function localizedDefaultClimbingEventProfile(profile: EventProfile, t: Translat
         label: localizeIfDefault(
           option.label,
           defaultPollOptionById(option.id)?.label,
-          () => t(`official.events.profile.climbing.poll.option.${option.id}`)
+          () => t(`official.community-events.profile.climbing.poll.option.${option.id}`)
         )
       }))
     },
@@ -313,7 +313,7 @@ function localizedDefaultClimbingEventProfile(profile: EventProfile, t: Translat
       titleTemplate: localizeIfDefault(
         profile.group.titleTemplate,
         defaultClimbingEventProfile.group.titleTemplate,
-        () => t('official.events.profile.climbing.group.titleTemplate')
+        () => t('official.community-events.profile.climbing.group.titleTemplate')
       )
     }
   };
