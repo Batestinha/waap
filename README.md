@@ -94,15 +94,18 @@ Operator-console frontend additions should be built with Ant Design components a
 
 Operator-console actions that need live WhatsApp state are forwarded to the running bot over the bot app's internal runtime bridge at `APP_BASE_URL`. When `BOT_INTERNAL_ADMIN_TOKEN` is set, the bridge requires the same value in an internal header. When it is unset, the bridge accepts loopback callers only. Set `APP_BASE_URL` to a loopback or private-network URL reachable from the operator console process, and set `BOT_INTERNAL_ADMIN_TOKEN` when the bot app is reachable from anything other than local loopback.
 
-The operator console always requires token authentication for API access. For private remote access over Tailscale, use the Tailscale Access page in the operator console. It starts the managed `tailscale-operator-console` Docker Compose sidecar, shows the Tailscale login URL when tailnet approval is needed, configures Tailscale Serve HTTPS for the local console, and persists the generated `https://*.ts.net` tailnet origin. This path does not require Tailscale to be installed on the host. Tailscale HTTPS requires MagicDNS and HTTPS certificates to be enabled for the tailnet; the Tailscale approval flow prompts for this when needed.
+The operator console always requires token authentication for API access. For private remote access over Tailscale, use the Tailscale Access page in the operator console. It starts the managed `tailscale-operator-console` Docker Compose sidecar, shows the Tailscale login URL when tailnet approval is needed, configures Tailscale Serve HTTPS for the local console, and persists the generated `https://*.ts.net` tailnet origin. Public calendar subscriptions use a separate `tailscale-calendar-funnel` sidecar and hostname so Funnel DNS for calendars cannot shadow the private operator-console hostname. These paths do not require Tailscale to be installed on the host. Tailscale HTTPS requires MagicDNS and HTTPS certificates to be enabled for the tailnet; the Tailscale approval flow prompts for this when needed.
 
 For unattended server setup, set a one-off or tightly scoped tagged auth key before starting the sidecar:
 
 ```env
 TAILSCALE_AUTHKEY=
 TAILSCALE_OPERATOR_HOSTNAME=wa-bot-operator-console
+TAILSCALE_CALENDAR_AUTHKEY=
+TAILSCALE_CALENDAR_HOSTNAME=wa-bot-calendar
 TAILSCALE_OPERATOR_START_ON_BOOT=true
 TAILSCALE_OPERATOR_RESTART_POLICY=unless-stopped
+TAILSCALE_CALENDAR_RESTART_POLICY=unless-stopped
 ```
 
 The Tailscale Access page includes a `Start Tailscale when operator console starts` toggle. It writes these Tailscale boot settings to the selected env file and keeps the Compose sidecar restart policy aligned with the toggle.

@@ -135,15 +135,15 @@ describe('tailscale operator-console access', () => {
     const runCommand: RunCommand = async (_command, args) => {
       const key = args.join(' ');
       calls.push(key);
-      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
-      if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
-      if (key === 'compose up -d tailscale-operator-console') return ok('');
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\ntailscale-calendar-funnel\n');
+      if (key === 'compose ps --status running tailscale-calendar-funnel') return ok('tailscale-calendar-funnel\n');
+      if (key === 'compose up -d tailscale-calendar-funnel') return ok('');
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock status --json')) {
         return ok(JSON.stringify({
           BackendState: 'Running',
           Self: {
             Online: true,
-            DNSName: 'wa-bot-operator-console.example.ts.net.',
+            DNSName: 'wa-bot-calendar.example.ts.net.',
             TailscaleIPs: ['100.64.0.10']
           }
         }));
@@ -151,9 +151,9 @@ describe('tailscale operator-console access', () => {
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock funnel status --json')) {
         funnelStatusCalls += 1;
         return ok(JSON.stringify({
-          TCP: { 8443: { HTTPS: true } },
+          TCP: { 443: { HTTPS: true } },
           Web: {
-            'wa-bot-operator-console.example.ts.net:8443': {
+            'wa-bot-calendar.example.ts.net:443': {
               Handlers: funnelStatusCalls === 1
                 ? { [feedPath]: { Proxy: 'http://127.0.0.1:3100' } }
                 : { [feedPath]: { Proxy: `http://127.0.0.1:3100${feedPath}` } }
@@ -161,7 +161,7 @@ describe('tailscale operator-console access', () => {
           }
         }));
       }
-      if (key.includes(`tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=8443 --set-path=${feedPath} http://127.0.0.1:3100${feedPath}`)) return ok('');
+      if (key.includes(`tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=443 --set-path=${feedPath} http://127.0.0.1:3100${feedPath}`)) return ok('');
       return ok('');
     };
 
@@ -174,11 +174,11 @@ describe('tailscale operator-console access', () => {
       funnel: true,
       configuredNow: true,
       privateUrl: feedUrl,
-      publicUrl: `https://wa-bot-operator-console.example.ts.net:8443${feedPath}?token=calendar-token`,
+      publicUrl: `https://wa-bot-calendar.example.ts.net${feedPath}?token=calendar-token`,
       path: feedPath
     });
-    expect(calls).toContain(`compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=8443 --set-path=${feedPath} http://127.0.0.1:3100${feedPath}`);
-    expect(calls).not.toContain('compose up -d tailscale-operator-console');
+    expect(calls).toContain(`compose exec -T tailscale-calendar-funnel tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=443 --set-path=${feedPath} http://127.0.0.1:3100${feedPath}`);
+    expect(calls).not.toContain('compose up -d tailscale-calendar-funnel');
     expect(calls.some((call) => call.includes('serve --yes --bg --https=443 http://127.0.0.1:3100'))).toBe(false);
     expect(readFileSync(path.join(repoRoot, '.env'), 'utf8')).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100');
   });
@@ -206,9 +206,9 @@ describe('tailscale operator-console access', () => {
     const runCommand: RunCommand = async (_command, args) => {
       const key = args.join(' ');
       calls.push(key);
-      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
-      if (key === 'compose ps --status running tailscale-operator-console') return ok(running ? 'tailscale-operator-console\n' : '');
-      if (key === 'compose up -d tailscale-operator-console') {
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\ntailscale-calendar-funnel\n');
+      if (key === 'compose ps --status running tailscale-calendar-funnel') return ok(running ? 'tailscale-calendar-funnel\n' : '');
+      if (key === 'compose up -d tailscale-calendar-funnel') {
         running = true;
         return ok('');
       }
@@ -217,7 +217,7 @@ describe('tailscale operator-console access', () => {
           BackendState: 'Running',
           Self: {
             Online: true,
-            DNSName: 'wa-bot-operator-console.example.ts.net.',
+            DNSName: 'wa-bot-calendar.example.ts.net.',
             TailscaleIPs: ['100.64.0.10']
           }
         }));
@@ -225,7 +225,7 @@ describe('tailscale operator-console access', () => {
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock funnel status --json')) {
         return ok(JSON.stringify({
           Web: {
-            'wa-bot-operator-console.example.ts.net:8443': {
+            'wa-bot-calendar.example.ts.net:443': {
               Handlers: { [feedPath]: { Proxy: `http://127.0.0.1:3100${feedPath}` } }
             }
           }
@@ -242,9 +242,9 @@ describe('tailscale operator-console access', () => {
       loggedIn: true,
       funnel: true,
       privateUrl: feedUrl,
-      publicUrl: `https://wa-bot-operator-console.example.ts.net:8443${feedPath}?token=calendar-token`
+      publicUrl: `https://wa-bot-calendar.example.ts.net${feedPath}?token=calendar-token`
     });
-    expect(calls).toContain('compose up -d tailscale-operator-console');
+    expect(calls).toContain('compose up -d tailscale-calendar-funnel');
   });
 
   it('reads calendar Funnel state without starting or configuring the sidecar', async () => {
@@ -263,14 +263,14 @@ describe('tailscale operator-console access', () => {
     const runCommand: RunCommand = async (_command, args) => {
       const key = args.join(' ');
       calls.push(key);
-      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
-      if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\ntailscale-calendar-funnel\n');
+      if (key === 'compose ps --status running tailscale-calendar-funnel') return ok('tailscale-calendar-funnel\n');
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock status --json')) {
         return ok(JSON.stringify({
           BackendState: 'Running',
           Self: {
             Online: true,
-            DNSName: 'wa-bot-operator-console.example.ts.net.',
+            DNSName: 'wa-bot-calendar.example.ts.net.',
             TailscaleIPs: ['100.64.0.10']
           }
         }));
@@ -278,7 +278,7 @@ describe('tailscale operator-console access', () => {
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock funnel status --json')) {
         return ok(JSON.stringify({
           Web: {
-            'wa-bot-operator-console.example.ts.net:8443': {
+            'wa-bot-calendar.example.ts.net:443': {
               Handlers: { [feedPath]: { Proxy: `http://127.0.0.1:3100${feedPath}` } }
             }
           }
@@ -295,9 +295,9 @@ describe('tailscale operator-console access', () => {
       loggedIn: true,
       funnel: true,
       configuredNow: false,
-      publicUrl: `https://wa-bot-operator-console.example.ts.net:8443${feedPath}?token=calendar-token`
+      publicUrl: `https://wa-bot-calendar.example.ts.net${feedPath}?token=calendar-token`
     });
-    expect(calls).not.toContain('compose up -d tailscale-operator-console');
+    expect(calls).not.toContain('compose up -d tailscale-calendar-funnel');
     expect(calls.some((call) => call.includes(' funnel --yes '))).toBe(false);
   });
 
@@ -306,7 +306,8 @@ describe('tailscale operator-console access', () => {
     writeFileSync(path.join(repoRoot, '.env'), [
       'PIWIGO_WABP_NETWORK=wabp-integration',
       'WABP_BOT_NETWORK_ALIAS=wabp-bot',
-      'PIWIGO_WABP_CONFIG_DIR=/from-env-file'
+      'PIWIGO_WABP_CONFIG_DIR=/from-env-file',
+      'TAILSCALE_AUTHKEY=tskey-shared'
     ].join('\n'), 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -335,6 +336,7 @@ describe('tailscale operator-console access', () => {
     expect(commandEnvs.every((env) => env.PIWIGO_WABP_NETWORK === 'wabp-integration')).toBe(true);
     expect(commandEnvs.every((env) => env.WABP_BOT_NETWORK_ALIAS === 'wabp-bot')).toBe(true);
     expect(commandEnvs.every((env) => env.PIWIGO_WABP_CONFIG_DIR === '/from-process-env')).toBe(true);
+    expect(commandEnvs.every((env) => env.TAILSCALE_CALENDAR_AUTHKEY === 'tskey-shared')).toBe(true);
   });
 
   it('reports Compose config errors instead of only marking the sidecar missing', async () => {

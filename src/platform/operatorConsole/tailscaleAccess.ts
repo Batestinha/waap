@@ -14,12 +14,15 @@ import { REMOTE_ACCESS_ENV_KEYS } from './remoteAccessSettings';
 
 const SERVICE_NAME = 'tailscale-operator-console';
 const DEFAULT_HOSTNAME = 'wa-bot-operator-console';
+const CALENDAR_FUNNEL_SERVICE_NAME = 'tailscale-calendar-funnel';
+const DEFAULT_CALENDAR_FUNNEL_HOSTNAME = 'wa-bot-calendar';
+const TAILSCALE_CALENDAR_HOSTNAME_KEY = 'TAILSCALE_CALENDAR_HOSTNAME';
 const TAILSCALE_SOCKET_ARG = '--socket=/tmp/tailscaled.sock';
 const TAILSCALE_START_ON_BOOT_KEY = 'TAILSCALE_OPERATOR_START_ON_BOOT';
 const TAILSCALE_RESTART_POLICY_KEY = 'TAILSCALE_OPERATOR_RESTART_POLICY';
 const TAILSCALE_ENV_KEYS = [TAILSCALE_START_ON_BOOT_KEY, TAILSCALE_RESTART_POLICY_KEY] as const;
 const TAILSCALE_SERVE_HTTPS_PORT = 443;
-const TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT = 8443;
+const TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT = 443;
 const TAILSCALE_LEGACY_SERVE_HTTP_PORT = 80;
 const TAILSCALE_SERVE_TIMEOUT_MS = 20_000;
 const LOGIN_URL_PATTERN = /https:\/\/login\.tailscale\.com\/[A-Za-z0-9/?=._~:+-]+/;
@@ -216,7 +219,7 @@ export class TailscaleAccessService {
       });
     }
 
-    const availability = await this.serviceAvailability();
+    const availability = await this.serviceAvailability(CALENDAR_FUNNEL_SERVICE_NAME);
     if (!availability.available) {
       return this.baseCalendarFunnelState({
         available: false,
@@ -229,10 +232,10 @@ export class TailscaleAccessService {
       });
     }
 
-    let running = await this.serviceRunning();
+    let running = await this.serviceRunning(CALENDAR_FUNNEL_SERVICE_NAME);
     if (!running) {
-      const started = await this.runCompose(['up', '-d', SERVICE_NAME], { rejectOnError: false });
-      running = await this.serviceRunning();
+      const started = await this.runCompose(['up', '-d', CALENDAR_FUNNEL_SERVICE_NAME], { rejectOnError: false });
+      running = await this.serviceRunning(CALENDAR_FUNNEL_SERVICE_NAME);
       if (started.status !== 0 || !running) {
         return this.baseCalendarFunnelState({
           available: true,
@@ -245,25 +248,25 @@ export class TailscaleAccessService {
       }
     }
 
-    let status = await this.tailscaleStatus();
+    let status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
     let loginUrl: string | null = null;
     if (!status.loggedIn) {
       const up = await this.runCompose([
         'exec',
         '-T',
-        SERVICE_NAME,
+        CALENDAR_FUNNEL_SERVICE_NAME,
         'tailscale',
         TAILSCALE_SOCKET_ARG,
         'up',
         '--hostname',
-        this.hostname(),
+        this.hostname(TAILSCALE_CALENDAR_HOSTNAME_KEY, DEFAULT_CALENDAR_FUNNEL_HOSTNAME),
         '--accept-dns=false',
         '--timeout=10s'
       ], {
         rejectOnError: false
       });
       loginUrl = extractLoginUrl(`${up.stdout}\n${up.stderr}`);
-      status = await this.tailscaleStatus();
+      status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
       if (!status.loggedIn) {
         return this.baseCalendarFunnelState({
           available: true,
@@ -283,7 +286,7 @@ export class TailscaleAccessService {
     }
 
     const target = calendarFunnelTarget(this.config.port, calendarUrl.pathname);
-    let statusDocument = await this.funnelStatusJson();
+    let statusDocument = await this.funnelStatusJson(CALENDAR_FUNNEL_SERVICE_NAME);
     let funnel = hasCalendarFunnelHandler(statusDocument, calendarUrl.pathname, target);
     let configuredNow = false;
     let configureError: string | null = null;
@@ -293,7 +296,7 @@ export class TailscaleAccessService {
       const configure = await this.runCompose([
         'exec',
         '-T',
-        SERVICE_NAME,
+        CALENDAR_FUNNEL_SERVICE_NAME,
         'tailscale',
         TAILSCALE_SOCKET_ARG,
         'funnel',
@@ -309,12 +312,12 @@ export class TailscaleAccessService {
       const output = combinedOutput(configure);
       consentUrl = extractLoginUrl(output);
       configureError = configure.status === 0 ? null : output || `tailscale funnel exited with status ${configure.status}`;
-      statusDocument = await this.funnelStatusJson();
+      statusDocument = await this.funnelStatusJson(CALENDAR_FUNNEL_SERVICE_NAME);
       funnel = configure.status === 0 || hasCalendarFunnelHandler(statusDocument, calendarUrl.pathname, target);
       configuredNow = configure.status === 0;
     }
 
-    status = await this.tailscaleStatus();
+    status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
     const publicOrigin = this.urlFromStatus(status, TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT);
     return this.baseCalendarFunnelState({
       available: true,
@@ -357,7 +360,7 @@ export class TailscaleAccessService {
       });
     }
 
-    const availability = await this.serviceAvailability();
+    const availability = await this.serviceAvailability(CALENDAR_FUNNEL_SERVICE_NAME);
     if (!availability.available) {
       return this.baseCalendarFunnelState({
         available: false,
@@ -370,7 +373,7 @@ export class TailscaleAccessService {
       });
     }
 
-    const running = await this.serviceRunning();
+    const running = await this.serviceRunning(CALENDAR_FUNNEL_SERVICE_NAME);
     if (!running) {
       return this.baseCalendarFunnelState({
         available: true,
@@ -381,7 +384,7 @@ export class TailscaleAccessService {
       });
     }
 
-    const status = await this.tailscaleStatus();
+    const status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
     if (!status.loggedIn) {
       return this.baseCalendarFunnelState({
         available: true,
@@ -397,7 +400,7 @@ export class TailscaleAccessService {
     }
 
     const target = calendarFunnelTarget(this.config.port, calendarUrl.pathname);
-    const statusDocument = await this.funnelStatusJson();
+    const statusDocument = await this.funnelStatusJson(CALENDAR_FUNNEL_SERVICE_NAME);
     const funnel = hasCalendarFunnelHandler(statusDocument, calendarUrl.pathname, target);
     const publicOrigin = this.urlFromStatus(status, TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT);
     return this.baseCalendarFunnelState({
@@ -465,7 +468,7 @@ export class TailscaleAccessService {
     };
   }
 
-  private async serviceAvailability(): Promise<ComposeServiceAvailability> {
+  private async serviceAvailability(serviceName = SERVICE_NAME): Promise<ComposeServiceAvailability> {
     const result = await this.runCompose(['config', '--services'], { rejectOnError: false });
     if (result.status !== 0) {
       return {
@@ -474,23 +477,23 @@ export class TailscaleAccessService {
       };
     }
     return {
-      available: result.stdout.split(/\r?\n/).includes(SERVICE_NAME),
+      available: result.stdout.split(/\r?\n/).includes(serviceName),
       lastError: null
     };
   }
 
-  private async serviceRunning(): Promise<boolean> {
-    const result = await this.runCompose(['ps', '--status', 'running', SERVICE_NAME], { rejectOnError: false });
-    return result.status === 0 && result.stdout.includes(SERVICE_NAME);
+  private async serviceRunning(serviceName = SERVICE_NAME): Promise<boolean> {
+    const result = await this.runCompose(['ps', '--status', 'running', serviceName], { rejectOnError: false });
+    return result.status === 0 && result.stdout.includes(serviceName);
   }
 
-  private async logs(): Promise<string> {
-    const result = await this.runCompose(['logs', '--no-color', '--tail', '80', SERVICE_NAME], { rejectOnError: false });
+  private async logs(serviceName = SERVICE_NAME): Promise<string> {
+    const result = await this.runCompose(['logs', '--no-color', '--tail', '80', serviceName], { rejectOnError: false });
     return combinedOutput(result);
   }
 
-  private async tailscaleStatus(): Promise<ParsedTailscaleStatus> {
-    const result = await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', TAILSCALE_SOCKET_ARG, 'status', '--json'], {
+  private async tailscaleStatus(serviceName = SERVICE_NAME): Promise<ParsedTailscaleStatus> {
+    const result = await this.runCompose(['exec', '-T', serviceName, 'tailscale', TAILSCALE_SOCKET_ARG, 'status', '--json'], {
       rejectOnError: false
     });
     if (result.status !== 0) {
@@ -537,8 +540,8 @@ export class TailscaleAccessService {
     }
   }
 
-  private async funnelStatusJson(): Promise<unknown | null> {
-    const result = await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', TAILSCALE_SOCKET_ARG, 'funnel', 'status', '--json'], {
+  private async funnelStatusJson(serviceName = SERVICE_NAME): Promise<unknown | null> {
+    const result = await this.runCompose(['exec', '-T', serviceName, 'tailscale', TAILSCALE_SOCKET_ARG, 'funnel', 'status', '--json'], {
       rejectOnError: false
     });
     if (result.status !== 0) {
@@ -617,8 +620,8 @@ export class TailscaleAccessService {
     return parseBoolean(this.env[TAILSCALE_START_ON_BOOT_KEY], true);
   }
 
-  private hostname(): string {
-    return (this.env.TAILSCALE_OPERATOR_HOSTNAME || DEFAULT_HOSTNAME).trim() || DEFAULT_HOSTNAME;
+  private hostname(envKey = 'TAILSCALE_OPERATOR_HOSTNAME', defaultHostname = DEFAULT_HOSTNAME): string {
+    return (this.env[envKey] || defaultHostname).trim() || defaultHostname;
   }
 
   private async runCompose(
@@ -651,6 +654,9 @@ export class TailscaleAccessService {
         commandEnv[key] = value;
       }
     }
+    if (!commandEnv.TAILSCALE_CALENDAR_AUTHKEY && commandEnv.TAILSCALE_AUTHKEY) {
+      commandEnv.TAILSCALE_CALENDAR_AUTHKEY = commandEnv.TAILSCALE_AUTHKEY;
+    }
     return commandEnv;
   }
 
@@ -678,7 +684,7 @@ export class TailscaleAccessService {
   private baseCalendarFunnelState(input: Partial<TailscaleCalendarFunnelState>): TailscaleCalendarFunnelState {
     return {
       mode: 'calendar-funnel',
-      serviceName: SERVICE_NAME,
+      serviceName: CALENDAR_FUNNEL_SERVICE_NAME,
       available: false,
       running: false,
       loggedIn: false,

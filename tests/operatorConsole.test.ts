@@ -1463,19 +1463,19 @@ describe('operator console', () => {
     };
     const calendarFunnelState = {
         mode: 'calendar-funnel',
-        serviceName: 'tailscale-operator-console',
+        serviceName: 'tailscale-calendar-funnel',
         available: true,
         running: true,
         loggedIn: true,
         funnel: true,
         configuredNow: false,
         privateUrl: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
-        publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
-        publicOrigin: 'https://wa-bot-operator-console.example.ts.net:8443',
+        publicUrl: 'https://wa-bot-calendar.example.ts.net/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
+        publicOrigin: 'https://wa-bot-calendar.example.ts.net',
         path: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics',
         loginUrl: null,
         tailscaleIp: '100.64.0.10',
-        dnsName: 'wa-bot-operator-console.example.ts.net',
+        dnsName: 'wa-bot-calendar.example.ts.net',
         message: 'Tailscale Funnel is active for this calendar feed.',
         lastError: null
       };
@@ -1540,7 +1540,7 @@ describe('operator console', () => {
       groupOptions: [{ value: 'event-group@g.us', label: 'Bouldering Crew' }]
     });
     expect(stateResponse.json()).toMatchObject({
-      publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
+      publicUrl: 'https://wa-bot-calendar.example.ts.net/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
       calendarFunnel: {
         funnel: true,
         configuredNow: false,

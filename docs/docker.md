@@ -57,7 +57,7 @@ POSTGRES_HOST_PORT=55432 REDIS_HOST_PORT=56379 \
 
 For shared or managed infrastructure outside the default Compose project, set `COMPOSE_INFRA_MODE=external` and configure `DATABASE_URL` / `REDIS_URL` to point at reachable external services. Operator lifecycle commands then use `docker-compose.external-infra.yml` and do not start local Postgres or Redis.
 
-For private tailnet access without installing Tailscale on the host, open the operator console locally and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The `tailscale-state` Docker volume preserves the sidecar identity across restarts.
+For private tailnet access without installing Tailscale on the host, open the operator console locally and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. Public calendar subscriptions are exposed by the separate `tailscale-calendar-funnel` sidecar and default `wa-bot-calendar` hostname, keeping Funnel ingress DNS away from the private console hostname. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The `tailscale-state` and `tailscale-calendar-state` Docker volumes preserve those sidecar identities across restarts.
 
 The mock transport is the default for dry local platform testing. To link a real WhatsApp session, enable the real runtime from the operator console WhatsApp Connection page, then use Start pairing on that page. The console displays the current one-time pairing code or QR code and avoids repeated pairing-code requests that WhatsApp may rate-limit.
 
@@ -73,6 +73,8 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 - `plugin-databases`: plugin-owned SQLite databases.
 - `app-logs`: bot/operator logs.
 - `app-tmp`: temporary runtime files.
+- `tailscale-state`: private operator-console Tailscale identity.
+- `tailscale-calendar-state`: public calendar Funnel Tailscale identity.
 - `backups`: local backup output.
 
 Do not delete `whatsapp-auth` unless you intend to relink the WhatsApp device. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
