@@ -81,6 +81,10 @@ describe('official.send-group-history', () => {
           mimeType: 'application/pdf',
           buffer: Buffer.from('%PDF-archive')
         },
+        privateFailureGroupFallback: {
+          chatId: 'group@g.us',
+          mentionedWids: ['new@c.us']
+        },
         successAudit: expect.objectContaining({
           action: 'send-group-history.sent',
           metadataJson: expect.objectContaining({ messageCount: 12 })
@@ -340,6 +344,10 @@ describe('official.send-group-history', () => {
         type: 'message.sendTextAndDocument',
         chatId: '351962326736@c.us',
         text: 'Catch up here.',
+        privateFailureGroupFallback: {
+          chatId: 'group@g.us',
+          mentionedWids: ['351962326736@c.us']
+        },
         successAudit: expect.objectContaining({
           action: 'send-group-history.sent',
           targetJson: expect.objectContaining({

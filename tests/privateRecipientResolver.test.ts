@@ -3,7 +3,7 @@ import type { PrismaClient, WaIdentity } from '@prisma/client';
 import { PrivateRecipientResolver } from '../src/platform/identity/privateRecipientResolver';
 
 describe('PrivateRecipientResolver', () => {
-  it('keeps a persisted phone JID canonical while trying the requested LID first', async () => {
+  it('keeps a persisted phone JID canonical and prefers it for delivery', async () => {
     const db = recipientDb({
       identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
       aliases: [
@@ -15,8 +15,8 @@ describe('PrivateRecipientResolver', () => {
 
     await expect(resolver.resolve('75570285142027@lid')).resolves.toMatchObject({
       originalWid: '75570285142027@lid',
-      chatId: '75570285142027@lid',
-      deliveryChatIds: ['75570285142027@lid', '351962326736@c.us'],
+      chatId: '351962326736@c.us',
+      deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
       canonicalWid: '351962326736@c.us',
       aliases: ['75570285142027@lid', '351962326736@c.us'],
       dedupeKey: 'identity:ivo-id',
@@ -35,8 +35,8 @@ describe('PrivateRecipientResolver', () => {
     const second = await resolver.resolve('351962326736@c.us');
 
     expect(first).toMatchObject({
-      chatId: '75570285142027@lid',
-      deliveryChatIds: ['75570285142027@lid', '351962326736@c.us'],
+      chatId: '351962326736@c.us',
+      deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
       canonicalWid: '351962326736@c.us',
       aliases: ['75570285142027@lid', '351962326736@c.us']
     });

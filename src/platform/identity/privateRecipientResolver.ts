@@ -162,10 +162,10 @@ function preferredPrivateWid(wids: string[], fallback: string): string {
 function preferredDeliveryPrivateWids(wids: string[], fallback: string): string[] {
   const candidates = uniqueStrings(wids.filter((wid) => wid && !isGroupWid(wid)));
   return uniqueStrings([
-    ...(fallback && !isGroupWid(fallback) ? [fallback] : []),
-    ...candidates.filter(isLidWid),
     ...candidates.filter(isPhoneWid),
-    ...candidates
+    ...candidates.filter(isLidWid),
+    ...candidates,
+    ...(fallback && !isGroupWid(fallback) ? [fallback] : [])
   ]);
 }
 

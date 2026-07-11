@@ -53,6 +53,11 @@ import { installedOfficialCatalogPluginSources } from '../../platform/pluginRunt
 import { migrateOfficialPluginIds } from '../../platform/pluginRuntime/manager/officialPluginIdMigration';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
+import {
+  formatGroupFallbackMentionText,
+  normalizeGroupFallbackMentionWids,
+  textDocumentGroupFallbackKey
+} from '../../platform/pluginRuntime/runtime/groupFallbackFormatting';
 import { nativeControlById, nativeControlByRuntimeActionId, nativeControlStates, nativeControlTargetKind, parseNativeControlValue } from '../../platform/whatsappControls/nativeControls';
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
@@ -1818,6 +1823,7 @@ async function sendConfiguredGroupHistoryManually(
     ? new Date(Date.now() - pluginConfig.historyDays * SEND_GROUP_HISTORY_DAY_MS)
     : undefined;
   const results = [];
+  const fallbackBatch: PendingManualGroupHistoryFallback[] = [];
 
   for (const requestedWid of parsed.recipientWids) {
     const recipient = await input.privateRecipientResolver.resolve(requestedWid);
@@ -1849,23 +1855,25 @@ async function sendConfiguredGroupHistoryManually(
       continue;
     }
 
+    const introText = pluginConfig.introText.trim();
+    let text: string | undefined;
+    if (introText.length > 0) {
+      const t = await input.i18n.translatorForIdentity(recipient.canonicalWid, parsed.scopeId);
+      text = renderSendGroupHistoryIntroText(
+        introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
+          ? t('official.send-group-history.introText')
+          : introText,
+        document.chatTitle || parsed.chatId
+      );
+    }
+    const file = {
+      filename: document.filename,
+      mimeType: document.mimeType,
+      buffer: document.buffer
+    };
+
     try {
-      const introText = pluginConfig.introText.trim();
-      let text: string | undefined;
-      if (introText.length > 0) {
-        const t = await input.i18n.translatorForIdentity(recipient.canonicalWid, parsed.scopeId);
-        text = renderSendGroupHistoryIntroText(
-          introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
-            ? t('official.send-group-history.introText')
-            : introText,
-          document.chatTitle || parsed.chatId
-        );
-      }
-      const sent = await sendManualGroupHistoryBundle(input.transport, recipient, {
-        filename: document.filename,
-        mimeType: document.mimeType,
-        buffer: document.buffer
-      }, text);
+      const sent = await sendManualGroupHistoryBundle(input.transport, recipient, file, text);
 
       await input.audit.record({
         scopeId: parsed.scopeId,
@@ -1899,22 +1907,21 @@ async function sendConfiguredGroupHistoryManually(
         ...(sent.textSent?.ack !== undefined ? { textAck: sent.textSent.ack } : {})
       });
     } catch (error) {
-      const reason = errorMessage(error);
-      await input.audit.record({
-        scopeId: parsed.scopeId,
-        action: 'send-group-history.manual_failed',
-        targetJson: sendGroupHistoryManualTarget(parsed, recipient),
-        metadataJson: { reason }
-      });
-      results.push({
+      fallbackBatch.push({
+        parsed,
         requestedWid,
-        deliveryChatId: recipient.chatId,
-        canonicalWid: recipient.canonicalWid,
-        failed: true,
-        reason
+        recipient,
+        text,
+        file,
+        filename: document.filename,
+        sizeBytes: document.buffer.length,
+        messageCount: document.messageCount,
+        privateFailureReason: errorMessage(error)
       });
     }
   }
+
+  await flushManualGroupHistoryFallbacks(input.transport, input.audit, fallbackBatch, results);
 
   return {
     scopeId: parsed.scopeId,
@@ -1930,35 +1937,164 @@ interface ManualGroupHistoryBundleSendResult {
   textSent?: OutboundSendResult | undefined;
 }
 
+interface PendingManualGroupHistoryFallback {
+  parsed: z.infer<typeof runtimeActionSchemas.sendGroupHistoryManual>;
+  requestedWid: string;
+  recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>;
+  text?: string | undefined;
+  file: TransportFile;
+  filename: string;
+  sizeBytes: number;
+  messageCount: number;
+  privateFailureReason: string;
+}
+
+interface ManualGroupHistoryFallbackBucket {
+  chatId: string;
+  text?: string | undefined;
+  file: TransportFile;
+  mentionedWids: string[];
+  items: PendingManualGroupHistoryFallback[];
+}
+
+async function flushManualGroupHistoryFallbacks(
+  transport: TransportAdapter,
+  audit: PrismaAuditLogger,
+  fallbackBatch: PendingManualGroupHistoryFallback[],
+  results: Array<Record<string, unknown>>
+): Promise<void> {
+  if (fallbackBatch.length === 0) {
+    return;
+  }
+
+  for (const bucket of groupManualHistoryFallbacks(fallbackBatch)) {
+    try {
+      const text = formatGroupFallbackMentionText(bucket.text, bucket.mentionedWids);
+      let textSent: OutboundSendResult | undefined;
+      if (text.trim()) {
+        textSent = await transport.sendText(bucket.chatId, text, {
+          waitForServerAck: true,
+          mentionedWids: bucket.mentionedWids
+        });
+      }
+      const documentSent = await transport.sendDocument(bucket.chatId, bucket.file, { waitForServerAck: true });
+      const deliveryChatId = documentSent.deliveryChatId ?? bucket.chatId;
+      for (const item of bucket.items) {
+        await audit.record({
+          scopeId: item.parsed.scopeId,
+          action: 'send-group-history.manual_sent',
+          targetJson: sendGroupHistoryManualTarget(item.parsed, item.recipient),
+          metadataJson: {
+            filename: item.filename,
+            sizeBytes: item.sizeBytes,
+            messageCount: item.messageCount,
+            deliveryMode: 'group-fallback',
+            privateDeliveryFailed: true,
+            privateFailureReason: item.privateFailureReason,
+            deliveryChatId,
+            fallbackChatId: bucket.chatId,
+            fallbackMentionedWids: bucket.mentionedWids,
+            ...(documentSent.messageId ? { messageId: documentSent.messageId } : {}),
+            ...(documentSent.remoteChatId ? { remoteChatId: documentSent.remoteChatId } : {}),
+            ...(documentSent.ack !== undefined ? { ack: documentSent.ack } : {}),
+            ...(textSent?.messageId ? { textMessageId: textSent.messageId } : {}),
+            ...(textSent?.remoteChatId ? { textRemoteChatId: textSent.remoteChatId } : {}),
+            ...(textSent?.ack !== undefined ? { textAck: textSent.ack } : {})
+          }
+        });
+        results.push({
+          requestedWid: item.requestedWid,
+          deliveryChatId,
+          canonicalWid: item.recipient.canonicalWid,
+          filename: item.filename,
+          sizeBytes: item.sizeBytes,
+          messageCount: item.messageCount,
+          deliveryMode: 'group-fallback',
+          privateDeliveryFailed: true,
+          privateFailureReason: item.privateFailureReason,
+          fallbackChatId: bucket.chatId,
+          fallbackMentionedWids: bucket.mentionedWids,
+          ...(documentSent.messageId ? { messageId: documentSent.messageId } : {}),
+          ...(documentSent.remoteChatId ? { remoteChatId: documentSent.remoteChatId } : {}),
+          ...(documentSent.ack !== undefined ? { ack: documentSent.ack } : {}),
+          ...(textSent?.messageId ? { textMessageId: textSent.messageId } : {}),
+          ...(textSent?.remoteChatId ? { textRemoteChatId: textSent.remoteChatId } : {}),
+          ...(textSent?.ack !== undefined ? { textAck: textSent.ack } : {})
+        });
+      }
+    } catch (error) {
+      const reason = errorMessage(error);
+      for (const item of bucket.items) {
+        await audit.record({
+          scopeId: item.parsed.scopeId,
+          action: 'send-group-history.manual_failed',
+          targetJson: sendGroupHistoryManualTarget(item.parsed, item.recipient),
+          metadataJson: {
+            reason,
+            privateFailureReason: item.privateFailureReason,
+            fallbackChatId: bucket.chatId,
+            fallbackMentionedWids: bucket.mentionedWids
+          }
+        });
+        results.push({
+          requestedWid: item.requestedWid,
+          deliveryChatId: item.recipient.chatId,
+          canonicalWid: item.recipient.canonicalWid,
+          failed: true,
+          reason,
+          privateFailureReason: item.privateFailureReason
+        });
+      }
+    }
+  }
+}
+
+function groupManualHistoryFallbacks(fallbackBatch: PendingManualGroupHistoryFallback[]): ManualGroupHistoryFallbackBucket[] {
+  const buckets = new Map<string, ManualGroupHistoryFallbackBucket>();
+  for (const item of fallbackBatch) {
+    const key = textDocumentGroupFallbackKey({
+      chatId: item.parsed.chatId,
+      text: item.text,
+      file: item.file
+    });
+    const mentionedWid = preferredMentionWid(item.recipient);
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.mentionedWids = normalizeGroupFallbackMentionWids([
+        ...existing.mentionedWids,
+        mentionedWid
+      ]);
+      existing.items.push(item);
+      continue;
+    }
+    buckets.set(key, {
+      chatId: item.parsed.chatId,
+      text: item.text,
+      file: item.file,
+      mentionedWids: normalizeGroupFallbackMentionWids([mentionedWid]),
+      items: [item]
+    });
+  }
+  return [...buckets.values()];
+}
+
 async function sendManualGroupHistoryBundle(
   transport: TransportAdapter,
   recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>,
   file: TransportFile,
   text: string | undefined
 ): Promise<ManualGroupHistoryBundleSendResult> {
-  const failures: Array<{ chatId: string; reason: string }> = [];
-  const deliveryChatIds = uniqueStrings([
-    recipient.chatId,
-    ...recipient.deliveryChatIds
-  ]);
-
-  for (const deliveryChatId of deliveryChatIds) {
-    let documentSent: OutboundSendResult;
-    try {
-      documentSent = await transport.sendDocument(deliveryChatId, file, { waitForServerAck: true });
-    } catch (error) {
-      failures.push({ chatId: deliveryChatId, reason: errorMessage(error) });
-      continue;
-    }
-
-    let textSent: OutboundSendResult | undefined;
-    if (text?.trim()) {
-      textSent = await transport.sendText(deliveryChatId, text, { waitForServerAck: true });
-    }
-    return { deliveryChatId, documentSent, ...(textSent ? { textSent } : {}) };
+  let textSent: OutboundSendResult | undefined;
+  if (text?.trim()) {
+    textSent = await transport.sendText(recipient.chatId, text, { waitForServerAck: true });
   }
-
-  throw new Error(deliveryFailureMessage(failures));
+  const documentChatId = textSent?.deliveryChatId ?? recipient.chatId;
+  const documentSent = await transport.sendDocument(documentChatId, file, { waitForServerAck: true });
+  return {
+    deliveryChatId: documentSent.deliveryChatId ?? documentChatId,
+    documentSent,
+    ...(textSent ? { textSent } : {})
+  };
 }
 
 function sendGroupHistoryManualTarget(
@@ -1981,22 +2117,14 @@ function renderSendGroupHistoryIntroText(text: string, groupDisplayName: string)
   return text.replace(/\{groupDisplayName\}/g, groupDisplayName.trim() || groupDisplayName);
 }
 
+function preferredMentionWid(recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>): string {
+  return recipient.deliveryChatIds.find((wid) => wid.endsWith('@c.us')) ??
+    recipient.deliveryChatIds.find((wid) => wid.endsWith('@lid')) ??
+    recipient.canonicalWid;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function deliveryFailureMessage(failures: Array<{ chatId: string; reason: string }>): string {
-  if (failures.length === 0) {
-    return 'No delivery aliases were available.';
-  }
-  if (failures.length === 1) {
-    return failures[0]!.reason;
-  }
-  return `All delivery aliases failed: ${failures.map((failure) => `${failure.chatId}: ${failure.reason}`).join('; ')}`;
-}
-
-function uniqueStrings(values: string[]): string[] {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 async function boundOwnerWid(owners: OwnerManager): Promise<string> {

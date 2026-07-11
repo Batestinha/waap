@@ -1,11 +1,24 @@
 import { splitTransportText } from './textChunking';
 
 export type ChatContext = 'private' | 'group';
+export type OutboundAddressMode = 'pn' | 'lid' | 'direct';
+
+export interface OutboundSendAttempt {
+  addressMode: OutboundAddressMode;
+  chatId: string;
+  messageId?: string | undefined;
+  remoteChatId?: string | undefined;
+  ack?: number | undefined;
+  error?: string | undefined;
+}
 
 export interface OutboundSendResult {
   messageId?: string;
   remoteChatId?: string;
   ack?: number;
+  addressMode?: OutboundAddressMode | undefined;
+  deliveryChatId?: string | undefined;
+  attempts?: OutboundSendAttempt[] | undefined;
 }
 
 export interface SendTextOptions {

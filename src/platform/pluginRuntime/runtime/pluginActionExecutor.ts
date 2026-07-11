@@ -16,6 +16,11 @@ import {
   isKnownPluginAction,
   type PluginAction
 } from './pluginActionTypes';
+import {
+  formatGroupFallbackMentionText,
+  normalizeGroupFallbackMentionWids,
+  textDocumentGroupFallbackKey
+} from './groupFallbackFormatting';
 
 export interface PluginActionExecutorDeps {
   transport: TransportAdapter;
@@ -58,10 +63,47 @@ interface TextAndDocumentSendResult {
   textSent?: OutboundSendResult | undefined;
 }
 
+interface PendingTextAndDocumentGroupFallback {
+  input: ResolvedExecutePluginActionInput;
+  action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>;
+  privateFailureReason: string;
+}
+
+interface TextAndDocumentGroupFallbackBucket {
+  key: string;
+  chatId: string;
+  text?: string | undefined;
+  file: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>['file'];
+  mentionedWids: string[];
+  items: PendingTextAndDocumentGroupFallback[];
+}
+
+interface ExecuteKnownActionResult {
+  deferredGroupFallback?: boolean | undefined;
+}
+
 export class PluginActionExecutor {
   constructor(private readonly deps: PluginActionExecutorDeps) {}
 
   async execute(input: ExecutePluginActionInput): Promise<void> {
+    const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
+    await this.executeOne(input, fallbackBatch);
+    await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
+  }
+
+  async executeMany(input: Omit<ExecutePluginActionInput, 'action'> & { actions: PluginAction[] }): Promise<void> {
+    const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
+    for (const action of input.actions) {
+      throwIfAborted(input.signal);
+      await this.executeOne({ ...input, action }, fallbackBatch);
+    }
+    await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
+  }
+
+  private async executeOne(
+    input: ExecutePluginActionInput,
+    fallbackBatch: PendingTextAndDocumentGroupFallback[]
+  ): Promise<void> {
     throwIfAborted(input.signal);
     if (!isKnownPluginAction(input.action)) {
       await this.audit(input, 'rejected', 'Unknown plugin action type');
@@ -101,7 +143,10 @@ export class PluginActionExecutor {
       throwIfAborted(input.signal);
       const resolvedInput = await this.withResolvedPrivateRecipient(input);
       throwIfAborted(input.signal);
-      await this.executeKnownAction(resolvedInput);
+      const result = await this.executeKnownAction(resolvedInput, fallbackBatch);
+      if (result.deferredGroupFallback) {
+        return;
+      }
       await this.audit(resolvedInput, 'executed');
       throwIfAborted(input.signal);
     } catch (error) {
@@ -109,13 +154,6 @@ export class PluginActionExecutor {
         throw error;
       }
       await this.audit(input, 'failed', error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  async executeMany(input: Omit<ExecutePluginActionInput, 'action'> & { actions: PluginAction[] }): Promise<void> {
-    for (const action of input.actions) {
-      throwIfAborted(input.signal);
-      await this.execute({ ...input, action });
     }
   }
 
@@ -308,7 +346,10 @@ export class PluginActionExecutor {
       action.type === 'message.sendTextAndDocument';
   }
 
-  private async executeKnownAction(input: ExecutePluginActionInput): Promise<void> {
+  private async executeKnownAction(
+    input: ResolvedExecutePluginActionInput,
+    fallbackBatch: PendingTextAndDocumentGroupFallback[]
+  ): Promise<ExecuteKnownActionResult> {
     const action = input.action;
     switch (action.type) {
       case 'message.sendText':
@@ -329,7 +370,7 @@ export class PluginActionExecutor {
             ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
           });
         }
-        return;
+        return {};
       case 'message.sendPoll':
         if (this.deps.outbox) {
           await this.deps.outbox.enqueue({
@@ -348,7 +389,7 @@ export class PluginActionExecutor {
             ...(action.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: action.allowMultipleAnswers } : {})
           });
         }
-        return;
+        return {};
       case 'message.sendScheduledEvent':
         if (this.deps.outbox) {
           await this.deps.outbox.enqueue({
@@ -360,13 +401,13 @@ export class PluginActionExecutor {
         } else {
           await this.deps.transport.sendScheduledEvent(action.chatId, action.event);
         }
-        return;
+        return {};
       case 'message.sendDocument':
         await this.deps.transport.sendDocument(action.chatId, action.file, {
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
         });
-        return;
+        return {};
       case 'message.sendMedia':
         await this.deps.transport.sendMedia(action.chatId, action.file, {
           ...(action.caption ? { caption: action.caption } : {}),
@@ -374,29 +415,20 @@ export class PluginActionExecutor {
           ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
         });
-        return;
+        return {};
       case 'message.sendTextAndDocument':
         try {
-          const sent = await this.sendTextAndDocumentWithPrivateFallback(input, action);
-          if (action.successAudit) {
-            await this.deps.audit.record({
-              scopeId: input.scopeId,
-              ...(input.groupId ? { groupId: input.groupId } : {}),
-              action: action.successAudit.action,
-              ...(action.successAudit.targetJson ? { targetJson: action.successAudit.targetJson } : {}),
-              metadataJson: {
-                ...(action.successAudit.metadataJson ?? {}),
-                deliveryChatId: sent.deliveryChatId,
-                ...(sent.documentSent.messageId ? { documentMessageId: sent.documentSent.messageId } : {}),
-                ...(sent.documentSent.remoteChatId ? { documentRemoteChatId: sent.documentSent.remoteChatId } : {}),
-                ...(sent.documentSent.ack !== undefined ? { documentAck: sent.documentSent.ack } : {}),
-                ...(sent.textSent?.messageId ? { textMessageId: sent.textSent.messageId } : {}),
-                ...(sent.textSent?.remoteChatId ? { textRemoteChatId: sent.textSent.remoteChatId } : {}),
-                ...(sent.textSent?.ack !== undefined ? { textAck: sent.textSent.ack } : {})
-              }
-            });
-          }
+          const sent = await this.sendTextAndDocument(action);
+          await this.auditTextAndDocumentSuccess(input, action, sent);
         } catch (error) {
+          if (this.canUseTextAndDocumentGroupFallback(action)) {
+            fallbackBatch.push({
+              input,
+              action,
+              privateFailureReason: errorMessage(error)
+            });
+            return { deferredGroupFallback: true };
+          }
           if (action.failureAudit) {
             await this.deps.audit.record({
               scopeId: input.scopeId,
@@ -411,86 +443,86 @@ export class PluginActionExecutor {
           }
           throw error;
         }
-        return;
+        return {};
       case 'message.delete':
         await this.deps.transport.deleteMessage(action.messageId);
-        return;
+        return {};
       case 'message.pin':
         await this.deps.transport.pinMessage(action.messageId, action.durationSeconds);
-        return;
+        return {};
       case 'message.unpin':
         await this.deps.transport.unpinMessage(action.messageId);
-        return;
+        return {};
       case 'group.addParticipant':
         await this.deps.transport.addParticipant(action.groupWid, action.userWid);
-        return;
+        return {};
       case 'group.addParticipantsWithHistory':
         await this.deps.transport.addParticipantsWithHistory(action.groupWid, action.userWids, {
           selectedMessageCount: action.selectedMessageCount,
           ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
           ...(action.comment ? { comment: action.comment } : {})
         });
-        return;
+        return {};
       case 'group.removeParticipant':
         await this.deps.transport.removeParticipant(action.groupWid, action.userWid);
-        return;
+        return {};
       case 'group.promoteParticipant':
         await this.deps.transport.promoteParticipant(action.groupWid, action.userWid);
-        return;
+        return {};
       case 'group.demoteParticipant':
         await this.deps.transport.demoteParticipant(action.groupWid, action.userWid);
-        return;
+        return {};
       case 'group.lockMessages':
         await this.deps.transport.setGroupMessagesAdminsOnly(action.groupWid, true);
-        return;
+        return {};
       case 'group.unlockMessages':
         await this.deps.transport.setGroupMessagesAdminsOnly(action.groupWid, false);
-        return;
+        return {};
       case 'group.lockInfo':
         await this.deps.transport.setGroupInfoAdminsOnly(action.groupWid, true);
-        return;
+        return {};
       case 'group.unlockInfo':
         await this.deps.transport.setGroupInfoAdminsOnly(action.groupWid, false);
-        return;
+        return {};
       case 'group.revokeInvite':
         await this.deps.transport.revokeGroupInvite(action.groupWid);
-        return;
+        return {};
       case 'group.setSubject':
         await this.deps.transport.setGroupSubject(action.groupWid, action.subject);
-        return;
+        return {};
       case 'group.setDescription':
         await this.deps.transport.setGroupDescription(action.groupWid, action.description);
-        return;
+        return {};
       case 'group.setAddMembersAdminsOnly':
         await this.deps.transport.setGroupAddMembersAdminsOnly(action.groupWid, action.enabled);
-        return;
+        return {};
       case 'group.setMembershipApprovalMode':
         await this.deps.transport.setGroupMembershipApprovalMode(action.groupWid, action.enabled);
-        return;
+        return {};
       case 'group.setDisappearingMessages':
         await this.deps.transport.setGroupDisappearingMessages(action.groupWid, action.durationSeconds);
-        return;
+        return {};
       case 'group.setReportToAdminMode':
         await this.deps.transport.setGroupReportToAdminMode(action.groupWid, action.enabled);
-        return;
+        return {};
       case 'group.setPicture':
         await this.deps.transport.setGroupPicture(action.groupWid, action.file);
-        return;
+        return {};
       case 'group.deletePicture':
         await this.deps.transport.deleteGroupPicture(action.groupWid);
-        return;
+        return {};
       case 'group.approveMembershipRequest':
         await this.deps.transport.approveMembershipRequest(action.groupWid, action.userWid);
-        return;
+        return {};
       case 'group.rejectMembershipRequest':
         await this.deps.transport.rejectMembershipRequest(action.groupWid, action.userWid);
-        return;
+        return {};
       case 'community.unlinkGroup':
         await this.deps.transport.unlinkCommunityGroup(action.groupWid, action.parentCommunityWid);
-        return;
+        return {};
       case 'group.leave':
         await this.deps.transport.leaveGroup(action.groupWid);
-        return;
+        return {};
       case 'group.create': {
         const created = await this.deps.transport.createGroup(action.title, action.participantWids, {
           ...(action.parentGroupWid ? { parentGroupId: action.parentGroupWid } : {}),
@@ -507,13 +539,13 @@ export class PluginActionExecutor {
             transport: this.deps.transport
           });
         }
-        return;
+        return {};
       }
       case 'community.create':
         await this.deps.transport.createCommunity(action.title, {
           ...(action.description ? { description: action.description } : {})
         });
-        return;
+        return {};
       case 'community.createChildGroup': {
         const created = await this.deps.transport.createGroup(action.title, action.participantWids, {
           parentGroupId: action.parentCommunityWid,
@@ -528,11 +560,11 @@ export class PluginActionExecutor {
           metadataSource: 'plugin.action.community.createChildGroup',
           transport: this.deps.transport
         });
-        return;
+        return {};
       }
       case 'community.setGroupAddEveryoneAllowed':
         await this.deps.transport.setCommunityGroupAddEveryoneAllowed(action.communityWid, action.enabled);
-        return;
+        return {};
       case 'group.decommission':
       case 'community.decommission':
         await this.executeGroupDecommission({
@@ -544,7 +576,7 @@ export class PluginActionExecutor {
             reason: action.reason
           }
         });
-        return;
+        return {};
       case 'community.decommissionWithChildren':
         await this.executeGroupDecommission({
           chatId: action.groupWid,
@@ -556,10 +588,10 @@ export class PluginActionExecutor {
             reason: action.reason
           }
         });
-        return;
+        return {};
       case 'chat.delete':
         await this.deps.transport.deleteChat(action.chatId);
-        return;
+        return {};
       case 'plugin.enqueueJob':
         if (action.pluginId !== input.pluginId) {
           throw new Error('Plugins cannot enqueue jobs for other plugins');
@@ -577,7 +609,7 @@ export class PluginActionExecutor {
           payload: action.payload,
           ...(action.dedupeKey ? { dedupeKey: action.dedupeKey } : {})
         });
-        return;
+        return {};
       case 'audit.record':
         await this.deps.audit.record({
           scopeId: input.scopeId,
@@ -586,40 +618,175 @@ export class PluginActionExecutor {
           ...(action.targetJson !== undefined ? { targetJson: action.targetJson } : {}),
           ...(action.metadataJson !== undefined ? { metadataJson: action.metadataJson } : {})
         });
-        return;
+        return {};
     }
   }
 
-  private async sendTextAndDocumentWithPrivateFallback(
-    input: ResolvedExecutePluginActionInput,
+  private async sendTextAndDocument(
     action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>
   ): Promise<TextAndDocumentSendResult> {
-    const deliveryChatIds = deliveryChatIdsFor(input, action);
-    const failures: Array<{ chatId: string; reason: string }> = [];
+    let textSent: OutboundSendResult | undefined;
+    if (action.text?.trim()) {
+      textSent = await this.deps.transport.sendText(action.chatId, action.text, {
+        waitForServerAck: true,
+        ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
+      });
+    }
+    const documentChatId = textSent?.deliveryChatId ?? action.chatId;
+    const documentSent = await this.deps.transport.sendDocument(documentChatId, action.file, {
+      waitForServerAck: true,
+      ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
+    });
 
-    for (const deliveryChatId of deliveryChatIds) {
-      let documentSent: OutboundSendResult;
-      try {
-        documentSent = await this.deps.transport.sendDocument(deliveryChatId, action.file, {
-          waitForServerAck: true,
-          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
-        });
-      } catch (error) {
-        failures.push({ chatId: deliveryChatId, reason: errorMessage(error) });
-        continue;
-      }
+    return {
+      deliveryChatId: documentSent.deliveryChatId ?? documentChatId,
+      documentSent,
+      ...(textSent ? { textSent } : {})
+    };
+  }
 
-      let textSent: OutboundSendResult | undefined;
-      if (action.text?.trim()) {
-        textSent = await this.deps.transport.sendText(deliveryChatId, action.text, {
-          waitForServerAck: true,
-          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
-        });
-      }
-      return { deliveryChatId, documentSent, ...(textSent ? { textSent } : {}) };
+  private async flushTextAndDocumentGroupFallbacks(
+    fallbackBatch: PendingTextAndDocumentGroupFallback[],
+    signal?: AbortSignal | undefined
+  ): Promise<void> {
+    if (fallbackBatch.length === 0) {
+      return;
     }
 
-    throw new Error(deliveryFailureMessage(failures));
+    for (const bucket of this.groupTextAndDocumentFallbacks(fallbackBatch)) {
+      throwIfAborted(signal);
+      try {
+        const capabilityCheck = await this.checkMessageSendCapabilities(bucket.chatId);
+        if (!capabilityCheck.ok) {
+          throw new Error(capabilityCheck.reason);
+        }
+        const text = formatGroupFallbackMentionText(bucket.text, bucket.mentionedWids);
+        let textSent: OutboundSendResult | undefined;
+        if (text.trim()) {
+          textSent = await this.deps.transport.sendText(bucket.chatId, text, {
+            waitForServerAck: true,
+            mentionedWids: bucket.mentionedWids
+          });
+        }
+        const documentSent = await this.deps.transport.sendDocument(bucket.chatId, bucket.file, {
+          waitForServerAck: true
+        });
+        const sent: TextAndDocumentSendResult = {
+          deliveryChatId: documentSent.deliveryChatId ?? bucket.chatId,
+          documentSent,
+          ...(textSent ? { textSent } : {})
+        };
+        for (const item of bucket.items) {
+          await this.auditTextAndDocumentSuccess(item.input, item.action, sent, {
+            deliveryMode: 'group-fallback',
+            privateDeliveryFailed: true,
+            privateFailureReason: item.privateFailureReason,
+            fallbackChatId: bucket.chatId,
+            fallbackMentionedWids: bucket.mentionedWids
+          });
+          await this.audit(item.input, 'executed');
+        }
+      } catch (error) {
+        const reason = errorMessage(error);
+        for (const item of bucket.items) {
+          if (item.action.failureAudit) {
+            await this.deps.audit.record({
+              scopeId: item.input.scopeId,
+              ...(item.input.groupId ? { groupId: item.input.groupId } : {}),
+              action: item.action.failureAudit.action,
+              ...(item.action.failureAudit.targetJson ? { targetJson: item.action.failureAudit.targetJson } : {}),
+              metadataJson: {
+                ...(item.action.failureAudit.metadataJson ?? {}),
+                reason,
+                privateFailureReason: item.privateFailureReason,
+                fallbackChatId: bucket.chatId,
+                fallbackMentionedWids: bucket.mentionedWids
+              }
+            });
+          }
+          await this.audit(item.input, 'failed', reason);
+        }
+      }
+    }
+  }
+
+  private groupTextAndDocumentFallbacks(
+    fallbackBatch: PendingTextAndDocumentGroupFallback[]
+  ): TextAndDocumentGroupFallbackBucket[] {
+    const buckets = new Map<string, TextAndDocumentGroupFallbackBucket>();
+    for (const item of fallbackBatch) {
+      const fallback = item.action.privateFailureGroupFallback;
+      if (!fallback) {
+        continue;
+      }
+      const key = textDocumentGroupFallbackKey({
+        chatId: fallback.chatId,
+        text: item.action.text,
+        file: item.action.file
+      });
+      const existing = buckets.get(key);
+      if (existing) {
+        existing.mentionedWids = normalizeGroupFallbackMentionWids([
+          ...existing.mentionedWids,
+          ...fallback.mentionedWids
+        ]);
+        existing.items.push(item);
+        continue;
+      }
+      buckets.set(key, {
+        key,
+        chatId: fallback.chatId,
+        text: item.action.text,
+        file: item.action.file,
+        mentionedWids: normalizeGroupFallbackMentionWids(fallback.mentionedWids),
+        items: [item]
+      });
+    }
+    return [...buckets.values()];
+  }
+
+  private async auditTextAndDocumentSuccess(
+    input: ResolvedExecutePluginActionInput,
+    action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>,
+    sent: TextAndDocumentSendResult,
+    metadata: Record<string, unknown> = {}
+  ): Promise<void> {
+    if (!action.successAudit) {
+      return;
+    }
+    await this.deps.audit.record({
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      action: action.successAudit.action,
+      ...(action.successAudit.targetJson ? { targetJson: action.successAudit.targetJson } : {}),
+      metadataJson: {
+        ...(action.successAudit.metadataJson ?? {}),
+        ...metadata,
+        deliveryChatId: sent.deliveryChatId,
+        ...(sent.documentSent.messageId ? { documentMessageId: sent.documentSent.messageId } : {}),
+        ...(sent.documentSent.remoteChatId ? { documentRemoteChatId: sent.documentSent.remoteChatId } : {}),
+        ...(sent.documentSent.ack !== undefined ? { documentAck: sent.documentSent.ack } : {}),
+        ...(sent.documentSent.addressMode ? { documentAddressMode: sent.documentSent.addressMode } : {}),
+        ...(sent.documentSent.deliveryChatId ? { documentDeliveryChatId: sent.documentSent.deliveryChatId } : {}),
+        ...(sent.documentSent.attempts ? { documentAttempts: sent.documentSent.attempts } : {}),
+        ...(sent.textSent?.messageId ? { textMessageId: sent.textSent.messageId } : {}),
+        ...(sent.textSent?.remoteChatId ? { textRemoteChatId: sent.textSent.remoteChatId } : {}),
+        ...(sent.textSent?.ack !== undefined ? { textAck: sent.textSent.ack } : {}),
+        ...(sent.textSent?.addressMode ? { textAddressMode: sent.textSent.addressMode } : {}),
+        ...(sent.textSent?.deliveryChatId ? { textDeliveryChatId: sent.textSent.deliveryChatId } : {}),
+        ...(sent.textSent?.attempts ? { textAttempts: sent.textSent.attempts } : {})
+      }
+    });
+  }
+
+  private canUseTextAndDocumentGroupFallback(
+    action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>
+  ): boolean {
+    return Boolean(
+      action.privateFailureGroupFallback?.chatId.endsWith('@g.us') &&
+      action.privateFailureGroupFallback.mentionedWids.length > 0 &&
+      !action.chatId.endsWith('@g.us')
+    );
   }
 
   private async executeGroupDecommission(input: {
@@ -701,6 +868,9 @@ export class PluginActionExecutor {
       ...('quotedMessageId' in action && action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
       ...('text' in action && action.text ? { hasText: true } : {}),
       ...('requiredRemoteChatId' in action && action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+      ...('privateFailureGroupFallback' in action && action.privateFailureGroupFallback ? {
+        privateFailureGroupFallback: action.privateFailureGroupFallback
+      } : {}),
       ...('successAudit' in action && action.successAudit ? { successAuditAction: action.successAudit.action } : {}),
       ...('failureAudit' in action && action.failureAudit ? { failureAuditAction: action.failureAudit.action } : {}),
       file: {
@@ -713,33 +883,6 @@ export class PluginActionExecutor {
   }
 }
 
-function deliveryChatIdsFor(
-  input: ResolvedExecutePluginActionInput,
-  action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>
-): string[] {
-  if (action.requiredRemoteChatId) {
-    return [action.chatId];
-  }
-  return uniqueStrings([
-    action.chatId,
-    ...(input.recipientResolution?.deliveryChatIds ?? [])
-  ]);
-}
-
-function deliveryFailureMessage(failures: Array<{ chatId: string; reason: string }>): string {
-  if (failures.length === 0) {
-    return 'No delivery aliases were available.';
-  }
-  if (failures.length === 1) {
-    return failures[0]!.reason;
-  }
-  return `All delivery aliases failed: ${failures.map((failure) => `${failure.chatId}: ${failure.reason}`).join('; ')}`;
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function uniqueStrings(values: string[]): string[] {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }

@@ -41,6 +41,8 @@ import type {
   KnownGroup,
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
+  OutboundAddressMode,
+  OutboundSendAttempt,
   OutboundSendResult,
   PollCharacterLimits,
   PollContentValidation,
@@ -98,6 +100,18 @@ interface AckWaiter {
   resolve: (ack: number) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+}
+
+interface PrivateOutboundCandidate {
+  addressMode: OutboundAddressMode;
+  chatId: string;
+  usePrivatePageSend: boolean;
+}
+
+interface PrivateSendRequest {
+  targetChatId: string;
+  content: string;
+  options: Record<string, unknown>;
 }
 
 interface WhatsappWebJsAdapterOptions {
@@ -379,15 +393,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
-    const client = this.requireClient();
     let result: OutboundSendResult | undefined;
     const chunks = splitTransportText(text);
     for (const [index, chunk] of chunks.entries()) {
-      const sent = await client.sendMessage(chatId, chunk, {
+      result = await this.sendMessageWithPrivateAddressing('sendText', chatId, chunk, {
         ...(index === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
         ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
-      });
-      result = await this.verifiedOutboundSendResult('sendText', chatId, sent, options);
+      }, options);
     }
     return result ?? {};
   }
@@ -509,21 +521,21 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult> {
     const media = await this.messageMediaFromTransportFile(file, 'sendDocument');
-    const sent = await this.requireClient().sendMessage(chatId, media, {
+    return this.sendMessageWithPrivateAddressing('sendDocument', chatId, '', {
+      media,
       sendMediaAsDocument: true,
       quotedMessageId: options?.quotedMessageId
-    });
-    return this.verifiedOutboundSendResult('sendDocument', chatId, sent, options);
+    }, options);
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
     const media = await this.messageMediaFromTransportFile(file, 'sendMedia');
-    const sent = await this.requireClient().sendMessage(chatId, media, {
+    return this.sendMessageWithPrivateAddressing('sendMedia', chatId, '', {
+      media,
       ...(options?.caption ? { caption: options.caption } : {}),
       ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
       ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {})
-    });
-    return this.verifiedOutboundSendResult('sendMedia', chatId, sent, options);
+    }, options);
   }
 
   async downloadMedia(messageId: string): Promise<DownloadedMedia | null> {
@@ -1123,6 +1135,143 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error(`Transport method not supported by current whatsapp-web.js GroupChat: ${method}`);
     }
     return fn.apply(chat, args);
+  }
+
+  private async sendMessageWithPrivateAddressing(
+    operation: string,
+    requestedChatId: string,
+    content: string,
+    sendOptions: Record<string, unknown>,
+    verifyOptions?: SendTextOptions | undefined
+  ): Promise<OutboundSendResult> {
+    const candidates = await this.privateOutboundCandidates(requestedChatId, verifyOptions);
+    const attempts: OutboundSendAttempt[] = [];
+    let lastError: unknown;
+
+    for (const candidate of candidates) {
+      let sent: any;
+      const sentResultForAttempt = (): Partial<OutboundSendAttempt> => outboundAttemptFieldsFromResult(outboundSendResultFromMessage(sent));
+      try {
+        sent = await this.sendMessageForCandidate(candidate, content, sendOptions, verifyOptions);
+        const result = await this.verifiedOutboundSendResult(operation, candidate.chatId, sent, verifyOptions);
+        const attempt: OutboundSendAttempt = {
+          ...outboundAttemptFieldsFromResult(result),
+          addressMode: candidate.addressMode,
+          chatId: candidate.chatId
+        };
+        attempts.push(attempt);
+        return this.withPrivateSendMetadata(result, candidate, attempts, requestedChatId);
+      } catch (error) {
+        lastError = error;
+        attempts.push({
+          addressMode: candidate.addressMode,
+          chatId: candidate.chatId,
+          ...sentResultForAttempt(),
+          error: errorMessage(error)
+        });
+      }
+    }
+
+    throw new Error(privateDeliveryFailureMessage(operation, requestedChatId, attempts, lastError));
+  }
+
+  private async privateOutboundCandidates(
+    requestedChatId: string,
+    options?: SendTextOptions | undefined
+  ): Promise<PrivateOutboundCandidate[]> {
+    if (!isPrivateWid(requestedChatId)) {
+      return [{ addressMode: 'direct', chatId: requestedChatId, usePrivatePageSend: false }];
+    }
+
+    const aliases = await this.getContactAliases(requestedChatId);
+    const phoneWid = aliases.find(isPhoneWid);
+    const lidWid = aliases.find(isLidWid);
+    const candidates: PrivateOutboundCandidate[] = [];
+
+    if (phoneWid) {
+      candidates.push({ addressMode: 'pn', chatId: phoneWid, usePrivatePageSend: true });
+    }
+    if (lidWid) {
+      candidates.push({ addressMode: 'lid', chatId: lidWid, usePrivatePageSend: true });
+    }
+    for (const alias of aliases) {
+      if (!isPrivateWid(alias) || alias === phoneWid || alias === lidWid) {
+        continue;
+      }
+      candidates.push({ addressMode: 'direct', chatId: alias, usePrivatePageSend: true });
+    }
+    if (candidates.length === 0) {
+      candidates.push({
+        addressMode: addressModeForWid(requestedChatId),
+        chatId: requestedChatId,
+        usePrivatePageSend: true
+      });
+    }
+
+    const ordered = uniqueCandidates(candidates);
+    const requiredRemoteChatId = options?.requiredRemoteChatId;
+    if (!requiredRemoteChatId) {
+      return ordered;
+    }
+    const matching = ordered.filter((candidate) => candidate.chatId === requiredRemoteChatId);
+    if (matching.length > 0) {
+      return matching;
+    }
+    return [{
+      addressMode: addressModeForWid(requiredRemoteChatId),
+      chatId: requiredRemoteChatId,
+      usePrivatePageSend: isPrivateWid(requiredRemoteChatId)
+    }];
+  }
+
+  private async sendMessageForCandidate(
+    candidate: PrivateOutboundCandidate,
+    content: string,
+    sendOptions: Record<string, unknown>,
+    verifyOptions?: SendTextOptions | undefined
+  ): Promise<any> {
+    if (candidate.usePrivatePageSend) {
+      return this.sendPrivatePageMessage(candidate.chatId, content, sendOptions, verifyOptions);
+    }
+
+    const client = this.requireClient();
+    const args = clientSendMessageArgs(content, sendOptions);
+    return client.sendMessage(candidate.chatId, args.content, args.options);
+  }
+
+  private async sendPrivatePageMessage(
+    targetChatId: string,
+    content: string,
+    sendOptions: Record<string, unknown>,
+    verifyOptions?: SendTextOptions | undefined
+  ): Promise<any> {
+    const page = this.requireClient().pupPage;
+    if (!page) {
+      throw new Error(`WhatsApp private send requires a browser page for ${targetChatId}.`);
+    }
+    const request: PrivateSendRequest = {
+      targetChatId,
+      content,
+      options: privatePageSendOptions(sendOptions, verifyOptions)
+    };
+    return this.executePrivateProbe<any>('message.private.send', request);
+  }
+
+  private withPrivateSendMetadata(
+    result: OutboundSendResult,
+    candidate: PrivateOutboundCandidate,
+    attempts: OutboundSendAttempt[],
+    requestedChatId: string
+  ): OutboundSendResult {
+    if (!isPrivateWid(requestedChatId)) {
+      return result;
+    }
+    return {
+      ...result,
+      addressMode: candidate.addressMode,
+      deliveryChatId: candidate.chatId,
+      attempts: [...attempts]
+    };
   }
 
   private async messageMediaFromTransportFile(file: TransportFile, operation: string): Promise<unknown> {
@@ -1991,6 +2140,96 @@ function unique(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }
 
+function clientSendMessageArgs(content: string, sendOptions: Record<string, unknown>): {
+  content: unknown;
+  options: Record<string, unknown>;
+} {
+  const options = compactRecord(sendOptions);
+  const media = options.media;
+  if (media) {
+    delete options.media;
+    return { content: media, options };
+  }
+  return { content, options };
+}
+
+function privatePageSendOptions(
+  sendOptions: Record<string, unknown>,
+  verifyOptions?: SendTextOptions | undefined
+): Record<string, unknown> {
+  const options = compactRecord(sendOptions);
+  const mentions = options.mentions;
+  delete options.mentions;
+  return compactRecord({
+    linkPreview: true,
+    parseVCards: true,
+    ignoreQuoteErrors: true,
+    ...options,
+    ...(verifyOptions?.waitForServerAck ? { waitUntilMsgSent: true } : {}),
+    ...(Array.isArray(mentions) ? { mentionedJidList: mentions } : {})
+  });
+}
+
+function compactRecord(input: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
+}
+
+function uniqueCandidates(candidates: PrivateOutboundCandidate[]): PrivateOutboundCandidate[] {
+  const seen = new Set<string>();
+  const uniqueCandidates: PrivateOutboundCandidate[] = [];
+  for (const candidate of candidates) {
+    if (!candidate.chatId || seen.has(candidate.chatId)) {
+      continue;
+    }
+    seen.add(candidate.chatId);
+    uniqueCandidates.push(candidate);
+  }
+  return uniqueCandidates;
+}
+
+function privateDeliveryFailureMessage(
+  operation: string,
+  requestedChatId: string,
+  attempts: OutboundSendAttempt[],
+  lastError: unknown
+): string {
+  if (attempts.length === 0) {
+    return errorMessage(lastError);
+  }
+  const details = attempts
+    .map((attempt) => {
+      const id = attempt.messageId ? ` message=${attempt.messageId}` : '';
+      const remote = attempt.remoteChatId ? ` remote=${attempt.remoteChatId}` : '';
+      const ack = attempt.ack !== undefined ? ` ack=${attempt.ack}` : '';
+      const error = attempt.error ? ` error=${attempt.error}` : '';
+      return `${attempt.addressMode}:${attempt.chatId}${id}${remote}${ack}${error}`;
+    })
+    .join('; ');
+  return `${operation} failed for ${requestedChatId}; attempts: ${details}`;
+}
+
+function addressModeForWid(wid: string): OutboundAddressMode {
+  if (isPhoneWid(wid)) {
+    return 'pn';
+  }
+  if (isLidWid(wid)) {
+    return 'lid';
+  }
+  return 'direct';
+}
+
+function isPrivateWid(wid: string): boolean {
+  return isPhoneWid(wid) || isLidWid(wid);
+}
+
+function isPhoneWid(wid: string): boolean {
+  return wid.endsWith('@c.us');
+}
+
+function isLidWid(wid: string): boolean {
+  return wid.endsWith('@lid');
+}
+
 function numberPollOptions(options: string[]): string[] {
   return options.map((option, index) => {
     const trimmed = option.trim();
@@ -2006,6 +2245,14 @@ function outboundSendResultFromMessage(sent: any): OutboundSendResult {
     ...(messageId ? { messageId } : {}),
     ...(remoteChatId ? { remoteChatId } : {}),
     ...(ack !== undefined ? { ack } : {})
+  };
+}
+
+function outboundAttemptFieldsFromResult(result: OutboundSendResult): Partial<OutboundSendAttempt> {
+  return {
+    ...(result.messageId ? { messageId: result.messageId } : {}),
+    ...(result.remoteChatId ? { remoteChatId: result.remoteChatId } : {}),
+    ...(result.ack !== undefined ? { ack: result.ack } : {})
   };
 }
 

@@ -6,6 +6,11 @@ export interface PluginActionAuditRecord {
   metadataJson?: Record<string, unknown> | undefined;
 }
 
+export interface PluginActionPrivateFailureGroupFallback {
+  chatId: string;
+  mentionedWids: string[];
+}
+
 export type PluginAction =
   | {
       type: 'message.sendText';
@@ -48,6 +53,7 @@ export type PluginAction =
       text?: string | undefined;
       file: TransportFile;
       requiredRemoteChatId?: string | undefined;
+      privateFailureGroupFallback?: PluginActionPrivateFailureGroupFallback | undefined;
       successAudit?: PluginActionAuditRecord | undefined;
       failureAudit?: PluginActionAuditRecord | undefined;
     }

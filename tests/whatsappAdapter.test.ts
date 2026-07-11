@@ -1108,9 +1108,21 @@ describe('WhatsappWebJsAdapter', () => {
       filename: 'doc.txt',
       mimeType: 'text/plain',
       path
-    })).resolves.toEqual({ messageId: 'sent-message-1' });
+    })).resolves.toMatchObject({
+      messageId: 'true_user@c.us_sent-message-1',
+      remoteChatId: 'user@c.us',
+      addressMode: 'pn',
+      deliveryChatId: 'user@c.us'
+    });
 
     expect(fake.client.sentMessages).toHaveLength(1);
+    expect(fake.client.sentMessages[0]).toMatchObject({
+      chatId: 'user@c.us',
+      privatePage: true,
+      options: {
+        sendMediaAsDocument: true
+      }
+    });
   });
 
   it('verifies required private phone remotes for document sends', async () => {
@@ -1125,9 +1137,11 @@ describe('WhatsappWebJsAdapter', () => {
       buffer: Buffer.from('%PDF')
     }, {
       requiredRemoteChatId: '351962326736@c.us'
-    })).resolves.toEqual({
+    })).resolves.toMatchObject({
       messageId: 'true_351962326736@c.us_3EB0PHONE',
-      remoteChatId: '351962326736@c.us'
+      remoteChatId: '351962326736@c.us',
+      addressMode: 'pn',
+      deliveryChatId: '351962326736@c.us'
     });
   });
 
@@ -1139,8 +1153,69 @@ describe('WhatsappWebJsAdapter', () => {
     await adapter.start({});
     await expect(adapter.sendText('351962326736@c.us', 'Catch up here.', {
       requiredRemoteChatId: '351962326736@c.us'
-    })).rejects.toThrow('sendText returned remote 75570285142027@lid for 351962326736@c.us; expected 351962326736@c.us.');
+    })).rejects.toThrow('sendText failed for 351962326736@c.us; attempts: pn:351962326736@c.us message=true_75570285142027@lid_3EB0LID remote=75570285142027@lid error=sendText returned remote 75570285142027@lid for 351962326736@c.us; expected 351962326736@c.us.');
     expect(fake.client.deletedMessageIds).toEqual(['true_75570285142027@lid_3EB0LID']);
+  });
+
+  it('tries PN mode before LID fallback for private sends', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.contactLidAndPhone.set('75570285142027@lid', {
+      pn: '351962326736@c.us',
+      lid: '75570285142027@lid'
+    });
+    fake.client.sendMessageIds = [
+      'true_351962326736@c.us_3EB0PN',
+      'true_75570285142027@lid_3EB0LID'
+    ];
+    fake.client.sendMessageAcks = [-1, 1];
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await expect(adapter.sendDocument('75570285142027@lid', {
+      filename: 'history.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF')
+    }, {
+      waitForServerAck: true
+    })).resolves.toMatchObject({
+      messageId: 'true_75570285142027@lid_3EB0LID',
+      remoteChatId: '75570285142027@lid',
+      ack: 1,
+      addressMode: 'lid',
+      deliveryChatId: '75570285142027@lid',
+      attempts: [
+        {
+          addressMode: 'pn',
+          chatId: '351962326736@c.us',
+          messageId: 'true_351962326736@c.us_3EB0PN',
+          remoteChatId: '351962326736@c.us',
+          ack: -1,
+          error: 'WhatsApp reported an error ACK for true_351962326736@c.us_3EB0PN.'
+        },
+        {
+          addressMode: 'lid',
+          chatId: '75570285142027@lid',
+          messageId: 'true_75570285142027@lid_3EB0LID',
+          remoteChatId: '75570285142027@lid',
+          ack: 1
+        }
+      ]
+    });
+    expect(fake.client.sentMessages).toMatchObject([
+      { chatId: '351962326736@c.us', privatePage: true },
+      { chatId: '75570285142027@lid', privatePage: true }
+    ]);
+  });
+
+  it('surfaces WhatsApp private send-result ACK codes', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.privatePageSendErrors.set('351962326736@c.us', new Error('WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).'));
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await expect(adapter.sendText('351962326736@c.us', 'Catch up here.', {
+      waitForServerAck: true
+    })).rejects.toThrow('sendText failed for 351962326736@c.us; attempts: pn:351962326736@c.us error=WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).');
   });
 
   it('waits for WhatsApp server ACK when requested', async () => {
@@ -1162,10 +1237,12 @@ describe('WhatsappWebJsAdapter', () => {
       id: { _serialized: 'true_188321565282367@lid_3EB0ACK' }
     }, 1);
 
-    await expect(send).resolves.toEqual({
+    await expect(send).resolves.toMatchObject({
       messageId: 'true_188321565282367@lid_3EB0ACK',
       remoteChatId: '188321565282367@lid',
-      ack: 1
+      ack: 1,
+      addressMode: 'lid',
+      deliveryChatId: '188321565282367@lid'
     });
   });
 
@@ -1183,7 +1260,7 @@ describe('WhatsappWebJsAdapter', () => {
     }, {
       waitForServerAck: true,
       deliveryAckTimeoutMs: 1
-    })).rejects.toThrow('Timed out waiting for WhatsApp server ACK for true_75570285142027@lid_3EB0LOCALONLY.');
+    })).rejects.toThrow('sendDocument failed for 75570285142027@lid; attempts: lid:75570285142027@lid message=true_75570285142027@lid_3EB0LOCALONLY remote=75570285142027@lid ack=0 error=Timed out waiting for WhatsApp server ACK for true_75570285142027@lid_3EB0LOCALONLY.');
   });
 
   it('sends media without the document flag and preserves captions', async () => {
@@ -1335,7 +1412,7 @@ describe('WhatsappWebJsAdapter', () => {
 
 class FakeWhatsappClient {
   readonly listeners = new Map<string, (...args: any[]) => unknown>();
-  readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown> }> = [];
+  readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown>; privatePage?: boolean }> = [];
   readonly deletedMessageIds: string[] = [];
   readonly createGroupCalls: Array<{ title: string; participants: string[]; options?: Record<string, unknown> }> = [];
   readonly requestPairingCodeCalls: Array<{ phoneNumber: string; showNotification: boolean | undefined; intervalMs: number | undefined }> = [];
@@ -1351,6 +1428,8 @@ class FakeWhatsappClient {
   syncHistoryResult = false;
   sendMessageIds: string[] = [];
   sendMessageAcks: number[] = [];
+  contactLidAndPhone = new Map<string, { lid?: string; pn?: string }>();
+  privatePageSendErrors = new Map<string, Error>();
   createGroupResult: unknown = {
     title: 'Created Group',
     gid: { _serialized: 'created-group@g.us' },
@@ -1362,7 +1441,22 @@ class FakeWhatsappClient {
     evaluate: async <T>(
       pageFunction: (...args: any[]) => T | Promise<T>,
       ...args: any[]
-    ): Promise<T> => pageFunction(...args)
+    ): Promise<T> => {
+      const request = args[0] as { probeId?: string; mode?: string; input?: unknown } | undefined;
+      if (request?.probeId === 'message.private.send') {
+        if (request.mode === 'detect') {
+          return { ok: true, value: { status: 'available' } } as T;
+        }
+        const input = request.input as { targetChatId?: string; content?: string; options?: Record<string, unknown> } | undefined;
+        if (input?.targetChatId) {
+          return {
+            ok: true,
+            value: await this.sendPrivatePageMessage(input.targetChatId, input.content ?? '', input.options ?? {})
+          } as T;
+        }
+      }
+      return pageFunction(...args);
+    }
   };
 
   on(event: string, listener: (...args: any[]) => unknown): void {
@@ -1406,6 +1500,11 @@ class FakeWhatsappClient {
     return this.syncHistoryResult;
   }
 
+  async getContactLidAndPhone(userIds: string | string[]): Promise<Array<{ lid?: string; pn?: string }>> {
+    const ids = Array.isArray(userIds) ? userIds : [userIds];
+    return ids.map((id) => this.contactLidAndPhone.get(id) ?? {});
+  }
+
   async sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<unknown> {
     this.sentMessages.push({
       chatId,
@@ -1420,6 +1519,31 @@ class FakeWhatsappClient {
         remote: remoteFromSerializedMessageId(serialized)
           ? { _serialized: remoteFromSerializedMessageId(serialized) }
           : undefined
+      },
+      ...(ack !== undefined ? { ack } : {}),
+      delete: async () => {
+        this.deletedMessageIds.push(serialized);
+      }
+    };
+  }
+
+  private async sendPrivatePageMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<unknown> {
+    this.sentMessages.push({
+      chatId,
+      content,
+      privatePage: true,
+      ...(options ? { options } : {})
+    });
+    const error = this.privatePageSendErrors.get(chatId);
+    if (error) {
+      throw error;
+    }
+    const serialized = this.sendMessageIds.shift() ?? `true_${chatId}_sent-message-1`;
+    const ack = this.sendMessageAcks.shift();
+    return {
+      id: {
+        _serialized: serialized,
+        remote: { _serialized: remoteFromSerializedMessageId(serialized) ?? chatId }
       },
       ...(ack !== undefined ? { ack } : {}),
       delete: async () => {

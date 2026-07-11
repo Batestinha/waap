@@ -12,6 +12,7 @@ export type PrivateProbeId =
   | 'session.webVersion.read'
   | 'session.pairingCode.request'
   | 'poll.limits.detect'
+  | 'message.private.send'
   | 'chat.historySync.request'
   | 'metadata.chatModel.read'
   | 'metadata.groupCollection.read'
@@ -116,6 +117,22 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'read-only',
     modules: ['Store', 'WWebJS'],
     fallback: 'Static platform defaults and server-side validation.'
+  },
+  {
+    id: 'message.private.send',
+    risk: 'mutation',
+    modules: [
+      'WWebJS.getChat',
+      'WWebJS.processMediaData',
+      'WWebJS.getMessageModel',
+      'WAWebWidFactory',
+      'WAWebUserPrefsMeUser',
+      'WAWebMsgKey',
+      'WAWebSendMsgChatAction',
+      'WAWebCollections',
+      'WAWebGetEphemeralFieldsMsgActionsUtils'
+    ],
+    fallback: 'Use public whatsapp-web.js sendMessage when private page-level sending is unavailable.'
   },
   {
     id: 'chat.historySync.request',
@@ -310,7 +327,9 @@ export function formatSerializedPrivateProbeError(
     const waitHint = String(error.typeCode) === '429' ? ' Wait before trying again.' : '';
     return rejectedMessage + ': ' + type + '.' + waitHint;
   }
-  const message = [error.name, error.message].filter(Boolean).join(': ');
+  const message = error.name === 'Error'
+    ? error.message
+    : [error.name, error.message].filter(Boolean).join(': ');
   if (message) {
     return message;
   }
@@ -380,6 +399,24 @@ export async function runPrivateProbeInPage(
         return ((globalThis as Record<string, any>).Store || (globalThis as Record<string, any>).WWebJS)
           ? { status: 'available' }
           : { status: 'degraded', detail: 'Poll limit roots are unavailable; static validation will be used.' };
+      case 'message.private.send': {
+        const runtime = globalThis as Record<string, any>;
+        if (
+          typeof runtime.WWebJS?.getChat !== 'function' ||
+          typeof runtime.WWebJS?.processMediaData !== 'function' ||
+          typeof runtime.WWebJS?.getMessageModel !== 'function'
+        ) {
+          return { status: 'unsupported', detail: 'WWebJS private send helpers are unavailable.' };
+        }
+        return requireMethods([
+          ['WAWebWidFactory', ['createWid']],
+          ['WAWebUserPrefsMeUser', ['getMeUserMatchingAddressingModeOrThrow']],
+          ['WAWebMsgKey', ['newId']],
+          ['WAWebSendMsgChatAction', ['addAndSendMsgToChat']],
+          ['WAWebCollections', []],
+          ['WAWebGetEphemeralFieldsMsgActionsUtils', ['getEphemeralFields']]
+        ]);
+      }
       case 'chat.historySync.request':
         return requireMethods([
           ['WAWebWidFactory', ['createWid']],
@@ -461,6 +498,8 @@ export async function runPrivateProbeInPage(
         return requestPairingCode(input);
       case 'poll.limits.detect':
         return detectPollLimits();
+      case 'message.private.send':
+        return sendPrivateMessage(input);
       case 'chat.historySync.request':
         return requestChatHistorySync(input);
       case 'metadata.chatModel.read':
@@ -1197,6 +1236,141 @@ export async function runPrivateProbeInPage(
     return true;
   }
 
+  async function sendPrivateMessage(input: unknown): Promise<unknown> {
+    const record = isRecord(input) ? input : {};
+    const targetChatId = String(record.targetChatId ?? '');
+    const content = String(record.content ?? '');
+    if (!isPrivateUserWidString(targetChatId)) {
+      throw new Error(`message.private.send requires a private user JID, got ${targetChatId}.`);
+    }
+    const runtime = globalThis as Record<string, any>;
+    const wwebjs = runtime.WWebJS;
+    const requireModule = getRequire();
+    if (!wwebjs || !requireModule) {
+      throw new Error('WhatsApp Web send helpers are not available.');
+    }
+    const options = { ...(isRecord(record.options) ? record.options : {}) } as Record<string, any>;
+    const widFactory = requireModule('WAWebWidFactory');
+    const targetWid = widFactory.createWid(targetChatId);
+    if (!targetWid || typeof targetWid.isUser !== 'function' || !targetWid.isUser()) {
+      throw new Error(`message.private.send requires a private user JID, got ${targetChatId}.`);
+    }
+    const chat = await wwebjs.getChat(targetChatId, { getAsModel: false });
+    if (!chat) {
+      return null;
+    }
+    try {
+      await wwebjs.sendSeen(targetChatId);
+    } catch {
+      // Sending the outbound message is the important operation here.
+    }
+
+    let body: string | undefined = content;
+    let mediaOptions: Record<string, any> = {};
+    const { getIsNewsletter, getIsBroadcast } = requireModule('WAWebChatGetters');
+    const isChannel = getIsNewsletter(chat);
+    const isStatus = getIsBroadcast(chat);
+    if (options.media) {
+      mediaOptions = await wwebjs.processMediaData(options.media, {
+        forceSticker: false,
+        forceGif: false,
+        forceVoice: false,
+        forceDocument: Boolean(options.sendMediaAsDocument),
+        forceMediaHd: false,
+        sendToChannel: isChannel,
+        sendToStatus: isStatus
+      });
+      mediaOptions.caption = options.caption;
+      body = mediaOptions.preview;
+      mediaOptions.isViewOnce = options.isViewOnce;
+      delete options.media;
+      delete options.caption;
+      delete options.sendMediaAsDocument;
+      delete options.isViewOnce;
+    }
+
+    let quotedMsgOptions: Record<string, any> = {};
+    if (options.quotedMessageId) {
+      let quotedMessage = requireModule('WAWebCollections').Msg.get(options.quotedMessageId);
+      if (!quotedMessage) {
+        quotedMessage = (await requireModule('WAWebCollections').Msg.getMessagesById([options.quotedMessageId]))?.messages?.[0];
+      }
+      if (quotedMessage) {
+        const replyUtils = requireModule('WAWebMsgReply');
+        const canReply = replyUtils ? replyUtils.canReplyMsg(quotedMessage.unsafe()) : quotedMessage.canReply();
+        if (canReply) {
+          quotedMsgOptions = quotedMessage.msgContextInfo(chat);
+        }
+      } else if (!options.ignoreQuoteErrors) {
+        throw new Error('Could not get the quoted message.');
+      }
+      delete options.quotedMessageId;
+      delete options.ignoreQuoteErrors;
+    }
+
+    if (options.mentionedJidList) {
+      options.mentionedJidList = options.mentionedJidList
+        .map((id: string) => widFactory.createWid(id))
+        .filter(Boolean);
+    }
+
+    if (options.linkPreview && typeof body === 'string') {
+      delete options.linkPreview;
+      const { findLink } = requireModule('WALinkify');
+      const link = findLink(body);
+      if (link) {
+        let preview = await requireModule('WAWebLinkPreviewChatAction').getLinkPreview(link);
+        if (preview?.data) {
+          preview = preview.data;
+          preview.preview = true;
+          preview.subtype = 'url';
+          Object.assign(options, preview);
+        }
+      }
+    } else {
+      delete options.linkPreview;
+    }
+
+    const { getMeUserMatchingAddressingModeOrThrow } = requireModule('WAWebUserPrefsMeUser');
+    const from = getMeUserMatchingAddressingModeOrThrow(targetWid);
+    const newId = await requireModule('WAWebMsgKey').newId();
+    const newMsgKey = new (requireModule('WAWebMsgKey'))({
+      from,
+      to: targetWid,
+      id: newId,
+      selfDir: 'out'
+    });
+    const extraOptions = options.extraOptions || {};
+    delete options.extraOptions;
+    const ephemeralFields = requireModule('WAWebGetEphemeralFieldsMsgActionsUtils').getEphemeralFields(chat);
+    const message = {
+      ...options,
+      id: newMsgKey,
+      ack: 0,
+      body,
+      from,
+      to: targetWid,
+      local: true,
+      self: 'out',
+      t: parseInt(String(new Date().getTime() / 1000), 10),
+      isNewMsg: true,
+      type: 'chat',
+      ...ephemeralFields,
+      ...mediaOptions,
+      ...(mediaOptions.toJSON ? mediaOptions.toJSON() : {}),
+      ...quotedMsgOptions,
+      ...extraOptions
+    };
+    const [msgPromise, sendMsgResultPromise] = requireModule('WAWebSendMsgChatAction').addAndSendMsgToChat(chat, message);
+    await msgPromise;
+    if (options.waitUntilMsgSent) {
+      const sendResult = await sendMsgResultPromise;
+      assertSendResultOk(sendResult);
+    }
+    const msg = requireModule('WAWebCollections').Msg.get(newMsgKey._serialized);
+    return msg ? wwebjs.getMessageModel(msg) : undefined;
+  }
+
   async function setGroupProperty(input: unknown): Promise<boolean> {
     const record = isRecord(input) ? input : {};
     const groupId = String(record.groupId ?? '');
@@ -1630,6 +1804,25 @@ export async function runPrivateProbeInPage(
       }
     }
     return result;
+  }
+
+  function isPrivateUserWidString(value: string): boolean {
+    return value.endsWith('@c.us') || value.endsWith('@lid');
+  }
+
+  function assertSendResultOk(sendResult: unknown): void {
+    if (!isRecord(sendResult)) {
+      return;
+    }
+    const result = sendResult.messageSendResult;
+    if (result === undefined || result === null || String(result) === 'OK') {
+      return;
+    }
+    const ackErrorCode = sendResult.ackErrorCode;
+    const ackDetail = ackErrorCode !== undefined && ackErrorCode !== null
+      ? ` (ackErrorCode ${String(ackErrorCode)})`
+      : '';
+    throw new Error(`WhatsApp send result ${String(result)}${ackDetail}.`);
   }
 
   function isRecord(value: unknown): value is Record<string, any> {
