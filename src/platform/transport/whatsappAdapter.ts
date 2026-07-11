@@ -8,6 +8,10 @@ import { normalizePollVote } from './pollVoteNormalizer';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { splitTransportText } from './textChunking';
 import {
+  formatPrivateDeliveryFallbackText,
+  normalizePrivateDeliveryFallback
+} from './privateDeliveryFallback';
+import {
   executePrivateProbe,
   getPrivateProbeHealthReport,
   installedWhatsappWebJsVersion,
@@ -47,6 +51,7 @@ import type {
   PollCharacterLimits,
   PollContentValidation,
   PollVoteUpdate,
+  PrivateDeliveryFallback,
   QuotedMessageChainOptions,
   ScheduledEventInput,
   SendMediaOptions,
@@ -396,12 +401,67 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     let result: OutboundSendResult | undefined;
     const chunks = splitTransportText(text);
     for (const [index, chunk] of chunks.entries()) {
-      result = await this.sendMessageWithPrivateAddressing('sendText', chatId, chunk, {
-        ...(index === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
-        ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
-      }, options);
+      result = await this.sendTextChunk(chatId, chunk, {
+        ...(options ?? {}),
+        ...(index === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : { quotedMessageId: undefined })
+      });
     }
     return result ?? {};
+  }
+
+  private async sendTextChunk(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
+    return this.sendMessageWithPrivateDeliveryFallback({
+      operation: 'sendText',
+      requestedChatId: chatId,
+      content: text,
+      sendOptions: {
+        ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+        ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
+      },
+      verifyOptions: options,
+      fallbackContent: (fallback) => formatPrivateDeliveryFallbackText(text, fallback.mentionedWids),
+      fallbackSendOptions: (fallback) => ({
+        ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {})
+      })
+    });
+  }
+
+  private async sendMessageWithPrivateDeliveryFallback(input: {
+    operation: string;
+    requestedChatId: string;
+    content: string;
+    sendOptions: Record<string, unknown>;
+    verifyOptions?: SendTextOptions | undefined;
+    fallbackContent: (fallback: PrivateDeliveryFallback) => string;
+    fallbackSendOptions: (fallback: PrivateDeliveryFallback) => Record<string, unknown>;
+    fallbackNoticeText?: (fallback: PrivateDeliveryFallback) => string | undefined;
+  }): Promise<OutboundSendResult> {
+    try {
+      return await this.sendMessageWithPrivateAddressing(input.operation, input.requestedChatId, input.content, input.sendOptions, input.verifyOptions);
+    } catch (error) {
+      const fallback = normalizePrivateDeliveryFallback(input.verifyOptions?.privateDeliveryFallback);
+      if (!fallback || !isPrivateWid(input.requestedChatId)) {
+        throw error;
+      }
+      const fallbackVerifyOptions: SendTextOptions = {
+        waitForServerAck: input.verifyOptions?.waitForServerAck ?? true,
+        ...(input.verifyOptions?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: input.verifyOptions.deliveryAckTimeoutMs } : {})
+      };
+      const noticeText = input.fallbackNoticeText?.(fallback)?.trim();
+      if (noticeText) {
+        await this.sendMessageWithPrivateAddressing(`${input.operation}.fallbackNotice`, fallback.chatId, noticeText, {
+          ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {})
+        }, fallbackVerifyOptions);
+      }
+      const fallbackResult = await this.sendMessageWithPrivateAddressing(input.operation, fallback.chatId, input.fallbackContent(fallback), input.fallbackSendOptions(fallback), fallbackVerifyOptions);
+      return {
+        ...fallbackResult,
+        privateDeliveryFallback: {
+          ...fallback,
+          reason: errorMessage(error)
+        }
+      };
+    }
   }
 
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
@@ -521,21 +581,48 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult> {
     const media = await this.messageMediaFromTransportFile(file, 'sendDocument');
-    return this.sendMessageWithPrivateAddressing('sendDocument', chatId, '', {
-      media,
-      sendMediaAsDocument: true,
-      quotedMessageId: options?.quotedMessageId
-    }, options);
+    return this.sendMessageWithPrivateDeliveryFallback({
+      operation: 'sendDocument',
+      requestedChatId: chatId,
+      content: '',
+      sendOptions: {
+        media,
+        sendMediaAsDocument: true,
+        quotedMessageId: options?.quotedMessageId
+      },
+      verifyOptions: options,
+      fallbackNoticeText: (fallback) => formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
+      fallbackContent: () => '',
+      fallbackSendOptions: (fallback) => ({
+        media,
+        sendMediaAsDocument: true,
+        ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {})
+      })
+    });
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
     const media = await this.messageMediaFromTransportFile(file, 'sendMedia');
-    return this.sendMessageWithPrivateAddressing('sendMedia', chatId, '', {
-      media,
-      ...(options?.caption ? { caption: options.caption } : {}),
-      ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
-      ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {})
-    }, options);
+    return this.sendMessageWithPrivateDeliveryFallback({
+      operation: 'sendMedia',
+      requestedChatId: chatId,
+      content: '',
+      sendOptions: {
+        media,
+        ...(options?.caption ? { caption: options.caption } : {}),
+        ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+        ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {})
+      },
+      verifyOptions: options,
+      fallbackNoticeText: (fallback) => options?.caption ? undefined : formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
+      fallbackContent: () => '',
+      fallbackSendOptions: (fallback) => ({
+        media,
+        ...(options?.caption ? { caption: formatPrivateDeliveryFallbackText(options.caption, fallback.mentionedWids) } : {}),
+        ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {}),
+        ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {})
+      })
+    });
   }
 
   async downloadMedia(messageId: string): Promise<DownloadedMedia | null> {
@@ -2165,7 +2252,7 @@ function privatePageSendOptions(
     parseVCards: true,
     ignoreQuoteErrors: true,
     ...options,
-    ...(verifyOptions?.waitForServerAck ? { waitUntilMsgSent: true } : {}),
+    waitUntilMsgSent: true,
     ...(Array.isArray(mentions) ? { mentionedJidList: mentions } : {})
   });
 }

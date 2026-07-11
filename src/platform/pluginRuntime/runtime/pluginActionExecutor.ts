@@ -360,14 +360,16 @@ export class PluginActionExecutor {
             payload: {
               kind: 'text',
               text: action.text,
-              ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {})
+              ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+              ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
             }
           });
           await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
           await this.deps.transport.sendText(action.chatId, action.text, {
             ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
-            ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
+            ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+            ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
           });
         }
         return {};
@@ -405,7 +407,8 @@ export class PluginActionExecutor {
       case 'message.sendDocument':
         await this.deps.transport.sendDocument(action.chatId, action.file, {
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
-          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+          ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
         });
         return {};
       case 'message.sendMedia':
@@ -413,7 +416,8 @@ export class PluginActionExecutor {
           ...(action.caption ? { caption: action.caption } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
           ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {}),
-          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+          ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
         });
         return {};
       case 'message.sendTextAndDocument':
@@ -715,7 +719,7 @@ export class PluginActionExecutor {
   ): TextAndDocumentGroupFallbackBucket[] {
     const buckets = new Map<string, TextAndDocumentGroupFallbackBucket>();
     for (const item of fallbackBatch) {
-      const fallback = item.action.privateFailureGroupFallback;
+      const fallback = item.action.privateDeliveryFallback;
       if (!fallback) {
         continue;
       }
@@ -783,8 +787,8 @@ export class PluginActionExecutor {
     action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>
   ): boolean {
     return Boolean(
-      action.privateFailureGroupFallback?.chatId.endsWith('@g.us') &&
-      action.privateFailureGroupFallback.mentionedWids.length > 0 &&
+      action.privateDeliveryFallback?.chatId.endsWith('@g.us') &&
+      action.privateDeliveryFallback.mentionedWids.length > 0 &&
       !action.chatId.endsWith('@g.us')
     );
   }
@@ -868,8 +872,8 @@ export class PluginActionExecutor {
       ...('quotedMessageId' in action && action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
       ...('text' in action && action.text ? { hasText: true } : {}),
       ...('requiredRemoteChatId' in action && action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
-      ...('privateFailureGroupFallback' in action && action.privateFailureGroupFallback ? {
-        privateFailureGroupFallback: action.privateFailureGroupFallback
+      ...('privateDeliveryFallback' in action && action.privateDeliveryFallback ? {
+        privateDeliveryFallback: action.privateDeliveryFallback
       } : {}),
       ...('successAudit' in action && action.successAudit ? { successAuditAction: action.successAudit.action } : {}),
       ...('failureAudit' in action && action.failureAudit ? { failureAuditAction: action.failureAudit.action } : {}),

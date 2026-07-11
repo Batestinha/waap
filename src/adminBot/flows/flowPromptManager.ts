@@ -9,7 +9,7 @@ import {
 import { prisma } from '../../platform/db/prisma';
 import type { AuditLogger } from '../../platform/audit/auditLog';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
-import type { PollVoteUpdate, TransportAdapter } from '../../platform/transport/transportTypes';
+import type { PollVoteUpdate, PrivateDeliveryFallback, PrivateDeliveryFallbackResult, TransportAdapter } from '../../platform/transport/transportTypes';
 import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
 import { UserLabelService } from '../../platform/identity/userLabel';
 import { resolveActorAliases } from '../../platform/identity/messageActor';
@@ -45,6 +45,7 @@ export interface FlowPromptPromptInput {
   options: FlowPromptOptionInput[];
   recipientWids: string[];
   mentionedWids?: string[] | undefined;
+  privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
   eligibleVoterWids?: string[] | undefined;
   selectionRule?: PollSelectionRule | undefined;
   minSelections?: number | undefined;
@@ -58,6 +59,7 @@ export interface FlowPromptPromptInput {
 export interface FlowPromptPromptResult {
   flowPromptId: string;
   messageIds: string[];
+  privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
 }
 
 export interface FlowPromptLock {
@@ -95,6 +97,7 @@ interface NormalizedFlowPromptPromptInput {
   options: FlowPromptOption[];
   recipientWids: string[];
   mentionedWids: string[];
+  privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
   eligibleVoterWids: string[];
   selectionRule: PollSelectionRule;
   minSelections: number;
@@ -142,23 +145,27 @@ export class FlowPromptManager {
 
     const messageIds: string[] = [];
     const pollMessageIds: string[] = [];
+    let privateDeliveryFallback: PrivateDeliveryFallbackResult | undefined;
     const optionChunks = chunkOptions(normalized.options, normalized.maxOptionsPerPoll);
     const pollContent = await transport.validatePollContent(normalized.question, normalized.options.map(renderPollOption));
     for (const recipientWid of normalized.recipientWids) {
+      const fallbackRequiresText = Boolean(normalized.privateDeliveryFallback);
       const autoUsesText = normalized.presentation === 'auto' && isGroupChatWid(recipientWid);
-      const promptRequiresText = normalized.presentation === 'text' || autoUsesText || !pollContent.titleFits;
-      const entriesRequireText = normalized.presentation === 'text' || autoUsesText || !pollContent.optionsFit;
+      const promptRequiresText = fallbackRequiresText || normalized.presentation === 'text' || autoUsesText || !pollContent.titleFits;
+      const entriesRequireText = fallbackRequiresText || normalized.presentation === 'text' || autoUsesText || !pollContent.optionsFit;
       const useTextEntries = entriesRequireText;
       if (promptRequiresText || useTextEntries) {
         const sent = await transport.sendText(recipientWid, normalized.question, {
-          ...(normalized.mentionedWids.length ? { mentionedWids: normalized.mentionedWids } : {})
+          ...(normalized.mentionedWids.length ? { mentionedWids: normalized.mentionedWids } : {}),
+          ...(normalized.privateDeliveryFallback ? { privateDeliveryFallback: normalized.privateDeliveryFallback } : {})
         });
+        privateDeliveryFallback ??= sent.privateDeliveryFallback;
         if (sent.messageId) {
           messageIds.push(sent.messageId);
           await this.db.flowPromptMessage.create({
             data: {
               flowPromptId: flowPrompt.id,
-              chatId: recipientWid,
+              chatId: sent.deliveryChatId ?? sent.privateDeliveryFallback?.chatId ?? recipientWid,
               pollWaMsgId: sent.messageId,
               messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT
             }
@@ -166,13 +173,16 @@ export class FlowPromptManager {
         }
       }
       if (useTextEntries) {
-        const sent = await transport.sendText(recipientWid, renderNumberedEntries(normalized.options));
+        const sent = await transport.sendText(recipientWid, renderNumberedEntries(normalized.options), {
+          ...(normalized.privateDeliveryFallback ? { privateDeliveryFallback: normalized.privateDeliveryFallback } : {})
+        });
+        privateDeliveryFallback ??= sent.privateDeliveryFallback;
         if (sent.messageId) {
           messageIds.push(sent.messageId);
           await this.db.flowPromptMessage.create({
             data: {
               flowPromptId: flowPrompt.id,
-              chatId: recipientWid,
+              chatId: sent.deliveryChatId ?? sent.privateDeliveryFallback?.chatId ?? recipientWid,
               pollWaMsgId: sent.messageId,
               messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT
             }
@@ -230,7 +240,11 @@ export class FlowPromptManager {
       }
     });
 
-    return { flowPromptId: flowPrompt.id, messageIds };
+    return {
+      flowPromptId: flowPrompt.id,
+      messageIds,
+      ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
+    };
   }
 
   async observeVote(
@@ -676,6 +690,7 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     options,
     recipientWids,
     mentionedWids: unique(input.mentionedWids ?? []),
+    ...(input.privateDeliveryFallback ? { privateDeliveryFallback: input.privateDeliveryFallback } : {}),
     eligibleVoterWids: unique(input.eligibleVoterWids ?? recipientWids),
     selectionRule,
     minSelections,

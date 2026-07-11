@@ -235,6 +235,93 @@ describe('flow step resolution', () => {
       payload: expect.objectContaining({ text: 'Fluxo expirado traduzido.' })
     }));
   });
+
+  it('moves a private flow session into the fallback group after fallback delivery', async () => {
+    class FallbackTransport extends MockTransportAdapter {
+      override async sendText(...args: Parameters<MockTransportAdapter['sendText']>): ReturnType<MockTransportAdapter['sendText']> {
+        const [chatId, text, options] = args;
+        await super.sendText(chatId, text, options);
+        if (!chatId.endsWith('@g.us') && options?.privateDeliveryFallback) {
+          return Promise.resolve({
+            messageId: 'fallback-message-1',
+            deliveryChatId: options.privateDeliveryFallback.chatId,
+            privateDeliveryFallback: {
+              ...options.privateDeliveryFallback,
+              reason: 'private refused'
+            }
+          });
+        }
+        return Promise.resolve({ messageId: 'message-1' });
+      }
+    }
+    const transport = new FallbackTransport();
+    const updates: unknown[] = [];
+    const textDefinition: FlowDefinition = {
+      flowType: 'test.private-fallback',
+      t,
+      initialStepId: 'place',
+      context: 'either',
+      timeoutMinutes: 10,
+      steps: {
+        place: {
+          id: 'place',
+          kind: 'text',
+          prompt: 'Where?'
+        }
+      }
+    };
+    const db = {
+      flowSession: {
+        create: async ({ data }: { data: any }) => ({
+          id: 'flow-session-1',
+          chatId: data.chatId,
+          identityId: data.identityId,
+          stateJson: data.stateJson,
+          expiresAt: data.expiresAt
+        }),
+        update: async (args: { data: unknown }) => {
+          updates.push(args.data);
+          return {};
+        }
+      },
+      menuOption: {
+        deleteMany: async () => ({}),
+        createMany: async () => ({ count: 0 })
+      }
+    };
+    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
+
+    await engine.startFlow({
+      definition: textDefinition,
+      message: message('/event', {
+        chatId: '118000720031768@lid',
+        senderWid: '118000720031768@lid'
+      }),
+      conversationChatId: '118000720031768@lid',
+      conversationContext: 'private',
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['351928338869@c.us']
+      }
+    });
+
+    expect(updates).toContainEqual(expect.objectContaining({
+      chatId: 'group@g.us',
+      conversationChatId: 'group@g.us',
+      conversationContext: 'GROUP'
+    }));
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      chatId: '118000720031768@lid',
+      payload: expect.objectContaining({
+        options: expect.objectContaining({
+          privateDeliveryFallback: {
+            chatId: 'group@g.us',
+            mentionedWids: ['351928338869@c.us']
+          }
+        })
+      })
+    }));
+  });
 });
 
 function message(body: string, overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {

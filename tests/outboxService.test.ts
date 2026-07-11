@@ -59,6 +59,31 @@ describe('OutboxService', () => {
     });
   });
 
+  it('passes private delivery fallback metadata for queued text payloads', async () => {
+    const fallback = {
+      chatId: 'group@g.us',
+      mentionedWids: ['351928338869@c.us']
+    };
+    const row = outboxRow({
+      payloadJson: { kind: 'text', text: 'hello', privateDeliveryFallback: fallback }
+    });
+    const db = {
+      outboxMessage: {
+        findMany: vi.fn(async () => [row]),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        update: vi.fn(async () => row)
+      }
+    };
+    const transport = transportMock();
+    const service = new OutboxService(db as never);
+
+    await expect(service.sendPending(transport)).resolves.toBe(1);
+
+    expect(transport.sendText).toHaveBeenCalledWith(row.chatId, 'hello', {
+      privateDeliveryFallback: fallback
+    });
+  });
+
   it('sends queued poll payloads with poll config', async () => {
     const row = outboxRow({
       payloadJson: {

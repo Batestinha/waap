@@ -81,7 +81,7 @@ describe('official.send-group-history', () => {
           mimeType: 'application/pdf',
           buffer: Buffer.from('%PDF-archive')
         },
-        privateFailureGroupFallback: {
+        privateDeliveryFallback: {
           chatId: 'group@g.us',
           mentionedWids: ['new@c.us']
         },
@@ -344,7 +344,7 @@ describe('official.send-group-history', () => {
         type: 'message.sendTextAndDocument',
         chatId: '351962326736@c.us',
         text: 'Catch up here.',
-        privateFailureGroupFallback: {
+        privateDeliveryFallback: {
           chatId: 'group@g.us',
           mentionedWids: ['351962326736@c.us']
         },

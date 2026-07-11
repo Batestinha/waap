@@ -1218,6 +1218,87 @@ describe('WhatsappWebJsAdapter', () => {
     })).rejects.toThrow('sendText failed for 351962326736@c.us; attempts: pn:351962326736@c.us error=WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).');
   });
 
+  it('falls private text sends back to a mentioned group message when configured', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.privatePageSendErrors.set('351962326736@c.us', new Error('WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).'));
+    fake.client.sendMessageIds = ['true_group@g.us_3EB0FALLBACK'];
+    fake.client.sendMessageAcks = [1];
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await expect(adapter.sendText('351962326736@c.us', 'Catch up here.', {
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['351962326736@c.us']
+      }
+    })).resolves.toMatchObject({
+      messageId: 'true_group@g.us_3EB0FALLBACK',
+      remoteChatId: 'group@g.us',
+      ack: 1,
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['351962326736@c.us'],
+        reason: expect.stringContaining('sendText failed for 351962326736@c.us')
+      }
+    });
+    expect(fake.client.sentMessages).toMatchObject([
+      {
+        chatId: '351962326736@c.us',
+        content: 'Catch up here.',
+        privatePage: true
+      },
+      {
+        chatId: 'group@g.us',
+        content: '@351962326736 Catch up here.',
+        options: { mentions: ['351962326736@c.us'] }
+      }
+    ]);
+  });
+
+  it('falls private document sends back to a group mention and document when configured', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.privatePageSendErrors.set('351962326736@c.us', new Error('WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).'));
+    fake.client.sendMessageIds = [
+      'true_group@g.us_3EB0NOTICE',
+      'true_group@g.us_3EB0DOCUMENT'
+    ];
+    fake.client.sendMessageAcks = [1, 1];
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await expect(adapter.sendDocument('351962326736@c.us', {
+      filename: 'history.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF')
+    }, {
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['351962326736@c.us']
+      }
+    })).resolves.toMatchObject({
+      messageId: 'true_group@g.us_3EB0DOCUMENT',
+      remoteChatId: 'group@g.us',
+      ack: 1,
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['351962326736@c.us'],
+        reason: expect.stringContaining('sendDocument failed for 351962326736@c.us')
+      }
+    });
+    expect(fake.client.sentMessages[1]).toMatchObject({
+      chatId: 'group@g.us',
+      content: '@351962326736',
+      options: { mentions: ['351962326736@c.us'] }
+    });
+    expect(fake.client.sentMessages[2]).toMatchObject({
+      chatId: 'group@g.us',
+      options: {
+        sendMediaAsDocument: true,
+        mentions: ['351962326736@c.us']
+      }
+    });
+  });
+
   it('waits for WhatsApp server ACK when requested', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.sendMessageIds = ['true_188321565282367@lid_3EB0ACK'];

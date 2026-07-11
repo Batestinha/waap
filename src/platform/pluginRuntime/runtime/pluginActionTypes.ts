@@ -1,4 +1,4 @@
-import type { GroupHistoryMessageCount, ScheduledEventInput, TransportFile } from '../../transport/transportTypes';
+import type { GroupHistoryMessageCount, PrivateDeliveryFallback, ScheduledEventInput, TransportFile } from '../../transport/transportTypes';
 
 export interface PluginActionAuditRecord {
   action: string;
@@ -6,10 +6,7 @@ export interface PluginActionAuditRecord {
   metadataJson?: Record<string, unknown> | undefined;
 }
 
-export interface PluginActionPrivateFailureGroupFallback {
-  chatId: string;
-  mentionedWids: string[];
-}
+export type PluginActionPrivateDeliveryFallback = PrivateDeliveryFallback;
 
 export type PluginAction =
   | {
@@ -18,6 +15,7 @@ export type PluginAction =
       text: string;
       quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
     }
   | {
       type: 'message.sendPoll';
@@ -37,6 +35,7 @@ export type PluginAction =
       file: TransportFile;
       quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
     }
   | {
       type: 'message.sendMedia';
@@ -46,6 +45,7 @@ export type PluginAction =
       quotedMessageId?: string | undefined;
       waitUntilMsgSent?: boolean | undefined;
       requiredRemoteChatId?: string | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
     }
   | {
       type: 'message.sendTextAndDocument';
@@ -53,7 +53,7 @@ export type PluginAction =
       text?: string | undefined;
       file: TransportFile;
       requiredRemoteChatId?: string | undefined;
-      privateFailureGroupFallback?: PluginActionPrivateFailureGroupFallback | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
       successAudit?: PluginActionAuditRecord | undefined;
       failureAudit?: PluginActionAuditRecord | undefined;
     }

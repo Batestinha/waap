@@ -2,11 +2,11 @@ import { OutboxStatus, Prisma, type OutboxMessage, type PrismaClient } from '@pr
 import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
-import type { ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
+import type { PrivateDeliveryFallback, ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
 import { resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
 
 export type OutboxPayload =
-  | { kind: 'text'; text: string; quotedMessageId?: string | undefined }
+  | { kind: 'text'; text: string; quotedMessageId?: string | undefined; privateDeliveryFallback?: PrivateDeliveryFallback | undefined }
   | { kind: 'poll'; question: string; options: string[]; allowMultipleAnswers?: boolean | undefined }
   | { kind: 'scheduled-event'; event: SerializedScheduledEvent };
 
@@ -91,7 +91,8 @@ export class OutboxService {
         const payload = readOutboxPayload(row);
         if (payload.kind === 'text') {
           await transport.sendText(row.chatId, payload.text, {
-            ...(payload.quotedMessageId ? { quotedMessageId: payload.quotedMessageId } : {})
+            ...(payload.quotedMessageId ? { quotedMessageId: payload.quotedMessageId } : {}),
+            ...(payload.privateDeliveryFallback ? { privateDeliveryFallback: payload.privateDeliveryFallback } : {})
           });
         } else if (payload.kind === 'poll') {
           await transport.sendPoll(row.chatId, payload.question, payload.options, {

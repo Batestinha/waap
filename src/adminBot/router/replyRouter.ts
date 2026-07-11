@@ -194,7 +194,8 @@ export async function executeParsedCommand(input: {
       response: result.response,
       transport: input.transport,
       outbox: input.outbox,
-      queue: input.queue
+      queue: input.queue,
+      ...(result.groupWid ? { privateDeliveryFallbackChatId: result.groupWid } : {})
     });
   }
 

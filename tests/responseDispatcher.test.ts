@@ -85,9 +85,45 @@ describe('dispatchCommandResponse', () => {
       }
     });
   });
+
+  it('adds private delivery fallback metadata for group-to-private replies', async () => {
+    const transport = new MockTransportAdapter();
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+
+    await dispatchCommandResponse({
+      message: normalizedMessage({
+        chatId: 'group@g.us',
+        senderWid: '118000720031768@lid',
+        authorWid: '118000720031768@lid',
+        context: 'group'
+      }),
+      actor: {
+        wid: '118000720031768@lid',
+        aliases: ['118000720031768@lid', '351928338869@c.us'],
+        fromMe: false
+      },
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_private_continuation', mutation: 'none' }),
+      response: { kind: 'text', text: 'Started.' },
+      transport,
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue).toHaveBeenCalledWith({
+      dedupeKey: 'command-response:message-1:118000720031768@lid:0:text',
+      chatId: '118000720031768@lid',
+      payload: {
+        kind: 'text',
+        text: 'Started.',
+        privateDeliveryFallback: {
+          chatId: 'group@g.us',
+          mentionedWids: ['351928338869@c.us']
+        }
+      }
+    });
+  });
 });
 
-function normalizedMessage(): NormalizedMessage {
+function normalizedMessage(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
   return {
     id: 'message-1',
     chatId: 'user@c.us',
@@ -100,6 +136,7 @@ function normalizedMessage(): NormalizedMessage {
     hasMedia: false,
     links: [],
     mentionedWids: [],
-    context: 'private'
+    context: 'private',
+    ...overrides
   };
 }

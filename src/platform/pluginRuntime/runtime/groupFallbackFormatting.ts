@@ -1,4 +1,8 @@
 import type { TransportFile } from '../../transport/transportTypes';
+import {
+  formatPrivateDeliveryFallbackText,
+  normalizePrivateDeliveryFallback
+} from '../../transport/privateDeliveryFallback';
 
 export interface TextDocumentGroupFallbackShape {
   chatId: string;
@@ -17,14 +21,9 @@ export function textDocumentGroupFallbackKey(input: TextDocumentGroupFallbackSha
 }
 
 export function formatGroupFallbackMentionText(text: string | undefined, mentionedWids: string[]): string {
-  const mentionPrefix = normalizeGroupFallbackMentionWids(mentionedWids)
-    .map((wid) => `@${wid.split('@')[0]}`)
-    .join(' ')
-    .trim();
-  const cleanText = text?.trim() ?? '';
-  return [mentionPrefix, cleanText].filter(Boolean).join(' ');
+  return formatPrivateDeliveryFallbackText(text ?? '', mentionedWids);
 }
 
 export function normalizeGroupFallbackMentionWids(mentionedWids: string[]): string[] {
-  return [...new Set(mentionedWids.map((wid) => wid.trim()).filter(Boolean))];
+  return normalizePrivateDeliveryFallback({ chatId: 'fallback@g.us', mentionedWids })?.mentionedWids ?? [];
 }

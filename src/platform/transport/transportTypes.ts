@@ -12,6 +12,15 @@ export interface OutboundSendAttempt {
   error?: string | undefined;
 }
 
+export interface PrivateDeliveryFallback {
+  chatId: string;
+  mentionedWids: string[];
+}
+
+export interface PrivateDeliveryFallbackResult extends PrivateDeliveryFallback {
+  reason: string;
+}
+
 export interface OutboundSendResult {
   messageId?: string;
   remoteChatId?: string;
@@ -19,6 +28,7 @@ export interface OutboundSendResult {
   addressMode?: OutboundAddressMode | undefined;
   deliveryChatId?: string | undefined;
   attempts?: OutboundSendAttempt[] | undefined;
+  privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
 }
 
 export interface SendTextOptions {
@@ -27,6 +37,7 @@ export interface SendTextOptions {
   requiredRemoteChatId?: string | undefined;
   waitForServerAck?: boolean | undefined;
   deliveryAckTimeoutMs?: number | undefined;
+  privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
 }
 
 export interface SendMediaOptions extends SendTextOptions {
@@ -864,7 +875,8 @@ function mockSendTextOptions(options: SendTextOptions | undefined, chunkIndex: n
     ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
     ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {}),
     ...(options?.waitForServerAck ? { waitForServerAck: options.waitForServerAck } : {}),
-    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {})
+    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {}),
+    ...(options?.privateDeliveryFallback ? { privateDeliveryFallback: options.privateDeliveryFallback } : {})
   };
   return Object.keys(chunkOptions).length > 0 ? chunkOptions : undefined;
 }
@@ -875,7 +887,8 @@ function cleanSendOptions(options: SendTextOptions | undefined): SendTextOptions
     ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
     ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {}),
     ...(options?.waitForServerAck ? { waitForServerAck: options.waitForServerAck } : {}),
-    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {})
+    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {}),
+    ...(options?.privateDeliveryFallback ? { privateDeliveryFallback: options.privateDeliveryFallback } : {})
   };
   return Object.keys(clean).length > 0 ? clean : undefined;
 }

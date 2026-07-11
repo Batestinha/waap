@@ -72,6 +72,42 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.rejected' }));
   });
 
+  it('passes generic private delivery fallback through text actions', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendText',
+        chatId: '118000720031768@lid',
+        text: 'Started.',
+        privateDeliveryFallback: {
+          chatId: 'group@g.us',
+          mentionedWids: ['351928338869@c.us']
+        }
+      }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'text',
+        chatId: '118000720031768@lid',
+        payload: {
+          text: 'Started.',
+          options: {
+            privateDeliveryFallback: {
+              chatId: 'group@g.us',
+              mentionedWids: ['351928338869@c.us']
+            }
+          }
+        }
+      }
+    ]);
+  });
+
   it('allows poll and scheduled event sends in ASSIST mode', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
@@ -892,7 +928,7 @@ describe('PluginActionExecutor', () => {
           chatId: '351962326736@c.us',
           text: 'Catch up here.',
           file,
-          privateFailureGroupFallback: {
+          privateDeliveryFallback: {
             chatId: 'group@g.us',
             mentionedWids: ['351962326736@c.us']
           },
@@ -912,7 +948,7 @@ describe('PluginActionExecutor', () => {
             ...file,
             buffer: Buffer.from('%PDF-regenerated')
           },
-          privateFailureGroupFallback: {
+          privateDeliveryFallback: {
             chatId: 'group@g.us',
             mentionedWids: ['351938368502@c.us']
           },
