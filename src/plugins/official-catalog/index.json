@@ -386,7 +386,7 @@
     {
       "pluginId": "official.community-events",
       "name": "Community Events",
-      "description": "Guided event polls, event subgroup lifecycle, and scoped calendar export for managed communities.",
+      "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
       "trust": "official",
       "category": "community",
       "tags": ["events", "polls", "calendar", "subgroups"],

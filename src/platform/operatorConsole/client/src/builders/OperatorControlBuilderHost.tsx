@@ -35,6 +35,12 @@ const EVENTS_DATE_TEMPLATE_TOKENS = [
   { token: 'hour', label: 'Hour' },
   { token: 'minute', label: 'Minute' }
 ];
+const EVENTS_UNPLANNED_TEMPLATE_TOKENS = [
+  { token: 'eventId', label: 'Event ID' },
+  { token: 'groupDisplayName', label: 'Group display name' },
+  { token: 'groupJoinUrl', label: 'Group join URL' },
+  { token: 'subgroupChatId', label: 'Subgroup chat ID' }
+];
 
 type EventQuestionType = 'text' | 'datetime' | 'choice';
 
@@ -82,6 +88,9 @@ interface EventsProfileDraft {
   group: {
     titleTemplate: string;
     cleanupOffsetHoursAfterStart: number;
+  };
+  unplanned: {
+    announcementTemplate: string;
   };
   calendar: {
     calendarId: string;
@@ -1076,6 +1085,10 @@ function OfficialEventsProfileBuilder(props: {
     ...current,
     group: { ...current.group, ...patch }
   }));
+  const updateUnplanned = (patch: Partial<EventsProfileDraft['unplanned']>) => setDraft((current) => ({
+    ...current,
+    unplanned: { ...current.unplanned, ...patch }
+  }));
   const updateCalendar = (patch: Partial<EventsProfileDraft['calendar']>) => setDraft((current) => ({
     ...current,
     calendar: { ...current.calendar, ...patch }
@@ -1259,6 +1272,17 @@ function OfficialEventsProfileBuilder(props: {
               responseClasses={draft.poll.responseClasses}
               onChange={(options) => updatePoll({ options })}
             />
+
+            <BuilderSection title="Unplanned Events">
+              <EventsTemplateBuilder
+                profile={draft}
+                label="Announcement template"
+                value={draft.unplanned.announcementTemplate}
+                multiline
+                extraVariables={EVENTS_UNPLANNED_TEMPLATE_TOKENS}
+                onChange={(announcementTemplate) => updateUnplanned({ announcementTemplate })}
+              />
+            </BuilderSection>
 
             <BuilderSection title="Calendar">
               <Typography.Text type="secondary">Write a scoped .ics export for event subscribers.</Typography.Text>
@@ -1794,9 +1818,10 @@ function EventsTemplateBuilder(props: {
   label: string;
   value: string;
   multiline?: boolean;
+  extraVariables?: BuilderTemplateVariable[] | undefined;
   onChange: (value: string) => void;
 }): ReactElement {
-  const variables = eventsTemplateVariables(props.profile);
+  const variables = [...eventsTemplateVariables(props.profile), ...(props.extraVariables ?? [])];
   return (
     <BuilderTokenTemplateInput
       label={props.label}
@@ -1916,6 +1941,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   const fallback = defaultEventProfileDraft(stringValue(profile.id, 'event'));
   const poll = asRecord(profile.poll);
   const group = asRecord(profile.group);
+  const unplanned = asRecord(profile.unplanned);
   const calendar = asRecord(profile.calendar);
   const questions = asArray(profile.questions)
     .map(asRecord)
@@ -1971,6 +1997,9 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     group: {
       titleTemplate: stringValue(group.titleTemplate, fallback.group.titleTemplate),
       cleanupOffsetHoursAfterStart: Number(group.cleanupOffsetHoursAfterStart ?? fallback.group.cleanupOffsetHoursAfterStart)
+    },
+    unplanned: {
+      announcementTemplate: stringValue(unplanned.announcementTemplate, fallback.unplanned.announcementTemplate)
     },
     calendar: {
       calendarId: stringValue(calendar.calendarId, fallback.calendar.calendarId),
@@ -2032,6 +2061,9 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       titleTemplate: draft.group.titleTemplate.trim(),
       cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
     },
+    unplanned: {
+      announcementTemplate: draft.unplanned.announcementTemplate.trim()
+    },
     calendar: {
       calendarId: draft.calendar.calendarId.trim(),
       durationMinutes: Number(draft.calendar.durationMinutes),
@@ -2068,6 +2100,9 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       titleTemplate: draft.group.titleTemplate.trim(),
       cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
     },
+    unplanned: {
+      announcementTemplate: draft.unplanned.announcementTemplate.trim()
+    },
     calendar
   };
   return record;
@@ -2095,6 +2130,9 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     group: {
       titleTemplate: '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
       cleanupOffsetHoursAfterStart: 48
+    },
+    unplanned: {
+      announcementTemplate: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}'
     },
     calendar: {
       calendarId: 'events',
@@ -2438,6 +2476,10 @@ function renderEventsTemplatePreview(template: string, profile: EventsProfileDra
     ['profileId', profile.id || 'event'],
     ['profileLabel', profile.label || 'Event'],
     ['creatorDisplayName', 'Operator'],
+    ['eventId', 'evt-1234abcd'],
+    ['groupDisplayName', profile.group.titleTemplate || 'Event group'],
+    ['groupJoinUrl', 'https://chat.whatsapp.com/example'],
+    ['subgroupChatId', 'event-group@g.us'],
     ['weekday', 'Sat'],
     ['dd', '18'],
     ['mm', '07'],
@@ -2521,6 +2563,9 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (!draft.group.titleTemplate) {
     throw new Error('Group title template is required.');
   }
+  if (!draft.unplanned.announcementTemplate) {
+    throw new Error('Unplanned announcement template is required.');
+  }
   if (!draft.poll.responseClasses.length) {
     throw new Error('Add at least one response class.');
   }
@@ -2572,6 +2617,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     throw new Error('Calendar location question must reference an existing question.');
   }
   const allowedTokens = new Set([...questionKeys, ...EVENTS_PROFILE_TEMPLATE_TOKENS.map((item) => item.token), ...EVENTS_DATE_TEMPLATE_TOKENS.map((item) => item.token)]);
+  const unplannedTokens = new Set([...allowedTokens, ...EVENTS_UNPLANNED_TEMPLATE_TOKENS.map((item) => item.token)]);
   for (const [label, template] of [
     ['Poll title template', draft.poll.titleTemplate],
     ['Group title template', draft.group.titleTemplate],
@@ -2582,6 +2628,12 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
       if (!allowedTokens.has(tokenName)) {
         throw new Error(`${label} references unknown token {${tokenName}}.`);
       }
+    }
+  }
+  for (const token of draft.unplanned.announcementTemplate.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+    const tokenName = token[1] ?? '';
+    if (!unplannedTokens.has(tokenName)) {
+      throw new Error(`Unplanned announcement template references unknown token {${tokenName}}.`);
     }
   }
 }

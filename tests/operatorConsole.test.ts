@@ -653,6 +653,9 @@ describe('operator console', () => {
         titleTemplate: '{profileLabel} {weekday}',
         cleanupOffsetHoursAfterStart: 48
       },
+      unplanned: {
+        announcementTemplate: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}'
+      },
       calendar: {
         calendarId: 'events',
         durationMinutes: 120,

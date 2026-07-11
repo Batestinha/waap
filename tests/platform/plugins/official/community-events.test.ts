@@ -57,6 +57,24 @@ describe('official.community-events', () => {
       timezone: 'Europe/Lisbon',
       creatorDisplayName: 'Alice'
     })).toBe('Bouldering in Sintra: Saturday, 11-07-26 By: Alice');
+    expect(renderEventTemplate({
+      template: profile.unplanned.announcementTemplate,
+      profile,
+      answers: {
+        place: 'Sintra',
+        style: 'Bouldering',
+        startsAt: startsAt!.toISOString()
+      },
+      startsAt: startsAt!,
+      timezone: 'Europe/Lisbon',
+      creatorDisplayName: 'Alice',
+      extraTokens: {
+        groupDisplayName: 'Bouldering in Sintra',
+        groupJoinUrl: 'https://chat.whatsapp.com/example',
+        subgroupChatId: 'event-group@g.us',
+        eventId: 'evt-1234abcd'
+      }
+    })).toBe('Alice created Bouldering in Sintra. Tap this link to join: https://chat.whatsapp.com/example');
     expect(createEventFlowDefinition({
       t: (key) => key,
       profiles: [profile],
@@ -96,12 +114,15 @@ describe('official.community-events', () => {
         'official.community-events.profile.climbing.question.style': 'Estilo de escalada',
         'official.community-events.profile.climbing.poll.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy} Por: {creatorDisplayName}',
         'official.community-events.profile.climbing.group.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}',
+        'official.community-events.profile.climbing.unplanned.announcementTemplate': '{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}',
         'official.community-events.profile.climbing.responseClass.event_group_member': 'Membro do grupo do evento',
         'official.community-events.profile.climbing.poll.option.going': 'Vou',
         'official.community-events.profile.climbing.poll.option.ride': 'Preciso de boleia'
       };
       const template = messages[key] ?? key;
-      return template.replace(/\{([A-Za-z0-9_]+)\}/g, (_match, name: string) => String(params?.[name] ?? ''));
+      return params
+        ? template.replace(/\{([A-Za-z0-9_]+)\}/g, (_match, name: string) => String(params[name] ?? ''))
+        : template;
     };
     const profile = localizeDefaultEventProfiles(parseEventsConfig({}).eventProfiles, t)[0]!;
     const definition = createEventFlowDefinition({
@@ -114,6 +135,7 @@ describe('official.community-events', () => {
     expect(profile.label).toBe('Escalada');
     expect(profile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Quando', 'Estilo de escalada']);
     expect(profile.poll.options.map((option) => option.label)).toEqual(['Vou', 'Preciso de boleia']);
+    expect(profile.unplanned.announcementTemplate).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
     expect(definition.steps.profile).toMatchObject({
       prompt: 'Que tipo de evento?',
       options: [{ label: 'Escalada', value: 'climbing' }],
@@ -141,6 +163,7 @@ describe('official.community-events', () => {
     expect(localizedSavedProfile.poll.closeOffsetHoursBeforeStart).toBe(12);
     expect(localizedSavedProfile.group.cleanupOffsetHoursAfterStart).toBe(72);
     expect(localizedSavedProfile.label).toBe('Escalada');
+    expect(localizedSavedProfile.unplanned.announcementTemplate).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
     expect(localizedSavedProfile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Quando', 'Estilo de escalada']);
 
     const editedProfile = parseEventsConfig({
@@ -210,12 +233,28 @@ describe('official.community-events', () => {
     expect(() => parseEventsConfig({
       eventProfiles: [{
         ...profile,
+        unplanned: {
+          announcementTemplate: '{creatorDisplayName} {groupDisplayName} {groupJoinUrl}'
+        },
         poll: {
           ...profile.poll,
-          titleTemplate: '{style} {missingPlace}'
+          titleTemplate: '{style} {groupJoinUrl}'
         }
       }]
-    })).toThrow(/unknown template variable \{missingPlace\}/);
+    })).toThrow(/unknown template variable \{groupJoinUrl\}/);
+
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...profile,
+        unplanned: {
+          announcementTemplate: '{creatorDisplayName} {missingLink}'
+        },
+        poll: {
+          ...profile.poll,
+          titleTemplate: '{style} {place}'
+        }
+      }]
+    })).toThrow(/unknown template variable \{missingLink\}/);
 
     expect(() => parseEventsConfig({
       eventProfiles: [{
@@ -872,7 +911,7 @@ describe('official.community-events', () => {
             profileId: 'climbing',
             answers: {
               place: 'Sintra',
-              startsAt: '2026-07-11 09:30',
+              startsAt: eventInputDateHoursFromNow(24),
               style: 'Bouldering'
             },
             pollWaMsgId: 'poll-adopt',
@@ -892,7 +931,7 @@ describe('official.community-events', () => {
           groupLifecycleStatus: 'poll_open',
           calendarStatus: 'included',
           pollWaMsgId: 'poll-adopt',
-          pollQuestion: 'Bouldering in Sintra: Saturday, 11-07-26 By: Operator'
+          pollQuestion: expect.stringContaining('Bouldering in Sintra')
         });
         expect(getEvent(db, result.event.id)).toMatchObject({
           origin: 'adopted_poll',
@@ -915,7 +954,7 @@ describe('official.community-events', () => {
           dedupeKey: `${EVENTS_JOBS.close}:${result.event.id}`
         }));
         const calendarPath = path.join(rootDir, 'profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
-        expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra: Saturday\\, 11-07-26');
+        expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra');
       } finally {
         registry.closeAll();
       }
@@ -972,7 +1011,7 @@ describe('official.community-events', () => {
             profileId: 'climbing',
             answers: {
               place: 'Sintra',
-              startsAt: '2026-07-11 09:30',
+              startsAt: eventInputDateHoursFromNow(24),
               style: 'Bouldering'
             },
             pollWaMsgId: 'poll-adopt',
@@ -1028,7 +1067,7 @@ describe('official.community-events', () => {
             profileId: 'climbing',
             answers: {
               place: 'Sintra',
-              startsAt: '2026-07-11 09:30',
+              startsAt: eventInputDateHoursFromNow(24),
               style: 'Bouldering'
             },
             subgroupChatId: 'event-group@g.us',
@@ -1056,7 +1095,7 @@ describe('official.community-events', () => {
         expect(registerManagedGroup).toHaveBeenCalledWith({
           scopeId: 'scope-1',
           chatId: 'event-group@g.us',
-          displayName: 'Bouldering in Sintra: Saturday, 11-07-26'
+          displayName: expect.stringContaining('Bouldering in Sintra')
         });
         expect(pollVotesFor).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
@@ -1110,7 +1149,7 @@ describe('official.community-events', () => {
             profileId: 'climbing',
             answers: {
               place: 'Sintra',
-              startsAt: '2026-07-11 09:30',
+              startsAt: eventInputDateHoursFromNow(24),
               style: 'Bouldering'
             },
             subgroupChatId: 'event-group@g.us',
@@ -1402,6 +1441,20 @@ describe('official.community-events', () => {
     }
   });
 });
+
+function eventInputDateHoursFromNow(hours: number): string {
+  const parts = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Lisbon',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(new Date(Date.now() + hours * 3_600_000));
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${value('year')}-${value('month')}-${value('day')} ${value('hour')}:${value('minute')}`;
+}
 
 function adoptionContext(input: {
   rootDir: string;

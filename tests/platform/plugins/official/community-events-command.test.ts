@@ -10,8 +10,8 @@ import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../.
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
 import { eventsPlugin } from '../../../../src/plugins/official/community-events';
-import { eventsManifest, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
-import { eventsDatabase, getEvent, insertEvent, newEventId, type StoredEventRecord } from '../../../../src/plugins/official/community-events/store';
+import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
+import { eventsDatabase, getEvent, insertEvent, listCalendarEvents, newEventId, type StoredEventRecord } from '../../../../src/plugins/official/community-events/store';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 
 describe('official.community-events command flow startup', () => {
@@ -112,7 +112,7 @@ describe('official.community-events command flow startup', () => {
       history: [],
       data: startInput.initialData
     };
-    for (const answer of ['Sintra', '2026-07-11 09:30', 'Bouldering', '1']) {
+    for (const answer of ['Sintra', eventInputDateHoursFromNow(24), 'Bouldering', '1']) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
       state = resolution.state;
@@ -143,6 +143,189 @@ describe('official.community-events command flow startup', () => {
         text: eventsManifest.defaultMessages['official.community-events.permissionDenied']
       }
     });
+  });
+
+  it('creates unplanned event groups immediately and sends a join-link announcement instead of a poll', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const router = new CommandRouter({
+          authorize: vi.fn().mockResolvedValue({
+            allowed: true,
+            scopeId: 'scope-1',
+            groupId: 'group-1',
+            groupWid: 'group@g.us',
+            managementMode: 'MANAGE'
+          })
+        } as never, undefined, false, i18nForEvents());
+        const flowEngine = {
+          startFlow: vi.fn().mockResolvedValue('flow-session-1'),
+          registerPromptHandler: vi.fn(),
+          getSessionSnapshot: vi.fn()
+        };
+        const doasPublishPoll = vi.fn();
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+        const createManagedCommunitySubgroup = vi.fn(async (input: { title: string; participantWids: string[] }) => ({
+          created: {
+            chatId: 'event-group@g.us',
+            title: input.title,
+            participants: Object.fromEntries(input.participantWids.map((wid) => [
+              wid,
+              { statusCode: 200, message: 'added', isGroupCreator: false, isInviteV4Sent: false }
+            ]))
+          },
+          participantCount: input.participantWids.length
+        }));
+        const ensureChatArchivePolicyForScope = vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] });
+        const getGroupInviteCode = vi.fn().mockResolvedValue('invite-code');
+        eventsPlugin.registerCommands?.({
+          router,
+          permissions: {} as never,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          flowEngine: flowEngine as never,
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: i18nForEvents(),
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          configFor: vi.fn().mockResolvedValue({ enabled: true, timezone: 'Europe/Lisbon' }),
+          enabledFor: vi.fn().mockResolvedValue(true),
+          setConfig: vi.fn().mockResolvedValue(undefined),
+          catalog: {
+            listManifests: vi.fn(() => [eventsManifest]),
+            enabledFor: vi.fn().mockResolvedValue(true),
+            configFor: vi.fn().mockResolvedValue({})
+          },
+          communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
+          communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+          ensureChatArchivePolicyForScope,
+          createManagedCommunitySubgroup,
+          getGroupInviteCode,
+          doasPublishPoll,
+          explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
+          enqueuePluginJob
+        });
+
+        const body = '/event';
+        const message = normalizedMessage({
+          body,
+          chatId: 'group@g.us',
+          senderWid: 'creator@c.us',
+          authorWid: 'creator@c.us',
+          senderDisplayName: 'Alice',
+          context: 'group'
+        });
+        const command = parseCommand(body, message.mentionedWids);
+        if (!command) {
+          throw new Error('Expected /event to parse as a command.');
+        }
+        const result = await router.route({
+          message,
+          command,
+          transport: new MockTransportAdapter(),
+          actor: {
+            wid: 'creator@c.us',
+            aliases: ['creator@c.us'],
+            fromMe: false
+          }
+        });
+        expect(result.response).toMatchObject({
+          kind: 'text',
+          text: eventsManifest.defaultMessages['official.community-events.startedPrivate']
+        });
+
+        const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
+        const definition = startInput.definition;
+        let state: any = {
+          currentStepId: definition.initialStepId,
+          history: [],
+          data: startInput.initialData
+        };
+        for (const answer of ['Sintra', eventInputDateHoursFromNow(2), 'Bouldering', '1']) {
+          const resolution = resolveFlowStepInput(definition, state, answer);
+          expect(['continue', 'complete']).toContain(resolution.status);
+          state = resolution.state;
+        }
+        flowEngine.getSessionSnapshot.mockResolvedValue({
+          id: 'flow-session-1',
+          flowType: definition.flowType,
+          scopeId: 'scope-1',
+          state
+        });
+        const handler = flowEngine.registerPromptHandler.mock.calls[0]?.[1];
+        const activeTransport = new MockTransportAdapter();
+        await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
+
+        expect(doasPublishPoll).not.toHaveBeenCalled();
+        expect(createManagedCommunitySubgroup).toHaveBeenCalledWith(expect.objectContaining({
+          scopeId: 'scope-1',
+          actorWid: 'creator@c.us',
+          title: expect.stringContaining('Bouldering in Sintra'),
+          participantWids: ['creator@c.us'],
+          parentCommunityWid: 'community@g.us'
+        }));
+        expect(ensureChatArchivePolicyForScope).toHaveBeenCalledWith('scope-1');
+        expect(getGroupInviteCode).toHaveBeenCalledWith('event-group@g.us');
+        const event = listCalendarEvents(eventsDatabase(registry), 'scope-1')[0]!;
+        expect(event).toMatchObject({
+          origin: 'unplanned',
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          announcementGroupWid: 'announce@g.us'
+        });
+        expect(event.pollWaMsgId).toBeUndefined();
+        expect(event.pollOptions).toEqual([]);
+        expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.cleanup,
+          scopeId: 'scope-1',
+          payload: { eventId: event.id, attempt: 0 },
+          dedupeKey: `${EVENTS_JOBS.cleanup}:${event.id}:unplanned`
+        }));
+        expect(activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'announce@g.us',
+            kind: 'text',
+            payload: {
+              text: expect.stringContaining('Alice created')
+            }
+          }),
+          expect.objectContaining({
+            chatId: 'creator@c.us',
+            kind: 'text',
+            payload: {
+              text: eventsManifest.defaultMessages['official.community-events.unplannedPublished']
+            }
+          })
+        ]));
+        const announcement = activeTransport.sentMessages.find((entry) => entry.chatId === 'announce@g.us');
+        expect(announcement?.payload).toMatchObject({
+          text: expect.stringContaining('https://chat.whatsapp.com/invite-code')
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
   });
 
   it('lets the event creator cancel a scheduled event after confirmation', async () => {
@@ -358,6 +541,20 @@ function i18nForEvents(): I18nService {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
   return i18n;
+}
+
+function eventInputDateHoursFromNow(hours: number): string {
+  const parts = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Lisbon',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(new Date(Date.now() + hours * 3_600_000));
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${value('year')}-${value('month')}-${value('day')} ${value('hour')}:${value('minute')}`;
 }
 
 async function createCancellationHarness(rootDir: string, overrides: {
