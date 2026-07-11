@@ -14,5 +14,6 @@
   "official.onboarding-rules.usageAutoApprove": "Utilizacao: /joinpolicy autoapprove on|off",
   "official.onboarding-rules.usageAutoReject": "Utilizacao: /joinpolicy autoreject on|off",
   "official.onboarding-rules.probationStatus": "periodoProbatorio ativo={enabled} duracaoSegundos={durationSeconds}",
-  "official.onboarding-rules.captchaPrompt": "Captcha para {user}: responde com {answer}"
+  "official.onboarding-rules.captchaPrompt": "Captcha para {user}: responde com {answer}",
+  "official.onboarding-rules.newcomerGuideIntro": "Aqui estao as coisas em que posso ajudar neste grupo:"
 }

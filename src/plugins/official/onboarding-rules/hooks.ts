@@ -1,6 +1,8 @@
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { PluginParticipantChangeEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
+import type { TranslateFn } from '../../../platform/i18n';
+import { buildScopeNewcomerGuideMessages } from '../../../adminBot/router/scopeGuide';
 import { addSeconds } from '../shared';
 import { generateCaptcha } from './captcha';
 import { parseOnboardingConfig } from './config';
@@ -94,6 +96,22 @@ export function createOnboardingHooks(context: PluginRuntimeContext): PluginRunt
               payload: { userWid, groupWid: event.groupWid }
             });
           }
+          if (config.newcomerGuide.enabled) {
+            const guideMessages = await buildNewcomerGuideMessages(context, event, userWid, t, config.newcomerGuide.maxEntries);
+            if (guideMessages.length > 0) {
+              actions.push({
+                type: 'message.sendText',
+                chatId: config.newcomerGuide.delivery === 'private' ? userWid : event.chatId,
+                text: [t('official.onboarding-rules.newcomerGuideIntro'), ...guideMessages].join('\n\n'),
+                ...(config.newcomerGuide.delivery === 'private' ? {
+                  privateDeliveryFallback: {
+                    chatId: event.chatId,
+                    mentionedWids: [userWid]
+                  }
+                } : {})
+              });
+            }
+          }
         }
         return actions;
       }
@@ -181,4 +199,40 @@ function jobPayload(payload: unknown): { userWid: string; groupWid?: string | un
   return typeof record.userWid === 'string'
     ? { userWid: record.userWid, ...(typeof record.groupWid === 'string' ? { groupWid: record.groupWid } : {}) }
     : undefined;
+}
+
+async function buildNewcomerGuideMessages(
+  context: PluginRuntimeContext,
+  event: PluginParticipantChangeEvent,
+  userWid: string,
+  t: TranslateFn,
+  maxEntries: number
+): Promise<string[]> {
+  const commands = context.commandInventory?.() ?? [];
+  if (commands.length === 0) {
+    return [];
+  }
+  const botCapabilities = event.groupWid && context.botCapabilitiesFor
+    ? await safeRead(() => context.botCapabilitiesFor!(event.groupWid!))
+    : undefined;
+  return buildScopeNewcomerGuideMessages({
+    commands,
+    scopeId: event.scopeId,
+    ...(event.groupId ? { groupId: event.groupId } : {}),
+    ...(event.groupWid ? { groupWid: event.groupWid } : {}),
+    actorWid: userWid,
+    t,
+    ...(context.catalog ? { catalog: context.catalog } : {}),
+    ...(botCapabilities ? { botCapabilities } : {}),
+    ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
+    maxEntries
+  });
+}
+
+async function safeRead<T>(read: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch {
+    return undefined;
+  }
 }

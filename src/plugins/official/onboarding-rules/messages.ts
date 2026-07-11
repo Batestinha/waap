@@ -16,5 +16,6 @@ export const onboardingMessages: MessageCatalog = {
   'official.onboarding-rules.usageAutoApprove': 'Usage: /joinpolicy autoapprove on|off',
   'official.onboarding-rules.usageAutoReject': 'Usage: /joinpolicy autoreject on|off',
   'official.onboarding-rules.probationStatus': 'probation={enabled} durationSeconds={durationSeconds}',
-  'official.onboarding-rules.captchaPrompt': 'Captcha for {user}: reply with {answer}'
+  'official.onboarding-rules.captchaPrompt': 'Captcha for {user}: reply with {answer}',
+  'official.onboarding-rules.newcomerGuideIntro': 'Here are the things I can help with in this group:'
 };

@@ -21,6 +21,11 @@ export const onboardingConfigSchema = z.object({
     enabled: z.boolean().default(false),
     durationSeconds: z.number().int().positive().default(86_400)
   }).default({}),
+  newcomerGuide: z.object({
+    enabled: z.boolean().default(false),
+    delivery: z.enum(['private', 'group']).default('private'),
+    maxEntries: z.number().int().positive().max(50).default(20)
+  }).default({}),
   membershipRequests: z.object({
     autoApprove: z.boolean().default(false),
     autoReject: z.boolean().default(false),

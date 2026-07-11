@@ -14,6 +14,12 @@ interface HelpVisibility {
   unavailableReason?: string | undefined;
 }
 
+export interface HelpAudience {
+  knownType?: KnownAccountType | undefined;
+  accessPlanes: AccessPlane[];
+  principals?: CommandPrincipal[] | undefined;
+}
+
 export interface HelpCommandOptions {
   db?: PrismaClient | undefined;
   access?: IdentityAccessService | undefined;
@@ -42,7 +48,7 @@ export function registerHelpCommand(router: CommandRouter, options: HelpCommandO
 
 export function buildHelpMessages(
   commands: RegisteredCommand[],
-  audience: { knownType?: KnownAccountType | undefined; accessPlanes: AccessPlane[]; principals?: CommandPrincipal[] | undefined },
+  audience: HelpAudience,
   t: TranslateFn
 ): string[] {
   const visibleCommands = commands
@@ -85,9 +91,9 @@ export function buildHelpMessages(
   return messages;
 }
 
-function isCommandVisibleInHelp(
+export function isCommandVisibleInHelp(
   command: RegisteredCommand,
-  audience: { knownType?: KnownAccountType | undefined; accessPlanes: AccessPlane[]; principals?: CommandPrincipal[] | undefined }
+  audience: HelpAudience
 ): boolean {
   const help = command.metadata.help;
   if (!help || help.hidden) {
@@ -142,7 +148,7 @@ function hasRequiredPrincipal(
   return required.some((principal) => principals.has(principal));
 }
 
-function compareHelpCommands(left: RegisteredCommand, right: RegisteredCommand): number {
+export function compareHelpCommands(left: RegisteredCommand, right: RegisteredCommand): number {
   const leftHelp = left.metadata.help;
   const rightHelp = right.metadata.help;
   if (!leftHelp || !rightHelp) {

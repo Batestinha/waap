@@ -5,10 +5,15 @@ import { logger } from '../../../../src/platform/logging/logger';
 import type { PluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import type { PluginDataStore } from '../../../../src/platform/pluginRuntime/manager/pluginDataStore';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type {
+  PluginGroupCapabilities,
+  PluginPermissionExplanation,
+  PluginRuntimeCatalog,
+  PluginRuntimeContext
+} from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { PrivateRecipientResolution } from '../../../../src/platform/identity/privateRecipientResolver';
 import type { BotPlugin } from '../../../../src/platform/pluginRuntime/types';
-import type { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
+import type { CommandRouter, RegisteredCommand } from '../../../../src/adminBot/router/commandRouter';
 import { CommandRouter as Router } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from '../../../../src/platform/transport/transportTypes';
@@ -46,6 +51,19 @@ export function runtimeContext(input: {
   audit?: PluginRuntimeContext['audit'] | undefined;
   exportChatArchive?: PluginRuntimeContext['exportChatArchive'] | undefined;
   resolvePrivateRecipient?: ((wid: string) => Promise<PrivateRecipientResolution>) | undefined;
+  commandInventory?: (() => RegisteredCommand[]) | undefined;
+  catalog?: PluginRuntimeCatalog | undefined;
+  botCapabilitiesFor?: ((groupWid: string) => Promise<PluginGroupCapabilities | undefined>) | undefined;
+  explainPermission?: ((input: {
+    actorWid: string;
+    action: string;
+    scopeId: string;
+    pluginId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    requiresCurrentManagedGroupMembership?: boolean | undefined;
+    allowCurrentManagedGroupMember?: boolean | undefined;
+  }) => Promise<PluginPermissionExplanation>) | undefined;
 }): PluginRuntimeContext {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), input.manifest.messageNamespace, input.manifest.defaultMessages);
@@ -62,7 +80,11 @@ export function runtimeContext(input: {
     configFor: vi.fn().mockResolvedValue(input.config ?? {}),
     enabledFor: vi.fn().mockResolvedValue(true),
     ...(input.resolvePrivateRecipient ? { resolvePrivateRecipient: input.resolvePrivateRecipient } : {}),
-    ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive } : {})
+    ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive } : {}),
+    ...(input.commandInventory ? { commandInventory: input.commandInventory } : {}),
+    ...(input.catalog ? { catalog: input.catalog } : {}),
+    ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
+    ...(input.explainPermission ? { explainPermission: input.explainPermission } : {})
   };
 }
 

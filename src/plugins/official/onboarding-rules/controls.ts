@@ -1,6 +1,11 @@
 import { defineControl } from '../../../platform/operatorConsole/controlCatalog/define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../platform/operatorConsole/controlCatalog/types';
 
+const newcomerGuideDeliveryOptions = [
+  { value: 'private', label: 'Private chat' },
+  { value: 'group', label: 'Group chat' }
+];
+
 function control(path: string, label: string, description: string, order: number, schema: ControlSchemaMetadata, ui: ControlUiHint): ControlDescriptor {
   return defineControl({
     id: `plugin.official.onboarding-rules.${path}`,
@@ -37,8 +42,11 @@ export const onboardingRulesControls: ControlDescriptor[] = [
   control('captcha.removeOnTimeout', 'Remove on timeout', 'Remove users who miss captcha timeout.', 100, { type: 'boolean' }, { widget: 'toggle' }),
   control('probation.enabled', 'Probation', 'Enable probation for new members.', 110, { type: 'boolean' }, { widget: 'toggle' }),
   control('probation.durationSeconds', 'Probation duration', 'Seconds a new member remains on probation.', 120, { type: 'number', unit: 'seconds', min: 1, max: 2592000 }, { widget: 'duration' }),
-  control('membershipRequests.autoApprove', 'Auto approve requests', 'Automatically approve membership requests.', 130, { type: 'boolean' }, { widget: 'toggle' }),
-  control('membershipRequests.autoReject', 'Auto reject requests', 'Automatically reject membership requests.', 140, { type: 'boolean' }, { widget: 'toggle' }),
-  control('membershipRequests.rejectKnownBlocked', 'Reject blocked users', 'Reject users previously blocked by onboarding policy.', 150, { type: 'boolean' }, { widget: 'toggle' }),
-  control('joinLog.enabled', 'Join log', 'Log join events for this scope.', 160, { type: 'boolean' }, { widget: 'toggle' })
+  control('newcomerGuide.enabled', 'Newcomer guide', 'Send new members a scoped guide of commands they can use.', 130, { type: 'boolean' }, { widget: 'toggle' }),
+  control('newcomerGuide.delivery', 'Guide delivery', 'Where to send the newcomer guide.', 140, { type: 'enum', enum: newcomerGuideDeliveryOptions }, { widget: 'segmented', options: newcomerGuideDeliveryOptions }),
+  control('newcomerGuide.maxEntries', 'Guide command limit', 'Maximum command entries to include in the newcomer guide.', 150, { type: 'number', unit: 'items', min: 1, max: 50 }, { widget: 'number' }),
+  control('membershipRequests.autoApprove', 'Auto approve requests', 'Automatically approve membership requests.', 160, { type: 'boolean' }, { widget: 'toggle' }),
+  control('membershipRequests.autoReject', 'Auto reject requests', 'Automatically reject membership requests.', 170, { type: 'boolean' }, { widget: 'toggle' }),
+  control('membershipRequests.rejectKnownBlocked', 'Reject blocked users', 'Reject users previously blocked by onboarding policy.', 180, { type: 'boolean' }, { widget: 'toggle' }),
+  control('joinLog.enabled', 'Join log', 'Log join events for this scope.', 190, { type: 'boolean' }, { widget: 'toggle' })
 ];
