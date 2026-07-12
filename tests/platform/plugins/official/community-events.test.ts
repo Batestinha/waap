@@ -194,6 +194,37 @@ describe('official.community-events', () => {
     expect(profile.allowScopeMemberCreation).toBe(true);
   });
 
+  it('normalizes saved single start question event profiles to split date and time questions', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const {
+      startsAtDateQuestionKey: _startsAtDateQuestionKey,
+      startsAtTimeQuestionKey: _startsAtTimeQuestionKey,
+      questions: _questions,
+      ...legacyBaseProfile
+    } = baseProfile;
+    const profile = parseEventsConfig({
+      eventProfiles: [{
+        ...legacyBaseProfile,
+        startsAtQuestionKey: 'startsAt',
+        questions: [
+          { key: 'place', prompt: 'Where', type: 'text', required: true },
+          { key: 'startsAt', prompt: 'When', type: 'text', required: true },
+          { key: 'style', prompt: 'Style', type: 'text', required: true }
+        ]
+      }]
+    }).eventProfiles[0]!;
+
+    expect(profile).not.toHaveProperty('startsAtQuestionKey');
+    expect(profile.startsAtDateQuestionKey).toBe('startDate');
+    expect(profile.startsAtTimeQuestionKey).toBe('startTime');
+    expect(profile.questions).toEqual([
+      { key: 'place', prompt: 'Where', type: 'text', required: true, choices: [] },
+      { key: 'startDate', prompt: 'Date', type: 'date', required: true, choices: [] },
+      { key: 'startTime', prompt: 'Time', type: 'time', required: true, choices: [] },
+      { key: 'style', prompt: 'Style', type: 'text', required: true, choices: [] }
+    ]);
+  });
+
   it('ignores legacy root announcement and calendar settings', () => {
     const config = parseEventsConfig({
       enabled: true,
