@@ -591,6 +591,50 @@ select {
   background: rgba(255, 255, 255, 0.02);
 }
 
+.events-sortable-question {
+  min-width: 0;
+}
+
+.events-sortable-question-dragging {
+  position: relative;
+  z-index: 2;
+}
+
+.events-sortable-question-dragging .guided-builder-card {
+  border-color: rgba(64, 128, 255, 0.5);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+
+.events-question-card {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.events-question-card-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.events-question-drag-handle.ant-btn {
+  width: 32px;
+  height: 32px;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: grab;
+}
+
+.events-question-drag-handle.ant-btn:active {
+  cursor: grabbing;
+}
+
+.events-question-drag-handle.ant-btn:hover,
+.events-question-drag-handle.ant-btn:focus-visible {
+  color: rgba(255, 255, 255, 0.88);
+}
+
 .guided-builder-grid,
 .events-row-grid {
   display: grid;
@@ -1302,6 +1346,16 @@ select {
   .guided-builder-grid,
   .events-row-grid {
     grid-template-columns: 1fr;
+  }
+
+  .events-question-card {
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .events-question-drag-handle.ant-btn {
+    width: 28px;
+    height: 28px;
   }
 
   .group-card-grid,

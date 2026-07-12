@@ -1,7 +1,11 @@
-import type { ReactElement } from 'react';
+import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Select, Space, Statistic, Tag, Typography } from 'antd';
-import { CheckCircle2, Copy, Download, ExternalLink, Eye, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Select, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
+import { CheckCircle2, Copy, Download, ExternalLink, Eye, GripVertical, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
@@ -50,6 +54,7 @@ interface EventsQuestionChoiceDraft {
 }
 
 interface EventsQuestionDraft {
+  draftId: string;
   key: string;
   prompt: string;
   type: EventQuestionType;
@@ -1695,8 +1700,25 @@ function EventsQuestionBuilder(props: {
   questions: EventsQuestionDraft[];
   onChange: (questions: EventsQuestionDraft[]) => void;
 }): ReactElement {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+  const questionIds = props.questions.map((question) => question.draftId);
   const update = (index: number, patch: Partial<EventsQuestionDraft>) => {
     props.onChange(props.questions.map((question, questionIndex) => questionIndex === index ? { ...question, ...patch } : question));
+  };
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) {
+      return;
+    }
+    const oldIndex = questionIds.indexOf(String(active.id));
+    const newIndex = questionIds.indexOf(String(over.id));
+    if (oldIndex === -1 || newIndex === -1) {
+      return;
+    }
+    props.onChange(arrayMove(props.questions, oldIndex, newIndex));
   };
   const updateType = (index: number, type: EventQuestionType) => {
     const question = props.questions[index];
@@ -1714,6 +1736,7 @@ function EventsQuestionBuilder(props: {
         <Button
           icon={<Plus size={15} />}
           onClick={() => props.onChange([...props.questions, {
+            draftId: uniqueDraftId(props.questions, 'question-card', 'draftId'),
             key: uniqueDraftId(props.questions, 'question', 'key'),
             prompt: 'Question',
             type: 'text',
@@ -1725,44 +1748,94 @@ function EventsQuestionBuilder(props: {
         </Button>
       }
     >
-      <BuilderItemList>
-        {props.questions.map((question, index) => (
-          <BuilderItemCard key={`${index}-${question.key}`}>
-            <div className="guided-builder-grid events-row-grid">
-              <label className="events-field">
-                <span>Key</span>
-                <Input value={question.key} onChange={(event) => update(index, { key: event.target.value })} />
-              </label>
-              <label className="events-field">
-                <span>Prompt</span>
-                <Input value={question.prompt} onChange={(event) => update(index, { prompt: event.target.value })} />
-              </label>
-              <label className="events-field">
-                <span>Answer type</span>
-                <Select
-                  value={question.type}
-                  options={[
-                    { value: 'text', label: 'Open ended' },
-                    { value: 'choice', label: 'Answer choices' },
-                    { value: 'date', label: 'Date' },
-                    { value: 'time', label: 'Time' }
-                  ]}
-                  onChange={(value) => updateType(index, value)}
-                />
-              </label>
-              <Checkbox checked={question.required} onChange={(event) => update(index, { required: event.target.checked })}>Required</Checkbox>
-              <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => props.onChange(props.questions.filter((_, questionIndex) => questionIndex !== index))}>Remove</Button>
-            </div>
-            {question.type === 'choice' ? (
-              <EventsQuestionChoiceBuilder
-                choices={question.choices}
-                onChange={(choices) => update(index, { choices })}
-              />
-            ) : null}
-          </BuilderItemCard>
-        ))}
-      </BuilderItemList>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        modifiers={[restrictToVerticalAxis]}
+        onDragEnd={handleDragEnd}
+      >
+        <SortableContext items={questionIds} strategy={verticalListSortingStrategy}>
+          <BuilderItemList>
+            {props.questions.map((question, index) => (
+              <SortableQuestionCard key={question.draftId} question={question}>
+                <div className="guided-builder-grid events-row-grid">
+                  <label className="events-field">
+                    <span>Key</span>
+                    <Input value={question.key} onChange={(event) => update(index, { key: event.target.value })} />
+                  </label>
+                  <label className="events-field">
+                    <span>Prompt</span>
+                    <Input value={question.prompt} onChange={(event) => update(index, { prompt: event.target.value })} />
+                  </label>
+                  <label className="events-field">
+                    <span>Answer type</span>
+                    <Select
+                      value={question.type}
+                      options={[
+                        { value: 'text', label: 'Open ended' },
+                        { value: 'choice', label: 'Answer choices' },
+                        { value: 'date', label: 'Date' },
+                        { value: 'time', label: 'Time' }
+                      ]}
+                      onChange={(value) => updateType(index, value)}
+                    />
+                  </label>
+                  <Checkbox checked={question.required} onChange={(event) => update(index, { required: event.target.checked })}>Required</Checkbox>
+                  <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => props.onChange(props.questions.filter((_, questionIndex) => questionIndex !== index))}>Remove</Button>
+                </div>
+                {question.type === 'choice' ? (
+                  <EventsQuestionChoiceBuilder
+                    choices={question.choices}
+                    onChange={(choices) => update(index, { choices })}
+                  />
+                ) : null}
+              </SortableQuestionCard>
+            ))}
+          </BuilderItemList>
+        </SortableContext>
+      </DndContext>
     </BuilderSection>
+  );
+}
+
+function SortableQuestionCard(props: { question: EventsQuestionDraft; children: ReactNode }): ReactElement {
+  const {
+    attributes,
+    isDragging,
+    listeners,
+    setNodeRef,
+    transform,
+    transition
+  } = useSortable({ id: props.question.draftId });
+  const style: CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition
+  };
+  const label = props.question.prompt || props.question.key || 'question';
+  return (
+    <div
+      ref={setNodeRef}
+      className={['events-sortable-question', isDragging ? 'events-sortable-question-dragging' : undefined].filter(Boolean).join(' ')}
+      style={style}
+    >
+      <BuilderItemCard>
+        <div className="events-question-card">
+          <Tooltip title="Drag to reorder">
+            <Button
+              type="text"
+              className="events-question-drag-handle"
+              icon={<GripVertical size={15} />}
+              aria-label={`Drag ${label}`}
+              {...attributes}
+              {...listeners}
+            />
+          </Tooltip>
+          <div className="events-question-card-body">
+            {props.children}
+          </div>
+        </div>
+      </BuilderItemCard>
+    </div>
   );
 }
 
@@ -2042,9 +2115,10 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   const calendar = asRecord(profile.calendar);
   const questions = asArray(profile.questions)
     .map(asRecord)
-    .map((question) => {
+    .map((question, index) => {
       const type = eventQuestionType(question.type);
       return {
+        draftId: `question-card-${index + 1}`,
         key: stringValue(question.key),
         prompt: stringValue(question.prompt),
         type,
@@ -2113,6 +2187,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const label = draft.label.trim();
   const permissionSuffix = (draft.permissionSuffix.trim() || id).trim();
   const questions = draft.questions.map((question) => ({
+    draftId: question.draftId,
     key: question.key.trim(),
     prompt: question.prompt.trim(),
     type: question.type,
@@ -2125,7 +2200,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       : []
   })).filter((question) => question.key || question.prompt);
   const storedQuestions = questions.map((question) => {
-    const { choices, ...baseQuestion } = question;
+    const { choices, draftId: _draftId, ...baseQuestion } = question;
     return question.type === 'choice' ? { ...baseQuestion, choices } : baseQuestion;
   });
   const responseClasses = draft.poll.responseClasses.map((responseClass) => ({
@@ -2218,9 +2293,9 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     startsAtDateQuestionKey: 'startDate',
     startsAtTimeQuestionKey: 'startTime',
     questions: [
-      { key: 'startDate', prompt: 'Date', type: 'date', required: true, choices: [] },
-      { key: 'startTime', prompt: 'Time', type: 'time', required: true, choices: [] },
-      { key: 'place', prompt: 'Where', type: 'text', required: true, choices: [] }
+      { draftId: 'question-card-1', key: 'startDate', prompt: 'Date', type: 'date', required: true, choices: [] },
+      { draftId: 'question-card-2', key: 'startTime', prompt: 'Time', type: 'time', required: true, choices: [] },
+      { draftId: 'question-card-3', key: 'place', prompt: 'Where', type: 'text', required: true, choices: [] }
     ],
     poll: {
       titleTemplate: '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
