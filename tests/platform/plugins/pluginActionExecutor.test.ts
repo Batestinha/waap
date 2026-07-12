@@ -415,6 +415,27 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
+  it('sets the bot member tag without requiring admin capabilities', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, {
+      ...capabilities(),
+      botIsAdmin: false,
+      botIsSuperAdmin: false
+    });
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['group.setMemberTag']),
+      managementMode: 'MANAGE',
+      action: { type: 'group.setMemberTag', groupWid: 'group@g.us', tag: 'Sou um bot.', reason: 'test' }
+    });
+
+    expect(transport.sentMessages).toEqual(expect.arrayContaining([
+      { chatId: 'group@g.us', kind: 'setGroupMemberTag', payload: { tag: 'Sou um bot.' } }
+    ]));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
   it('executes expanded group and community admin action mappings', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

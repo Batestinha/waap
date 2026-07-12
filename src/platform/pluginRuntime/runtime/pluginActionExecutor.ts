@@ -242,6 +242,13 @@ export class PluginActionExecutor {
         : { ok: false, reason: 'Chat deletion through plugin actions is limited to group chats' };
     }
 
+    if (input.action.type === 'group.setMemberTag') {
+      const capabilities = await this.deps.transport.getGroupCapabilities(input.action.groupWid);
+      return capabilities.botIsMember
+        ? { ok: true }
+        : { ok: false, reason: 'Bot is not a group member' };
+    }
+
     const groupWid = this.actionGroupWid(input.action) ?? input.groupWid;
     if (!groupWid) {
       return { ok: false, reason: `Action ${input.action.type} requires group context` };
@@ -475,6 +482,9 @@ export class PluginActionExecutor {
         return {};
       case 'group.demoteParticipant':
         await this.deps.transport.demoteParticipant(action.groupWid, action.userWid);
+        return {};
+      case 'group.setMemberTag':
+        await this.deps.transport.setGroupMemberTag(action.groupWid, action.tag);
         return {};
       case 'group.lockMessages':
         await this.deps.transport.setGroupMessagesAdminsOnly(action.groupWid, true);

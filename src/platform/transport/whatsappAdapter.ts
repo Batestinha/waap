@@ -991,6 +991,21 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await this.callGroupChatMethod(chatId, 'demoteParticipants', [[participantWid]]);
   }
 
+  async setGroupMemberTag(chatId: string, tag: string): Promise<void> {
+    const normalizedTag = tag.trim();
+    if (normalizedTag.length > 30) {
+      throw new Error('WhatsApp group member tag must be 30 characters or fewer.');
+    }
+    const success = await this.executePrivateProbe<boolean>('group.memberTag.set', {
+      groupId: chatId,
+      tag: normalizedTag
+    });
+    if (success !== true) {
+      throw new Error(`WhatsApp group member tag update was rejected for ${chatId}.`);
+    }
+    this.notePrivateProbeVerified('group.memberTag.set');
+  }
+
   async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
     await this.callGroupChatMethod(chatId, 'approveGroupMembershipRequests', [{ requesterIds: [participantWid] }]);
   }

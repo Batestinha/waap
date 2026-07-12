@@ -562,6 +562,19 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     runtime: 'operator-console',
     status: 'implemented'
   }),
+  action({
+    id: 'official.community-permanent-member-tag.applyScope',
+    title: 'Apply permanent member tag',
+    description: 'Apply the configured bot member tag to every covered group in a scope.',
+    domain: 'official-plugin-settings',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'plugin.configure',
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
 
   ...([
     ['plugin.list', '/plugin list', 'Read plugin instances.'],

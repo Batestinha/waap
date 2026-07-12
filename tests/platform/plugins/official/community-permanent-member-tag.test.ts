@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { createCommunityPermanentMemberTagHooks } from '../../../../src/plugins/official/community-permanent-member-tag/hooks';
+import { communityPermanentMemberTagManifest } from '../../../../src/plugins/official/community-permanent-member-tag/manifest';
+import { runtimeContext } from './testUtils';
+
+describe('official.community-permanent-member-tag', () => {
+  it('sets the configured member tag when the bot joins a covered group', async () => {
+    const hooks = createCommunityPermanentMemberTagHooks(runtimeContext({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      manifest: communityPermanentMemberTagManifest,
+      config: {
+        memberTag: 'Sou um bot.',
+        applyOnBotJoin: true
+      }
+    }));
+
+    await expect(hooks.onParticipantChange?.({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE',
+      receivedAt: new Date('2026-07-13T10:00:00Z'),
+      eventId: 'join-1',
+      chatId: 'group@g.us',
+      affectedWids: ['bot@c.us'],
+      botWid: 'bot@c.us',
+      action: 'join'
+    })).resolves.toEqual([{
+      type: 'group.setMemberTag',
+      groupWid: 'group@g.us',
+      tag: 'Sou um bot.',
+      reason: communityPermanentMemberTagManifest.pluginId
+    }]);
+  });
+
+  it('ignores non-bot participant changes and exempt groups', async () => {
+    const hooks = createCommunityPermanentMemberTagHooks(runtimeContext({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      manifest: communityPermanentMemberTagManifest,
+      config: {
+        memberTag: 'Sou um bot.',
+        applyOnBotJoin: true,
+        exemptGroupChatIds: ['exempt@g.us']
+      }
+    }));
+
+    await expect(hooks.onParticipantChange?.({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE',
+      receivedAt: new Date('2026-07-13T10:00:00Z'),
+      eventId: 'join-1',
+      chatId: 'group@g.us',
+      affectedWids: ['user@c.us'],
+      botWid: 'bot@c.us',
+      action: 'join'
+    })).resolves.toBeUndefined();
+
+    await expect(hooks.onParticipantChange?.({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      scopeId: 'scope-1',
+      groupWid: 'exempt@g.us',
+      managementMode: 'MANAGE',
+      receivedAt: new Date('2026-07-13T10:00:00Z'),
+      eventId: 'join-2',
+      chatId: 'exempt@g.us',
+      affectedWids: ['bot@c.us'],
+      botWid: 'bot@c.us',
+      action: 'join'
+    })).resolves.toBeUndefined();
+  });
+});

@@ -24,6 +24,7 @@ export type PrivateProbeId =
   | 'group.historyBundle.inspect'
   | 'group.historyBundle.process'
   | 'group.historyBundle.send'
+  | 'group.memberTag.set'
   | 'group.property.set';
 
 export interface PrivateProbeDescriptor {
@@ -219,6 +220,16 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
       'WAWebSendHistoryBundleAction'
     ],
     fallback: 'Unsupported when WhatsApp Web group-history sender modules are unavailable.'
+  },
+  {
+    id: 'group.memberTag.set',
+    risk: 'mutation',
+    modules: [
+      'WWebJS.getChat',
+      'WAWebWidFactory',
+      'WAWebSetGroupMemberTagAction|WAWebGroupMemberTagAction|WAWebGroupParticipantTagAction|WAWebGroupMemberProfileAction'
+    ],
+    fallback: 'Unsupported when WhatsApp Web does not expose the per-group member tag mutation.'
   },
   {
     id: 'group.property.set',
@@ -476,6 +487,19 @@ export async function runPrivateProbeInPage(
           ['WAWebGroupHistoryRestrictionHelper', ['filterParticipants']],
           ['WAWebSendHistoryBundleAction', ['sendHistoryBundleAction']]
         ]);
+      case 'group.memberTag.set': {
+        const runtime = globalThis as Record<string, any>;
+        if (typeof runtime.WWebJS?.getChat !== 'function') {
+          return { status: 'degraded', detail: 'WWebJS.getChat is unavailable.' };
+        }
+        const base = requireMethods([
+          ['WAWebWidFactory', ['createWid']]
+        ]);
+        if (base.status !== 'available') {
+          return base;
+        }
+        return detectGroupMemberTagSetter();
+      }
       case 'group.property.set': {
         const runtime = globalThis as Record<string, any>;
         if (typeof runtime.WWebJS?.getChat !== 'function') {
@@ -523,6 +547,8 @@ export async function runPrivateProbeInPage(
         return processGroupHistoryBundles(input);
       case 'group.historyBundle.send':
         return sendGroupHistoryBundle(input);
+      case 'group.memberTag.set':
+        return setGroupMemberTag(input);
       case 'group.property.set':
         return setGroupProperty(input);
       default:
@@ -597,6 +623,16 @@ export async function runPrivateProbeInPage(
       missing.push(`${moduleName}.${methodNames.join('|')}`);
     }
     return { status: 'unsupported', detail: `No compatible module/method found: ${missing.join(', ')}.` };
+  }
+
+  function detectGroupMemberTagSetter(): PrivateProbeDetection {
+    const setter = resolveGroupMemberTagSetter();
+    return setter
+      ? { status: 'available', detail: `Using ${setter.moduleName}.${setter.methodName}.` }
+      : {
+          status: 'unsupported',
+          detail: 'No compatible group member tag setter module/method was found.'
+        };
   }
 
   function requireGroupHistoryReceiverMethods(requireProcessor: boolean): PrivateProbeDetection {
@@ -1389,6 +1425,109 @@ export async function runPrivateProbeInPage(
       }
       throw err;
     }
+  }
+
+  async function setGroupMemberTag(input: unknown): Promise<boolean> {
+    const record = isRecord(input) ? input : {};
+    const groupId = String(record.groupId ?? '');
+    const tag = String(record.tag ?? '').trim();
+    if (!groupId) {
+      throw new Error('group.memberTag.set requires groupId.');
+    }
+    if (tag.length > 30) {
+      throw new Error('group.memberTag.set tag must be 30 characters or fewer.');
+    }
+    const runtime = globalThis as Record<string, any>;
+    const setter = resolveGroupMemberTagSetter();
+    if (!setter) {
+      throw new Error('WhatsApp group member tag setter modules are unavailable.');
+    }
+    const chat = await runtime.WWebJS.getChat(groupId, { getAsModel: false });
+    const widFactory = runtime.require('WAWebWidFactory');
+    const groupWid = typeof widFactory?.createWid === 'function' ? widFactory.createWid(groupId) : groupId;
+    try {
+      const ok = await invokeGroupMemberTagSetter(setter, {
+        chat,
+        groupWid,
+        groupId,
+        tag
+      });
+      return ok !== false;
+    } catch (err: any) {
+      if (err?.name === 'ServerStatusCodeError') {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  function resolveGroupMemberTagSetter(): { moduleName: string; moduleValue: any; methodName: string } | undefined {
+    const candidates: Array<[string, string[]]> = [
+      ['WAWebSetGroupMemberTagAction', [
+        'setGroupMemberTag',
+        'setMemberTag',
+        'setMyGroupMemberTag',
+        'setParticipantTag',
+        'setGroupParticipantTag'
+      ]],
+      ['WAWebGroupMemberTagAction', [
+        'setGroupMemberTag',
+        'setMemberTag',
+        'setMyGroupMemberTag',
+        'setParticipantTag',
+        'setGroupParticipantTag'
+      ]],
+      ['WAWebGroupParticipantTagAction', [
+        'setGroupMemberTag',
+        'setMemberTag',
+        'setMyGroupMemberTag',
+        'setParticipantTag',
+        'setGroupParticipantTag'
+      ]],
+      ['WAWebGroupMemberProfileAction', [
+        'setGroupMemberTag',
+        'setMemberTag',
+        'setMyGroupMemberTag',
+        'setParticipantTag',
+        'setGroupParticipantTag'
+      ]]
+    ];
+    for (const [moduleName, methodNames] of candidates) {
+      const moduleValue = requireOptional(moduleName);
+      if (!moduleValue) {
+        continue;
+      }
+      for (const methodName of methodNames) {
+        if (typeof moduleValue?.[methodName] === 'function') {
+          return { moduleName, moduleValue, methodName };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  async function invokeGroupMemberTagSetter(
+    setter: { moduleValue: any; methodName: string },
+    input: { chat: any; groupWid: any; groupId: string; tag: string }
+  ): Promise<unknown> {
+    const fn = setter.moduleValue[setter.methodName];
+    const attempts = [
+      () => fn.call(setter.moduleValue, input.chat, input.tag),
+      () => fn.call(setter.moduleValue, input.groupWid, input.tag),
+      () => fn.call(setter.moduleValue, input.groupId, input.tag),
+      () => fn.call(setter.moduleValue, { chat: input.chat, groupWid: input.groupWid, groupId: input.groupId, tag: input.tag }),
+      () => fn.call(setter.moduleValue, { chatId: input.groupId, tag: input.tag }),
+      () => fn.call(setter.moduleValue, input.tag, input.chat)
+    ];
+    let lastError: unknown;
+    for (const attempt of attempts) {
+      try {
+        return await attempt();
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
   function parseCommunityLinkedGroups(node: unknown, communityJid: string): PrivateProbeCommunityLinkedGroup[] {

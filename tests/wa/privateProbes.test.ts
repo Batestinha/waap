@@ -228,6 +228,36 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('sets a group member tag through a compatible private action module', async () => {
+    const setGroupMemberTag = vi.fn(async () => true);
+    await withPageGlobals({
+      WWebJS: {
+        getChat: vi.fn(async () => ({ id: 'group@g.us' }))
+      },
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebWidFactory':
+            return { createWid: (wid: string) => ({ _serialized: wid }) };
+          case 'WAWebSetGroupMemberTagAction':
+            return { setGroupMemberTag };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'group.memberTag.set')).resolves.toMatchObject({
+        status: 'available',
+        detail: 'Using WAWebSetGroupMemberTagAction.setGroupMemberTag.'
+      });
+      await expect(executePrivateProbe<boolean>(fakePage(), 'group.memberTag.set', {
+        groupId: 'group@g.us',
+        tag: 'Sou um bot.'
+      })).resolves.toBe(true);
+    });
+
+    expect(setGroupMemberTag).toHaveBeenCalledWith({ id: 'group@g.us' }, 'Sou um bot.');
+  });
+
   it('keeps raw Puppeteer page evaluation inside the private probe layer', () => {
     const offenders = sourceFiles(join(process.cwd(), 'src/platform/transport'))
       .filter((filePath) => !filePath.includes('/privateProbes/'))

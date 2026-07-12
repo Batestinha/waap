@@ -107,6 +107,12 @@ export type PluginAction =
       reason: string;
     }
   | {
+      type: 'group.setMemberTag';
+      groupWid: string;
+      tag: string;
+      reason: string;
+    }
+  | {
       type: 'group.lockMessages';
       groupWid: string;
       reason: string;
@@ -274,6 +280,7 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'group.removeParticipant',
   'group.promoteParticipant',
   'group.demoteParticipant',
+  'group.setMemberTag',
   'group.lockMessages',
   'group.unlockMessages',
   'group.lockInfo',
@@ -316,6 +323,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'group.removeParticipant',
   'group.promoteParticipant',
   'group.demoteParticipant',
+  'group.setMemberTag',
   'group.lockMessages',
   'group.unlockMessages',
   'group.lockInfo',

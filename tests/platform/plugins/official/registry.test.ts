@@ -22,6 +22,7 @@ const officialPluginIds = [
   'official.onboarding-rules',
   'official.send-group-history',
   'official.scheduler-announcements',
+  'official.community-permanent-member-tag',
   'official.community-subgroups',
   'official.doas',
   'official.community-events',
@@ -35,6 +36,7 @@ const bundledOfficialPluginIds = [
   'official.moderation-basic',
   'official.onboarding-rules',
   'official.scheduler-announcements',
+  'official.community-permanent-member-tag',
   'official.doas',
   'official.insights',
   'official.nl-assistant'

@@ -7,6 +7,8 @@ import { sendGroupHistoryControls } from './send-group-history/controls';
 import { sendGroupHistoryPlugin } from './send-group-history';
 import { climbingGuideControls } from './climbing-guide/controls';
 import { climbingGuidePlugin } from './climbing-guide';
+import { communityPermanentMemberTagControls } from './community-permanent-member-tag/controls';
+import { communityPermanentMemberTagPlugin } from './community-permanent-member-tag';
 import { communitySubgroupsControls } from './community-subgroups/controls';
 import { communitySubgroupsPlugin } from './community-subgroups';
 import { doasControls } from './doas/controls';
@@ -31,6 +33,7 @@ const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
   officialPluginSource(onboardingRulesPlugin, 'onboarding-rules'),
   officialPluginSource(sendGroupHistoryPlugin, 'send-group-history'),
   officialPluginSource(schedulerAnnouncementsPlugin, 'scheduler-announcements'),
+  officialPluginSource(communityPermanentMemberTagPlugin, 'community-permanent-member-tag'),
   officialPluginSource(communitySubgroupsPlugin, 'community-subgroups'),
   officialPluginSource(doasPlugin, 'doas'),
   officialPluginSource(eventsPlugin, 'community-events'),
@@ -62,6 +65,7 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...onboardingRulesControls,
   ...sendGroupHistoryControls,
   ...schedulerAnnouncementsControls,
+  ...communityPermanentMemberTagControls,
   ...communitySubgroupsControls,
   ...doasControls,
   ...eventsControls,
@@ -102,6 +106,8 @@ export {
   sendGroupHistoryPlugin,
   climbingGuideControls,
   climbingGuidePlugin,
+  communityPermanentMemberTagControls,
+  communityPermanentMemberTagPlugin,
   communitySubgroupsControls,
   communitySubgroupsPlugin,
   doasControls,

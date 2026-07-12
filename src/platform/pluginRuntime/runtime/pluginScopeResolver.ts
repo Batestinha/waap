@@ -107,6 +107,36 @@ export class PluginScopeResolver {
     ]);
   }
 
+  async resolveGroupsForEffectiveScope(scopeId: string): Promise<ResolvedPluginScope[]> {
+    await this.physicalScopeLineage(scopeId);
+    const groups = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      select: { chatId: true },
+      orderBy: [{ displayName: 'asc' }, { chatId: 'asc' }]
+    });
+    const matches: ResolvedPluginScope[] = [];
+    const seen = new Set<string>();
+    for (const group of groups) {
+      const groupScopes = await this.resolveGroupScopes(group.chatId);
+      for (const groupScope of groupScopes) {
+        const effectiveScopeIds = await this.resolveEffectiveScopeIds(groupScope.scopeId);
+        if (!effectiveScopeIds.includes(scopeId)) {
+          continue;
+        }
+        if (seen.has(groupScope.groupWid)) {
+          continue;
+        }
+        seen.add(groupScope.groupWid);
+        matches.push(groupScope);
+        break;
+      }
+    }
+    return matches;
+  }
+
   async resolveCommunityInheritanceScopeForScope(scopeId: string): Promise<string | undefined> {
     const links = await this.db.scopeGroup.findMany({
       where: { scopeId, scope: { botProfileId: this.botProfileId }, group: { runtimeBindingId: this.runtimeBindingId } },

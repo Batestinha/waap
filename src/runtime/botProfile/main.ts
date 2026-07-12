@@ -104,6 +104,10 @@ import {
   DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
   parseSendGroupHistoryConfig
 } from '../../plugins/official/send-group-history/config';
+import {
+  COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID,
+  parseCommunityPermanentMemberTagConfig
+} from '../../plugins/official/community-permanent-member-tag/config';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 
@@ -444,6 +448,7 @@ async function main(): Promise<void> {
       chatArchiveExporter,
       runtimeConfig,
       pluginManager,
+      scopeResolver: pluginScopeResolver,
       privateRecipientResolver,
       audit: new PrismaAuditLogger(prisma),
       queue,
@@ -1451,6 +1456,9 @@ const runtimeActionSchemas = {
     actorWid: z.string().trim().min(1).optional(),
     actorLabel: z.string().trim().min(1).optional()
   }).strict(),
+  permanentMemberTagApplyScope: z.object({
+    scopeId: z.string().trim().min(1)
+  }),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
   })
@@ -1467,6 +1475,7 @@ function createRuntimeAdminActions(input: {
   chatArchiveExporter: ChatArchiveExportService;
   runtimeConfig: RuntimeConfigService;
   pluginManager: PluginManager;
+  scopeResolver: PluginScopeResolver;
   privateRecipientResolver: PrivateRecipientResolver;
   audit: PrismaAuditLogger;
   queue: ReturnType<typeof createJobQueue>;
@@ -1492,6 +1501,8 @@ function createRuntimeAdminActions(input: {
       switch (actionId) {
         case 'official.community-events.adopt':
           return input.officialEventsAdopt(body);
+        case 'official.community-permanent-member-tag.applyScope':
+          return applyPermanentMemberTagToScope(body, input);
         case 'official.send-group-history.manualSend':
           return sendConfiguredGroupHistoryManually(body, input);
         case 'group.discover': {
@@ -1801,6 +1812,99 @@ function createRuntimeAdminActions(input: {
           throw httpError(404, `Unknown runtime admin action: ${actionId}`);
       }
     }
+  };
+}
+
+async function applyPermanentMemberTagToScope(
+  body: unknown,
+  input: {
+    transport: TransportAdapter;
+    pluginManager: PluginManager;
+    scopeResolver: PluginScopeResolver;
+    audit: PrismaAuditLogger;
+  }
+): Promise<unknown> {
+  const parsed = runtimeActionSchemas.permanentMemberTagApplyScope.parse(body);
+  const pluginConfig = parseCommunityPermanentMemberTagConfig(
+    (await input.pluginManager.resolveConfig(COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID, parsed.scopeId)).config
+  );
+  const pluginEnabled = await input.pluginManager.isEnabled(COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID, parsed.scopeId);
+  const memberTag = pluginConfig.memberTag.trim();
+  if (!pluginEnabled || !memberTag) {
+    return {
+      scopeId: parsed.scopeId,
+      enabled: pluginEnabled,
+      memberTagConfigured: Boolean(memberTag),
+      appliedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      results: []
+    };
+  }
+
+  const exemptGroupChatIds = new Set(pluginConfig.exemptGroupChatIds);
+  const groups = await input.scopeResolver.resolveGroupsForEffectiveScope(parsed.scopeId);
+  const results = [];
+  for (const group of groups) {
+    if (exemptGroupChatIds.has(group.groupWid)) {
+      results.push({
+        chatId: group.groupWid,
+        displayName: group.groupDisplayName,
+        status: 'skipped',
+        reason: 'exempt'
+      });
+      continue;
+    }
+    try {
+      const capabilities = await input.transport.getGroupCapabilities(group.groupWid);
+      if (!capabilities.botIsMember) {
+        results.push({
+          chatId: group.groupWid,
+          displayName: group.groupDisplayName,
+          status: 'skipped',
+          reason: 'bot-not-member'
+        });
+        continue;
+      }
+      await input.transport.setGroupMemberTag(group.groupWid, memberTag);
+      results.push({
+        chatId: group.groupWid,
+        displayName: group.groupDisplayName,
+        status: 'applied'
+      });
+    } catch (error) {
+      results.push({
+        chatId: group.groupWid,
+        displayName: group.groupDisplayName,
+        status: 'failed',
+        reason: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  const appliedCount = results.filter((result) => result.status === 'applied').length;
+  const skippedCount = results.filter((result) => result.status === 'skipped').length;
+  const failedCount = results.filter((result) => result.status === 'failed').length;
+  await input.audit.record({
+    scopeId: parsed.scopeId,
+    action: 'community-permanent-member-tag.apply_scope',
+    targetJson: {
+      pluginId: COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID,
+      scopeId: parsed.scopeId
+    },
+    metadataJson: {
+      appliedCount,
+      skippedCount,
+      failedCount,
+      groupCount: results.length
+    }
+  });
+  return {
+    scopeId: parsed.scopeId,
+    appliedCount,
+    skippedCount,
+    failedCount,
+    results
   };
 }
 
