@@ -33,6 +33,7 @@ export interface FlowStep {
   nextStepIdByValue?: Record<string, string> | undefined;
   privateOnly?: boolean | undefined;
   groupOnly?: boolean | undefined;
+  skipOnSymbolInput?: boolean | undefined;
 }
 
 export interface FlowStepInputResolutionInput {

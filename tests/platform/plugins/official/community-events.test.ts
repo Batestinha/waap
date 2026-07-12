@@ -33,6 +33,15 @@ import {
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 
+const eventFlowTestT = (key: string, params?: Record<string, unknown>) => {
+  if (key === 'official.community-events.flow.datePrompt') return `${params?.prompt} (date?)`;
+  if (key === 'official.community-events.flow.timePrompt') return `${params?.prompt} (time?)`;
+  if (key === 'official.community-events.flow.confirmSummary') return `${params?.profile}\nWhen: ${params?.startsAt}`;
+  if (key === 'official.community-events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
+  if (key === 'official.community-events.flow.optionalPromptSuffix') return 'Reply with any symbol to skip.';
+  return key;
+};
+
 describe('official.community-events', () => {
   it('validates its manifest and renders the default climbing profile', () => {
     expect(() => validatePluginManifest(eventsManifest)).not.toThrow();
@@ -486,6 +495,165 @@ describe('official.community-events', () => {
     if (selected.status !== 'continue') return;
     const answers = eventFlowAnswers({ state: selected.state } as any, profile, 'Europe/Lisbon', 'en');
     expect(answers?.answers.style).toBe('Bouldering');
+  });
+
+  it('lets event creators skip optional text questions with symbol-only replies', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const now = new Date('2026-06-27T00:00:00.000Z');
+    const profile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        optionalPromptSuffix: 'Send any symbol to skip this question.',
+        questions: baseProfile.questions.map((question) => question.key === 'style'
+          ? { ...question, required: false }
+          : question)
+      }]
+    }).eventProfiles[0]!;
+    const initialData = eventInitialFlowData([profile], {
+      profileId: 'climbing',
+      answers: {
+        place: 'Sintra',
+        startDate: '2026-07-11',
+        startTime: '09:30'
+      }
+    }, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now
+    });
+    const definition = createEventFlowDefinition({
+      t: eventFlowTestT,
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData,
+      now: () => now
+    });
+
+    expect(definition.initialStepId).toBe('q-climbing-style');
+    expect(definition.steps['q-climbing-style']?.prompt).toBe('Climbing style\nSend any symbol to skip this question.');
+
+    const skipped = resolveFlowStepInput(definition, {
+      currentStepId: definition.initialStepId,
+      history: [],
+      data: initialData
+    }, '---');
+    expect(skipped.status).toBe('continue');
+    if (skipped.status !== 'continue') return;
+    expect(skipped.state.currentStepId).toBe('confirm-climbing');
+    expect(skipped.state.data['q-climbing-style']).toBeNull();
+    const answers = eventFlowAnswers({ state: skipped.state } as any, profile, 'Europe/Lisbon', 'en');
+    expect(answers?.answers).not.toHaveProperty('style');
+
+    const resumed = createEventFlowDefinition({
+      t: eventFlowTestT,
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData: skipped.state.data,
+      now: () => now
+    });
+    expect(resumed.initialStepId).toBe('confirm-climbing');
+  });
+
+  it('lets event creators skip optional choice and date questions with symbol-only replies', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const now = new Date('2026-06-27T00:00:00.000Z');
+    const choiceProfile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        optionalPromptSuffix: 'Use symbols to skip.',
+        questions: baseProfile.questions.map((question) => question.key === 'style'
+          ? {
+              ...question,
+              type: 'choice',
+              required: false,
+              choices: [
+                { id: 'bouldering', label: 'Bouldering' },
+                { id: 'sport', label: 'Sport climbing' }
+              ]
+            }
+          : question)
+      }]
+    }).eventProfiles[0]!;
+    const choiceInitialData = eventInitialFlowData([choiceProfile], {
+      profileId: 'climbing',
+      answers: {
+        place: 'Sintra',
+        startDate: '2026-07-11',
+        startTime: '09:30'
+      }
+    }, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now
+    });
+    const choiceDefinition = createEventFlowDefinition({
+      t: eventFlowTestT,
+      profiles: [choiceProfile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData: choiceInitialData,
+      now: () => now
+    });
+    expect(choiceDefinition.steps['q-climbing-style']).toMatchObject({
+      kind: 'choice',
+      minSelections: 0,
+      prompt: 'Climbing style\nUse symbols to skip.'
+    });
+    const skippedChoice = resolveFlowStepInput(choiceDefinition, {
+      currentStepId: choiceDefinition.initialStepId,
+      history: [],
+      data: choiceInitialData
+    }, '?!');
+    expect(skippedChoice.status).toBe('continue');
+    if (skippedChoice.status !== 'continue') return;
+    expect(skippedChoice.state.currentStepId).toBe('confirm-climbing');
+    expect(skippedChoice.state.data['q-climbing-style']).toEqual([]);
+
+    const dateProfile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        optionalPromptSuffix: 'Reply with punctuation to skip.',
+        questions: [
+          ...baseProfile.questions.slice(0, 3),
+          { key: 'rainDate', prompt: 'Backup date', type: 'date', required: false, choices: [] },
+          baseProfile.questions[3]!
+        ]
+      }]
+    }).eventProfiles[0]!;
+    const dateInitialData = eventInitialFlowData([dateProfile], {
+      profileId: 'climbing',
+      answers: {
+        place: 'Sintra',
+        startDate: '2026-07-11',
+        startTime: '09:30',
+        style: 'Bouldering'
+      }
+    }, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now
+    });
+    const dateDefinition = createEventFlowDefinition({
+      t: eventFlowTestT,
+      profiles: [dateProfile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData: dateInitialData,
+      now: () => now
+    });
+    expect(dateDefinition.initialStepId).toBe('q-climbing-rainDate');
+    expect(dateDefinition.steps['q-climbing-rainDate']?.prompt).toBe('Backup date (date?)\nReply with punctuation to skip.');
+    const skippedDate = resolveFlowStepInput(dateDefinition, {
+      currentStepId: dateDefinition.initialStepId,
+      history: [],
+      data: dateInitialData
+    }, '...');
+    expect(skippedDate.status).toBe('continue');
+    if (skippedDate.status !== 'continue') return;
+    expect(skippedDate.state.currentStepId).toBe('confirm-climbing');
+    expect(skippedDate.state.data['q-climbing-rainDate']).toBeNull();
   });
 
   it('asks event creators for date and time as separate questions', () => {

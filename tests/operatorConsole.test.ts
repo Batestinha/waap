@@ -637,6 +637,7 @@ describe('operator console', () => {
       permissionSuffix: 'night-climb',
       allowScopeMemberCreation: false,
       announcementGroupWid: '',
+      optionalPromptSuffix: '',
       startsAtDateQuestionKey: 'startDate',
       startsAtTimeQuestionKey: 'startTime',
       questions: [

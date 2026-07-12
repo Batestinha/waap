@@ -81,6 +81,7 @@ interface EventsProfileDraft {
   permissionSuffix: string;
   allowScopeMemberCreation: boolean;
   announcementGroupWid: string;
+  optionalPromptSuffix: string;
   startsAtDateQuestionKey: string;
   startsAtTimeQuestionKey: string;
   questions: EventsQuestionDraft[];
@@ -1283,6 +1284,14 @@ function OfficialEventsProfileBuilder(props: {
                   onChange={(value) => setDraft({ ...draft, announcementGroupWid: value ?? '' })}
                 />
               </label>
+              <label className="events-field">
+                <span>Optional prompt suffix</span>
+                <Input.TextArea
+                  autoSize={{ minRows: 2, maxRows: 4 }}
+                  value={draft.optionalPromptSuffix}
+                  onChange={(event) => setDraft({ ...draft, optionalPromptSuffix: event.target.value })}
+                />
+              </label>
             </div>
 
             {profileOptions.error ? <Alert type="warning" showIcon message="Unable to load profile options" description={profileOptions.error} /> : null}
@@ -2156,6 +2165,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     permissionSuffix: eventProfilePermissionSuffix(profile),
     allowScopeMemberCreation: profile.allowScopeMemberCreation === true,
     announcementGroupWid: stringValue(profile.announcementGroupWid),
+    optionalPromptSuffix: stringValue(profile.optionalPromptSuffix, fallback.optionalPromptSuffix),
     startsAtDateQuestionKey: stringValue(profile.startsAtDateQuestionKey, 'startDate'),
     startsAtTimeQuestionKey: stringValue(profile.startsAtTimeQuestionKey, 'startTime'),
     questions: questions.length ? questions : fallback.questions,
@@ -2186,6 +2196,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const id = draft.id.trim();
   const label = draft.label.trim();
   const permissionSuffix = (draft.permissionSuffix.trim() || id).trim();
+  const optionalPromptSuffix = draft.optionalPromptSuffix.trim();
   const questions = draft.questions.map((question) => ({
     draftId: question.draftId,
     key: question.key.trim(),
@@ -2221,6 +2232,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     permissionSuffix,
     allowScopeMemberCreation: draft.allowScopeMemberCreation,
     announcementGroupWid: draft.announcementGroupWid.trim(),
+    optionalPromptSuffix,
     startsAtDateQuestionKey: draft.startsAtDateQuestionKey.trim(),
     startsAtTimeQuestionKey: draft.startsAtTimeQuestionKey.trim(),
     questions,
@@ -2261,6 +2273,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     permissionSuffix,
     allowScopeMemberCreation: draft.allowScopeMemberCreation,
     ...(draft.announcementGroupWid.trim() ? { announcementGroupWid: draft.announcementGroupWid.trim() } : {}),
+    optionalPromptSuffix,
     startsAtDateQuestionKey: draft.startsAtDateQuestionKey.trim(),
     startsAtTimeQuestionKey: draft.startsAtTimeQuestionKey.trim(),
     questions: storedQuestions,
@@ -2290,6 +2303,7 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     permissionSuffix: id,
     allowScopeMemberCreation: false,
     announcementGroupWid: '',
+    optionalPromptSuffix: 'Reply with any symbol, such as -, to skip.',
     startsAtDateQuestionKey: 'startDate',
     startsAtTimeQuestionKey: 'startTime',
     questions: [
@@ -2725,6 +2739,9 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   }
   if (!draft.label) {
     throw new Error('Profile label is required.');
+  }
+  if (draft.optionalPromptSuffix.length > 500) {
+    throw new Error('Optional prompt suffix must be 500 characters or fewer.');
   }
   if (!/^[a-z][a-z0-9-]*$/.test(draft.permissionSuffix)) {
     throw new Error('Permission suffix must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens.');

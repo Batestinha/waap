@@ -38,6 +38,7 @@
   "official.community-events.flow.no": "Nao",
   "official.community-events.flow.datePrompt": "{prompt} (por exemplo: 2026-07-11, amanha, ou daqui a 3 dias)",
   "official.community-events.flow.timePrompt": "{prompt} (por exemplo: 09:30 ou 18:30)",
+  "official.community-events.flow.optionalPromptSuffix": "Responde com qualquer simbolo, como -, para saltar.",
   "official.community-events.flow.dateHasTime": "Envia aqui apenas a data. Vou perguntar a hora separadamente.",
   "official.community-events.flow.dateInvalid": "Nao consegui perceber essa data. Usa uma data exata como 2026-07-11, amanha, ou daqui a 3 dias.",
   "official.community-events.flow.dateUnsupportedLocale": "A interpretacao de datas naturais nao esta disponivel para este idioma. Usa YYYY-MM-DD.",

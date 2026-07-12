@@ -548,6 +548,10 @@ export function resolveFlowStepInput(
     return continueToStep(definition, nextState, previousStepId);
   }
 
+  if (step.skipOnSymbolInput && isSymbolOnlyFlowInput(normalized)) {
+    return recordStepAndAdvance(definition, state, step, step.kind === 'choice' ? [] : null);
+  }
+
   if (step.kind === 'choice') {
     const options = step.options ?? [];
     const parsed = parseNumberedChoices(normalized, {
@@ -593,6 +597,10 @@ export function resolveFlowStepInput(
   }
 
   return recordStepAndAdvance(definition, state, step, normalized);
+}
+
+function isSymbolOnlyFlowInput(input: string): boolean {
+  return input.length > 0 && !/[\p{L}\p{N}]/u.test(input);
 }
 
 function resolveChoiceControlInput(
