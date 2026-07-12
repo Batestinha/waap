@@ -389,7 +389,7 @@ function EventsProfileCalendarSubscription(props: {
   const publishPiwigo = async () => {
     const publication = asRecord(info.data?.piwigoPublication);
     if (publication.enabled !== true) {
-      message.warning('Enable Piwigo hosting and save the calendar before publishing.');
+      message.warning('Enable the Piwigo-hosted feed before publishing.');
       return;
     }
     setPublishingPiwigo(true);
@@ -420,39 +420,72 @@ function EventsProfileCalendarSubscription(props: {
         const piwigoConfigured = piwigo.configured === true;
         const piwigoDownloadUrl = stringValue(piwigo.downloadUrl);
         const piwigoCalendarUrl = stringValue(piwigo.calendarUrl);
+        const piwigoFeedId = stringValue(piwigo.calendarId);
+        const piwigoLabel = stringValue(piwigo.label);
         const piwigoMessage = stringValue(piwigo.message);
+        const piwigoUpdatedAt = stringValue(piwigo.updatedAt);
+        const piwigoStatus = piwigoEnabled ? (piwigoConfigured ? 'configured' : 'needs config') : 'disabled';
         return (
-          <Space direction="vertical" className="full-width">
-            {!publicUrl && privateUrl ? <Alert type="warning" showIcon message="Public calendar Funnel is not active. Cloud calendars may not be able to fetch the private URL." /> : null}
-            <Descriptions bordered size="small" column={1}>
-              <Descriptions.Item label="Export"><StatusTag value={data.enabled ? 'enabled' : 'disabled'} /></Descriptions.Item>
-              <Descriptions.Item label="Token"><StatusTag value={data.tokenConfigured ? 'configured' : 'missing'} /></Descriptions.Item>
-              <Descriptions.Item label="Funnel"><StatusTag value={funnelActive ? 'public' : 'private'} /></Descriptions.Item>
-              <Descriptions.Item label="Piwigo"><StatusTag value={piwigoEnabled ? (piwigoConfigured ? 'enabled' : 'needs config') : 'off'} /></Descriptions.Item>
-              <Descriptions.Item label="Subscription URL">{subscriptionUrl || 'No subscription URL'}</Descriptions.Item>
-              <Descriptions.Item label="Private URL">{privateUrl || 'No private URL'}</Descriptions.Item>
-              {piwigoEnabled ? <Descriptions.Item label="Piwigo download URL">{piwigoDownloadUrl || 'No Piwigo URL'}</Descriptions.Item> : null}
-            </Descriptions>
-            {funnelMessage ? funnelError
-              ? <Typography.Text type="danger">{funnelMessage}</Typography.Text>
-              : <Typography.Text>{funnelMessage}</Typography.Text> : null}
-            {funnelError ? <Typography.Text type="danger">{funnelError}</Typography.Text> : null}
-            {piwigoMessage ? <Typography.Text>{piwigoMessage}</Typography.Text> : null}
-            <Space wrap>
-              <Button icon={<Settings size={15} />} loading={configuringFunnel} disabled={funnelActive} onClick={() => void configureFunnel()}>
-                {funnelActive ? 'Funnel configured' : 'Configure public Funnel'}
-              </Button>
-              <Button icon={<Upload size={15} />} loading={publishingPiwigo} disabled={!piwigoEnabled || !piwigoConfigured} onClick={() => void publishPiwigo()}>
-                Publish to Piwigo
-              </Button>
-              <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
-              <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
-              <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>
-              <Button disabled={!downloadUrl} href={downloadUrl} icon={<Download size={15} />}>Download .ics</Button>
-              {piwigoDownloadUrl ? <Button href={piwigoDownloadUrl} target="_blank" rel="noreferrer" icon={<Download size={15} />}>Open Piwigo .ics</Button> : null}
-              {piwigoCalendarUrl ? <Button href={piwigoCalendarUrl} target="_blank" rel="noreferrer" icon={<ExternalLink size={15} />}>Open Piwigo calendar</Button> : null}
-              {loginUrl ? <Button href={loginUrl} target="_blank" rel="noreferrer" icon={<ExternalLink size={15} />}>Open Tailscale login</Button> : null}
-            </Space>
+          <Space direction="vertical" className="full-width" size="middle">
+            <div className="events-calendar-hosting-grid">
+              <section className="events-calendar-hosting-panel">
+                <div className="events-calendar-hosting-head">
+                  <div>
+                    <Typography.Text strong>Tailscale Funnel subscription</Typography.Text>
+                    <Typography.Text type="secondary">Bot-hosted ICS for external calendar apps.</Typography.Text>
+                  </div>
+                  <StatusTag value={funnelActive ? 'public' : 'private'} />
+                </div>
+                {!publicUrl && privateUrl ? <Alert type="warning" showIcon message="Public Funnel is not active. Cloud calendars may not be able to fetch the private URL." /> : null}
+                <Descriptions bordered size="small" column={1}>
+                  <Descriptions.Item label="Export"><StatusTag value={data.enabled ? 'enabled' : 'disabled'} /></Descriptions.Item>
+                  <Descriptions.Item label="Token"><StatusTag value={data.tokenConfigured ? 'configured' : 'missing'} /></Descriptions.Item>
+                  <Descriptions.Item label="Subscription URL">{subscriptionUrl || 'No subscription URL'}</Descriptions.Item>
+                  <Descriptions.Item label="Private URL">{privateUrl || 'No private URL'}</Descriptions.Item>
+                </Descriptions>
+                {funnelMessage ? funnelError
+                  ? <Typography.Text type="danger">{funnelMessage}</Typography.Text>
+                  : <Typography.Text>{funnelMessage}</Typography.Text> : null}
+                {funnelError ? <Typography.Text type="danger">{funnelError}</Typography.Text> : null}
+                <Space wrap>
+                  <Button icon={<Settings size={15} />} loading={configuringFunnel} disabled={funnelActive} onClick={() => void configureFunnel()}>
+                    {funnelActive ? 'Funnel configured' : 'Configure public Funnel'}
+                  </Button>
+                  <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
+                  <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
+                  <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>
+                  <Button disabled={!downloadUrl} {...(downloadUrl ? { href: downloadUrl } : {})} icon={<Download size={15} />}>Download .ics</Button>
+                  {loginUrl ? <Button href={loginUrl} target="_blank" rel="noreferrer" icon={<ExternalLink size={15} />}>Open Tailscale login</Button> : null}
+                </Space>
+              </section>
+
+              <section className="events-calendar-hosting-panel">
+                <div className="events-calendar-hosting-head">
+                  <div>
+                    <Typography.Text strong>Piwigo-hosted feed</Typography.Text>
+                    <Typography.Text type="secondary">Piwigo-owned ICS shown in the existing calendar page.</Typography.Text>
+                  </div>
+                  <StatusTag value={piwigoStatus} />
+                </div>
+                <Descriptions bordered size="small" column={1}>
+                  <Descriptions.Item label="Feed scope">{piwigoEnabled ? props.scopeId : 'Disabled'}</Descriptions.Item>
+                  <Descriptions.Item label="Feed ID">{piwigoEnabled ? piwigoFeedId || 'Use calendar ID' : 'Disabled'}</Descriptions.Item>
+                  <Descriptions.Item label="Feed label">{piwigoEnabled ? piwigoLabel || 'Use calendar label' : 'Disabled'}</Descriptions.Item>
+                  <Descriptions.Item label="Piwigo .ics URL">{piwigoDownloadUrl || 'Publish or configure Piwigo to create a URL'}</Descriptions.Item>
+                  {piwigoUpdatedAt ? <Descriptions.Item label="Last publish">{piwigoUpdatedAt}</Descriptions.Item> : null}
+                </Descriptions>
+                {piwigoMessage ? <Typography.Text>{piwigoMessage}</Typography.Text> : null}
+                {piwigoEnabled && piwigoConfigured ? <Typography.Text type="secondary">Publish now writes or refreshes the feed. Select it in Piwigo Admin &gt; Local Event Calendar.</Typography.Text> : null}
+                <Space wrap>
+                  <Button type={piwigoEnabled && piwigoConfigured ? 'primary' : 'default'} icon={<Upload size={15} />} loading={publishingPiwigo} disabled={!piwigoEnabled || !piwigoConfigured} onClick={() => void publishPiwigo()}>
+                    Publish now
+                  </Button>
+                  <Button disabled={!piwigoDownloadUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(piwigoDownloadUrl, message.success, message.error)}>Copy Piwigo .ics URL</Button>
+                  <Button disabled={!piwigoDownloadUrl} {...(piwigoDownloadUrl ? { href: piwigoDownloadUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<Download size={15} />}>Download Piwigo .ics</Button>
+                  <Button disabled={!piwigoCalendarUrl} {...(piwigoCalendarUrl ? { href: piwigoCalendarUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<ExternalLink size={15} />}>Open Piwigo calendar</Button>
+                </Space>
+              </section>
+            </div>
           </Space>
         );
       }}
@@ -1402,13 +1435,13 @@ function OfficialEventsProfileBuilder(props: {
                         disabled={savingCalendar}
                         onChange={(event) => void saveCalendarResource({
                           piwigo: { ...selectedCalendar.piwigo, enabled: event.target.checked }
-                        }, event.target.checked ? 'Piwigo calendar publishing enabled.' : 'Piwigo calendar publishing disabled.')}
+                        }, event.target.checked ? 'Piwigo-hosted feed enabled.' : 'Piwigo-hosted feed disabled.')}
                       >
-                        Publish a Piwigo-hosted copy
+                        Enable Piwigo-hosted feed
                       </Checkbox>
                     </div>
                     <label className="events-field">
-                      <span>Piwigo calendar ID</span>
+                      <span>Piwigo feed ID</span>
                       <Input
                         disabled={!selectedCalendar.piwigo.enabled}
                         placeholder={selectedCalendar.id}
@@ -1422,7 +1455,7 @@ function OfficialEventsProfileBuilder(props: {
                       />
                     </label>
                     <label className="events-field">
-                      <span>Piwigo calendar label</span>
+                      <span>Piwigo feed label</span>
                       <Input
                         disabled={!selectedCalendar.piwigo.enabled}
                         placeholder={selectedCalendar.label}

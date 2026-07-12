@@ -1977,7 +1977,14 @@ describe('operator console', () => {
     expect(builderHost).toContain('Generate calendar');
     expect(builderHost).toContain('calendarId');
     expect(builderHost).toContain('Write a scoped .ics export for event subscribers.');
-    expect(builderHost).toContain('Piwigo calendar publishing enabled.');
+    expect(builderHost).toContain('Tailscale Funnel subscription');
+    expect(builderHost).toContain('Piwigo-hosted feed');
+    expect(builderHost).toContain('Enable Piwigo-hosted feed');
+    expect(builderHost).toContain('Piwigo-hosted feed enabled.');
+    expect(builderHost).toContain('Piwigo feed ID');
+    expect(builderHost).toContain('Piwigo feed label');
+    expect(builderHost).toContain('Publish now');
+    expect(builderHost).toContain('Piwigo Admin &gt; Local Event Calendar');
     expect(builderHost).toContain('saveCalendarResource');
     expect(builderHost).toContain('onBlur={(event) => void saveCalendarResource');
     expect(builderHost).toContain('adoptionSelectOptions');
