@@ -128,7 +128,7 @@ registerOperatorControlBuilder('official.community-events.event-profiles.v1', (p
     runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
     refreshKey={props.refreshKey}
     onAuthLost={props.onAuthLost}
-    onSaved={(nextConfig) => props.onConfigSaved(nextConfig, 'Event profile saved.')}
+    onSaved={props.onConfigSaved}
   />
 ));
 
@@ -1077,11 +1077,12 @@ function OfficialEventsProfileBuilder(props: {
   runtimeBindingId: string;
   refreshKey: number;
   onAuthLost: () => void;
-  onSaved: (nextConfig: JsonRecord) => void | Promise<void>;
+  onSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
 }): ReactElement {
   const { message, modal } = App.useApp();
   const profiles = useMemo(() => eventProfiles(props.config), [props.config]);
   const [calendars, setCalendars] = useState<EventCalendarDraft[]>(() => eventCalendarDrafts(props.config));
+  const [savingCalendar, setSavingCalendar] = useState(false);
   const [selectedId, setSelectedId] = useState('');
   const selected = profiles.find((profile) => stringValue(profile.id) === selectedId) ?? profiles[0] ?? defaultEventProfile('event');
   const selectedProfileId = stringValue(selected.id, 'event');
@@ -1147,13 +1148,27 @@ function OfficialEventsProfileBuilder(props: {
     if (!selectedCalendar) return;
     setCalendars((current) => current.map((calendar) => calendar.id === selectedCalendar.id ? { ...calendar, ...patch } : calendar));
   };
+  const saveCalendarResource = async (patch: Partial<EventCalendarDraft>, successMessage = 'Calendar settings saved.'): Promise<void> => {
+    if (!selectedCalendar) return;
+    const nextCalendars = calendars.map((calendar) => calendar.id === selectedCalendar.id ? { ...calendar, ...patch } : calendar);
+    setCalendars(nextCalendars);
+    setSavingCalendar(true);
+    try {
+      await props.onSaved({ ...props.config, calendars: nextCalendars.map(eventCalendarRecordFromDraft), eventProfiles: profiles }, successMessage);
+    } catch (error) {
+      message.error(errorMessage(error));
+      setCalendars(eventCalendarDrafts(props.config));
+    } finally {
+      setSavingCalendar(false);
+    }
+  };
   const updateCalendarToken = (subscriptionToken: string) => updateCalendarResource({ subscriptionToken });
 
   const saveProfile = async (): Promise<boolean> => {
     try {
       const profile = eventProfileRecordFromDraft(draft, new Set(calendars.map((calendar) => calendar.id)));
       const nextProfiles = upsertProfile(profiles, stringValue(selected.id), profile);
-      await props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles });
+      await props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
       setSelectedId(stringValue(profile.id));
       return true;
     } catch (error) {
@@ -1164,7 +1179,7 @@ function OfficialEventsProfileBuilder(props: {
 
   const addProfile = () => {
     const profile = defaultEventProfile(uniqueProfileId(profiles, 'event'));
-    props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: [...profiles, profile] });
+    props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: [...profiles, profile] }, 'Event profile saved.');
     setSelectedId(stringValue(profile.id));
   };
 
@@ -1181,7 +1196,7 @@ function OfficialEventsProfileBuilder(props: {
     try {
       const profile = eventProfileRecordFromDraft(nextDraft, new Set(nextCalendars.map((candidate) => candidate.id)));
       const nextProfiles = upsertProfile(profiles, stringValue(selected.id), profile);
-      await props.onSaved({ ...props.config, calendars: nextCalendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles });
+      await props.onSaved({ ...props.config, calendars: nextCalendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
       setCalendars(nextCalendars);
       setDraft(nextDraft);
       setSelectedId(stringValue(profile.id));
@@ -1202,7 +1217,7 @@ function OfficialEventsProfileBuilder(props: {
       okButtonProps: { danger: true },
       onOk: () => {
         const nextProfiles = profiles.filter((profile) => stringValue(profile.id) !== stringValue(selected.id));
-        props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles });
+        props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
         setSelectedId(stringValue(nextProfiles[0]?.id));
       }
     });
@@ -1384,9 +1399,10 @@ function OfficialEventsProfileBuilder(props: {
                     <div className="events-field">
                       <Checkbox
                         checked={selectedCalendar.piwigo.enabled}
-                        onChange={(event) => updateCalendarResource({
+                        disabled={savingCalendar}
+                        onChange={(event) => void saveCalendarResource({
                           piwigo: { ...selectedCalendar.piwigo, enabled: event.target.checked }
-                        })}
+                        }, event.target.checked ? 'Piwigo calendar publishing enabled.' : 'Piwigo calendar publishing disabled.')}
                       >
                         Publish a Piwigo-hosted copy
                       </Checkbox>
@@ -1400,6 +1416,9 @@ function OfficialEventsProfileBuilder(props: {
                         onChange={(event) => updateCalendarResource({
                           piwigo: { ...selectedCalendar.piwigo, calendarId: event.target.value }
                         })}
+                        onBlur={(event) => void saveCalendarResource({
+                          piwigo: { ...selectedCalendar.piwigo, calendarId: event.target.value }
+                        })}
                       />
                     </label>
                     <label className="events-field">
@@ -1409,6 +1428,9 @@ function OfficialEventsProfileBuilder(props: {
                         placeholder={selectedCalendar.label}
                         value={selectedCalendar.piwigo.label}
                         onChange={(event) => updateCalendarResource({
+                          piwigo: { ...selectedCalendar.piwigo, label: event.target.value }
+                        })}
+                        onBlur={(event) => void saveCalendarResource({
                           piwigo: { ...selectedCalendar.piwigo, label: event.target.value }
                         })}
                       />

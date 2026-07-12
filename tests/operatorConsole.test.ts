@@ -1977,6 +1977,9 @@ describe('operator console', () => {
     expect(builderHost).toContain('Generate calendar');
     expect(builderHost).toContain('calendarId');
     expect(builderHost).toContain('Write a scoped .ics export for event subscribers.');
+    expect(builderHost).toContain('Piwigo calendar publishing enabled.');
+    expect(builderHost).toContain('saveCalendarResource');
+    expect(builderHost).toContain('onBlur={(event) => void saveCalendarResource');
     expect(builderHost).toContain('adoptionSelectOptions');
     expect(builderHost).not.toContain('Poll message ID');
     expect(builderHost).not.toContain('Event group ID');
