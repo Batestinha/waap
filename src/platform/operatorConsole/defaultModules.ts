@@ -370,6 +370,11 @@ function platformSettingsModule(): OperatorConsoleModule {
           calendarFunnel: funnel
         };
       });
+      server.post('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/piwigo', async (request) =>
+        deps.operations.publishEventsCalendarToPiwigo(eventCalendarScopeContextSchema.parse({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        })));
       server.post('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token', async (request) =>
         deps.operations.rotateEventsCalendarSubscriptionToken(eventCalendarScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),

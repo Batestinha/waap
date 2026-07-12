@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Select, Space, Statistic, Tag, Typography } from 'antd';
-import { CheckCircle2, Copy, Download, ExternalLink, Eye, History, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { CheckCircle2, Copy, Download, ExternalLink, Eye, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
@@ -107,6 +107,11 @@ interface EventCalendarDraft {
   enabled: boolean;
   directory: string;
   subscriptionToken: string;
+  piwigo: {
+    enabled: boolean;
+    calendarId: string;
+    label: string;
+  };
 }
 
 registerOperatorControlBuilder('official.community-events.event-profiles.v1', (props) => (
@@ -338,6 +343,7 @@ function EventsProfileCalendarSubscription(props: {
 }): ReactElement {
   const { message } = App.useApp();
   const [configuringFunnel, setConfiguringFunnel] = useState(false);
+  const [publishingPiwigo, setPublishingPiwigo] = useState(false);
   const endpointParams = { scopeId: props.scopeId, calendarId: props.calendarId };
   const statePath = props.scopeId && props.calendarId && props.runtimeBindingId
     ? withQueryParams(builderEndpoint(props.control, 'calendarState', endpointParams), { runtimeBindingId: props.runtimeBindingId })
@@ -374,6 +380,23 @@ function EventsProfileCalendarSubscription(props: {
       setConfiguringFunnel(false);
     }
   };
+  const publishPiwigo = async () => {
+    const publication = asRecord(info.data?.piwigoPublication);
+    if (publication.enabled !== true) {
+      message.warning('Enable Piwigo hosting and save the calendar before publishing.');
+      return;
+    }
+    setPublishingPiwigo(true);
+    try {
+      await api(withQueryParams(builderEndpoint(props.control, 'publishPiwigo', endpointParams), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
+      message.success('Calendar published to Piwigo.');
+      info.reload();
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setPublishingPiwigo(false);
+    }
+  };
   return (
     <AsyncBoundary state={info}>
       {(data) => {
@@ -386,6 +409,12 @@ function EventsProfileCalendarSubscription(props: {
         const funnelMessage = stringValue(funnel.message);
         const funnelError = stringValue(funnel.lastError);
         const loginUrl = stringValue(funnel.loginUrl);
+        const piwigo = asRecord(data.piwigoPublication);
+        const piwigoEnabled = piwigo.enabled === true;
+        const piwigoConfigured = piwigo.configured === true;
+        const piwigoDownloadUrl = stringValue(piwigo.downloadUrl);
+        const piwigoCalendarUrl = stringValue(piwigo.calendarUrl);
+        const piwigoMessage = stringValue(piwigo.message);
         return (
           <Space direction="vertical" className="full-width">
             {!publicUrl && privateUrl ? <Alert type="warning" showIcon message="Public calendar Funnel is not active. Cloud calendars may not be able to fetch the private URL." /> : null}
@@ -393,21 +422,29 @@ function EventsProfileCalendarSubscription(props: {
               <Descriptions.Item label="Export"><StatusTag value={data.enabled ? 'enabled' : 'disabled'} /></Descriptions.Item>
               <Descriptions.Item label="Token"><StatusTag value={data.tokenConfigured ? 'configured' : 'missing'} /></Descriptions.Item>
               <Descriptions.Item label="Funnel"><StatusTag value={funnelActive ? 'public' : 'private'} /></Descriptions.Item>
+              <Descriptions.Item label="Piwigo"><StatusTag value={piwigoEnabled ? (piwigoConfigured ? 'enabled' : 'needs config') : 'off'} /></Descriptions.Item>
               <Descriptions.Item label="Subscription URL">{subscriptionUrl || 'No subscription URL'}</Descriptions.Item>
               <Descriptions.Item label="Private URL">{privateUrl || 'No private URL'}</Descriptions.Item>
+              {piwigoEnabled ? <Descriptions.Item label="Piwigo download URL">{piwigoDownloadUrl || 'No Piwigo URL'}</Descriptions.Item> : null}
             </Descriptions>
             {funnelMessage ? funnelError
               ? <Typography.Text type="danger">{funnelMessage}</Typography.Text>
               : <Typography.Text>{funnelMessage}</Typography.Text> : null}
             {funnelError ? <Typography.Text type="danger">{funnelError}</Typography.Text> : null}
+            {piwigoMessage ? <Typography.Text>{piwigoMessage}</Typography.Text> : null}
             <Space wrap>
               <Button icon={<Settings size={15} />} loading={configuringFunnel} disabled={funnelActive} onClick={() => void configureFunnel()}>
                 {funnelActive ? 'Funnel configured' : 'Configure public Funnel'}
+              </Button>
+              <Button icon={<Upload size={15} />} loading={publishingPiwigo} disabled={!piwigoEnabled || !piwigoConfigured} onClick={() => void publishPiwigo()}>
+                Publish to Piwigo
               </Button>
               <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
               <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
               <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>
               <Button disabled={!downloadUrl} href={downloadUrl} icon={<Download size={15} />}>Download .ics</Button>
+              {piwigoDownloadUrl ? <Button href={piwigoDownloadUrl} target="_blank" rel="noreferrer" icon={<Download size={15} />}>Open Piwigo .ics</Button> : null}
+              {piwigoCalendarUrl ? <Button href={piwigoCalendarUrl} target="_blank" rel="noreferrer" icon={<ExternalLink size={15} />}>Open Piwigo calendar</Button> : null}
               {loginUrl ? <Button href={loginUrl} target="_blank" rel="noreferrer" icon={<ExternalLink size={15} />}>Open Tailscale login</Button> : null}
             </Space>
           </Space>
@@ -1330,6 +1367,38 @@ function OfficialEventsProfileBuilder(props: {
                       <span>Calendar directory</span>
                       <Input value={selectedCalendar.directory} onChange={(event) => updateCalendarResource({ directory: event.target.value })} />
                     </label>
+                    <div className="events-field">
+                      <Checkbox
+                        checked={selectedCalendar.piwigo.enabled}
+                        onChange={(event) => updateCalendarResource({
+                          piwigo: { ...selectedCalendar.piwigo, enabled: event.target.checked }
+                        })}
+                      >
+                        Publish a Piwigo-hosted copy
+                      </Checkbox>
+                    </div>
+                    <label className="events-field">
+                      <span>Piwigo calendar ID</span>
+                      <Input
+                        disabled={!selectedCalendar.piwigo.enabled}
+                        placeholder={selectedCalendar.id}
+                        value={selectedCalendar.piwigo.calendarId}
+                        onChange={(event) => updateCalendarResource({
+                          piwigo: { ...selectedCalendar.piwigo, calendarId: event.target.value }
+                        })}
+                      />
+                    </label>
+                    <label className="events-field">
+                      <span>Piwigo calendar label</span>
+                      <Input
+                        disabled={!selectedCalendar.piwigo.enabled}
+                        placeholder={selectedCalendar.label}
+                        value={selectedCalendar.piwigo.label}
+                        onChange={(event) => updateCalendarResource({
+                          piwigo: { ...selectedCalendar.piwigo, label: event.target.value }
+                        })}
+                      />
+                    </label>
                   </>
                 ) : null}
                 <label className="events-field">
@@ -1934,12 +2003,18 @@ function eventCalendarDrafts(config: JsonRecord): EventCalendarDraft[] {
 
 function eventCalendarDraftFromRecord(calendar: JsonRecord): EventCalendarDraft {
   const fallback = defaultEventCalendarDraft(stringValue(calendar.id, 'events'), stringValue(calendar.label, 'Events'));
+  const piwigo = asRecord(calendar.piwigo);
   return {
     id: stringValue(calendar.id, fallback.id),
     label: stringValue(calendar.label, fallback.label),
     enabled: calendar.enabled !== false,
     directory: stringValue(calendar.directory, fallback.directory),
-    subscriptionToken: stringValue(calendar.subscriptionToken, fallback.subscriptionToken)
+    subscriptionToken: stringValue(calendar.subscriptionToken, fallback.subscriptionToken),
+    piwigo: {
+      enabled: piwigo.enabled === true,
+      calendarId: stringValue(piwigo.calendarId, fallback.piwigo.calendarId),
+      label: stringValue(piwigo.label, fallback.piwigo.label)
+    }
   };
 }
 
@@ -1950,7 +2025,12 @@ function eventCalendarRecordFromDraft(calendar: EventCalendarDraft): JsonRecord 
     label: calendar.label.trim(),
     enabled: calendar.enabled,
     directory: calendar.directory.trim() || 'calendar',
-    subscriptionToken: calendar.subscriptionToken.trim()
+    subscriptionToken: calendar.subscriptionToken.trim(),
+    piwigo: {
+      enabled: calendar.piwigo.enabled,
+      calendarId: calendar.piwigo.calendarId.trim(),
+      label: calendar.piwigo.label.trim()
+    }
   };
 }
 
@@ -2175,7 +2255,12 @@ function defaultEventCalendarDraft(id: string, label: string): EventCalendarDraf
     label: label.trim() || 'Calendar',
     enabled: true,
     directory: 'calendar',
-    subscriptionToken: ''
+    subscriptionToken: '',
+    piwigo: {
+      enabled: false,
+      calendarId: '',
+      label: ''
+    }
   };
 }
 
@@ -2704,6 +2789,9 @@ function validateEventCalendarDraft(calendar: EventCalendarDraft): void {
   }
   if (calendar.directory.startsWith('/') || calendar.directory.split(/[\\/]+/).some((part) => part === '.' || part === '..')) {
     throw new Error('Calendar directory must be a relative path without dot segments.');
+  }
+  if (calendar.piwigo.calendarId.trim() && !/^[a-z][a-z0-9-]*$/.test(calendar.piwigo.calendarId.trim())) {
+    throw new Error('Piwigo calendar ID must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens.');
   }
 }
 

@@ -1407,6 +1407,18 @@ describe('operator console', () => {
     const calendarPath = path.join(repoRoot, 'bot-profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
     mkdirSync(path.dirname(calendarPath), { recursive: true });
     writeFileSync(calendarPath, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'utf8');
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({
+      stat: 'ok',
+      result: {
+        scope_id: 'scope-1',
+        calendar_id: 'events-piwigo',
+        label: 'Piwigo Events',
+        download_url: 'https://gallery.example/plugins/local_event_calendar/download.php?scope_id=scope-1&calendar_id=events-piwigo',
+        calendar_url: 'https://gallery.example/index.php?/calendar',
+        updated_on: '2026-07-12 12:00:00'
+      }
+    })));
+    vi.stubGlobal('fetch', fetchMock);
     const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
     const climbingProfile = eventsConfig.eventProfiles[0]!;
     const manager = {
@@ -1415,7 +1427,12 @@ describe('operator console', () => {
           ...eventsConfig,
           calendars: [{
             ...eventsConfig.calendars[0]!,
-              subscriptionToken: 'calendar-token'
+            subscriptionToken: 'calendar-token',
+            piwigo: {
+              enabled: true,
+              calendarId: 'events-piwigo',
+              label: 'Piwigo Events'
+            }
           }],
           eventProfiles: [climbingProfile]
         }
@@ -1441,7 +1458,12 @@ describe('operator console', () => {
     };
     const operations = new OperatorConsoleOperationsService(
       db as never,
-      appConfig({ BOT_PROFILE_ID: 'operator-console', PLUGIN_DATABASE_DIR: repoRoot }),
+      appConfig({
+        BOT_PROFILE_ID: 'operator-console',
+        PLUGIN_DATABASE_DIR: repoRoot,
+        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example',
+        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+      }),
       repoRoot,
       { publicOrigin: 'https://console.example.test' }
     );
@@ -1461,6 +1483,28 @@ describe('operator console', () => {
       .rejects.toMatchObject({ statusCode: 403 });
     await expect(operations.rotateEventsCalendarSubscriptionToken({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
       .resolves.toMatchObject({ tokenConfigured: true, url: expect.stringContaining('token=') });
+    await expect(operations.publishEventsCalendarToPiwigo({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
+      .resolves.toMatchObject({
+        piwigoPublication: {
+          enabled: true,
+          configured: true,
+          calendarId: 'events-piwigo',
+          label: 'Piwigo Events',
+          downloadUrl: 'https://gallery.example/plugins/local_event_calendar/download.php?scope_id=scope-1&calendar_id=events-piwigo',
+          calendarUrl: 'https://gallery.example/index.php?/calendar',
+          updatedAt: '2026-07-12 12:00:00'
+        }
+      });
+    const publishInit = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    const publishBody = publishInit?.body as URLSearchParams;
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://gallery.example/ws.php?format=json&method=wabp.piwigo.calendar.publish',
+      expect.objectContaining({ method: 'POST' })
+    );
+    expect(publishBody.get('scope_id')).toBe('scope-1');
+    expect(publishBody.get('calendar_id')).toBe('events-piwigo');
+    expect(publishBody.get('label')).toBe('Piwigo Events');
+    expect(publishBody.get('ics_body')).toContain('BEGIN:VCALENDAR');
     expect(PluginStoreService.prototype.createPluginManager).toHaveBeenCalledWith(expect.objectContaining({
       runtimeBindingId: 'runtime-1',
       botProfileId: 'bot-profile-1'
@@ -1494,6 +1538,25 @@ describe('operator console', () => {
         enabled: true,
         tokenConfigured: true,
         url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=next-token'
+      })),
+      publishEventsCalendarToPiwigo: vi.fn(async () => ({
+        scopeId: 'scope-1',
+        calendarId: 'events',
+        enabled: true,
+        tokenConfigured: true,
+        url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
+        piwigoPublication: {
+          enabled: true,
+          configured: true,
+          scopeId: 'scope-1',
+          calendarId: 'events',
+          label: 'Events',
+          downloadUrl: 'https://gallery.example/plugins/local_event_calendar/download.php?scope_id=scope-1&calendar_id=events',
+          calendarUrl: 'https://gallery.example/index.php?/calendar',
+          updatedAt: '2026-07-12 12:00:00',
+          message: 'Piwigo hosting is configured for this calendar.',
+          lastError: null
+        }
       })),
       officialEventsProfileOptions: vi.fn(async () => ({
         scopeId: 'scope-1',
@@ -1571,6 +1634,11 @@ describe('operator console', () => {
       url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/funnel?runtimeBindingId=runtime-1',
       headers
     });
+    const publishPiwigoResponse = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/piwigo?runtimeBindingId=runtime-1',
+      headers
+    });
     const profileOptionsResponse = await server.inject({
       method: 'GET',
       url: '/api/v1/plugins/official.community-events/profiles/scope-1/options?runtimeBindingId=runtime-1',
@@ -1586,8 +1654,15 @@ describe('operator console', () => {
     expect(stateResponse.statusCode).toBe(200);
     expect(rotateResponse.statusCode).toBe(200);
     expect(configureFunnelResponse.statusCode).toBe(200);
+    expect(publishPiwigoResponse.statusCode).toBe(200);
     expect(profileOptionsResponse.statusCode).toBe(200);
     expect(adoptionOptionsResponse.statusCode).toBe(200);
+    expect(publishPiwigoResponse.json()).toMatchObject({
+      piwigoPublication: {
+        downloadUrl: 'https://gallery.example/plugins/local_event_calendar/download.php?scope_id=scope-1&calendar_id=events',
+        calendarUrl: 'https://gallery.example/index.php?/calendar'
+      }
+    });
     expect(profileOptionsResponse.json()).toMatchObject({
       childGroupOptions: [
         { value: 'announce@g.us', label: 'Announcements' },
@@ -1620,6 +1695,11 @@ describe('operator console', () => {
       path: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics'
     });
     expect(operations.rotateEventsCalendarSubscriptionToken).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      calendarId: 'events',
+      runtimeBindingId: 'runtime-1'
+    });
+    expect(operations.publishEventsCalendarToPiwigo).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
@@ -1880,6 +1960,7 @@ describe('operator console', () => {
     expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/profiles/:scopeId/options'");
     expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId'");
     expect(eventsControls).toContain("configureFunnel: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel'");
+    expect(eventsControls).toContain("publishPiwigo: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/piwigo'");
     expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
     expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
@@ -3155,12 +3236,19 @@ function runtimeBindingDb(input: {
   };
 }
 
-function appConfig(input: { BOT_PROFILE_ID: string; PLUGIN_DATABASE_DIR?: string | undefined }) {
+function appConfig(input: {
+  BOT_PROFILE_ID: string;
+  PLUGIN_DATABASE_DIR?: string | undefined;
+  PIWIGO_GALLERY_DEFAULT_BASE_URL?: string | undefined;
+  PIWIGO_GALLERY_DEFAULT_BOT_SECRET?: string | undefined;
+}) {
   return {
     WHATSAPP_SESSION_ID: input.BOT_PROFILE_ID,
     RUNTIME_BINDING_ID: input.BOT_PROFILE_ID,
     BOT_PROFILE_ID: input.BOT_PROFILE_ID,
     PLUGIN_DATABASE_DIR: input.PLUGIN_DATABASE_DIR ?? makeTempDir(),
+    PIWIGO_GALLERY_DEFAULT_BASE_URL: input.PIWIGO_GALLERY_DEFAULT_BASE_URL ?? '',
+    PIWIGO_GALLERY_DEFAULT_BOT_SECRET: input.PIWIGO_GALLERY_DEFAULT_BOT_SECRET ?? '',
     APP_BASE_URL: 'http://localhost:3000',
     BOT_INTERNAL_ADMIN_TOKEN: '',
     SECRET_PROVIDER: 'local',

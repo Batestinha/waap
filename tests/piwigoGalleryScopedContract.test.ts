@@ -62,12 +62,24 @@ describe('Piwigo gallery scoped contract', () => {
   });
 
   it('uses the WABP Piwigo webservice namespace', async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      stat: 'ok',
-      result: {
-        extensions: ['jpg']
-      }
-    })));
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      const method = new URL(url).searchParams.get('method');
+      return new Response(JSON.stringify({
+        stat: 'ok',
+        result: method === 'wabp.piwigo.calendar.publish'
+          ? {
+              scope_id: 'scope-1',
+              calendar_id: 'events',
+              label: 'Events',
+              download_url: 'https://gallery.example/plugins/local_event_calendar/download.php?scope_id=scope-1&calendar_id=events',
+              calendar_url: 'https://gallery.example/index.php?/calendar',
+              updated_on: '2026-07-12 12:00:00'
+            }
+          : {
+              extensions: ['jpg']
+            }
+      }));
+    });
     vi.stubGlobal('fetch', fetchMock);
 
     const client = new PiwigoGalleryClient({
@@ -75,11 +87,30 @@ describe('Piwigo gallery scoped contract', () => {
       botSecret: 'secret'
     });
     await expect(client.acceptedTypes()).resolves.toEqual({ extensions: ['jpg'] });
+    await expect(client.publishCalendar({
+      scopeId: 'scope-1',
+      calendarId: 'events',
+      label: 'Events',
+      icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
+    })).resolves.toMatchObject({
+      scope_id: 'scope-1',
+      calendar_id: 'events',
+      download_url: expect.stringContaining('download.php')
+    });
 
     expect(fetchMock).toHaveBeenCalledWith(
       'https://gallery.example/ws.php?format=json&method=wabp.piwigo.media.acceptedTypes',
       expect.objectContaining({ method: 'POST' })
     );
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://gallery.example/ws.php?format=json&method=wabp.piwigo.calendar.publish',
+      expect.objectContaining({ method: 'POST' })
+    );
+    const publishInit = fetchMock.mock.calls.find(([url]) => String(url).includes('wabp.piwigo.calendar.publish'))?.[1] as RequestInit | undefined;
+    const publishBody = publishInit?.body as URLSearchParams;
+    expect(publishBody.get('scope_id')).toBe('scope-1');
+    expect(publishBody.get('calendar_id')).toBe('events');
+    expect(publishBody.get('ics_body')).toContain('BEGIN:VCALENDAR');
   });
 
   it('accepts successful Piwigo JSON envelopes even when Piwigo sends an HTTP 401 status', async () => {
