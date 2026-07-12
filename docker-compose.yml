@@ -192,6 +192,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      default:
+      wabp-integration:
 
   tailscale-operator-console:
     image: tailscale/tailscale:latest
