@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { SelectProps } from 'antd';
 import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, Typography } from 'antd';
 import { Plus, Trash2 } from 'lucide-react';
@@ -63,10 +63,19 @@ function ControlField(props: {
 }): ReactElement {
   const { descriptor } = props.control;
   const [draft, setDraft] = useState<unknown>(() => controlDraft(props.control));
+  const baselineDraft = useRef<unknown>(controlDraft(props.control));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    setDraft(controlDraft(props.control));
+    const nextBaseline = controlDraft(props.control);
+    const previousBaseline = baselineDraft.current;
+    baselineDraft.current = nextBaseline;
+    setDraft((current: unknown) => {
+      if (sameDraftValue(current, previousBaseline) || sameDraftValue(current, nextBaseline)) {
+        return nextBaseline;
+      }
+      return current;
+    });
   }, [props.control]);
 
   const save = async (value: unknown = draft) => {
@@ -74,7 +83,9 @@ function ControlField(props: {
       return;
     }
     if (descriptor.dangerous && !window.confirm(descriptor.confirmation?.message ?? `Apply ${descriptor.label}?`)) {
-      setDraft(controlDraft(props.control));
+      const currentBaseline = controlDraft(props.control);
+      baselineDraft.current = currentBaseline;
+      setDraft(currentBaseline);
       return;
     }
     if (props.control.redacted && typeof value === 'string' && !value.trim()) {
@@ -94,7 +105,9 @@ function ControlField(props: {
       props.onChanged();
     } catch (error) {
       props.onMessage('error', errorMessage(error));
-      setDraft(controlDraft(props.control));
+      const currentBaseline = controlDraft(props.control);
+      baselineDraft.current = currentBaseline;
+      setDraft(currentBaseline);
     } finally {
       setSaving(false);
     }
@@ -567,6 +580,18 @@ function scalarText(value: unknown): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return '';
+}
+
+function sameDraftValue(left: unknown, right: unknown): boolean {
+  return stableDraftValue(left) === stableDraftValue(right);
+}
+
+function stableDraftValue(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
 }
 
 function objectFromRows(rows: Array<{ key: string; value: string }>): Record<string, unknown> {
