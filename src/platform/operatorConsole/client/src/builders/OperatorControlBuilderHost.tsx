@@ -345,11 +345,15 @@ function secretConfigured(control: ControlValueResponse | undefined): boolean {
 
 function EventsProfileCalendarSubscription(props: {
   control: ControlValueResponse;
+  calendar: EventCalendarDraft;
   scopeId: string;
   calendarId: string;
   runtimeBindingId: string;
   refreshKey: number;
+  savingCalendar: boolean;
   onAuthLost: () => void;
+  onCalendarChanged: (patch: Partial<EventCalendarDraft>) => void;
+  onCalendarSaved: (patch: Partial<EventCalendarDraft>, successMessage?: string) => Promise<void>;
   onTokenChanged: (subscriptionToken: string) => void;
 }): ReactElement {
   const { message } = App.useApp();
@@ -423,7 +427,6 @@ function EventsProfileCalendarSubscription(props: {
         const publicationConfigured = publication.configured === true;
         const publicationDownloadUrl = stringValue(publication.downloadUrl);
         const publicationCalendarUrl = stringValue(publication.calendarUrl);
-        const publicationEndpointUrl = stringValue(publication.endpointUrl);
         const publicationFeedId = stringValue(publication.feedId);
         const publicationLabel = stringValue(publication.label);
         const publicationMessage = stringValue(publication.message);
@@ -466,13 +469,94 @@ function EventsProfileCalendarSubscription(props: {
               <section className="events-calendar-hosting-panel">
                 <div className="events-calendar-hosting-head">
                   <div>
-                    <Typography.Text strong>Hosted ICS POST target</Typography.Text>
+                    <Typography.Text strong>Hosted ICS publication</Typography.Text>
                     <Typography.Text type="secondary">Push the generated ICS to an operator-configured receiver.</Typography.Text>
                   </div>
                   <StatusTag value={publicationStatus} />
                 </div>
+                <div className="page-grid two-column">
+                  <div className="events-field">
+                    <Checkbox
+                      checked={props.calendar.publication.enabled}
+                      disabled={props.savingCalendar}
+                      onChange={(event) => void props.onCalendarSaved({
+                        publication: { ...props.calendar.publication, enabled: event.target.checked }
+                      }, event.target.checked ? 'Hosted ICS publication enabled.' : 'Hosted ICS publication disabled.')}
+                    >
+                      Enable hosted ICS publication
+                    </Checkbox>
+                  </div>
+                  <label className="events-field">
+                    <span>Publication POST URL</span>
+                    <Input
+                      disabled={!props.calendar.publication.enabled}
+                      placeholder="https://example.test/calendar/publish"
+                      value={props.calendar.publication.endpointUrl}
+                      onChange={(event) => props.onCalendarChanged({
+                        publication: { ...props.calendar.publication, endpointUrl: event.target.value }
+                      })}
+                      onBlur={(event) => void props.onCalendarSaved({
+                        publication: { ...props.calendar.publication, endpointUrl: event.target.value }
+                      })}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>Shared secret</span>
+                    <Input.Password
+                      disabled={!props.calendar.publication.enabled}
+                      value={props.calendar.publication.secret}
+                      onChange={(event) => props.onCalendarChanged({
+                        publication: { ...props.calendar.publication, secret: event.target.value }
+                      })}
+                      onBlur={(event) => void props.onCalendarSaved({
+                        publication: { ...props.calendar.publication, secret: event.target.value }
+                      })}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>Secret field</span>
+                    <Input
+                      disabled={!props.calendar.publication.enabled}
+                      placeholder="bot_secret"
+                      value={props.calendar.publication.secretFieldName}
+                      onChange={(event) => props.onCalendarChanged({
+                        publication: { ...props.calendar.publication, secretFieldName: event.target.value }
+                      })}
+                      onBlur={(event) => void props.onCalendarSaved({
+                        publication: { ...props.calendar.publication, secretFieldName: event.target.value }
+                      })}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>Published feed ID</span>
+                    <Input
+                      disabled={!props.calendar.publication.enabled}
+                      placeholder={props.calendar.id}
+                      value={props.calendar.publication.feedId}
+                      onChange={(event) => props.onCalendarChanged({
+                        publication: { ...props.calendar.publication, feedId: event.target.value }
+                      })}
+                      onBlur={(event) => void props.onCalendarSaved({
+                        publication: { ...props.calendar.publication, feedId: event.target.value }
+                      })}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>Published feed label</span>
+                    <Input
+                      disabled={!props.calendar.publication.enabled}
+                      placeholder={props.calendar.label}
+                      value={props.calendar.publication.label}
+                      onChange={(event) => props.onCalendarChanged({
+                        publication: { ...props.calendar.publication, label: event.target.value }
+                      })}
+                      onBlur={(event) => void props.onCalendarSaved({
+                        publication: { ...props.calendar.publication, label: event.target.value }
+                      })}
+                    />
+                  </label>
+                </div>
                 <Descriptions bordered size="small" column={1}>
-                  <Descriptions.Item label="POST URL">{publicationEnabled ? publicationEndpointUrl || 'No POST URL configured' : 'Disabled'}</Descriptions.Item>
                   <Descriptions.Item label="Feed scope">{publicationEnabled ? props.scopeId : 'Disabled'}</Descriptions.Item>
                   <Descriptions.Item label="Feed ID">{publicationEnabled ? publicationFeedId || 'Use calendar ID' : 'Disabled'}</Descriptions.Item>
                   <Descriptions.Item label="Feed label">{publicationEnabled ? publicationLabel || 'Use calendar label' : 'Disabled'}</Descriptions.Item>
@@ -1433,112 +1517,6 @@ function OfficialEventsProfileBuilder(props: {
                       <span>Calendar directory</span>
                       <Input value={selectedCalendar.directory} onChange={(event) => updateCalendarResource({ directory: event.target.value })} />
                     </label>
-                    <div className="events-field">
-                      <Checkbox
-                        checked={selectedCalendar.publication.enabled}
-                        disabled={savingCalendar}
-                        onChange={(event) => void saveCalendarResource({
-                          publication: { ...selectedCalendar.publication, enabled: event.target.checked }
-                        }, event.target.checked ? 'Hosted ICS publication enabled.' : 'Hosted ICS publication disabled.')}
-                      >
-                        Enable hosted ICS publication
-                      </Checkbox>
-                    </div>
-                    <label className="events-field">
-                      <span>Publication POST URL</span>
-                      <Input
-                        disabled={!selectedCalendar.publication.enabled}
-                        placeholder="https://example.test/calendar/publish"
-                        value={selectedCalendar.publication.endpointUrl}
-                        onChange={(event) => updateCalendarResource({
-                          publication: { ...selectedCalendar.publication, endpointUrl: event.target.value }
-                        })}
-                        onBlur={(event) => void saveCalendarResource({
-                          publication: { ...selectedCalendar.publication, endpointUrl: event.target.value }
-                        })}
-                      />
-                    </label>
-                    <label className="events-field">
-                      <span>Shared secret</span>
-                      <Input.Password
-                        disabled={!selectedCalendar.publication.enabled}
-                        value={selectedCalendar.publication.secret}
-                        onChange={(event) => updateCalendarResource({
-                          publication: { ...selectedCalendar.publication, secret: event.target.value }
-                        })}
-                        onBlur={(event) => void saveCalendarResource({
-                          publication: { ...selectedCalendar.publication, secret: event.target.value }
-                        })}
-                      />
-                    </label>
-                    <label className="events-field">
-                      <span>Secret field</span>
-                      <Input
-                        disabled={!selectedCalendar.publication.enabled}
-                        placeholder="bot_secret"
-                        value={selectedCalendar.publication.secretFieldName}
-                        onChange={(event) => updateCalendarResource({
-                          publication: { ...selectedCalendar.publication, secretFieldName: event.target.value }
-                        })}
-                        onBlur={(event) => void saveCalendarResource({
-                          publication: { ...selectedCalendar.publication, secretFieldName: event.target.value }
-                        })}
-                      />
-                    </label>
-                    <label className="events-field">
-                      <span>Published feed ID</span>
-                      <Input
-                        disabled={!selectedCalendar.publication.enabled}
-                        placeholder={selectedCalendar.id}
-                        value={selectedCalendar.publication.feedId}
-                        onChange={(event) => updateCalendarResource({
-                          publication: { ...selectedCalendar.publication, feedId: event.target.value }
-                        })}
-                        onBlur={(event) => void saveCalendarResource({
-                          publication: { ...selectedCalendar.publication, feedId: event.target.value }
-                        })}
-                      />
-                    </label>
-                    <label className="events-field">
-                      <span>Published feed label</span>
-                      <Input
-                        disabled={!selectedCalendar.publication.enabled}
-                        placeholder={selectedCalendar.label}
-                        value={selectedCalendar.publication.label}
-                        onChange={(event) => updateCalendarResource({
-                          publication: { ...selectedCalendar.publication, label: event.target.value }
-                        })}
-                        onBlur={(event) => void saveCalendarResource({
-                          publication: { ...selectedCalendar.publication, label: event.target.value }
-                        })}
-                      />
-                    </label>
-                    <label className="events-field">
-                      <span>Hosted .ics URL</span>
-                      <Input
-                        disabled={!selectedCalendar.publication.enabled}
-                        value={selectedCalendar.publication.downloadUrl}
-                        onChange={(event) => updateCalendarResource({
-                          publication: { ...selectedCalendar.publication, downloadUrl: event.target.value }
-                        })}
-                        onBlur={(event) => void saveCalendarResource({
-                          publication: { ...selectedCalendar.publication, downloadUrl: event.target.value }
-                        })}
-                      />
-                    </label>
-                    <label className="events-field">
-                      <span>Hosted calendar URL</span>
-                      <Input
-                        disabled={!selectedCalendar.publication.enabled}
-                        value={selectedCalendar.publication.calendarUrl}
-                        onChange={(event) => updateCalendarResource({
-                          publication: { ...selectedCalendar.publication, calendarUrl: event.target.value }
-                        })}
-                        onBlur={(event) => void saveCalendarResource({
-                          publication: { ...selectedCalendar.publication, calendarUrl: event.target.value }
-                        })}
-                      />
-                    </label>
                   </>
                 ) : null}
                 <label className="events-field">
@@ -1569,11 +1547,15 @@ function OfficialEventsProfileBuilder(props: {
               {selectedCalendar ? (
                 <EventsProfileCalendarSubscription
                   control={props.control}
+                  calendar={selectedCalendar}
                   scopeId={props.scopeId}
                   calendarId={selectedCalendar.id}
                   runtimeBindingId={props.runtimeBindingId}
                   refreshKey={props.refreshKey}
+                  savingCalendar={savingCalendar}
                   onAuthLost={props.onAuthLost}
+                  onCalendarChanged={updateCalendarResource}
+                  onCalendarSaved={saveCalendarResource}
                   onTokenChanged={updateCalendarToken}
                 />
               ) : (

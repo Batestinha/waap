@@ -2008,7 +2008,7 @@ describe('operator console', () => {
     expect(builderHost).toContain('Tailscale Funnel subscription');
     expect(builderHost).toContain('Enable public Funnel');
     expect(builderHost).not.toContain('Funnel configured');
-    expect(builderHost).toContain('Hosted ICS POST target');
+    expect(builderHost).toContain('Hosted ICS publication');
     expect(builderHost).toContain('Enable hosted ICS publication');
     expect(builderHost).toContain('Hosted ICS publication enabled.');
     expect(builderHost).toContain('Publication POST URL');
@@ -2016,7 +2016,7 @@ describe('operator console', () => {
     expect(builderHost).toContain('Shared secret');
     expect(builderHost).toContain('Publish now');
     expect(builderHost).toContain('saveCalendarResource');
-    expect(builderHost).toContain('onBlur={(event) => void saveCalendarResource');
+    expect(builderHost).toContain('onBlur={(event) => void props.onCalendarSaved');
     expect(builderHost).toContain('adoptionSelectOptions');
     expect(builderHost).not.toContain('Poll message ID');
     expect(builderHost).not.toContain('Event group ID');
