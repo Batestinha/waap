@@ -453,6 +453,57 @@ select {
   text-align: right;
 }
 
+.scope-config-menu,
+.scope-plugin-list,
+.scope-role-list {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.scope-config-menu .ant-typography {
+  margin: 0;
+}
+
+.scope-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.scope-config-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.scope-config-row-main,
+.scope-plugin-row,
+.scope-role-row {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.scope-plugin-row-head,
+.scope-role-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.scope-plugin-row-head {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.scope-role-row .ant-select {
+  width: 220px;
+  max-width: 100%;
+}
+
 .tag-list,
 .tag-list .ant-tag {
   min-width: 0;
@@ -1231,6 +1282,12 @@ select {
   .action-grid,
   .entity-card-grid,
   .entity-card-grid.compact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .scope-config-row,
+  .scope-plugin-row-head,
+  .scope-role-row {
     grid-template-columns: minmax(0, 1fr);
   }
 

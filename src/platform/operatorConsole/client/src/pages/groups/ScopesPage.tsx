@@ -2,9 +2,9 @@ import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, List, Select, Space, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { Eye, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Eye, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { useOptionalPageData, usePageData } from '../../app/hooks';
+import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { builderControlsFor, inlineBuilderControlsFor, OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
@@ -18,6 +18,8 @@ import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringVal
 import type { ControlValueResponse } from '../../types';
 
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
+type ScopeActionDrawer = 'create' | 'delete';
+type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'archive';
 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
@@ -28,6 +30,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   const archivePolicy = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/chat/archive-policy', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const permissions = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/permissions', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const [selected, setSelected] = useState<unknown | null>(null);
+  const [scopeActionDrawer, setScopeActionDrawer] = useState<ScopeActionDrawer | null>(null);
   const reloadAll = () => {
     scopes.reload();
     tree.reload();
@@ -52,13 +55,25 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   return (
     <>
       <Space direction="vertical" size="large" className="full-width">
-        <div className="page-grid two-column">
-          <CreateScopeCard runAction={actions.runAction} />
-          <DeleteScopeCard scopes={scopeRows} runAction={actions.runAction} />
-        </div>
         <WorkbenchLayout
           rail={(
-            <EntityRail title="Scopes">
+            <EntityRail
+              title="Scopes"
+              extra={(
+                <Space size={8} wrap>
+                  <Button size="small" icon={<Plus size={15} />} onClick={() => setScopeActionDrawer('create')}>Create</Button>
+                  <Button
+                    size="small"
+                    danger
+                    icon={<Trash2 size={15} />}
+                    disabled={!scopeRows.some((scope) => stringValue(scope.kind) !== 'GLOBAL')}
+                    onClick={() => setScopeActionDrawer('delete')}
+                  >
+                    Delete
+                  </Button>
+                </Space>
+              )}
+            >
               <Space direction="vertical" size="large" className="full-width">
                 <Card title="Scope Tree">
                   <AsyncBoundary state={tree}>{(data) => <Tree treeData={asArray(data.roots).map(scopeNode)} defaultExpandAll />}</AsyncBoundary>
@@ -99,15 +114,17 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
           )}
         />
       </Space>
+      <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} />
+      <DeleteScopeDrawer open={scopeActionDrawer === 'delete'} onClose={() => setScopeActionDrawer(null)} scopes={scopeRows} runAction={actions.runAction} />
       <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
     </>
   );
 }
 
-function CreateScopeCard(props: { runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+function CreateScopeDrawer(props: { open: boolean; onClose: () => void; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
   const [form] = Form.useForm();
   return (
-    <Card title="Create Scope">
+    <Drawer title="Create Scope" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       <Form layout="vertical" form={form} initialValues={{ kind: 'SINGLE_GROUP' }} onFinish={(values) => void props.runAction({
         actionId: 'group.newScope',
         body: values,
@@ -115,26 +132,29 @@ function CreateScopeCard(props: { runAction: ReturnType<typeof useOperatorAction
         confirmTitle: 'Create scope',
         confirmContent: `Create ${values.kind} scope "${values.name}"?`,
         successMessage: 'Scope created.',
-        onSuccess: () => form.resetFields()
+        onSuccess: () => {
+          form.resetFields();
+          props.onClose();
+        }
       })}>
         <Form.Item name="kind" label="Kind" rules={[{ required: true }]}><Select options={SCOPE_KINDS.map((value) => ({ value, label: value }))} /></Form.Item>
         <Form.Item name="name" label="Name" rules={[{ required: true }]}><Input /></Form.Item>
         <Button type="primary" htmlType="submit" icon={<Plus size={16} />}>Create scope</Button>
       </Form>
-    </Card>
+    </Drawer>
   );
 }
 
-function DeleteScopeCard(props: { scopes: JsonRecord[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+function DeleteScopeDrawer(props: { open: boolean; onClose: () => void; scopes: JsonRecord[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
   const [form] = Form.useForm();
   const deletable = props.scopes.filter((scope) => stringValue(scope.kind) !== 'GLOBAL');
   useEffect(() => {
-    if (deletable[0]?.id && !form.getFieldValue('scopeId')) {
+    if (props.open && deletable[0]?.id && !form.getFieldValue('scopeId')) {
       form.setFieldValue('scopeId', stringValue(deletable[0].id));
     }
-  }, [deletable, form]);
+  }, [deletable, form, props.open]);
   return (
-    <Card title="Delete Scope">
+    <Drawer title="Delete Scope" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       <Form layout="vertical" form={form} onFinish={(values) => void props.runAction({
         actionId: 'scope.delete',
         body: values,
@@ -142,12 +162,13 @@ function DeleteScopeCard(props: { scopes: JsonRecord[]; runAction: ReturnType<ty
         confirmTitle: 'Delete scope',
         confirmContent: `Delete ${values.scopeId} and its related scope data?`,
         successMessage: 'Scope deleted.',
-        validateResult: validateScopeDeleteResult
+        validateResult: validateScopeDeleteResult,
+        onSuccess: () => props.onClose()
       })}>
         <Form.Item name="scopeId" label="Scope" rules={[{ required: true }]}><Select options={deletable.map((scope) => ({ value: stringValue(scope.id), label: scopeLabel(scope) }))} /></Form.Item>
         <Button danger htmlType="submit" icon={<Trash2 size={16} />}>Delete Scope</Button>
       </Form>
-    </Card>
+    </Drawer>
   );
 }
 
@@ -195,28 +216,133 @@ function ScopeDetail(props: {
   onAuthLost: () => void;
   onChanged: () => void;
 }): ReactElement {
+  const [activeDrawer, setActiveDrawer] = useState<ScopeConfigDrawer | null>(null);
+  const scopeId = stringValue(props.scope.id);
+  useEffect(() => {
+    setActiveDrawer(null);
+  }, [scopeId]);
+
   return (
-    <Space direction="vertical" size="large" className="full-width">
-      <Card title="Summary">
-        <Space wrap>
-          <StatusTag value={props.scope.kind} />
-          <Typography.Text>{stringValue(props.scope.id)}</Typography.Text>
-          <Typography.Text type="secondary">{asArray(props.scope.groups).length} groups</Typography.Text>
-          <Typography.Text type="secondary">{asArray(props.scope.pluginInstances).length} plugin instances</Typography.Text>
-        </Space>
-      </Card>
-      <ScopePluginPanel scope={props.scope} pluginStore={props.pluginStore} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />
-      <ScopeRolesPanel scope={props.scope} roles={props.roles} runAction={props.runAction} />
-      <ScopeLanguagePanel scope={props.scope} languageData={props.languageData} runAction={props.runAction} />
-      <ScopeArchivePanel scope={props.scope} policy={props.archivePolicy} runtimeBindingId={props.runtimeBindingId} onChanged={props.onChanged} />
-    </Space>
+    <>
+      <Space direction="vertical" size="large" className="full-width">
+        <ScopeSummaryPanel scope={props.scope} />
+        <ScopeConfigMenu
+          scope={props.scope}
+          pluginStore={props.pluginStore}
+          languageData={props.languageData}
+          archivePolicy={props.archivePolicy}
+          onOpen={setActiveDrawer}
+        />
+      </Space>
+      <Drawer title="Plugins" open={activeDrawer === 'plugins'} onClose={() => setActiveDrawer(null)} width={980} destroyOnClose>
+        <ScopePluginPanel scope={props.scope} pluginStore={props.pluginStore} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />
+      </Drawer>
+      <Drawer title="Roles" open={activeDrawer === 'roles'} onClose={() => setActiveDrawer(null)} width={760} destroyOnClose>
+        <ScopeRolesPanel scope={props.scope} roles={props.roles} runAction={props.runAction} />
+      </Drawer>
+      <Drawer title="Language" open={activeDrawer === 'language'} onClose={() => setActiveDrawer(null)} width={820} destroyOnClose>
+        <ScopeLanguagePanel scope={props.scope} languageData={props.languageData} runAction={props.runAction} />
+      </Drawer>
+      <Drawer title="Chat Archive" open={activeDrawer === 'archive'} onClose={() => setActiveDrawer(null)} width={760} destroyOnClose>
+        <ScopeArchivePanel scope={props.scope} policy={props.archivePolicy} runtimeBindingId={props.runtimeBindingId} onChanged={props.onChanged} />
+      </Drawer>
+    </>
+  );
+}
+
+function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
+  return (
+    <article className="resource-list-item scope-summary-panel">
+      <div className="resource-list-heading">
+        <div className="resource-list-title">
+          <Typography.Text strong>Summary</Typography.Text>
+          <Typography.Text type="secondary">{stringValue(props.scope.id)}</Typography.Text>
+        </div>
+        <StatusTag value={props.scope.kind} />
+      </div>
+      <dl className="resource-list-fields">
+        <div className="resource-list-field"><dt>Groups</dt><dd>{asArray(props.scope.groups).length}</dd></div>
+        <div className="resource-list-field"><dt>Plugin instances</dt><dd>{asArray(props.scope.pluginInstances).length}</dd></div>
+        <div className="resource-list-field"><dt>Role assignments</dt><dd>{asArray(props.scope.roleAssignments).length}</dd></div>
+        <div className="resource-list-field"><dt>Language packs</dt><dd>{asArray(props.scope.languagePacks).length}</dd></div>
+      </dl>
+    </article>
+  );
+}
+
+function ScopeConfigMenu(props: {
+  scope: JsonRecord;
+  pluginStore: JsonRecord;
+  languageData: JsonRecord;
+  archivePolicy: JsonRecord;
+  onOpen: (drawer: ScopeConfigDrawer) => void;
+}): ReactElement {
+  const pluginRows = installedPlugins(props.pluginStore);
+  const instances = asArray(props.scope.pluginInstances).map(asRecord);
+  const enabledPlugins = instances.filter((instance) => instance.enabled === true).length;
+  const roleAssignments = asArray(props.scope.roleAssignments).length;
+  const locale = scopeCurrentLocale(props.scope, props.languageData);
+  const archive = scopeArchiveSummary(props.scope, props.archivePolicy);
+  const rows: Array<{ key: ScopeConfigDrawer; title: string; detail: string; tags: string[] }> = [
+    {
+      key: 'plugins',
+      title: 'Plugins',
+      detail: `${countLabel(pluginRows.length, 'installed plugin')}, ${countLabel(enabledPlugins, 'enabled plugin')}, ${countLabel(instances.length, 'scope instance')}.`,
+      tags: enabledPlugins ? ['enabled'] : ['none enabled']
+    },
+    {
+      key: 'roles',
+      title: 'Roles',
+      detail: `${countLabel(roleAssignments, 'role assignment')} on this scope.`,
+      tags: roleAssignments ? ['assigned'] : ['none']
+    },
+    {
+      key: 'language',
+      title: 'Language',
+      detail: locale ? `Current locale: ${locale}.` : 'No scope-specific locale is set.',
+      tags: locale ? [locale] : ['default']
+    },
+    {
+      key: 'archive',
+      title: 'Chat Archive',
+      detail: archive.detail,
+      tags: archive.tags
+    }
+  ];
+  return (
+    <section className="scope-config-menu">
+      <Typography.Title level={5}>Configuration</Typography.Title>
+      <div className="scope-config-grid">
+        {rows.map((row) => (
+          <article className="resource-list-item scope-config-row" key={row.key}>
+            <div className="scope-config-row-main">
+              <Typography.Text strong>{row.title}</Typography.Text>
+              <Typography.Text type="secondary">{row.detail}</Typography.Text>
+              <Space size={4} wrap className="tag-list">
+                {row.tags.map((tag) => <Tag key={tag}>{tag}</Tag>)}
+              </Space>
+            </div>
+            <Button icon={<Settings size={15} />} onClick={() => props.onOpen(row.key)}>Manage</Button>
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 
 function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; refreshKey: number; runtimeBindingId: string; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+  const [query, setQuery] = useState('');
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   const scopeId = stringValue(props.scope.id);
+  const normalizedQuery = query.trim().toLowerCase();
+  const visiblePluginRows = normalizedQuery
+    ? pluginRows.filter((plugin) => [
+      stringValue(plugin.pluginId),
+      stringValue(plugin.name),
+      stringValue(plugin.description)
+    ].join(' ').toLowerCase().includes(normalizedQuery))
+    : pluginRows;
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(
     scopeId && instances.length ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId: props.runtimeBindingId, scopeId }) : null,
     props.refreshKey,
@@ -224,34 +350,69 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
   );
   const controlsData = controls.data?.controls ?? null;
   return (
-    <Card title="Plugins">
-      <Space direction="vertical" size="middle" className="full-width">
-        <PluginControlsStatus state={controls} active={Boolean(scopeId && instances.length)} />
-        {pluginRows.map((plugin, index) => {
+    <Space direction="vertical" size="middle" className="full-width">
+      <PluginControlsStatus state={controls} active={Boolean(scopeId && instances.length)} />
+      {pluginRows.length >= 8 ? (
+        <Input.Search
+          allowClear
+          value={query}
+          placeholder="Search plugins by name or ID"
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      ) : null}
+      <div className="scope-plugin-list">
+        {visiblePluginRows.map((plugin, index) => {
           const pluginId = stringValue(plugin.pluginId);
+          const pluginName = stringValue(plugin.name ?? pluginId, 'Plugin');
           const instance = instances.find((candidate) => stringValue(candidate.pluginId) === pluginId);
           const enabled = instance?.enabled === true;
           const quotaRows = pluginQuotaRows(props.scope, pluginId);
+          const pluginControls = controlsData ? pluginScopeControls(controlsData, pluginId) : [];
           return (
-            <Card size="small" key={pluginId || index} title={stringValue(plugin.name ?? pluginId, 'Plugin')} extra={<StatusTag value={enabled ? 'enabled' : 'disabled'} />}>
-              <Space direction="vertical" className="full-width">
-                <Space wrap>
-                  <Button disabled={enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.enable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Enable plugin for scope', confirmContent: `Enable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin enabled for scope.' })}>Enable</Button>
-                  <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
-                  {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
-                </Space>
+            <article className="resource-list-item scope-plugin-row" key={pluginId || index}>
+              <div className="scope-plugin-row-head">
+                <div className="resource-list-title">
+                  <Typography.Text strong>{pluginName}</Typography.Text>
+                  <Typography.Text type="secondary">{pluginId}</Typography.Text>
+                </div>
+                <StatusTag value={enabled ? 'enabled' : 'disabled'} />
+              </div>
+              <Typography.Text type="secondary">
                 {instance
                   ? controlsData
-                    ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} runtimeBindingId={props.runtimeBindingId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} controls={controlsData} reloadControls={controls.reload} />
-                    : <Typography.Text type="secondary">{controls.loading ? 'Loading plugin controls.' : 'Plugin controls are unavailable.'}</Typography.Text>
-                  : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
+                    ? pluginControls.length
+                      ? `${countLabel(pluginControls.length, 'registered control')}.`
+                      : 'No UI controls are registered for this plugin scope.'
+                    : controls.loading
+                      ? 'Loading plugin controls.'
+                      : 'Plugin controls are unavailable.'
+                  : 'Enable this plugin before editing scope config.'}
+              </Typography.Text>
+              <Space wrap>
+                <Button disabled={enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.enable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Enable plugin for scope', confirmContent: `Enable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin enabled for scope.' })}>Enable</Button>
+                <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
+                {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
+                {instance ? (
+                  <PluginConfigDrawer
+                    pluginId={pluginId}
+                    pluginName={pluginName}
+                    scopeId={scopeId}
+                    runtimeBindingId={props.runtimeBindingId}
+                    refreshKey={props.refreshKey}
+                    onAuthLost={props.onAuthLost}
+                    onChanged={props.onChanged}
+                    controls={controlsData}
+                    reloadControls={controls.reload}
+                  />
+                ) : null}
               </Space>
-            </Card>
+            </article>
           );
         })}
-        {!pluginRows.length ? <Typography.Text type="secondary">No downloaded plugins are available.</Typography.Text> : null}
-      </Space>
-    </Card>
+      </div>
+      {!pluginRows.length ? <Typography.Text type="secondary">No downloaded plugins are available.</Typography.Text> : null}
+      {pluginRows.length && !visiblePluginRows.length ? <Typography.Text type="secondary">No matching plugins.</Typography.Text> : null}
+    </Space>
   );
 }
 
@@ -324,6 +485,47 @@ function PluginQuotaUsageList(props: { scopeId: string; rows: JsonRecord[] }): R
         );
       }}
     />
+  );
+}
+
+function PluginConfigDrawer(props: {
+  pluginId: string;
+  pluginName: string;
+  scopeId: string;
+  runtimeBindingId: string;
+  refreshKey: number;
+  onAuthLost: () => void;
+  onChanged: () => void;
+  controls: ControlValueResponse[] | null;
+  reloadControls: () => void;
+}): ReactElement {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        icon={<Settings size={15} />}
+        disabled={!props.controls || !props.pluginId || !props.scopeId}
+        onClick={() => setOpen(true)}
+      >
+        Configure
+      </Button>
+      <Drawer title={`${props.pluginName} config`} open={open} onClose={() => setOpen(false)} width={980} destroyOnClose>
+        {props.controls
+          ? (
+            <PluginConfigEditor
+              pluginId={props.pluginId}
+              scopeId={props.scopeId}
+              runtimeBindingId={props.runtimeBindingId}
+              refreshKey={props.refreshKey}
+              onAuthLost={props.onAuthLost}
+              onChanged={props.onChanged}
+              controls={props.controls}
+              reloadControls={props.reloadControls}
+            />
+          )
+          : <Typography.Text type="secondary">Plugin controls are unavailable.</Typography.Text>}
+      </Drawer>
+    </>
   );
 }
 
@@ -471,20 +673,42 @@ function sameConfigValue(left: unknown, right: unknown): boolean {
 }
 
 function ScopeRolesPanel(props: { scope: JsonRecord; roles: string[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+  const [query, setQuery] = useState('');
   const scopeId = stringValue(props.scope.id);
   const assignments = asArray(props.scope.roleAssignments).map(asRecord);
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleAssignments = normalizedQuery
+    ? assignments.filter((assignment) => {
+      const identity = asRecord(assignment.identity);
+      return [
+        stringValue(identity.displayName ?? assignment.principalDisplayName),
+        stringValue(identity.wid ?? assignment.principalWid ?? assignment.targetWid),
+        stringValue(assignment.roleName)
+      ].join(' ').toLowerCase().includes(normalizedQuery);
+    })
+    : assignments;
   return (
-    <Card title="Roles">
-      <Space direction="vertical" className="full-width">
-        {assignments.map((assignment, index) => {
+    <Space direction="vertical" size="middle" className="full-width">
+      {assignments.length >= 8 ? (
+        <Input.Search
+          allowClear
+          value={query}
+          placeholder="Search roles by name, ID, or role"
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      ) : null}
+      <div className="scope-role-list">
+        {visibleAssignments.map((assignment, index) => {
           const identity = asRecord(assignment.identity);
           const targetWid = stringValue(identity.wid ?? assignment.principalWid ?? assignment.targetWid);
           const currentRole = stringValue(assignment.roleName);
           const choices = uniqueStrings([currentRole, ...props.roles].filter(Boolean));
           return (
-            <Space key={rowKey(assignment, index)} wrap>
-              <Typography.Text>{stringValue(identity.displayName ?? assignment.principalDisplayName ?? targetWid, 'Unknown identity')}</Typography.Text>
-              <Typography.Text code>{targetWid}</Typography.Text>
+            <article className="resource-list-item scope-role-row" key={rowKey(assignment, index)}>
+              <div className="resource-list-title">
+                <Typography.Text>{stringValue(identity.displayName ?? assignment.principalDisplayName ?? targetWid, 'Unknown identity')}</Typography.Text>
+                <Typography.Text code>{targetWid}</Typography.Text>
+              </div>
               <Select
                 disabled={!targetWid || !scopeId}
                 value={currentRole || 'none'}
@@ -492,12 +716,13 @@ function ScopeRolesPanel(props: { scope: JsonRecord; roles: string[]; runAction:
                 options={[{ value: 'none', label: 'none' }, ...choices.map((role) => ({ value: role, label: role }))]}
                 onChange={(nextRole) => void saveScopeRole({ runAction: props.runAction, targetWid, scopeId, currentRole, nextRole })}
               />
-            </Space>
+            </article>
           );
         })}
-        {!assignments.length ? <Typography.Text type="secondary">No role assignments.</Typography.Text> : null}
-      </Space>
-    </Card>
+      </div>
+      {!assignments.length ? <Typography.Text type="secondary">No role assignments.</Typography.Text> : null}
+      {assignments.length && !visibleAssignments.length ? <Typography.Text type="secondary">No matching role assignments.</Typography.Text> : null}
+    </Space>
   );
 }
 
@@ -516,39 +741,37 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
   const currentLocale = scopeCurrentLocale(props.scope, props.languageData);
   const sourcePacks = asArray(props.languageData.sourcePacks).map(asRecord);
   return (
-    <Card title="Language">
-      <Space direction="vertical" className="full-width">
-        <Select
-          disabled={!scopeId || !choices.length}
-          value={currentLocale || undefined}
-          style={{ minWidth: 280 }}
-          options={choices.map((choice) => ({ value: choice.locale, label: choice.label }))}
-          onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'SCOPE', subjectId: scopeId, locale }, confirm: true, successMessage: 'Scope language saved.' })}
-        />
-        <ResourceList
-          rows={sourcePacks}
-          preferredColumns={['displayName', 'locale', 'packId', 'version', 'valid', 'relativePath']}
-          actions={(row) => {
-            const pack = asRecord(row);
-            return (
-              <Button
-                size="small"
-                disabled={!scopeId || pack.valid === false}
-                onClick={() => void props.runAction({
-                  actionId: 'language.install',
-                  body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'SCOPE', subjectId: scopeId } },
-                  confirm: true,
-                  successMessage: 'Language pack installed for scope.'
-                })}
-              >
-                Install
-              </Button>
-            );
-          }}
-        />
-        <ResourceList rows={[...asArray(props.scope.languagePacks), ...asArray(props.scope.localePreferences)]} />
-      </Space>
-    </Card>
+    <Space direction="vertical" size="middle" className="full-width">
+      <Select
+        disabled={!scopeId || !choices.length}
+        value={currentLocale || undefined}
+        style={{ minWidth: 280 }}
+        options={choices.map((choice) => ({ value: choice.locale, label: choice.label }))}
+        onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'SCOPE', subjectId: scopeId, locale }, confirm: true, successMessage: 'Scope language saved.' })}
+      />
+      <ResourceList
+        rows={sourcePacks}
+        preferredColumns={['displayName', 'locale', 'packId', 'version', 'valid', 'relativePath']}
+        actions={(row) => {
+          const pack = asRecord(row);
+          return (
+            <Button
+              size="small"
+              disabled={!scopeId || pack.valid === false}
+              onClick={() => void props.runAction({
+                actionId: 'language.install',
+                body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'SCOPE', subjectId: scopeId } },
+                confirm: true,
+                successMessage: 'Language pack installed for scope.'
+              })}
+            >
+              Install
+            </Button>
+          );
+        }}
+      />
+      <ResourceList rows={[...asArray(props.scope.languagePacks), ...asArray(props.scope.localePreferences)]} />
+    </Space>
   );
 }
 
@@ -593,27 +816,47 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runti
     void save(nextPolicy);
   };
   return (
-    <Card title="Chat Archive">
-      <Space direction="vertical" className="full-width">
-        <Checkbox disabled={archiveAllGroupScopes} checked={included} onChange={(event) => {
-          const nextScopeIds = new Set(scopeIds);
-          if (event.target.checked) nextScopeIds.add(scopeId);
-          else nextScopeIds.delete(scopeId);
-          void save({ ...props.policy, scopeIds: [...nextScopeIds] });
-        }}>Archive this scope</Checkbox>
-        {archiveAllGroupScopes ? <Typography.Text type="secondary">Global toggle enabled: chat archiving is on for all group scopes.</Typography.Text> : null}
-        <Space direction="vertical" size={4}>
-          <InputNumber min={1} max={3650} value={typeof props.policy.retentionDays === 'number' ? props.policy.retentionDays : null} onChange={saveRetentionDays} addonAfter="retention days" />
-          <Typography.Text type="secondary">Leave blank for indefinite message/search retention. Large media keeps the separate bulky-media retention rule.</Typography.Text>
-        </Space>
-        <Checkbox disabled={communityAccessAllScopes} checked={communityMemberAccess} onChange={(event) => saveScopeKey('communityMemberAccess', event.target.checked)}>Community member archive access</Checkbox>
-        {communityAccessAllScopes ? <Typography.Text type="secondary">Global toggle enabled: community member access is on for all managed community scopes.</Typography.Text> : null}
-        <Checkbox checked={Boolean(scopePolicy.includeCommands)} onChange={(event) => saveScopeKey('includeCommands', event.target.checked)}>Include commands</Checkbox>
-        <Checkbox checked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => saveScopeKey('includeBotMessages', event.target.checked)}>Include bot messages</Checkbox>
-        <Checkbox checked={Boolean(scopePolicy.includePrivateChats)} onChange={(event) => saveScopeKey('includePrivateChats', event.target.checked)}>Include private chats</Checkbox>
+    <Space direction="vertical" size="middle" className="full-width">
+      <Checkbox disabled={archiveAllGroupScopes} checked={included} onChange={(event) => {
+        const nextScopeIds = new Set(scopeIds);
+        if (event.target.checked) nextScopeIds.add(scopeId);
+        else nextScopeIds.delete(scopeId);
+        void save({ ...props.policy, scopeIds: [...nextScopeIds] });
+      }}>Archive this scope</Checkbox>
+      {archiveAllGroupScopes ? <Typography.Text type="secondary">Global toggle enabled: chat archiving is on for all group scopes.</Typography.Text> : null}
+      <Space direction="vertical" size={4}>
+        <InputNumber min={1} max={3650} value={typeof props.policy.retentionDays === 'number' ? props.policy.retentionDays : null} onChange={saveRetentionDays} addonAfter="retention days" />
+        <Typography.Text type="secondary">Leave blank for indefinite message/search retention. Large media keeps the separate bulky-media retention rule.</Typography.Text>
       </Space>
-    </Card>
+      <Checkbox disabled={communityAccessAllScopes} checked={communityMemberAccess} onChange={(event) => saveScopeKey('communityMemberAccess', event.target.checked)}>Community member archive access</Checkbox>
+      {communityAccessAllScopes ? <Typography.Text type="secondary">Global toggle enabled: community member access is on for all managed community scopes.</Typography.Text> : null}
+      <Checkbox checked={Boolean(scopePolicy.includeCommands)} onChange={(event) => saveScopeKey('includeCommands', event.target.checked)}>Include commands</Checkbox>
+      <Checkbox checked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => saveScopeKey('includeBotMessages', event.target.checked)}>Include bot messages</Checkbox>
+      <Checkbox checked={Boolean(scopePolicy.includePrivateChats)} onChange={(event) => saveScopeKey('includePrivateChats', event.target.checked)}>Include private chats</Checkbox>
+    </Space>
   );
+}
+
+function countLabel(count: number, singular: string, plural?: string): string {
+  return `${count} ${count === 1 ? singular : (plural ?? `${singular}s`)}`;
+}
+
+function scopeArchiveSummary(scope: JsonRecord, policy: JsonRecord): { detail: string; tags: string[] } {
+  const scopeId = stringValue(scope.id);
+  const archiveAllGroupScopes = policy.archiveAllManagedGroups !== false;
+  const scopeIds = new Set(asArray(policy.scopeIds).map(String));
+  const included = archiveAllGroupScopes || scopeIds.has(scopeId);
+  const scopePolicy = asRecord(asRecord(policy.scopePolicies)[scopeId]);
+  const retention = typeof policy.retentionDays === 'number' ? `${policy.retentionDays} day retention` : 'indefinite retention';
+  const tags = [
+    archiveAllGroupScopes ? 'global capture' : included ? 'included' : 'not included',
+    retention,
+    scopePolicy.includeCommands ? 'commands' : 'no commands'
+  ];
+  const detail = included
+    ? `Archive capture is on with ${retention}.`
+    : `Archive capture is off with ${retention}.`;
+  return { detail, tags };
 }
 
 function scopeNode(value: unknown): DataNode {
