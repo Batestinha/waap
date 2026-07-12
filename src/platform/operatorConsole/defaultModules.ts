@@ -354,10 +354,22 @@ function platformSettingsModule(): OperatorConsoleModule {
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         });
+        const body = typeof request.body === 'object' && request.body !== null ? request.body as Record<string, unknown> : {};
+        const enabled = body.enabled !== false;
         const info = await deps.operations.eventsCalendarSubscriptionInfo(context);
-        const funnel = await deps.tailscale.ensureCalendarFunnel(info.url);
-        if (funnel.configuredNow) {
-          await deps.operations.auditOperatorConsoleSystemAction('official.community-events.calendar.funnel.configured', {
+        const funnel = enabled
+          ? await deps.tailscale.ensureCalendarFunnel(info.url)
+          : await deps.tailscale.disableCalendarFunnel(info.url);
+        if (enabled && funnel.configuredNow) {
+          await deps.operations.auditOperatorConsoleSystemAction('official.community-events.calendar.funnel.enabled', {
+            scopeId: context.scopeId,
+            calendarId: context.calendarId,
+            runtimeBindingId: context.runtimeBindingId,
+            path: funnel.path
+          });
+        }
+        if (!enabled) {
+          await deps.operations.auditOperatorConsoleSystemAction('official.community-events.calendar.funnel.disabled', {
             scopeId: context.scopeId,
             calendarId: context.calendarId,
             runtimeBindingId: context.runtimeBindingId,
@@ -370,8 +382,8 @@ function platformSettingsModule(): OperatorConsoleModule {
           calendarFunnel: funnel
         };
       });
-      server.post('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/piwigo', async (request) =>
-        deps.operations.publishEventsCalendarToPiwigo(eventCalendarScopeContextSchema.parse({
+      server.post('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish', async (request) =>
+        deps.operations.publishEventsCalendar(eventCalendarScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         })));

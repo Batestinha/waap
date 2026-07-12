@@ -87,10 +87,9 @@ import {
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../plugins/official/community-events/manifest';
 import { parseEventsConfig } from '../../plugins/official/community-events/config';
+import { calendarPublicationTarget, publishCalendarBody } from '../../plugins/official/community-events/calendarPublication';
 import { writeScopeCalendar } from '../../plugins/official/community-events/ics';
 import { eventsDatabase, listCalendarEvents } from '../../plugins/official/community-events/store';
-import { configConnection, parsePiwigoGalleryConfig } from '../../plugins/official/piwigo-gallery/config';
-import { PiwigoGalleryClient } from '../../plugins/official/piwigo-gallery/piwigoClient';
 import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 
@@ -2534,24 +2533,24 @@ export class OperatorConsoleOperationsService {
       tokenConfigured: Boolean(token),
       subscriptionToken: token,
       url: token ? this.eventsCalendarSubscriptionUrl(scopeId, calendarId, runtimeBindingId, token) : '',
-      piwigoPublication: this.eventsCalendarPiwigoPublicationState(this.configForRuntime(context), scopeId, calendar)
+      publication: this.eventsCalendarPublicationState(scopeId, calendar)
     };
   }
 
-  async publishEventsCalendarToPiwigo(input: unknown = {}) {
+  async publishEventsCalendar(input: unknown = {}) {
     const { scopeId, calendarId, runtimeBindingId } = eventCalendarRuntimeParamsSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
-    const selectedConfig = this.configForRuntime(context);
     const config = await this.eventsConfigForScope(scopeId, context);
     const calendar = eventsCalendarOrThrow(config, calendarId);
     const body = await this.refreshEventsCalendarDocument(context, config, scopeId, calendarId);
-    const piwigoPublication = await this.publishEventsCalendarBodyToPiwigo(selectedConfig, scopeId, calendar, body);
-    await this.auditOperatorConsoleAction('official.community-events.calendar.piwigo.published', {
+    const publication = await this.publishEventsCalendarBody(scopeId, calendar, body);
+    await this.auditOperatorConsoleAction('official.community-events.calendar.published', {
       scopeId,
       calendarId,
       runtimeBindingId,
-      piwigoCalendarId: piwigoPublication.calendarId,
-      downloadUrl: piwigoPublication.downloadUrl
+      feedId: publication.feedId,
+      endpointUrl: publication.endpointUrl,
+      downloadUrl: publication.downloadUrl
     });
     const token = calendar.subscriptionToken.trim();
     return {
@@ -2562,7 +2561,7 @@ export class OperatorConsoleOperationsService {
       tokenConfigured: Boolean(token),
       subscriptionToken: token,
       url: token ? this.eventsCalendarSubscriptionUrl(scopeId, calendarId, runtimeBindingId, token) : '',
-      piwigoPublication
+      publication
     };
   }
 
@@ -2867,77 +2866,66 @@ export class OperatorConsoleOperationsService {
     return url.toString();
   }
 
-  private eventsCalendarPiwigoPublicationState(
-    appConfig: AppConfig,
+  private eventsCalendarPublicationState(
     scopeId: string,
     calendar: ReturnType<typeof parseEventsConfig>['calendars'][number],
     published: Partial<{
+      endpointUrl: string;
+      feedId: string;
+      label: string;
       downloadUrl: string;
       calendarUrl: string;
       updatedAt: string;
+      error: string;
     }> = {}
   ) {
-    const target = eventsCalendarPiwigoTarget(scopeId, calendar);
-    const connection = configConnection(
-      parsePiwigoGalleryConfig({ enabled: true }),
-      appConfig.PIWIGO_GALLERY_DEFAULT_BASE_URL,
-      appConfig.PIWIGO_GALLERY_DEFAULT_BOT_SECRET
-    );
-    const derivedDownloadUrl = connection
-      ? piwigoCalendarDownloadUrl(connection.piwigoBaseUrl, target.scopeId, target.calendarId)
-      : '';
+    const target = calendarPublicationTarget(scopeId, calendar);
     return {
       enabled: target.enabled,
-      configured: Boolean(connection),
+      configured: Boolean(target.endpointUrl),
       scopeId: target.scopeId,
-      calendarId: target.calendarId,
-      label: target.label,
-      downloadUrl: published.downloadUrl ?? derivedDownloadUrl,
-      calendarUrl: published.calendarUrl ?? '',
+      endpointUrl: published.endpointUrl ?? target.endpointUrl,
+      feedId: published.feedId ?? target.feedId,
+      label: published.label ?? target.label,
+      downloadUrl: published.downloadUrl ?? target.downloadUrl,
+      calendarUrl: published.calendarUrl ?? target.calendarUrl,
       updatedAt: published.updatedAt ?? '',
       message: target.enabled
-        ? connection
-          ? 'Piwigo hosting is configured for this calendar.'
-          : 'Configure the Piwigo base URL and bot secret before publishing this calendar to Piwigo.'
-        : 'Piwigo hosting is not enabled for this calendar.',
-      lastError: null as string | null
+        ? target.endpointUrl
+          ? 'Calendar publication POST target is configured.'
+          : 'Configure the calendar publication POST URL before publishing.'
+        : 'Calendar publication is not enabled for this calendar.',
+      lastError: published.error ?? null as string | null
     };
   }
 
-  private async publishEventsCalendarBodyToPiwigo(
-    appConfig: AppConfig,
+  private async publishEventsCalendarBody(
     scopeId: string,
     calendar: ReturnType<typeof parseEventsConfig>['calendars'][number],
     icsBody: string
   ) {
-    const target = eventsCalendarPiwigoTarget(scopeId, calendar);
-    if (!target.enabled) {
-      throw httpError(400, 'Piwigo hosting is not enabled for this calendar.');
+    const outcome = await publishCalendarBody({ scopeId, calendar, icsBody });
+    if (!outcome) {
+      throw httpError(400, 'Calendar publication is not enabled for this calendar.');
     }
-    const connection = configConnection(
-      parsePiwigoGalleryConfig({ enabled: true }),
-      appConfig.PIWIGO_GALLERY_DEFAULT_BASE_URL,
-      appConfig.PIWIGO_GALLERY_DEFAULT_BOT_SECRET
-    );
-    if (!connection) {
-      throw httpError(400, 'Piwigo base URL and bot secret are not configured.');
+    if (!outcome.ok) {
+      throw httpError(outcome.attempted ? 502 : 400, outcome.error || 'Calendar publication failed.');
     }
-    const result = await new PiwigoGalleryClient(connection).publishCalendar({
-      scopeId: target.scopeId,
-      calendarId: target.calendarId,
-      label: target.label,
-      icsBody
-    });
-    const published: Partial<{ downloadUrl: string; calendarUrl: string; updatedAt: string }> = {
-      updatedAt: result.updated_on
+    const published: Partial<{ endpointUrl: string; feedId: string; label: string; downloadUrl: string; calendarUrl: string; updatedAt: string }> = {
+      endpointUrl: outcome.endpointUrl,
+      feedId: outcome.feedId,
+      label: outcome.label
     };
-    if (result.download_url) {
-      published.downloadUrl = result.download_url;
+    if (outcome.updatedAt) {
+      published.updatedAt = outcome.updatedAt;
     }
-    if (result.calendar_url) {
-      published.calendarUrl = result.calendar_url;
+    if (outcome.downloadUrl) {
+      published.downloadUrl = outcome.downloadUrl;
     }
-    return this.eventsCalendarPiwigoPublicationState(appConfig, scopeId, calendar, published);
+    if (outcome.calendarUrl) {
+      published.calendarUrl = outcome.calendarUrl;
+    }
+    return this.eventsCalendarPublicationState(scopeId, calendar, published);
   }
 
   private operatorConsolePublicOrigin(): string {
@@ -3401,27 +3389,6 @@ function eventsConfigWithUpdatedCalendar(
     ...config,
     calendars: config.calendars.map((calendar) => calendar.id === calendarId ? update(calendar) : calendar)
   };
-}
-
-function eventsCalendarPiwigoTarget(
-  scopeId: string,
-  calendar: ReturnType<typeof parseEventsConfig>['calendars'][number]
-): { enabled: boolean; scopeId: string; calendarId: string; label: string } {
-  const calendarId = calendar.piwigo.calendarId.trim() || calendar.id;
-  const label = calendar.piwigo.label.trim() || calendar.label;
-  return {
-    enabled: calendar.piwigo.enabled === true,
-    scopeId,
-    calendarId,
-    label
-  };
-}
-
-function piwigoCalendarDownloadUrl(baseUrl: string, scopeId: string, calendarId: string): string {
-  const url = new URL(`${baseUrl.replace(/\/+$/, '')}/plugins/local_event_calendar/download.php`);
-  url.searchParams.set('scope_id', scopeId);
-  url.searchParams.set('calendar_id', calendarId);
-  return url.toString();
 }
 
 function pollTitleFromArchive(payload: unknown, bodyText: string, fallback: string): string {

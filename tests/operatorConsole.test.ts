@@ -1412,10 +1412,10 @@ describe('operator console', () => {
       stat: 'ok',
       result: {
         scope_id: 'scope-1',
-        calendar_id: 'events-piwigo',
-        label: 'Piwigo Events',
-        download_url: 'https://gallery.example/plugins/local_event_calendar/download.php?scope_id=scope-1&calendar_id=events-piwigo',
-        calendar_url: 'https://gallery.example/index.php?/calendar',
+        calendar_id: 'events-published',
+        label: 'Events Feed',
+        download_url: 'https://receiver.example/events.ics',
+        calendar_url: 'https://receiver.example/calendar',
         updated_on: '2026-07-12 12:00:00'
       }
     })));
@@ -1429,10 +1429,13 @@ describe('operator console', () => {
           calendars: [{
             ...eventsConfig.calendars[0]!,
             subscriptionToken: 'calendar-token',
-            piwigo: {
+            publication: {
               enabled: true,
-              calendarId: 'events-piwigo',
-              label: 'Piwigo Events'
+              endpointUrl: 'https://receiver.example/calendar/publish',
+              secret: 'secret',
+              secretFieldName: 'bot_secret',
+              feedId: 'events-published',
+              label: 'Events Feed'
             }
           }],
           eventProfiles: [climbingProfile]
@@ -1461,9 +1464,7 @@ describe('operator console', () => {
       db as never,
       appConfig({
         BOT_PROFILE_ID: 'operator-console',
-        PLUGIN_DATABASE_DIR: repoRoot,
-        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example',
-        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+        PLUGIN_DATABASE_DIR: repoRoot
       }),
       repoRoot,
       { publicOrigin: 'https://console.example.test' }
@@ -1484,27 +1485,29 @@ describe('operator console', () => {
       .rejects.toMatchObject({ statusCode: 403 });
     await expect(operations.rotateEventsCalendarSubscriptionToken({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
       .resolves.toMatchObject({ tokenConfigured: true, url: expect.stringContaining('token=') });
-    await expect(operations.publishEventsCalendarToPiwigo({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
+    await expect(operations.publishEventsCalendar({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
       .resolves.toMatchObject({
-        piwigoPublication: {
+        publication: {
           enabled: true,
           configured: true,
-          calendarId: 'events-piwigo',
-          label: 'Piwigo Events',
-          downloadUrl: 'https://gallery.example/plugins/local_event_calendar/download.php?scope_id=scope-1&calendar_id=events-piwigo',
-          calendarUrl: 'https://gallery.example/index.php?/calendar',
+          endpointUrl: 'https://receiver.example/calendar/publish',
+          feedId: 'events-published',
+          label: 'Events Feed',
+          downloadUrl: 'https://receiver.example/events.ics',
+          calendarUrl: 'https://receiver.example/calendar',
           updatedAt: '2026-07-12 12:00:00'
         }
       });
     const publishInit = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
     const publishBody = publishInit?.body as URLSearchParams;
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://gallery.example/ws.php?format=json&method=wabp.piwigo.calendar.publish',
+      'https://receiver.example/calendar/publish',
       expect.objectContaining({ method: 'POST' })
     );
+    expect(publishBody.get('bot_secret')).toBe('secret');
     expect(publishBody.get('scope_id')).toBe('scope-1');
-    expect(publishBody.get('calendar_id')).toBe('events-piwigo');
-    expect(publishBody.get('label')).toBe('Piwigo Events');
+    expect(publishBody.get('calendar_id')).toBe('events-published');
+    expect(publishBody.get('label')).toBe('Events Feed');
     expect(publishBody.get('ics_body')).toContain('BEGIN:VCALENDAR');
     expect(PluginStoreService.prototype.createPluginManager).toHaveBeenCalledWith(expect.objectContaining({
       runtimeBindingId: 'runtime-1',
@@ -1540,22 +1543,23 @@ describe('operator console', () => {
         tokenConfigured: true,
         url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=next-token'
       })),
-      publishEventsCalendarToPiwigo: vi.fn(async () => ({
+      publishEventsCalendar: vi.fn(async () => ({
         scopeId: 'scope-1',
         calendarId: 'events',
         enabled: true,
         tokenConfigured: true,
         url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
-        piwigoPublication: {
+        publication: {
           enabled: true,
           configured: true,
           scopeId: 'scope-1',
-          calendarId: 'events',
+          endpointUrl: 'https://receiver.example/calendar/publish',
+          feedId: 'events',
           label: 'Events',
-          downloadUrl: 'https://gallery.example/plugins/local_event_calendar/download.php?scope_id=scope-1&calendar_id=events',
-          calendarUrl: 'https://gallery.example/index.php?/calendar',
+          downloadUrl: 'https://receiver.example/events.ics',
+          calendarUrl: 'https://receiver.example/calendar',
           updatedAt: '2026-07-12 12:00:00',
-          message: 'Piwigo hosting is configured for this calendar.',
+          message: 'Calendar publication POST target is configured.',
           lastError: null
         }
       })),
@@ -1606,9 +1610,18 @@ describe('operator console', () => {
       ...calendarFunnelState,
       configuredNow: true
     };
+    const disabledFunnelState = {
+      ...calendarFunnelState,
+      funnel: false,
+      configuredNow: false,
+      publicUrl: null,
+      publicOrigin: null,
+      message: 'Tailscale Funnel is disabled for calendar feeds.'
+    };
     const tailscale = {
       calendarFunnelState: vi.fn(async () => calendarFunnelState),
-      ensureCalendarFunnel: vi.fn(async () => configuredFunnelState)
+      ensureCalendarFunnel: vi.fn(async () => configuredFunnelState),
+      disableCalendarFunnel: vi.fn(async () => disabledFunnelState)
     };
     const server = createOperatorConsoleServer({
       config,
@@ -1633,11 +1646,18 @@ describe('operator console', () => {
     const configureFunnelResponse = await server.inject({
       method: 'POST',
       url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/funnel?runtimeBindingId=runtime-1',
+      payload: { enabled: true },
       headers
     });
-    const publishPiwigoResponse = await server.inject({
+    const disableFunnelResponse = await server.inject({
       method: 'POST',
-      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/piwigo?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/funnel?runtimeBindingId=runtime-1',
+      payload: { enabled: false },
+      headers
+    });
+    const publishResponse = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/publish?runtimeBindingId=runtime-1',
       headers
     });
     const profileOptionsResponse = await server.inject({
@@ -1655,13 +1675,14 @@ describe('operator console', () => {
     expect(stateResponse.statusCode).toBe(200);
     expect(rotateResponse.statusCode).toBe(200);
     expect(configureFunnelResponse.statusCode).toBe(200);
-    expect(publishPiwigoResponse.statusCode).toBe(200);
+    expect(disableFunnelResponse.statusCode).toBe(200);
+    expect(publishResponse.statusCode).toBe(200);
     expect(profileOptionsResponse.statusCode).toBe(200);
     expect(adoptionOptionsResponse.statusCode).toBe(200);
-    expect(publishPiwigoResponse.json()).toMatchObject({
-      piwigoPublication: {
-        downloadUrl: 'https://gallery.example/plugins/local_event_calendar/download.php?scope_id=scope-1&calendar_id=events',
-        calendarUrl: 'https://gallery.example/index.php?/calendar'
+    expect(publishResponse.json()).toMatchObject({
+      publication: {
+        downloadUrl: 'https://receiver.example/events.ics',
+        calendarUrl: 'https://receiver.example/calendar'
       }
     });
     expect(profileOptionsResponse.json()).toMatchObject({
@@ -1689,7 +1710,14 @@ describe('operator console', () => {
     });
     expect(tailscale.calendarFunnelState).toHaveBeenCalledWith('/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token');
     expect(tailscale.ensureCalendarFunnel).toHaveBeenCalledWith('/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token');
-    expect(operations.auditOperatorConsoleSystemAction).toHaveBeenCalledWith('official.community-events.calendar.funnel.configured', {
+    expect(tailscale.disableCalendarFunnel).toHaveBeenCalledWith('/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token');
+    expect(operations.auditOperatorConsoleSystemAction).toHaveBeenCalledWith('official.community-events.calendar.funnel.enabled', {
+      scopeId: 'scope-1',
+      calendarId: 'events',
+      runtimeBindingId: 'runtime-1',
+      path: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics'
+    });
+    expect(operations.auditOperatorConsoleSystemAction).toHaveBeenCalledWith('official.community-events.calendar.funnel.disabled', {
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1',
@@ -1700,7 +1728,7 @@ describe('operator console', () => {
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     });
-    expect(operations.publishEventsCalendarToPiwigo).toHaveBeenCalledWith({
+    expect(operations.publishEventsCalendar).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
@@ -1960,8 +1988,8 @@ describe('operator console', () => {
     expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/adoptions/:scopeId/options'");
     expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/profiles/:scopeId/options'");
     expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId'");
-    expect(eventsControls).toContain("configureFunnel: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel'");
-    expect(eventsControls).toContain("publishPiwigo: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/piwigo'");
+    expect(eventsControls).toContain("setFunnel: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel'");
+    expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish'");
     expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
     expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
@@ -1978,13 +2006,15 @@ describe('operator console', () => {
     expect(builderHost).toContain('calendarId');
     expect(builderHost).toContain('Write a scoped .ics export for event subscribers.');
     expect(builderHost).toContain('Tailscale Funnel subscription');
-    expect(builderHost).toContain('Piwigo-hosted feed');
-    expect(builderHost).toContain('Enable Piwigo-hosted feed');
-    expect(builderHost).toContain('Piwigo-hosted feed enabled.');
-    expect(builderHost).toContain('Piwigo feed ID');
-    expect(builderHost).toContain('Piwigo feed label');
+    expect(builderHost).toContain('Enable public Funnel');
+    expect(builderHost).not.toContain('Funnel configured');
+    expect(builderHost).toContain('Hosted ICS POST target');
+    expect(builderHost).toContain('Enable hosted ICS publication');
+    expect(builderHost).toContain('Hosted ICS publication enabled.');
+    expect(builderHost).toContain('Publication POST URL');
+    expect(builderHost).toContain('Published feed ID');
+    expect(builderHost).toContain('Shared secret');
     expect(builderHost).toContain('Publish now');
-    expect(builderHost).toContain('Piwigo Admin &gt; Local Event Calendar');
     expect(builderHost).toContain('saveCalendarResource');
     expect(builderHost).toContain('onBlur={(event) => void saveCalendarResource');
     expect(builderHost).toContain('adoptionSelectOptions');

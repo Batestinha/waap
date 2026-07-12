@@ -165,7 +165,7 @@ Commands:
 
 Dependencies: `official.doas`, `official.community-subgroups`
 
-Notes: event profile JSON defines poll response classes separately from visible poll options. Options reference `responseClassId`; response classes define neutral behavior flags such as `includeInEventGroup` and `includeInAttendanceCount`, so operators can choose their own response vocabulary without code-level response meanings. Event-created subgroups use `official.community-subgroups` scoped creation-policy defaults.
+Notes: event profile JSON defines poll response classes separately from visible poll options. Options reference `responseClassId`; response classes define neutral behavior flags such as `includeInEventGroup` and `includeInAttendanceCount`, so operators can choose their own response vocabulary without code-level response meanings. Calendar exports can stay bot-hosted through a tokenized ICS URL, be exposed through the dedicated Tailscale Funnel sidecar, or be pushed to an operator-configured POST endpoint that accepts `scope_id`, `calendar_id`, `label`, and `ics_body` form fields. Event-created subgroups use `official.community-subgroups` scoped creation-policy defaults.
 
 ## `official.doas`
 

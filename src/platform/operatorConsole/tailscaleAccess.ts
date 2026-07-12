@@ -420,6 +420,71 @@ export class TailscaleAccessService {
     });
   }
 
+  async disableCalendarFunnel(feedUrl: string): Promise<TailscaleCalendarFunnelState> {
+    const calendarUrl = parseCalendarFeedUrl(feedUrl);
+    if (!calendarUrl) {
+      return this.baseCalendarFunnelState({
+        privateUrl: feedUrl.trim() || null,
+        message: 'No calendar subscription URL is available for Funnel.'
+      });
+    }
+
+    const availability = await this.serviceAvailability(CALENDAR_FUNNEL_SERVICE_NAME);
+    if (!availability.available) {
+      return this.baseCalendarFunnelState({
+        available: false,
+        privateUrl: calendarUrl.toString(),
+        path: calendarUrl.pathname,
+        message: availability.lastError
+          ? 'Tailscale sidecar availability check failed. Calendar Funnel could not be disabled.'
+          : 'Tailscale sidecar service is not present in the Compose file.',
+        lastError: availability.lastError
+      });
+    }
+
+    const running = await this.serviceRunning(CALENDAR_FUNNEL_SERVICE_NAME);
+    if (!running) {
+      return this.baseCalendarFunnelState({
+        available: true,
+        running: false,
+        privateUrl: calendarUrl.toString(),
+        path: calendarUrl.pathname,
+        message: 'Tailscale sidecar is not running. Calendar Funnel is disabled.'
+      });
+    }
+
+    const reset = await this.runCompose([
+      'exec',
+      '-T',
+      CALENDAR_FUNNEL_SERVICE_NAME,
+      'tailscale',
+      TAILSCALE_SOCKET_ARG,
+      'funnel',
+      'reset'
+    ], {
+      rejectOnError: false,
+      timeoutMs: TAILSCALE_SERVE_TIMEOUT_MS
+    });
+    const status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
+    return this.baseCalendarFunnelState({
+      available: true,
+      running: true,
+      loggedIn: status.loggedIn,
+      funnel: false,
+      loginUrl: status.authUrl,
+      privateUrl: calendarUrl.toString(),
+      publicUrl: null,
+      publicOrigin: null,
+      path: calendarUrl.pathname,
+      tailscaleIp: status.tailscaleIp,
+      dnsName: status.dnsName,
+      message: reset.status === 0
+        ? 'Tailscale Funnel is disabled for calendar feeds.'
+        : 'Tailscale Funnel disable failed.',
+      lastError: reset.status === 0 ? null : combinedOutput(reset)
+    });
+  }
+
   async disconnect(): Promise<TailscaleAccessState> {
     const running = await this.serviceRunning();
     if (running) {

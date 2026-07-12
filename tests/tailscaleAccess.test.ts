@@ -301,6 +301,52 @@ describe('tailscale operator-console access', () => {
     expect(calls.some((call) => call.includes(' funnel --yes '))).toBe(false);
   });
 
+  it('disables calendar Funnel through the dedicated calendar sidecar', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '0.0.0.0',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token',
+        OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
+      } as NodeJS.ProcessEnv
+    });
+    const feedPath = '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics';
+    const feedUrl = `http://localhost:3100${feedPath}?token=calendar-token`;
+    const calls: string[] = [];
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      calls.push(key);
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\ntailscale-calendar-funnel\n');
+      if (key === 'compose ps --status running tailscale-calendar-funnel') return ok('tailscale-calendar-funnel\n');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock status --json')) {
+        return ok(JSON.stringify({
+          BackendState: 'Running',
+          Self: {
+            Online: true,
+            DNSName: 'wa-bot-calendar.example.ts.net.',
+            TailscaleIPs: ['100.64.0.10']
+          }
+        }));
+      }
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock funnel reset')) return ok('');
+      return ok('');
+    };
+
+    const state = await new TailscaleAccessService(config, { runCommand, env: {} as NodeJS.ProcessEnv }).disableCalendarFunnel(feedUrl);
+
+    expect(state).toMatchObject({
+      available: true,
+      running: true,
+      loggedIn: true,
+      funnel: false,
+      publicUrl: null,
+      publicOrigin: null,
+      path: feedPath
+    });
+    expect(calls).toContain('compose exec -T tailscale-calendar-funnel tailscale --socket=/tmp/tailscaled.sock funnel reset');
+  });
+
   it('passes selected env file values to Compose commands', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), [

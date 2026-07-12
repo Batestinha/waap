@@ -113,10 +113,15 @@ interface EventCalendarDraft {
   enabled: boolean;
   directory: string;
   subscriptionToken: string;
-  piwigo: {
+  publication: {
     enabled: boolean;
-    calendarId: string;
+    endpointUrl: string;
+    secret: string;
+    secretFieldName: string;
+    feedId: string;
     label: string;
+    downloadUrl: string;
+    calendarUrl: string;
   };
 }
 
@@ -348,8 +353,8 @@ function EventsProfileCalendarSubscription(props: {
   onTokenChanged: (subscriptionToken: string) => void;
 }): ReactElement {
   const { message } = App.useApp();
-  const [configuringFunnel, setConfiguringFunnel] = useState(false);
-  const [publishingPiwigo, setPublishingPiwigo] = useState(false);
+  const [updatingFunnel, setUpdatingFunnel] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const endpointParams = { scopeId: props.scopeId, calendarId: props.calendarId };
   const statePath = props.scopeId && props.calendarId && props.runtimeBindingId
     ? withQueryParams(builderEndpoint(props.control, 'calendarState', endpointParams), { runtimeBindingId: props.runtimeBindingId })
@@ -369,38 +374,36 @@ function EventsProfileCalendarSubscription(props: {
       message.error(errorMessage(error));
     }
   };
-  const configureFunnel = async () => {
-    const funnel = asRecord(info.data?.calendarFunnel);
-    if (funnel.funnel === true) {
-      message.info('Calendar Funnel is already active.');
-      return;
-    }
-    setConfiguringFunnel(true);
+  const setFunnelEnabled = async (enabled: boolean) => {
+    setUpdatingFunnel(true);
     try {
-      await api(withQueryParams(builderEndpoint(props.control, 'configureFunnel', endpointParams), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
-      message.success('Calendar Funnel configuration requested.');
+      await api(withQueryParams(builderEndpoint(props.control, 'setFunnel', endpointParams), { runtimeBindingId: props.runtimeBindingId }), {
+        method: 'POST',
+        bodyJson: { enabled }
+      });
+      message.success(enabled ? 'Calendar Funnel enabled.' : 'Calendar Funnel disabled.');
       info.reload();
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
-      setConfiguringFunnel(false);
+      setUpdatingFunnel(false);
     }
   };
-  const publishPiwigo = async () => {
-    const publication = asRecord(info.data?.piwigoPublication);
+  const publishCalendar = async () => {
+    const publication = asRecord(info.data?.publication);
     if (publication.enabled !== true) {
-      message.warning('Enable the Piwigo-hosted feed before publishing.');
+      message.warning('Enable calendar publication before publishing.');
       return;
     }
-    setPublishingPiwigo(true);
+    setPublishing(true);
     try {
-      await api(withQueryParams(builderEndpoint(props.control, 'publishPiwigo', endpointParams), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
-      message.success('Calendar published to Piwigo.');
+      await api(withQueryParams(builderEndpoint(props.control, 'publish', endpointParams), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
+      message.success('Calendar published.');
       info.reload();
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
-      setPublishingPiwigo(false);
+      setPublishing(false);
     }
   };
   return (
@@ -415,16 +418,17 @@ function EventsProfileCalendarSubscription(props: {
         const funnelMessage = stringValue(funnel.message);
         const funnelError = stringValue(funnel.lastError);
         const loginUrl = stringValue(funnel.loginUrl);
-        const piwigo = asRecord(data.piwigoPublication);
-        const piwigoEnabled = piwigo.enabled === true;
-        const piwigoConfigured = piwigo.configured === true;
-        const piwigoDownloadUrl = stringValue(piwigo.downloadUrl);
-        const piwigoCalendarUrl = stringValue(piwigo.calendarUrl);
-        const piwigoFeedId = stringValue(piwigo.calendarId);
-        const piwigoLabel = stringValue(piwigo.label);
-        const piwigoMessage = stringValue(piwigo.message);
-        const piwigoUpdatedAt = stringValue(piwigo.updatedAt);
-        const piwigoStatus = piwigoEnabled ? (piwigoConfigured ? 'configured' : 'needs config') : 'disabled';
+        const publication = asRecord(data.publication);
+        const publicationEnabled = publication.enabled === true;
+        const publicationConfigured = publication.configured === true;
+        const publicationDownloadUrl = stringValue(publication.downloadUrl);
+        const publicationCalendarUrl = stringValue(publication.calendarUrl);
+        const publicationEndpointUrl = stringValue(publication.endpointUrl);
+        const publicationFeedId = stringValue(publication.feedId);
+        const publicationLabel = stringValue(publication.label);
+        const publicationMessage = stringValue(publication.message);
+        const publicationUpdatedAt = stringValue(publication.updatedAt);
+        const publicationStatus = publicationEnabled ? (publicationConfigured ? 'configured' : 'needs URL') : 'disabled';
         return (
           <Space direction="vertical" className="full-width" size="middle">
             <div className="events-calendar-hosting-grid">
@@ -447,10 +451,10 @@ function EventsProfileCalendarSubscription(props: {
                   ? <Typography.Text type="danger">{funnelMessage}</Typography.Text>
                   : <Typography.Text>{funnelMessage}</Typography.Text> : null}
                 {funnelError ? <Typography.Text type="danger">{funnelError}</Typography.Text> : null}
+                <Checkbox checked={funnelActive} disabled={updatingFunnel || !privateUrl} onChange={(event) => void setFunnelEnabled(event.target.checked)}>
+                  Enable public Funnel
+                </Checkbox>
                 <Space wrap>
-                  <Button icon={<Settings size={15} />} loading={configuringFunnel} disabled={funnelActive} onClick={() => void configureFunnel()}>
-                    {funnelActive ? 'Funnel configured' : 'Configure public Funnel'}
-                  </Button>
                   <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
                   <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
                   <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>
@@ -462,27 +466,27 @@ function EventsProfileCalendarSubscription(props: {
               <section className="events-calendar-hosting-panel">
                 <div className="events-calendar-hosting-head">
                   <div>
-                    <Typography.Text strong>Piwigo-hosted feed</Typography.Text>
-                    <Typography.Text type="secondary">Piwigo-owned ICS shown in the existing calendar page.</Typography.Text>
+                    <Typography.Text strong>Hosted ICS POST target</Typography.Text>
+                    <Typography.Text type="secondary">Push the generated ICS to an operator-configured receiver.</Typography.Text>
                   </div>
-                  <StatusTag value={piwigoStatus} />
+                  <StatusTag value={publicationStatus} />
                 </div>
                 <Descriptions bordered size="small" column={1}>
-                  <Descriptions.Item label="Feed scope">{piwigoEnabled ? props.scopeId : 'Disabled'}</Descriptions.Item>
-                  <Descriptions.Item label="Feed ID">{piwigoEnabled ? piwigoFeedId || 'Use calendar ID' : 'Disabled'}</Descriptions.Item>
-                  <Descriptions.Item label="Feed label">{piwigoEnabled ? piwigoLabel || 'Use calendar label' : 'Disabled'}</Descriptions.Item>
-                  <Descriptions.Item label="Piwigo .ics URL">{piwigoDownloadUrl || 'Publish or configure Piwigo to create a URL'}</Descriptions.Item>
-                  {piwigoUpdatedAt ? <Descriptions.Item label="Last publish">{piwigoUpdatedAt}</Descriptions.Item> : null}
+                  <Descriptions.Item label="POST URL">{publicationEnabled ? publicationEndpointUrl || 'No POST URL configured' : 'Disabled'}</Descriptions.Item>
+                  <Descriptions.Item label="Feed scope">{publicationEnabled ? props.scopeId : 'Disabled'}</Descriptions.Item>
+                  <Descriptions.Item label="Feed ID">{publicationEnabled ? publicationFeedId || 'Use calendar ID' : 'Disabled'}</Descriptions.Item>
+                  <Descriptions.Item label="Feed label">{publicationEnabled ? publicationLabel || 'Use calendar label' : 'Disabled'}</Descriptions.Item>
+                  <Descriptions.Item label=".ics URL">{publicationDownloadUrl || 'No published .ics URL'}</Descriptions.Item>
+                  {publicationUpdatedAt ? <Descriptions.Item label="Last publish">{publicationUpdatedAt}</Descriptions.Item> : null}
                 </Descriptions>
-                {piwigoMessage ? <Typography.Text>{piwigoMessage}</Typography.Text> : null}
-                {piwigoEnabled && piwigoConfigured ? <Typography.Text type="secondary">Publish now writes or refreshes the feed. Select it in Piwigo Admin &gt; Local Event Calendar.</Typography.Text> : null}
+                {publicationMessage ? <Typography.Text>{publicationMessage}</Typography.Text> : null}
                 <Space wrap>
-                  <Button type={piwigoEnabled && piwigoConfigured ? 'primary' : 'default'} icon={<Upload size={15} />} loading={publishingPiwigo} disabled={!piwigoEnabled || !piwigoConfigured} onClick={() => void publishPiwigo()}>
+                  <Button type={publicationEnabled && publicationConfigured ? 'primary' : 'default'} icon={<Upload size={15} />} loading={publishing} disabled={!publicationEnabled || !publicationConfigured} onClick={() => void publishCalendar()}>
                     Publish now
                   </Button>
-                  <Button disabled={!piwigoDownloadUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(piwigoDownloadUrl, message.success, message.error)}>Copy Piwigo .ics URL</Button>
-                  <Button disabled={!piwigoDownloadUrl} {...(piwigoDownloadUrl ? { href: piwigoDownloadUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<Download size={15} />}>Download Piwigo .ics</Button>
-                  <Button disabled={!piwigoCalendarUrl} {...(piwigoCalendarUrl ? { href: piwigoCalendarUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<ExternalLink size={15} />}>Open Piwigo calendar</Button>
+                  <Button disabled={!publicationDownloadUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(publicationDownloadUrl, message.success, message.error)}>Copy .ics URL</Button>
+                  <Button disabled={!publicationDownloadUrl} {...(publicationDownloadUrl ? { href: publicationDownloadUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<Download size={15} />}>Download hosted .ics</Button>
+                  <Button disabled={!publicationCalendarUrl} {...(publicationCalendarUrl ? { href: publicationCalendarUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<ExternalLink size={15} />}>Open hosted calendar</Button>
                 </Space>
               </section>
             </div>
@@ -1431,40 +1435,107 @@ function OfficialEventsProfileBuilder(props: {
                     </label>
                     <div className="events-field">
                       <Checkbox
-                        checked={selectedCalendar.piwigo.enabled}
+                        checked={selectedCalendar.publication.enabled}
                         disabled={savingCalendar}
                         onChange={(event) => void saveCalendarResource({
-                          piwigo: { ...selectedCalendar.piwigo, enabled: event.target.checked }
-                        }, event.target.checked ? 'Piwigo-hosted feed enabled.' : 'Piwigo-hosted feed disabled.')}
+                          publication: { ...selectedCalendar.publication, enabled: event.target.checked }
+                        }, event.target.checked ? 'Hosted ICS publication enabled.' : 'Hosted ICS publication disabled.')}
                       >
-                        Enable Piwigo-hosted feed
+                        Enable hosted ICS publication
                       </Checkbox>
                     </div>
                     <label className="events-field">
-                      <span>Piwigo feed ID</span>
+                      <span>Publication POST URL</span>
                       <Input
-                        disabled={!selectedCalendar.piwigo.enabled}
-                        placeholder={selectedCalendar.id}
-                        value={selectedCalendar.piwigo.calendarId}
+                        disabled={!selectedCalendar.publication.enabled}
+                        placeholder="https://example.test/calendar/publish"
+                        value={selectedCalendar.publication.endpointUrl}
                         onChange={(event) => updateCalendarResource({
-                          piwigo: { ...selectedCalendar.piwigo, calendarId: event.target.value }
+                          publication: { ...selectedCalendar.publication, endpointUrl: event.target.value }
                         })}
                         onBlur={(event) => void saveCalendarResource({
-                          piwigo: { ...selectedCalendar.piwigo, calendarId: event.target.value }
+                          publication: { ...selectedCalendar.publication, endpointUrl: event.target.value }
                         })}
                       />
                     </label>
                     <label className="events-field">
-                      <span>Piwigo feed label</span>
-                      <Input
-                        disabled={!selectedCalendar.piwigo.enabled}
-                        placeholder={selectedCalendar.label}
-                        value={selectedCalendar.piwigo.label}
+                      <span>Shared secret</span>
+                      <Input.Password
+                        disabled={!selectedCalendar.publication.enabled}
+                        value={selectedCalendar.publication.secret}
                         onChange={(event) => updateCalendarResource({
-                          piwigo: { ...selectedCalendar.piwigo, label: event.target.value }
+                          publication: { ...selectedCalendar.publication, secret: event.target.value }
                         })}
                         onBlur={(event) => void saveCalendarResource({
-                          piwigo: { ...selectedCalendar.piwigo, label: event.target.value }
+                          publication: { ...selectedCalendar.publication, secret: event.target.value }
+                        })}
+                      />
+                    </label>
+                    <label className="events-field">
+                      <span>Secret field</span>
+                      <Input
+                        disabled={!selectedCalendar.publication.enabled}
+                        placeholder="bot_secret"
+                        value={selectedCalendar.publication.secretFieldName}
+                        onChange={(event) => updateCalendarResource({
+                          publication: { ...selectedCalendar.publication, secretFieldName: event.target.value }
+                        })}
+                        onBlur={(event) => void saveCalendarResource({
+                          publication: { ...selectedCalendar.publication, secretFieldName: event.target.value }
+                        })}
+                      />
+                    </label>
+                    <label className="events-field">
+                      <span>Published feed ID</span>
+                      <Input
+                        disabled={!selectedCalendar.publication.enabled}
+                        placeholder={selectedCalendar.id}
+                        value={selectedCalendar.publication.feedId}
+                        onChange={(event) => updateCalendarResource({
+                          publication: { ...selectedCalendar.publication, feedId: event.target.value }
+                        })}
+                        onBlur={(event) => void saveCalendarResource({
+                          publication: { ...selectedCalendar.publication, feedId: event.target.value }
+                        })}
+                      />
+                    </label>
+                    <label className="events-field">
+                      <span>Published feed label</span>
+                      <Input
+                        disabled={!selectedCalendar.publication.enabled}
+                        placeholder={selectedCalendar.label}
+                        value={selectedCalendar.publication.label}
+                        onChange={(event) => updateCalendarResource({
+                          publication: { ...selectedCalendar.publication, label: event.target.value }
+                        })}
+                        onBlur={(event) => void saveCalendarResource({
+                          publication: { ...selectedCalendar.publication, label: event.target.value }
+                        })}
+                      />
+                    </label>
+                    <label className="events-field">
+                      <span>Hosted .ics URL</span>
+                      <Input
+                        disabled={!selectedCalendar.publication.enabled}
+                        value={selectedCalendar.publication.downloadUrl}
+                        onChange={(event) => updateCalendarResource({
+                          publication: { ...selectedCalendar.publication, downloadUrl: event.target.value }
+                        })}
+                        onBlur={(event) => void saveCalendarResource({
+                          publication: { ...selectedCalendar.publication, downloadUrl: event.target.value }
+                        })}
+                      />
+                    </label>
+                    <label className="events-field">
+                      <span>Hosted calendar URL</span>
+                      <Input
+                        disabled={!selectedCalendar.publication.enabled}
+                        value={selectedCalendar.publication.calendarUrl}
+                        onChange={(event) => updateCalendarResource({
+                          publication: { ...selectedCalendar.publication, calendarUrl: event.target.value }
+                        })}
+                        onBlur={(event) => void saveCalendarResource({
+                          publication: { ...selectedCalendar.publication, calendarUrl: event.target.value }
                         })}
                       />
                     </label>
@@ -2140,17 +2211,23 @@ function eventCalendarDrafts(config: JsonRecord): EventCalendarDraft[] {
 
 function eventCalendarDraftFromRecord(calendar: JsonRecord): EventCalendarDraft {
   const fallback = defaultEventCalendarDraft(stringValue(calendar.id, 'events'), stringValue(calendar.label, 'Events'));
-  const piwigo = asRecord(calendar.piwigo);
+  const legacyPiwigo = asRecord(calendar.piwigo);
+  const publication = asRecord(calendar.publication);
   return {
     id: stringValue(calendar.id, fallback.id),
     label: stringValue(calendar.label, fallback.label),
     enabled: calendar.enabled !== false,
     directory: stringValue(calendar.directory, fallback.directory),
     subscriptionToken: stringValue(calendar.subscriptionToken, fallback.subscriptionToken),
-    piwigo: {
-      enabled: piwigo.enabled === true,
-      calendarId: stringValue(piwigo.calendarId, fallback.piwigo.calendarId),
-      label: stringValue(piwigo.label, fallback.piwigo.label)
+    publication: {
+      enabled: publication.enabled === true || legacyPiwigo.enabled === true,
+      endpointUrl: stringValue(publication.endpointUrl, fallback.publication.endpointUrl),
+      secret: stringValue(publication.secret, fallback.publication.secret),
+      secretFieldName: stringValue(publication.secretFieldName, fallback.publication.secretFieldName),
+      feedId: stringValue(publication.feedId, stringValue(legacyPiwigo.calendarId, fallback.publication.feedId)),
+      label: stringValue(publication.label, stringValue(legacyPiwigo.label, fallback.publication.label)),
+      downloadUrl: stringValue(publication.downloadUrl, fallback.publication.downloadUrl),
+      calendarUrl: stringValue(publication.calendarUrl, fallback.publication.calendarUrl)
     }
   };
 }
@@ -2163,10 +2240,15 @@ function eventCalendarRecordFromDraft(calendar: EventCalendarDraft): JsonRecord 
     enabled: calendar.enabled,
     directory: calendar.directory.trim() || 'calendar',
     subscriptionToken: calendar.subscriptionToken.trim(),
-    piwigo: {
-      enabled: calendar.piwigo.enabled,
-      calendarId: calendar.piwigo.calendarId.trim(),
-      label: calendar.piwigo.label.trim()
+    publication: {
+      enabled: calendar.publication.enabled,
+      endpointUrl: calendar.publication.endpointUrl.trim(),
+      secret: calendar.publication.secret.trim(),
+      secretFieldName: calendar.publication.secretFieldName.trim() || 'bot_secret',
+      feedId: calendar.publication.feedId.trim(),
+      label: calendar.publication.label.trim(),
+      downloadUrl: calendar.publication.downloadUrl.trim(),
+      calendarUrl: calendar.publication.calendarUrl.trim()
     }
   };
 }
@@ -2400,10 +2482,15 @@ function defaultEventCalendarDraft(id: string, label: string): EventCalendarDraf
     enabled: true,
     directory: 'calendar',
     subscriptionToken: '',
-    piwigo: {
+    publication: {
       enabled: false,
-      calendarId: '',
-      label: ''
+      endpointUrl: '',
+      secret: '',
+      secretFieldName: 'bot_secret',
+      feedId: '',
+      label: '',
+      downloadUrl: '',
+      calendarUrl: ''
     }
   };
 }
@@ -2937,8 +3024,24 @@ function validateEventCalendarDraft(calendar: EventCalendarDraft): void {
   if (calendar.directory.startsWith('/') || calendar.directory.split(/[\\/]+/).some((part) => part === '.' || part === '..')) {
     throw new Error('Calendar directory must be a relative path without dot segments.');
   }
-  if (calendar.piwigo.calendarId.trim() && !/^[a-z][a-z0-9-]*$/.test(calendar.piwigo.calendarId.trim())) {
-    throw new Error('Piwigo calendar ID must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens.');
+  if (calendar.publication.feedId.trim() && !/^[a-z][a-z0-9-]*$/.test(calendar.publication.feedId.trim())) {
+    throw new Error('Published feed ID must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens.');
+  }
+  if (calendar.publication.secretFieldName.trim() && !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(calendar.publication.secretFieldName.trim())) {
+    throw new Error('Secret field must start with a letter or underscore and contain only letters, numbers, dots, underscores, or hyphens.');
+  }
+  for (const [label, value] of [
+    ['Publication POST URL', calendar.publication.endpointUrl],
+    ['Hosted .ics URL', calendar.publication.downloadUrl],
+    ['Hosted calendar URL', calendar.publication.calendarUrl]
+  ] as const) {
+    if (value.trim()) {
+      try {
+        new URL(value.trim());
+      } catch {
+        throw new Error(`${label} must be a valid URL.`);
+      }
+    }
   }
 }
 
