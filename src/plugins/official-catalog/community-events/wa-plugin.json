@@ -102,7 +102,7 @@
         "id": "plugin.official.community-events.timezone",
         "path": "timezone",
         "label": "Timezone",
-        "description": "IANA timezone used when users enter event date and time without an offset.",
+        "description": "IANA timezone used when combining event date and time answers.",
         "section": "Community Events",
         "order": 20,
         "schema": { "type": "string" },

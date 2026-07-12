@@ -42,7 +42,7 @@ const EVENTS_UNPLANNED_TEMPLATE_TOKENS = [
   { token: 'subgroupChatId', label: 'Subgroup chat ID' }
 ];
 
-type EventQuestionType = 'text' | 'datetime' | 'choice';
+type EventQuestionType = 'text' | 'date' | 'time' | 'choice';
 
 interface EventsQuestionChoiceDraft {
   id: string;
@@ -76,7 +76,8 @@ interface EventsProfileDraft {
   permissionSuffix: string;
   allowScopeMemberCreation: boolean;
   announcementGroupWid: string;
-  startsAtQuestionKey: string;
+  startsAtDateQuestionKey: string;
+  startsAtTimeQuestionKey: string;
   questions: EventsQuestionDraft[];
   poll: {
     titleTemplate: string;
@@ -665,7 +666,7 @@ function EventAdoptionAnswerInput(props: {
       <span>{eventQuestionLabel(props.question)}</span>
       <Input
         value={props.value}
-        placeholder={props.question.type === 'datetime' ? 'YYYY-MM-DD HH:mm' : undefined}
+        placeholder={props.question.type === 'date' ? 'YYYY-MM-DD' : props.question.type === 'time' ? 'HH:mm' : undefined}
         onChange={(event) => props.onChange(event.target.value)}
       />
     </label>
@@ -1071,8 +1072,14 @@ function OfficialEventsProfileBuilder(props: {
     value: calendar.id,
     label: calendar.label && calendar.label !== calendar.id ? `${calendar.label} / ${calendar.id}` : calendar.id
   }));
-  const datetimeQuestionOptions = draft.questions
-    .filter((question) => question.type === 'datetime')
+  const dateQuestionOptions = draft.questions
+    .filter((question) => question.type === 'date')
+    .map((question) => ({
+      value: question.key,
+      label: `${question.prompt || question.key} (${question.key || 'new'})`
+    }));
+  const timeQuestionOptions = draft.questions
+    .filter((question) => question.type === 'time')
     .map((question) => ({
       value: question.key,
       label: `${question.prompt || question.key} (${question.key || 'new'})`
@@ -1207,10 +1214,19 @@ function OfficialEventsProfileBuilder(props: {
               <label className="events-field">
                 <span>Date question</span>
                 <Select
-                  value={draft.startsAtQuestionKey || undefined}
-                  options={datetimeQuestionOptions}
-                  notFoundContent="Add a datetime question"
-                  onChange={(value) => setDraft({ ...draft, startsAtQuestionKey: value ?? '' })}
+                  value={draft.startsAtDateQuestionKey || undefined}
+                  options={dateQuestionOptions}
+                  notFoundContent="Add a date question"
+                  onChange={(value) => setDraft({ ...draft, startsAtDateQuestionKey: value ?? '' })}
+                />
+              </label>
+              <label className="events-field">
+                <span>Time question</span>
+                <Select
+                  value={draft.startsAtTimeQuestionKey || undefined}
+                  options={timeQuestionOptions}
+                  notFoundContent="Add a time question"
+                  onChange={(value) => setDraft({ ...draft, startsAtTimeQuestionKey: value ?? '' })}
                 />
               </label>
               <label className="events-field">
@@ -1659,7 +1675,8 @@ function EventsQuestionBuilder(props: {
                   options={[
                     { value: 'text', label: 'Open ended' },
                     { value: 'choice', label: 'Answer choices' },
-                    { value: 'datetime', label: 'Date and time' }
+                    { value: 'date', label: 'Date' },
+                    { value: 'time', label: 'Time' }
                   ]}
                   onChange={(value) => updateType(index, value)}
                 />
@@ -1827,7 +1844,7 @@ function EventsTemplateBuilder(props: {
       label={props.label}
       value={props.value}
       variables={variables}
-      preview={renderEventsTemplatePreview(props.value, props.profile)}
+      preview={renderEventsTemplatePreview(props.value, props.profile, navigator.language || 'en')}
       multiline={props.multiline}
       onChange={props.onChange}
     />
@@ -1985,7 +2002,8 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     permissionSuffix: eventProfilePermissionSuffix(profile),
     allowScopeMemberCreation: profile.allowScopeMemberCreation === true,
     announcementGroupWid: stringValue(profile.announcementGroupWid),
-    startsAtQuestionKey: stringValue(profile.startsAtQuestionKey, 'startsAt'),
+    startsAtDateQuestionKey: stringValue(profile.startsAtDateQuestionKey, 'startDate'),
+    startsAtTimeQuestionKey: stringValue(profile.startsAtTimeQuestionKey, 'startTime'),
     questions: questions.length ? questions : fallback.questions,
     poll: {
       titleTemplate: stringValue(poll.titleTemplate, fallback.poll.titleTemplate),
@@ -2048,7 +2066,8 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     permissionSuffix,
     allowScopeMemberCreation: draft.allowScopeMemberCreation,
     announcementGroupWid: draft.announcementGroupWid.trim(),
-    startsAtQuestionKey: draft.startsAtQuestionKey.trim(),
+    startsAtDateQuestionKey: draft.startsAtDateQuestionKey.trim(),
+    startsAtTimeQuestionKey: draft.startsAtTimeQuestionKey.trim(),
     questions,
     poll: {
       ...draft.poll,
@@ -2087,7 +2106,8 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     permissionSuffix,
     allowScopeMemberCreation: draft.allowScopeMemberCreation,
     ...(draft.announcementGroupWid.trim() ? { announcementGroupWid: draft.announcementGroupWid.trim() } : {}),
-    startsAtQuestionKey: draft.startsAtQuestionKey.trim(),
+    startsAtDateQuestionKey: draft.startsAtDateQuestionKey.trim(),
+    startsAtTimeQuestionKey: draft.startsAtTimeQuestionKey.trim(),
     questions: storedQuestions,
     poll: {
       titleTemplate: draft.poll.titleTemplate.trim(),
@@ -2115,9 +2135,11 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     permissionSuffix: id,
     allowScopeMemberCreation: false,
     announcementGroupWid: '',
-    startsAtQuestionKey: 'startsAt',
+    startsAtDateQuestionKey: 'startDate',
+    startsAtTimeQuestionKey: 'startTime',
     questions: [
-      { key: 'startsAt', prompt: 'When', type: 'datetime', required: true, choices: [] },
+      { key: 'startDate', prompt: 'Date', type: 'date', required: true, choices: [] },
+      { key: 'startTime', prompt: 'Time', type: 'time', required: true, choices: [] },
       { key: 'place', prompt: 'Where', type: 'text', required: true, choices: [] }
     ],
     poll: {
@@ -2411,7 +2433,7 @@ function preferredEventWid(wids: string[], suffix: string): string | undefined {
 }
 
 function eventQuestionType(value: unknown): EventQuestionType {
-  return value === 'datetime' || value === 'choice' ? value : 'text';
+  return value === 'date' || value === 'time' || value === 'choice' ? value : 'text';
 }
 
 function eventQuestionLabel(question: EventsQuestionDraft): string {
@@ -2448,12 +2470,14 @@ function defaultQuestionChoices(): EventsQuestionChoiceDraft[] {
 
 function reconcileEventQuestionReferences(current: EventsProfileDraft, questions: EventsQuestionDraft[]): EventsProfileDraft {
   const questionKeys = new Set(questions.map((question) => question.key).filter(Boolean));
-  const firstDatetime = questions.find((question) => question.type === 'datetime')?.key ?? '';
+  const firstDate = questions.find((question) => question.type === 'date')?.key ?? '';
+  const firstTime = questions.find((question) => question.type === 'time')?.key ?? '';
   const firstQuestion = questions[0]?.key ?? '';
   return {
     ...current,
     questions,
-    startsAtQuestionKey: questionKeys.has(current.startsAtQuestionKey) ? current.startsAtQuestionKey : firstDatetime,
+    startsAtDateQuestionKey: questionKeys.has(current.startsAtDateQuestionKey) ? current.startsAtDateQuestionKey : firstDate,
+    startsAtTimeQuestionKey: questionKeys.has(current.startsAtTimeQuestionKey) ? current.startsAtTimeQuestionKey : firstTime,
     calendar: {
       ...current.calendar,
       locationQuestionKey: current.calendar.locationQuestionKey && questionKeys.has(current.calendar.locationQuestionKey)
@@ -2470,8 +2494,9 @@ function eventsTemplateVariables(profile: EventsProfileDraft): BuilderTemplateVa
   return [...questionVariables, ...EVENTS_PROFILE_TEMPLATE_TOKENS, ...EVENTS_DATE_TEMPLATE_TOKENS];
 }
 
-function renderEventsTemplatePreview(template: string, profile: EventsProfileDraft): string {
+function renderEventsTemplatePreview(template: string, profile: EventsProfileDraft, locale = 'en'): string {
   if (!template.trim()) return 'No preview';
+  const sampleDate = eventPreviewDateTokens(locale);
   const samples = new Map<string, string>([
     ['profileId', profile.id || 'event'],
     ['profileLabel', profile.label || 'Event'],
@@ -2480,19 +2505,44 @@ function renderEventsTemplatePreview(template: string, profile: EventsProfileDra
     ['groupDisplayName', profile.group.titleTemplate || 'Event group'],
     ['groupJoinUrl', 'https://chat.whatsapp.com/example'],
     ['subgroupChatId', 'event-group@g.us'],
-    ['weekday', 'Sat'],
-    ['dd', '18'],
-    ['mm', '07'],
-    ['yy', '26'],
-    ['yyyy', '2026'],
-    ['hour', '19'],
-    ['minute', '30'],
+    ['weekday', sampleDate.weekday],
+    ['dd', sampleDate.dd],
+    ['mm', sampleDate.mm],
+    ['yy', sampleDate.yy],
+    ['yyyy', sampleDate.yyyy],
+    ['hour', sampleDate.hour],
+    ['minute', sampleDate.minute],
     ...profile.questions.map((question) => [
       question.key,
       question.type === 'choice' ? question.choices[0]?.label || question.prompt || question.key : question.prompt || question.key
     ] as [string, string])
   ]);
   return template.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (_match, token: string) => samples.get(token) ?? `{${token}}`);
+}
+
+function eventPreviewDateTokens(locale: string): Record<'weekday' | 'dd' | 'mm' | 'yy' | 'yyyy' | 'hour' | 'minute', string> {
+  const date = new Date(Date.UTC(2026, 6, 18, 18, 30));
+  const parts = new Intl.DateTimeFormat(locale || 'en', {
+    timeZone: 'Europe/Lisbon',
+    weekday: 'short',
+    year: '2-digit',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(date);
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  const yyyy = new Intl.DateTimeFormat(locale || 'en', { timeZone: 'Europe/Lisbon', year: 'numeric' }).format(date);
+  return {
+    weekday: value('weekday'),
+    dd: value('day'),
+    mm: value('month'),
+    yy: value('year'),
+    yyyy,
+    hour: value('hour'),
+    minute: value('minute')
+  };
 }
 
 function uniqueDraftId<T>(items: T[], base: string, key: keyof T): string {
@@ -2553,9 +2603,13 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     }
     questionKeys.add(question.key);
   }
-  const startsAt = draft.questions.find((question) => question.key === draft.startsAtQuestionKey);
-  if (!startsAt || startsAt.type !== 'datetime') {
-    throw new Error('Date question must reference a date and time question.');
+  const startsAtDate = draft.questions.find((question) => question.key === draft.startsAtDateQuestionKey);
+  if (!startsAtDate || startsAtDate.type !== 'date') {
+    throw new Error('Date question must reference a date question.');
+  }
+  const startsAtTime = draft.questions.find((question) => question.key === draft.startsAtTimeQuestionKey);
+  if (!startsAtTime || startsAtTime.type !== 'time') {
+    throw new Error('Time question must reference a time question.');
   }
   if (!draft.poll.titleTemplate) {
     throw new Error('Poll title template is required.');

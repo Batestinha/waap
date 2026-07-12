@@ -637,9 +637,11 @@ describe('operator console', () => {
       permissionSuffix: 'night-climb',
       allowScopeMemberCreation: false,
       announcementGroupWid: '',
-      startsAtQuestionKey: 'startsAt',
+      startsAtDateQuestionKey: 'startDate',
+      startsAtTimeQuestionKey: 'startTime',
       questions: [
-        { key: 'startsAt', prompt: 'When', type: 'datetime', required: true, choices: [] },
+        { key: 'startDate', prompt: 'Date', type: 'date', required: true, choices: [] },
+        { key: 'startTime', prompt: 'Time', type: 'time', required: true, choices: [] },
         { key: 'place', prompt: 'Where', type: 'text', required: true, choices: [] }
       ],
       poll: {

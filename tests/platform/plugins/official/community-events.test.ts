@@ -85,7 +85,8 @@ describe('official.community-events', () => {
         profileId: 'climbing',
         answers: {
           place: 'Sintra',
-          startsAt: '2026-07-11 09:30',
+          startDate: '2026-07-11',
+          startTime: '09:30',
           style: 'Bouldering'
         }
       }
@@ -103,14 +104,16 @@ describe('official.community-events', () => {
     const t = (key: string, params?: Record<string, unknown>) => {
       const messages: Record<string, string> = {
         'official.community-events.flow.profile': 'Que tipo de evento?',
-        'official.community-events.flow.datetimePrompt': '{prompt} (quando?)',
+        'official.community-events.flow.datePrompt': '{prompt} (data?)',
+        'official.community-events.flow.timePrompt': '{prompt} (hora?)',
         'official.community-events.flow.confirm': 'Criar?\n\n{summary}',
         'official.community-events.flow.yes': 'Sim',
         'official.community-events.flow.no': 'Nao',
         'official.community-events.flow.complete': 'A criar.',
         'official.community-events.profile.climbing.label': 'Escalada',
         'official.community-events.profile.climbing.question.place': 'Onde',
-        'official.community-events.profile.climbing.question.startsAt': 'Quando',
+        'official.community-events.profile.climbing.question.startDate': 'Data',
+        'official.community-events.profile.climbing.question.startTime': 'Hora',
         'official.community-events.profile.climbing.question.style': 'Estilo de escalada',
         'official.community-events.profile.climbing.poll.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy} Por: {creatorDisplayName}',
         'official.community-events.profile.climbing.group.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}',
@@ -133,7 +136,7 @@ describe('official.community-events', () => {
     });
 
     expect(profile.label).toBe('Escalada');
-    expect(profile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Quando', 'Estilo de escalada']);
+    expect(profile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Data', 'Hora', 'Estilo de escalada']);
     expect(profile.poll.options.map((option) => option.label)).toEqual(['Vou', 'Preciso de boleia']);
     expect(profile.unplanned.announcementTemplate).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
     expect(definition.steps.profile).toMatchObject({
@@ -164,7 +167,7 @@ describe('official.community-events', () => {
     expect(localizedSavedProfile.group.cleanupOffsetHoursAfterStart).toBe(72);
     expect(localizedSavedProfile.label).toBe('Escalada');
     expect(localizedSavedProfile.unplanned.announcementTemplate).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
-    expect(localizedSavedProfile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Quando', 'Estilo de escalada']);
+    expect(localizedSavedProfile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Data', 'Hora', 'Estilo de escalada']);
 
     const editedProfile = parseEventsConfig({
       eventProfiles: [{
@@ -176,7 +179,7 @@ describe('official.community-events', () => {
     }).eventProfiles[0]!;
     const localizedEditedProfile = localizeDefaultEventProfiles([editedProfile], t)[0]!;
 
-    expect(localizedEditedProfile.questions.map((question) => question.prompt)).toEqual(['Meeting point', 'Quando', 'Estilo de escalada']);
+    expect(localizedEditedProfile.questions.map((question) => question.prompt)).toEqual(['Meeting point', 'Data', 'Hora', 'Estilo de escalada']);
   });
 
   it('preserves profile scope-member creation access', () => {
@@ -411,7 +414,8 @@ describe('official.community-events', () => {
       profileId: 'climbing',
       answers: {
         place: 'Sintra',
-        startsAt: '2026-07-11 09:30'
+        startDate: '2026-07-11',
+        startTime: '09:30'
       }
     }, {
       timezone: 'Europe/Lisbon',
@@ -420,7 +424,8 @@ describe('official.community-events', () => {
     });
     const definition = createEventFlowDefinition({
       t: (key, params) => {
-        if (key === 'official.community-events.flow.datetimePrompt') return `${params?.prompt}`;
+        if (key === 'official.community-events.flow.datePrompt') return `${params?.prompt}`;
+        if (key === 'official.community-events.flow.timePrompt') return `${params?.prompt}`;
         if (key === 'official.community-events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
         return key;
       },
@@ -448,11 +453,11 @@ describe('official.community-events', () => {
     }, '1');
     expect(selected.status).toBe('continue');
     if (selected.status !== 'continue') return;
-    const answers = eventFlowAnswers({ state: selected.state } as any, profile, 'Europe/Lisbon');
+    const answers = eventFlowAnswers({ state: selected.state } as any, profile, 'Europe/Lisbon', 'en');
     expect(answers?.answers.style).toBe('Bouldering');
   });
 
-  it('asks for a time when a natural datetime answer only resolves a date', () => {
+  it('asks event creators for date and time as separate questions', () => {
     const profile = parseEventsConfig({}).eventProfiles[0]!;
     const now = new Date('2026-06-27T21:20:00.000Z');
     const initialData = eventInitialFlowData([profile], {
@@ -468,8 +473,8 @@ describe('official.community-events', () => {
     });
     const definition = createEventFlowDefinition({
       t: (key, params) => {
-        if (key === 'official.community-events.flow.datetimePrompt') return `${params?.prompt}`;
-        if (key === 'official.community-events.flow.timePrompt') return `What time on ${params?.date}?`;
+        if (key === 'official.community-events.flow.datePrompt') return `${params?.prompt}`;
+        if (key === 'official.community-events.flow.timePrompt') return `${params?.prompt}`;
         if (key === 'official.community-events.flow.confirmSummary') return `${params?.profile}\nWhen: ${params?.startsAt}`;
         if (key === 'official.community-events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
         return key;
@@ -480,32 +485,51 @@ describe('official.community-events', () => {
       now: () => now,
       initialData
     });
-    expect(definition.initialStepId).toBe('q-climbing-startsAt');
+    expect(definition.initialStepId).toBe('q-climbing-startDate');
 
-    const dateOnly = resolveFlowStepInput(definition, {
+    const withBundledDateTime = resolveFlowStepInput(definition, {
+      currentStepId: definition.initialStepId,
+      history: [],
+      data: initialData
+    }, '2026-07-11 09:30');
+    expect(withBundledDateTime).toMatchObject({
+      status: 'error',
+      reply: 'official.community-events.flow.dateHasTime'
+    });
+
+    const withInvalidDate = resolveFlowStepInput(definition, {
+      currentStepId: definition.initialStepId,
+      history: [],
+      data: initialData
+    }, 'not a date');
+    expect(withInvalidDate).toMatchObject({
+      status: 'error',
+      reply: 'official.community-events.flow.dateInvalid'
+    });
+
+    const withDate = resolveFlowStepInput(definition, {
       currentStepId: definition.initialStepId,
       history: [],
       data: initialData
     }, '3 days from now');
-    expect(dateOnly).toMatchObject({
-      status: 'error',
-      reply: 'What time on Tuesday, 30-06-26?'
-    });
-    if (dateOnly.status !== 'error') return;
-    expect(dateOnly.state.data['q-climbing-startsAt']).toMatchObject({
-      kind: 'event-date-draft',
+    expect(withDate.status).toBe('continue');
+    if (withDate.status !== 'continue') return;
+    expect(withDate.state.currentStepId).toBe('q-climbing-startTime');
+    expect(withDate.state.data['q-climbing-startDate']).toMatchObject({
+      kind: 'event-date',
       year: 2026,
       month: 6,
       day: 30
     });
 
-    const withTime = resolveFlowStepInput(definition, dateOnly.state, '18:30');
+    const withTime = resolveFlowStepInput(definition, withDate.state, '18:30');
     expect(withTime.status).toBe('continue');
     if (withTime.status !== 'continue') return;
     expect(withTime.state.currentStepId).toBe('confirm-climbing');
-    expect(withTime.state.data['q-climbing-startsAt']).toMatchObject({
-      kind: 'event-datetime',
-      iso: '2026-06-30T17:30:00.000Z'
+    expect(withTime.state.data['q-climbing-startTime']).toMatchObject({
+      kind: 'event-time',
+      hour: 18,
+      minute: 30
     });
     expect(definition.steps['confirm-climbing']?.promptForState?.(withTime.state))
       .toContain('When: Tuesday, 30-06-26 18:30 Europe/Lisbon');
@@ -516,7 +540,8 @@ describe('official.community-events', () => {
     const initialData = eventInitialFlowData([profile], undefined);
     const definition = createEventFlowDefinition({
       t: (key, params) => {
-        if (key === 'official.community-events.flow.datetimePrompt') return `${params?.prompt}`;
+        if (key === 'official.community-events.flow.datePrompt') return `${params?.prompt}`;
+        if (key === 'official.community-events.flow.timePrompt') return `${params?.prompt}`;
         if (key === 'official.community-events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
         return key;
       },
@@ -575,7 +600,7 @@ describe('official.community-events', () => {
             { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true },
             { id: 'non_event_group_member', label: 'Non event group member', includeInEventGroup: false, includeInAttendanceCount: false }
           ],
-          answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
+          answers: { place: 'Sintra', style: 'Bouldering', startDate: '2026-07-11', startTime: '09:30' },
           startsAt: '2026-07-11T08:30:00.000Z',
           timezone: 'Europe/Lisbon',
           closeAt: '2026-07-11T00:30:00.000Z',
@@ -911,7 +936,7 @@ describe('official.community-events', () => {
             profileId: 'climbing',
             answers: {
               place: 'Sintra',
-              startsAt: eventInputDateHoursFromNow(24),
+              ...eventInputDateHoursFromNow(24),
               style: 'Bouldering'
             },
             pollWaMsgId: 'poll-adopt',
@@ -1011,7 +1036,7 @@ describe('official.community-events', () => {
             profileId: 'climbing',
             answers: {
               place: 'Sintra',
-              startsAt: eventInputDateHoursFromNow(24),
+              ...eventInputDateHoursFromNow(24),
               style: 'Bouldering'
             },
             pollWaMsgId: 'poll-adopt',
@@ -1067,7 +1092,7 @@ describe('official.community-events', () => {
             profileId: 'climbing',
             answers: {
               place: 'Sintra',
-              startsAt: eventInputDateHoursFromNow(24),
+              ...eventInputDateHoursFromNow(24),
               style: 'Bouldering'
             },
             subgroupChatId: 'event-group@g.us',
@@ -1149,7 +1174,7 @@ describe('official.community-events', () => {
             profileId: 'climbing',
             answers: {
               place: 'Sintra',
-              startsAt: eventInputDateHoursFromNow(24),
+              ...eventInputDateHoursFromNow(24),
               style: 'Bouldering'
             },
             subgroupChatId: 'event-group@g.us',
@@ -1220,7 +1245,7 @@ describe('official.community-events', () => {
           responseClasses: [
             { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
           ],
-          answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
+          answers: { place: 'Sintra', style: 'Bouldering', startDate: '2026-07-11', startTime: '09:30' },
           startsAt: '2026-07-11T08:30:00.000Z',
           timezone: 'Europe/Lisbon',
           closeAt: '2026-07-11T00:30:00.000Z',
@@ -1343,7 +1368,7 @@ describe('official.community-events', () => {
           responseClasses: [
             { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
           ],
-          answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
+          answers: { place: 'Sintra', style: 'Bouldering', startDate: '2026-07-11', startTime: '09:30' },
           startsAt: '2026-07-11T08:30:00.000Z',
           timezone: 'Europe/Lisbon',
           closeAt: '2026-07-11T00:30:00.000Z',
@@ -1442,7 +1467,7 @@ describe('official.community-events', () => {
   });
 });
 
-function eventInputDateHoursFromNow(hours: number): string {
+function eventInputDateHoursFromNow(hours: number): { startDate: string; startTime: string } {
   const parts = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Europe/Lisbon',
     year: 'numeric',
@@ -1453,7 +1478,10 @@ function eventInputDateHoursFromNow(hours: number): string {
     hourCycle: 'h23'
   }).formatToParts(new Date(Date.now() + hours * 3_600_000));
   const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
-  return `${value('year')}-${value('month')}-${value('day')} ${value('hour')}:${value('minute')}`;
+  return {
+    startDate: `${value('year')}-${value('month')}-${value('day')}`,
+    startTime: `${value('hour')}:${value('minute')}`
+  };
 }
 
 function adoptionContext(input: {
@@ -1545,7 +1573,7 @@ function eventFixture(overrides: Partial<StoredEventRecord> = {}): StoredEventRe
     responseClasses: [
       { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
     ],
-    answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
+    answers: { place: 'Sintra', style: 'Bouldering', startDate: '2026-07-11', startTime: '09:30' },
     startsAt: '2026-07-11T08:30:00.000Z',
     timezone: 'Europe/Lisbon',
     closeAt: '2026-07-11T00:30:00.000Z',

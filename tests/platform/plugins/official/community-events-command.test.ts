@@ -112,7 +112,7 @@ describe('official.community-events command flow startup', () => {
       history: [],
       data: startInput.initialData
     };
-    for (const answer of ['Sintra', eventInputDateHoursFromNow(24), 'Bouldering', '1']) {
+    for (const answer of ['Sintra', ...eventInputDateHoursFromNow(24), 'Bouldering', '1']) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
       state = resolution.state;
@@ -259,7 +259,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', eventInputDateHoursFromNow(2), 'Bouldering', '1']) {
+        for (const answer of ['Sintra', ...eventInputDateHoursFromNow(2), 'Bouldering', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(['continue', 'complete']).toContain(resolution.status);
           state = resolution.state;
@@ -543,7 +543,7 @@ function i18nForEvents(): I18nService {
   return i18n;
 }
 
-function eventInputDateHoursFromNow(hours: number): string {
+function eventInputDateHoursFromNow(hours: number): [string, string] {
   const parts = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Europe/Lisbon',
     year: 'numeric',
@@ -554,7 +554,10 @@ function eventInputDateHoursFromNow(hours: number): string {
     hourCycle: 'h23'
   }).formatToParts(new Date(Date.now() + hours * 3_600_000));
   const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
-  return `${value('year')}-${value('month')}-${value('day')} ${value('hour')}:${value('minute')}`;
+  return [
+    `${value('year')}-${value('month')}-${value('day')}`,
+    `${value('hour')}:${value('minute')}`
+  ];
 }
 
 async function createCancellationHarness(rootDir: string, overrides: {
@@ -689,7 +692,7 @@ function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Pa
     responseClasses: [
       { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
     ],
-    answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
+    answers: { place: 'Sintra', style: 'Bouldering', startDate: '2026-07-11', startTime: '09:30' },
     startsAt: '2026-07-11T08:30:00.000Z',
     timezone: 'Europe/Lisbon',
     closeAt: '2026-07-11T00:30:00.000Z',

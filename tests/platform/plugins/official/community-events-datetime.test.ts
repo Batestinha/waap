@@ -3,7 +3,9 @@ import {
   combineEventDateDraftWithTime,
   eventDateDraft,
   formatEventDateTime,
-  parseEventDateTimeInput
+  parseEventDateInput,
+  parseEventDateTimeInput,
+  parseEventTimeInput
 } from '../../../../src/plugins/official/community-events/datetime';
 import {
   isNaturalDateParserReadyForLocale,
@@ -70,7 +72,24 @@ describe('official.community-events datetime parsing', () => {
     });
     expect(parseEventDateTimeInput('daqui a 3 dias', { ...base, locale: 'pt-PT' })).toMatchObject({
       status: 'missing_time',
-      promptDate: 'Tuesday, 30-06-26'
+      promptDate: 'terça-feira, 30-06-26'
+    });
+  });
+
+  it('parses separate event date and time answers', () => {
+    expect(parseEventDateInput('3 days from now', base)).toMatchObject({
+      status: 'ok',
+      date: { year: 2026, month: 6, day: 30 },
+      normalized: '2026-06-30'
+    });
+    expect(parseEventDateInput('3 days from now at 18:30', base)).toMatchObject({
+      status: 'invalid',
+      reason: 'has_time'
+    });
+    expect(parseEventTimeInput('18:30')).toMatchObject({
+      status: 'ok',
+      time: { hour: 18, minute: 30 },
+      normalized: '18:30'
     });
   });
 
