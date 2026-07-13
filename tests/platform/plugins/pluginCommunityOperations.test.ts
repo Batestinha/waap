@@ -353,6 +353,99 @@ describe('PluginCommunityOperations', () => {
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
   });
 
+  it('creates and links a self-only subgroup when WhatsApp rejects the only attendee', async () => {
+    const calls: string[] = [];
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => capabilities()),
+      setCommunityGroupAddEveryoneAllowed: vi.fn(async () => undefined),
+      setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
+      createGroup: vi.fn(async (_title: string, participants: string[], options?: { parentGroupId?: string }) => {
+        if (options?.parentGroupId) {
+          calls.push('create-parent');
+          throw new Error('parent create failed');
+        }
+        if (participants.length > 0) {
+          calls.push('create-attendee');
+          throw new Error('attendee create failed');
+        }
+        calls.push('create-self-only');
+        return {
+          chatId: 'child@g.us',
+          title: 'Launch Crew',
+          participants: {
+            'bot@c.us': {
+              statusCode: 200,
+              message: 'The participant was added successfully',
+              isGroupCreator: true,
+              isInviteV4Sent: false
+            }
+          }
+        };
+      }),
+      linkCommunityGroup: vi.fn(async () => {
+        calls.push('link');
+      }),
+      setGroupDescription: vi.fn(async () => undefined),
+      setGroupDisappearingMessages: vi.fn(async () => undefined),
+      setGroupInfoAdminsOnly: vi.fn(async () => undefined),
+      setGroupMessagesAdminsOnly: vi.fn(async () => undefined),
+      setGroupMembershipApprovalMode: vi.fn(async () => undefined)
+    };
+    const groups = {
+      registerLinkedCommunityChild: vi.fn(async () => {
+        calls.push('register');
+      }),
+      syncCurrentGroupMembers: vi.fn(async () => 1)
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      botProfileId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.createManagedCommunitySubgroup({
+      scopeId: 'scope-1',
+      actorWid: 'creator@c.us',
+      title: 'Launch Crew',
+      participantWids: ['creator@lid'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).resolves.toMatchObject({
+      created: { chatId: 'child@g.us', title: 'Launch Crew' },
+      participantCount: 1
+    });
+
+    expect(transport.createGroup).toHaveBeenNthCalledWith(1, 'Launch Crew', ['creator@lid'], expect.objectContaining({
+      parentGroupId: 'community@g.us'
+    }));
+    expect(transport.createGroup).toHaveBeenNthCalledWith(2, 'Launch Crew', ['creator@lid'], expect.not.objectContaining({
+      parentGroupId: expect.any(String)
+    }));
+    expect(transport.createGroup).toHaveBeenNthCalledWith(3, 'Launch Crew', [], expect.not.objectContaining({
+      parentGroupId: expect.any(String)
+    }));
+    expect(transport.linkCommunityGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith(expect.objectContaining({
+      childChatId: 'child@g.us',
+      parentCommunityChatId: 'community@g.us',
+      scopeId: 'scope-1'
+    }));
+    expect(calls).toEqual([
+      'create-parent',
+      'create-attendee',
+      'create-self-only',
+      'link',
+      'register'
+    ]);
+  });
+
   it('archives recent chat history before deleting a group for all members', async () => {
     const calls: string[] = [];
     const archiveReplay = {

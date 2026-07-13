@@ -222,7 +222,11 @@ export function createPluginCommunityOperations(
         if (participantWids.length !== 1) {
           throw error;
         }
-        created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
+        try {
+          created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
+        } catch {
+          created = await deps.transport.createGroup(title, [], childGroupOptions);
+        }
         await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
       }
       await deps.groups.registerLinkedCommunityChild({
