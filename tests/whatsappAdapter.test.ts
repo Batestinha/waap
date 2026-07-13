@@ -1066,6 +1066,23 @@ describe('WhatsappWebJsAdapter', () => {
       .toThrow('WhatsApp createGroup failed: CreateGroupError: could not add [wid]');
   });
 
+  it('prefers phone-number aliases when creating groups with lid participants', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.contactLidAndPhone.set('user@lid', { lid: 'user@lid', pn: '351123456789@c.us' });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await adapter.createGroup('Launch Crew', ['user@lid'], { parentGroupId: 'community@g.us' });
+
+    expect(fake.client.createGroupCalls).toEqual([
+      {
+        title: 'Launch Crew',
+        participants: ['351123456789@c.us'],
+        options: { parentGroupId: 'community@g.us' }
+      }
+    ]);
+  });
+
   it('validates poll content from runtime poll limits when they are exposed', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
