@@ -6,6 +6,7 @@ import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFacto
 import { normalizeWhatsAppMessage } from './normalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
 import { qrCodeMatrix } from './qrCodeMatrix';
+import { recordTransportRawError } from './rawErrorLog';
 import { splitTransportText } from './textChunking';
 import {
   formatPrivateDeliveryFallbackText,
@@ -258,6 +259,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       await this.requireClient().initialize();
       return;
     } catch (error) {
+      this.recordRawError('client.initialize', error, {
+        authStrategy: this.config.WA_AUTH_STRATEGY,
+        whatsAppSessionId: this.config.WHATSAPP_SESSION_ID
+      });
       if (!this.shouldRetryAfterStaleProfileLock(error)) {
         throw error;
       }
@@ -338,6 +343,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         new Error('Installed whatsapp-web.js version does not expose requestPairingCode.')
       );
     } catch (error) {
+      this.recordRawError('session.pairingCode.request', error, {
+        phoneNumber,
+        source: client.requestPairingCode ? 'client' : 'page'
+      });
       await this.reportPairingCodeRequestFailure(error);
     }
   }
@@ -373,6 +382,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     try {
       await this.client?.destroy();
     } catch (error) {
+      this.recordRawError('client.destroyFailedBeforeRetry', error, undefined, 'debug');
       logger.debug({ error }, 'Unable to destroy failed WhatsApp client before retry');
     } finally {
       this.client = undefined;
@@ -527,6 +537,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
     return this.executePrivateProbe<boolean>('chat.historySync.request', { chatId })
       .catch((error) => {
+        this.recordRawError('chat.historySync.request', error, { chatId }, 'debug');
         logger.debug({ error, chatId }, 'Unable to request WhatsApp peer history sync');
         return false;
       });
@@ -545,6 +556,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           await sleep(normalizeHistoryPreparationWaitMs(options.syncWaitMs));
         }
       } catch (error) {
+        this.recordRawError('chat.history.prepare.sync', error, { chatId }, 'debug');
         historySync = {
           requested: true,
           started: false,
@@ -559,6 +571,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         chatId
       });
     } catch (error) {
+      this.recordRawError('group.historyBundle.process', error, { chatId }, 'debug');
       logger.debug({ error, chatId }, 'Unable to process WhatsApp group-history bundles before archive replay');
       historyBundles = {
         chatId,
@@ -694,6 +707,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       const [resolved] = await client.getContactLidAndPhone(wid);
       return unique([wid, resolved?.lid, resolved?.pn]);
     } catch (error) {
+      this.recordRawError('contact.aliases.resolve', error, { wid }, 'debug');
       logger.debug({ error, wid }, 'Unable to resolve WhatsApp contact aliases');
       return [wid];
     }
@@ -758,6 +772,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       const contact = await this.requireClient().getContactById?.(wid);
       return Boolean(contact?.isMyContact || contact?.isMe);
     } catch (error) {
+      this.recordRawError('contact.resolve', error, { wid }, 'debug');
       logger.debug({ error, wid }, 'Unable to resolve WhatsApp contact');
       return false;
     }
@@ -1131,6 +1146,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           communityJid: parentCommunityJid
         });
       } catch (error) {
+        this.recordRawError('community.group.unlink', error, {
+          childGroupJid,
+          parentCommunityJid,
+          mutationAttempt
+        });
         failures.push(errorMessage(error));
         continue;
       }
@@ -1194,6 +1214,21 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return this.client;
   }
 
+  private recordRawError(
+    operation: string,
+    error: unknown,
+    context?: Record<string, unknown> | undefined,
+    level?: 'debug' | 'warn' | 'error' | undefined
+  ): void {
+    recordTransportRawError({
+      config: this.config,
+      operation,
+      error,
+      ...(context ? { context } : {}),
+      ...(level ? { level } : {})
+    });
+  }
+
   private async executePrivateProbe<T>(probeId: PrivateProbeId, input?: unknown): Promise<T> {
     const page = this.requireClient().pupPage;
     if (!page?.evaluate) {
@@ -1206,6 +1241,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       this.notePrivateProbeSuccess(probeId);
       return result;
     } catch (error) {
+      this.recordRawError(probeId, error, { probeId, input });
       this.notePrivateProbeError(probeId, errorMessage(error));
       throw error;
     }
@@ -1274,6 +1310,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         return this.withPrivateSendMetadata(result, candidate, attempts, requestedChatId);
       } catch (error) {
         lastError = error;
+        this.recordRawError(`${operation}.attempt`, error, {
+          operation,
+          requestedChatId,
+          addressMode: candidate.addressMode,
+          chatId: candidate.chatId,
+          ...sentResultForAttempt()
+        });
         attempts.push({
           addressMode: candidate.addressMode,
           chatId: candidate.chatId,
@@ -1563,6 +1606,12 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         requiredRemoteChatId,
         actualRemoteChatId
       }, 'Unable to delete WhatsApp message after remote verification failed');
+      this.recordRawError('message.deleteMisdelivered', error, {
+        operation,
+        requestedChatId,
+        requiredRemoteChatId,
+        actualRemoteChatId
+      });
     }
   }
 
@@ -1593,6 +1642,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         }
         failures.push(`${propertyName}: metadata did not change`);
       } catch (error) {
+        this.recordRawError('group.property.set', error, {
+          chatId,
+          propertyName
+        });
         failures.push(`${propertyName}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
@@ -1627,6 +1680,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     try {
       await handler();
     } catch (error) {
+      this.recordRawError(`event.${event}`, error, { event }, 'error');
       logger.error({ error, event }, 'WhatsApp event handler failed');
     }
   }
@@ -1722,6 +1776,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       const detected = await this.executePrivateProbe<PollCharacterLimits>('poll.limits.detect');
       return compactPollCharacterLimits(detected);
     } catch (error) {
+      this.recordRawError('poll.limits.detect', error);
       logger.warn({ error }, 'Unable to detect WhatsApp poll character limits');
       return {};
     }
@@ -1735,6 +1790,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       const chat = await client.getChatById(chatId);
       return snapshotFromGroupMetadata(chatId, chat?.groupMetadata, 'chat.groupMetadata');
     } catch (error) {
+      this.recordRawError('metadata.chat.read', error, { chatId }, 'debug');
       logger.debug({ error, chatId }, 'Unable to read WhatsApp group metadata from chat');
       return undefined;
     }
@@ -1749,6 +1805,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       }
       return snapshotFromGroupMetadata(chatId, model.groupMetadata, 'pupPage.WWebJS.getChatModel');
     } catch (error) {
+      this.recordRawError('metadata.chatModel.read', error, { chatId }, 'debug');
       logger.debug({ error, chatId }, 'Unable to read WhatsApp group metadata from WWebJS chat model');
       return undefined;
     }
@@ -1760,6 +1817,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
       return snapshotFromGroupMetadata(chatId, metadata, 'pupPage.groupMetadataCollection');
     } catch (error) {
+      this.recordRawError('metadata.groupCollection.read', error, { chatId }, 'debug');
       logger.debug({ error, chatId }, 'Unable to read WhatsApp group metadata from group metadata collection');
       return undefined;
     }
@@ -1815,6 +1873,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const messages = await this.getChatMessages(message.chatId, {
       limit: options.fetchLimit ?? 80
     }).catch((error) => {
+      this.recordRawError('message.quotedChain.fetch', error, {
+        messageId: message.id,
+        chatId: message.chatId
+      }, 'debug');
       logger.debug({ error, chatId: message.chatId }, 'Unable to fetch recent messages for quoted chain');
       return [];
     });

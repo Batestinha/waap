@@ -189,6 +189,69 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('emits redacted raw transport diagnostics when enabled', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.pupPage = undefined;
+    fake.client.requestPairingCodeError = Object.assign(
+      new Error('pairing unavailable for +351 912 345 678 and user@c.us'),
+      {
+        body: 'private message body',
+        type: {
+          value: {
+            text: 'rate-overlimit',
+            code: 429
+          }
+        }
+      }
+    );
+    const adapter = new WhatsappWebJsAdapter({
+      WA_LINK_METHOD: 'pairing_code',
+      WA_PAIRING_PHONE_NUMBER: '+351 912 345 678',
+      WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
+      WA_PAIRING_CODE_INTERVAL_MS: 180000,
+      WA_TRANSPORT_RAW_ERROR_LOG: 'redacted',
+      WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000
+    } as AppConfig);
+    const onPairingCodeError = vi.fn();
+    const loggerWarn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+    try {
+      await adapter.start({ onPairingCodeError });
+      await adapter.requestPairingCode();
+
+      const rawCall = loggerWarn.mock.calls.find(([, message]) => message === 'WhatsApp transport raw error');
+      expect(rawCall).toBeTruthy();
+      expect(rawCall?.[0]).toMatchObject({
+        transport: 'whatsapp-web.js',
+        operation: 'session.pairingCode.request',
+        rawError: {
+          truncated: false,
+          value: {
+            message: 'pairing unavailable for [number] and [wid]',
+            body: '[redacted]',
+            type: {
+              value: {
+                text: 'rate-overlimit',
+                code: 429
+              }
+            }
+          }
+        },
+        context: {
+          truncated: false,
+          value: {
+            phoneNumber: '[number]',
+            source: 'client'
+          }
+        }
+      });
+      expect(JSON.stringify(rawCall?.[0])).not.toContain('private message body');
+      expect(JSON.stringify(rawCall?.[0])).not.toContain('user@c.us');
+    } finally {
+      loggerWarn.mockRestore();
+    }
+  });
+
   it('reports serialized page-side pairing rate limits', async () => {
     fake.client = new FakeWhatsappClient();
     (fake.client as any).requestPairingCode = undefined;
