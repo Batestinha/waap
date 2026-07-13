@@ -774,7 +774,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
     const result = await client.createGroup(title, participantWids, options);
     if (typeof result === 'string') {
-      throw new Error('WhatsApp createGroup failed.');
+      throw new Error(`WhatsApp createGroup failed: ${sanitizeWhatsAppFailureDetail(result)}`);
     }
 
     const chatId = normalizeCreatedGroupChatId(result?.gid);
@@ -2380,6 +2380,13 @@ function widString(value: unknown): string | undefined {
 
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+function sanitizeWhatsAppFailureDetail(value: string): string {
+  const sanitized = value.trim()
+    .replace(/\b[\w.+-]+@(?:c\.us|g\.us|lid)\b/gi, '[wid]')
+    .replace(/\b\d{6,}\b/g, '[id]');
+  return sanitized || 'unknown error';
 }
 
 function normalizeAck(value: unknown): number | undefined {

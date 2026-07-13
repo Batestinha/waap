@@ -1054,7 +1054,7 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
-  it('redacts raw create-group failure details from adapter errors', async () => {
+  it('redacts identifiers from create-group failure details in adapter errors', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.createGroupResult = 'CreateGroupError: could not add 123456789@c.us';
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -1063,7 +1063,7 @@ describe('WhatsappWebJsAdapter', () => {
 
     await expect(adapter.createGroup('BOT-SOAK-20260614-0037-A', ['123456789@c.us']))
       .rejects
-      .toThrow('WhatsApp createGroup failed.');
+      .toThrow('WhatsApp createGroup failed: CreateGroupError: could not add [wid]');
   });
 
   it('validates poll content from runtime poll limits when they are exposed', async () => {
