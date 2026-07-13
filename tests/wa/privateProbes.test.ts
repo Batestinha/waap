@@ -84,6 +84,55 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('links and unlinks community subgroups through the current WhatsApp job API', async () => {
+    const createWid = (wid: string) => ({ _serialized: wid });
+    const sendLinkSubgroups = vi.fn(async () => ({
+      linkedGroupJids: ['child@g.us'],
+      failedGroups: []
+    }));
+    const sendUnlinkSubgroups = vi.fn(async () => ({
+      unlinkedGroupJids: ['child@g.us'],
+      failedGroups: []
+    }));
+
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebWidFactory':
+            return { createWid };
+          case 'WAWebGroupCommunityJob':
+            return { sendLinkSubgroups, sendUnlinkSubgroups };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'community.group.link')).resolves.toMatchObject({
+        status: 'available',
+        detail: 'Using WAWebGroupCommunityJob.sendLinkSubgroups.'
+      });
+      await expect(executePrivateProbe(fakePage(), 'community.group.link', {
+        groupJid: 'child@g.us',
+        communityJid: 'community@g.us'
+      })).resolves.toBeNull();
+      await expect(detectPrivateProbe(fakePage(), 'community.group.unlink')).resolves.toMatchObject({
+        status: 'available',
+        detail: 'Using WAWebGroupCommunityJob.sendUnlinkSubgroups.'
+      });
+      await expect(executePrivateProbe(fakePage(), 'community.group.unlink', {
+        groupJid: 'child@g.us',
+        communityJid: 'community@g.us'
+      })).resolves.toBeNull();
+    });
+
+    const expectedInput = {
+      parentGroupId: createWid('community@g.us'),
+      subgroupIds: [createWid('child@g.us')]
+    };
+    expect(sendLinkSubgroups).toHaveBeenCalledWith(expectedInput);
+    expect(sendUnlinkSubgroups).toHaveBeenCalledWith(expectedInput);
+  });
+
   it('turns WhatsApp server status errors into rejected private property writes', async () => {
     await withPageGlobals({
       WWebJS: {
