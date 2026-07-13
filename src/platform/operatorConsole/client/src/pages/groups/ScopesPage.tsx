@@ -7,6 +7,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { builderControlsFor, inlineBuilderControlsFor, OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
+import type { OperatorControlBuilderSaveOptions } from '../../builders/operatorControlBuilderRegistry';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
@@ -555,7 +556,11 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
     props.reloadControls();
     props.onChanged();
   };
-  const saveBuilderConfig = async (nextConfig: JsonRecord, successMessage?: string | undefined) => {
+  const saveBuilderConfig = async (
+    nextConfig: JsonRecord,
+    successMessage?: string | undefined,
+    options: OperatorControlBuilderSaveOptions = {}
+  ) => {
     const currentConfig = pluginConfigFromControls(pluginControls);
     const changedControls = pluginControls.filter((control) => {
       const path = pluginConfigPath(control);
@@ -576,8 +581,10 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
       if (successMessage !== '') {
         message.success(successMessage ?? 'Plugin configuration saved.');
       }
-      props.reloadControls();
-      props.onChanged();
+      if (options.reloadControls !== false) {
+        props.reloadControls();
+        props.onChanged();
+      }
     } catch (error) {
       message.error(errorMessage(error));
     }
@@ -592,7 +599,7 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
         refreshKey={props.refreshKey}
         onAuthLost={props.onAuthLost}
         onChanged={builderChanged}
-        onConfigSaved={(nextConfig, successMessage) => saveBuilderConfig(nextConfig, successMessage)}
+        onConfigSaved={(nextConfig, successMessage, options) => saveBuilderConfig(nextConfig, successMessage, options)}
       />
       <PluginRelatedActions
         actions={relatedActions}
@@ -619,7 +626,7 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
                 refreshKey={props.refreshKey}
                 onAuthLost={props.onAuthLost}
                 onChanged={builderChanged}
-                onConfigSaved={(nextConfig, successMessage) => saveBuilderConfig(nextConfig, successMessage)}
+                onConfigSaved={(nextConfig, successMessage, options) => saveBuilderConfig(nextConfig, successMessage, options)}
               />
             )
             : null}

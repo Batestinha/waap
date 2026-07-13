@@ -17,7 +17,8 @@ import type { ControlValueResponse } from '../types';
 import {
   operatorControlBuilder,
   registerOperatorControlBuilder,
-  type OperatorControlBuilderProps
+  type OperatorControlBuilderProps,
+  type OperatorControlBuilderSaveOptions
 } from './operatorControlBuilderRegistry';
 
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
@@ -179,7 +180,7 @@ export function OperatorControlBuilderHost(props: {
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
-  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }): ReactElement | null {
   const rendered = uniqueBuilderControls(props.builderControls)
     .map((control) => {
@@ -897,7 +898,7 @@ function SendGroupHistoryPreparePanel(props: {
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
-  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }): ReactElement {
   const { message, modal } = App.useApp();
   const [selectedChatIds, setSelectedChatIds] = useState<string[]>([]);
@@ -1198,7 +1199,7 @@ function OfficialEventsProfileBuilder(props: {
   runtimeBindingId: string;
   refreshKey: number;
   onAuthLost: () => void;
-  onSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
+  onSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }): ReactElement {
   const { message, modal } = App.useApp();
   const [profiles, setProfiles] = useState<JsonRecord[]>(() => eventProfiles(props.config));
@@ -1318,7 +1319,11 @@ function OfficialEventsProfileBuilder(props: {
       }
       const nextProfiles = upsertProfile(profiles, profileBaselineId.current || stringValue(selected.id), profile);
       setSavingProfile(true);
-      await props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, successMessage);
+      await props.onSaved(
+        { ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles },
+        successMessage,
+        { reloadControls: successMessage !== '' }
+      );
       setProfiles(nextProfiles);
       setSelectedId(stringValue(profile.id));
       profileBaselineId.current = stringValue(profile.id);

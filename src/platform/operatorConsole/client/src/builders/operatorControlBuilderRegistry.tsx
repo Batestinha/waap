@@ -8,6 +8,10 @@ import { ResourceView } from '../components/ResourceView';
 import { asRecord, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
 
+export interface OperatorControlBuilderSaveOptions {
+  reloadControls?: boolean | undefined;
+}
+
 export interface OperatorControlBuilderProps {
   context: JsonRecord;
   config: JsonRecord;
@@ -16,7 +20,7 @@ export interface OperatorControlBuilderProps {
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
-  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }
 
 export type OperatorControlBuilderRenderer = (props: OperatorControlBuilderProps) => ReactElement | null;
