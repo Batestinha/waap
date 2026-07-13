@@ -26,7 +26,7 @@ describe('choice parser', () => {
     });
   });
 
-  it.each(['all', 'none', 'back'] as const)('parses %s command', (command) => {
+  it.each(['all', 'none'] as const)('parses %s command', (command) => {
     expect(parseNumberedChoices(command, { optionCount: 3, t })).toEqual({ ok: true, kind: 'command', command });
   });
 
@@ -34,11 +34,11 @@ describe('choice parser', () => {
     expect(parseNumberedChoices(command, { optionCount: 3, t })).toEqual({ ok: true, kind: 'command', command: 'cancel' });
   });
 
-  it('rejects bare cancel', () => {
-    expect(parseNumberedChoices('cancel', { optionCount: 3, t })).toEqual({
+  it.each(['cancel', 'back'] as const)('rejects %s as a bare control word', (command) => {
+    expect(parseNumberedChoices(command, { optionCount: 3, t })).toEqual({
       ok: false,
       kind: 'error',
-      errors: ['Invalid choice token(s): cancel.']
+      errors: [`Invalid choice token(s): ${command}.`]
     });
   });
 

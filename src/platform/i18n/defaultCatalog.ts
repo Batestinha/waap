@@ -7,9 +7,9 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'router.notAuthorized': 'Not authorized.',
   'router.commandFailed': 'Command failed. Check the bot logs for details.',
 
-  'flow.menuHelp': 'Reply with 1, 2, 3, 1/2/3, all, none, back, /cancel, or /stop.',
-  'flow.confirmHelp': 'Reply CONFIRM, back, /cancel, or /stop.',
-  'flow.textHelp': 'Reply back, /cancel, or /stop to navigate.',
+  'flow.menuHelp': 'Reply with 1, 2, 3, 1/2/3, all, none, /cancel, or /stop.',
+  'flow.confirmHelp': 'Reply CONFIRM, /cancel, or /stop.',
+  'flow.textHelp': 'Reply with your answer, /cancel, or /stop.',
   'flow.cancelled': 'Flow cancelled.',
   'flow.complete': 'Flow complete.',
   'flow.expired': 'Flow expired. Start again when ready.',

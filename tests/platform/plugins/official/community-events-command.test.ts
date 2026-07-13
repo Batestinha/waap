@@ -15,6 +15,71 @@ import { eventsDatabase, getEvent, insertEvent, listCalendarEvents, newEventId, 
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 
 describe('official.community-events command flow startup', () => {
+  it('starts private event setup without a redundant started reply', async () => {
+    const router = new CommandRouter({
+      authorize: vi.fn().mockResolvedValue({
+        allowed: true,
+        scopeId: 'scope-1',
+        groupId: 'group-1',
+        groupWid: 'group@g.us',
+        managementMode: 'MANAGE'
+      })
+    } as never, undefined, false, i18nForEvents());
+    const flowEngine = {
+      startFlow: vi.fn().mockResolvedValue('flow-session-1'),
+      registerPromptHandler: vi.fn(),
+      getSessionSnapshot: vi.fn()
+    };
+
+    eventsPlugin.registerCommands?.({
+      router,
+      permissions: {} as never,
+      config: {} as never,
+      flowEngine: flowEngine as never,
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: i18nForEvents(),
+      pluginId: EVENTS_PLUGIN_ID,
+      manifest: eventsManifest,
+      dataStore: new MemoryPluginDataStore(),
+      ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+      configFor: vi.fn().mockResolvedValue({ enabled: true, timezone: 'Europe/Lisbon' }),
+      enabledFor: vi.fn().mockResolvedValue(true),
+      setConfig: vi.fn().mockResolvedValue(undefined),
+      communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
+      explainPermission: vi.fn(),
+      enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
+    });
+
+    const message = normalizedMessage({
+      body: '/event',
+      chatId: 'creator@c.us',
+      senderWid: 'creator@c.us',
+      authorWid: 'creator@c.us',
+      context: 'private'
+    });
+    const command = parseCommand('/event', message.mentionedWids);
+    if (!command) {
+      throw new Error('Expected /event to parse as a command.');
+    }
+
+    const result = await router.route({
+      message,
+      command,
+      transport: new MockTransportAdapter(),
+      actor: {
+        wid: 'creator@c.us',
+        aliases: ['creator@c.us'],
+        fromMe: false
+      }
+    });
+
+    expect(result.response).toEqual({ kind: 'none' });
+    expect(flowEngine.startFlow).toHaveBeenCalledWith(expect.objectContaining({
+      conversationChatId: 'creator@c.us',
+      conversationContext: 'private'
+    }));
+  });
+
   it('starts group event setup in the phone private chat for LID actors', async () => {
     const router = new CommandRouter({
       authorize: vi.fn().mockResolvedValue({

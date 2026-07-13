@@ -1,6 +1,6 @@
 import type { TranslateFn } from '../../platform/i18n';
 
-export type ChoiceCommand = 'all' | 'none' | 'back' | 'cancel';
+export type ChoiceCommand = 'all' | 'none' | 'cancel';
 
 export type ChoiceParseResult =
   | { ok: true; kind: 'selection'; selections: number[] }
@@ -72,7 +72,7 @@ export function parseNumberedChoices(input: string, options: ChoiceParseOptions)
 }
 
 function choiceCommand(input: string): ChoiceCommand | undefined {
-  if (input === 'all' || input === 'none' || input === 'back') {
+  if (input === 'all' || input === 'none') {
     return input;
   }
   if (input === '/cancel' || input === '/stop') {

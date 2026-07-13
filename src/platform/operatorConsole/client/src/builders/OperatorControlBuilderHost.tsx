@@ -1,11 +1,11 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Select, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
-import { CheckCircle2, Copy, Download, ExternalLink, Eye, GripVertical, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
+import { Copy, Download, ExternalLink, Eye, GripVertical, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
@@ -1201,17 +1201,26 @@ function OfficialEventsProfileBuilder(props: {
   onSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
 }): ReactElement {
   const { message, modal } = App.useApp();
-  const profiles = useMemo(() => eventProfiles(props.config), [props.config]);
+  const [profiles, setProfiles] = useState<JsonRecord[]>(() => eventProfiles(props.config));
   const [calendars, setCalendars] = useState<EventCalendarDraft[]>(() => eventCalendarDrafts(props.config));
   const [savingCalendar, setSavingCalendar] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileSaveError, setProfileSaveError] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const selected = profiles.find((profile) => stringValue(profile.id) === selectedId) ?? profiles[0] ?? defaultEventProfile('event');
   const selectedProfileId = stringValue(selected.id, 'event');
   const [draft, setDraft] = useState<EventsProfileDraft>(() => eventProfileDraftFromRecord(selected));
+  const profileBaselineJson = useRef('');
+  const profileBaselineId = useRef(selectedProfileId);
+  const selectedProfileJson = useMemo(() => JSON.stringify(selected), [selected]);
   const optionsPath = props.control.descriptor.ui.builderEndpoints?.options
     ? withQueryParams(builderEndpoint(props.control, 'options', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
   const profileOptions = useOptionalPageData<JsonRecord>(optionsPath, props.refreshKey, props.onAuthLost);
+
+  useEffect(() => {
+    setProfiles(eventProfiles(props.config));
+  }, [props.config]);
 
   useEffect(() => {
     if (!profiles.some((profile) => stringValue(profile.id) === selectedId)) {
@@ -1220,8 +1229,19 @@ function OfficialEventsProfileBuilder(props: {
   }, [profiles, selectedId]);
 
   useEffect(() => {
-    setDraft(eventProfileDraftFromRecord(selected));
-  }, [selectedProfileId]);
+    const nextDraft = eventProfileDraftFromRecord(selected);
+    setDraft(nextDraft);
+    profileBaselineId.current = selectedProfileId;
+    try {
+      profileBaselineJson.current = JSON.stringify(eventProfileRecordFromDraft(
+        nextDraft,
+        new Set(eventCalendarDrafts(props.config).map((calendar) => calendar.id))
+      ));
+      setProfileSaveError('');
+    } catch {
+      profileBaselineJson.current = selectedProfileJson;
+    }
+  }, [props.config, selectedProfileId, selectedProfileJson]);
 
   useEffect(() => {
     setCalendars(eventCalendarDrafts(props.config));
@@ -1285,22 +1305,50 @@ function OfficialEventsProfileBuilder(props: {
   };
   const updateCalendarToken = (subscriptionToken: string) => updateCalendarResource({ subscriptionToken });
 
-  const saveProfile = async (): Promise<boolean> => {
+  const saveProfileDraft = useCallback(async (
+    nextDraft: EventsProfileDraft = draft,
+    successMessage = ''
+  ): Promise<boolean> => {
     try {
-      const profile = eventProfileRecordFromDraft(draft, new Set(calendars.map((calendar) => calendar.id)));
-      const nextProfiles = upsertProfile(profiles, stringValue(selected.id), profile);
-      await props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
+      const profile = eventProfileRecordFromDraft(nextDraft, new Set(calendars.map((calendar) => calendar.id)));
+      const serialized = JSON.stringify(profile);
+      if (serialized === profileBaselineJson.current) {
+        setProfileSaveError('');
+        return true;
+      }
+      const nextProfiles = upsertProfile(profiles, profileBaselineId.current || stringValue(selected.id), profile);
+      setSavingProfile(true);
+      await props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, successMessage);
+      setProfiles(nextProfiles);
       setSelectedId(stringValue(profile.id));
+      profileBaselineId.current = stringValue(profile.id);
+      profileBaselineJson.current = serialized;
+      setProfileSaveError('');
       return true;
     } catch (error) {
-      message.error(errorMessage(error));
+      const text = errorMessage(error);
+      setProfileSaveError(text);
+      if (successMessage) {
+        message.error(text);
+      }
       return false;
+    } finally {
+      setSavingProfile(false);
     }
-  };
+  }, [calendars, draft, message, profiles, props.config, props.onSaved, selected.id]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void saveProfileDraft(draft);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [draft, saveProfileDraft]);
 
   const addProfile = () => {
     const profile = defaultEventProfile(uniqueProfileId(profiles, 'event'));
-    props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: [...profiles, profile] }, 'Event profile saved.');
+    const nextProfiles = [...profiles, profile];
+    setProfiles(nextProfiles);
+    props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
     setSelectedId(stringValue(profile.id));
   };
 
@@ -1318,6 +1366,7 @@ function OfficialEventsProfileBuilder(props: {
       const profile = eventProfileRecordFromDraft(nextDraft, new Set(nextCalendars.map((candidate) => candidate.id)));
       const nextProfiles = upsertProfile(profiles, stringValue(selected.id), profile);
       await props.onSaved({ ...props.config, calendars: nextCalendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
+      setProfiles(nextProfiles);
       setCalendars(nextCalendars);
       setDraft(nextDraft);
       setSelectedId(stringValue(profile.id));
@@ -1338,6 +1387,7 @@ function OfficialEventsProfileBuilder(props: {
       okButtonProps: { danger: true },
       onOk: () => {
         const nextProfiles = profiles.filter((profile) => stringValue(profile.id) !== stringValue(selected.id));
+        setProfiles(nextProfiles);
         props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
         setSelectedId(stringValue(nextProfiles[0]?.id));
       }
@@ -1387,7 +1437,7 @@ function OfficialEventsProfileBuilder(props: {
                   refreshKey={props.refreshKey}
                   onAuthLost={props.onAuthLost}
                   onScopeMemberAccessChange={(allowScopeMemberCreation) => setDraft((current) => ({ ...current, allowScopeMemberCreation }))}
-                  onBeforeApply={saveProfile}
+                  onBeforeApply={() => saveProfileDraft(draft)}
                 />
               </div>
               <label className="events-field">
@@ -1563,7 +1613,11 @@ function OfficialEventsProfileBuilder(props: {
               )}
             </BuilderSection>
 
-            <Button type="primary" icon={<CheckCircle2 size={15} />} onClick={() => void saveProfile()}>Save profile</Button>
+            {profileSaveError ? (
+              <Alert type="warning" showIcon message="Profile changes have not been saved" description={profileSaveError} />
+            ) : savingProfile ? (
+              <Typography.Text type="secondary">Saving profile changes...</Typography.Text>
+            ) : null}
           </GuidedBuilder>
         </Space>
       </Card>

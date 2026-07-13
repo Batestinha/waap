@@ -23,6 +23,7 @@
   "official.nl-assistant.invalidQuotaConfig": "Configuracao de quota do assistente invalida: {reason}",
   "official.nl-assistant.questionTooLong": "A pergunta e demasiado longa. Limite={limit} caracteres.",
   "official.nl-assistant.cancelled": "Pedido do assistente cancelado.",
+  "official.nl-assistant.privateTargetAmbiguous": "Posso ajudar, mas pertences a varios grupos ou comunidades geridos com o assistente ativo.\nComeca a mensagem com o nome exato de um grupo ou comunidade:\n{targets}",
   "official.nl-assistant.approval.confirm": "Confirmar",
   "official.nl-assistant.approval.cancel": "Cancelar",
   "official.nl-assistant.approval.question": "Confirmar execucao da ferramenta do assistente?\n{calls}",

@@ -22,6 +22,7 @@ import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, rend
 import { parseEventDateTime } from '../../../../src/plugins/official/community-events/datetime';
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { renderIcs } from '../../../../src/plugins/official/community-events/ics';
+import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
 import {
   eventsDatabase,
   getEvent,
@@ -732,6 +733,62 @@ describe('official.community-events', () => {
     });
     expect(definition.steps['confirm-climbing']?.promptForState?.(withTime.state))
       .toContain('When: Tuesday, 30-06-26 18:30 Europe/Lisbon');
+  });
+
+  it('allows optional event start time to be skipped and closes from date midnight', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const profile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        questions: baseProfile.questions.map((question) => question.key === 'startTime'
+          ? { ...question, required: false }
+          : question)
+      }]
+    }).eventProfiles[0]!;
+    const now = new Date('2026-06-27T21:20:00.000Z');
+    const initialData = eventInitialFlowData([profile], {
+      profileId: 'climbing',
+      answers: {
+        place: 'Sintra',
+        startDate: '2026-07-11',
+        style: 'Bouldering'
+      }
+    }, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now
+    });
+    const definition = createEventFlowDefinition({
+      t: eventFlowTestT,
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData,
+      now: () => now
+    });
+
+    expect(definition.initialStepId).toBe('q-climbing-startTime');
+    const skipped = resolveFlowStepInput(definition, {
+      currentStepId: definition.initialStepId,
+      history: [],
+      data: initialData
+    }, '.');
+    expect(skipped.status).toBe('continue');
+    if (skipped.status !== 'continue') return;
+    expect(skipped.state.currentStepId).toBe('confirm-climbing');
+    const answers = eventFlowAnswers({ state: skipped.state } as any, profile, 'Europe/Lisbon', 'en');
+    expect(answers?.startsAt.toISOString()).toBe('2026-07-10T23:00:00.000Z');
+    expect(answers?.answers).not.toHaveProperty('startTime');
+    expect(definition.steps['confirm-climbing']?.promptForState?.(skipped.state))
+      .toContain('When: Saturday, 11-07-26 00:00 Europe/Lisbon');
+    const materialized = materializeEventLifecycle({
+      profile,
+      answers: answers!,
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      creatorDisplayName: 'Alice'
+    });
+    expect(materialized.closeAt.toISOString()).toBe('2026-07-10T15:00:00.000Z');
   });
 
   it('skips one-option profile selection for a single configured profile', () => {

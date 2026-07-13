@@ -573,7 +573,9 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
           scopeId: props.scopeId
         }
       })));
-      message.success(successMessage ?? 'Plugin configuration saved.');
+      if (successMessage !== '') {
+        message.success(successMessage ?? 'Plugin configuration saved.');
+      }
       props.reloadControls();
       props.onChanged();
     } catch (error) {

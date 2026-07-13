@@ -9,9 +9,9 @@ const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.expired') return 'Flow expired localized.';
   if (key === 'core.flow.definitionMissing') return 'Flow definition missing localized.';
   if (key === 'core.flow.alreadyAtFirstStep') return 'Already at the first step.';
-  if (key === 'core.flow.textHelp') return 'Reply back, /cancel, or /stop to navigate.';
-  if (key === 'core.flow.confirmHelp') return 'Reply CONFIRM, back, /cancel, or /stop.';
-  if (key === 'core.flow.menuHelp') return 'Reply with 1, 2, 3, 1/2/3, all, none, back, /cancel, or /stop.';
+  if (key === 'core.flow.textHelp') return 'Reply with your answer, /cancel, or /stop.';
+  if (key === 'core.flow.confirmHelp') return 'Reply CONFIRM, /cancel, or /stop.';
+  if (key === 'core.flow.menuHelp') return 'Reply with 1, 2, 3, 1/2/3, all, none, /cancel, or /stop.';
   if (key === 'core.flow.unknownNextStep') return `Unknown next step ${params?.stepId}.`;
   if (key === 'core.flow.choice.invalidTokens') return `Invalid choice token(s): ${params?.tokens}.`;
   if (key === 'core.flow.choice.outOfRange') return `Out-of-range choice(s): ${params?.choices}.`;
@@ -63,8 +63,8 @@ describe('flow step resolution', () => {
     expect(result.status).toBe('complete');
   });
 
-  it('supports back and slash cancel controls', () => {
-    expect(resolveFlowStepInput(definition, { currentStepId: 'confirm', history: ['menu'], data: {} }, 'back').status).toBe('continue');
+  it('supports slash cancel controls only', () => {
+    expect(resolveFlowStepInput(definition, { currentStepId: 'confirm', history: ['menu'], data: {} }, 'back').status).toBe('error');
     expect(resolveFlowStepInput(definition, state, '/cancel').status).toBe('cancelled');
     expect(resolveFlowStepInput(definition, state, '/stop').status).toBe('cancelled');
     expect(resolveFlowStepInput(definition, state, 'cancel').status).toBe('error');

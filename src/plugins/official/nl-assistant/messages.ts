@@ -25,6 +25,7 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.invalidQuotaConfig': 'Invalid assistant quota config: {reason}',
   'official.nl-assistant.questionTooLong': 'Question is too long. Limit={limit} characters.',
   'official.nl-assistant.cancelled': 'Assistant request cancelled.',
+  'official.nl-assistant.privateTargetAmbiguous': 'I can help, but you belong to multiple managed groups or communities with the assistant enabled.\nStart your message with one exact group or community name:\n{targets}',
   'official.nl-assistant.approval.confirm': 'Confirm',
   'official.nl-assistant.approval.cancel': 'Cancel',
   'official.nl-assistant.approval.question': 'Confirm assistant tool execution?\n{calls}',

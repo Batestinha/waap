@@ -622,6 +622,7 @@ async function main(): Promise<void> {
     groupWid?: string | undefined;
     managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
     displayName: string;
+    matchNames: string[];
     plane: 'platform_admin' | 'managed_group';
   };
 
@@ -633,7 +634,7 @@ async function main(): Promise<void> {
     if (input.message.context !== 'private' || input.text.trim().startsWith('/')) {
       return false;
     }
-    const target = await resolvePrivateAssistantTarget(input.actor, input.text);
+    const target = await resolvePrivateAssistantTarget(input.message, input.actor, input.text);
     if (!target.kind) {
       return false;
     }
@@ -730,7 +731,24 @@ async function main(): Promise<void> {
     return true;
   };
 
+  const privateAssistantAmbiguousTargetMessage = async (
+    message: NormalizedMessage,
+    actor: MessageActor,
+    targets: PrivateAssistantTarget[]
+  ): Promise<string> => {
+    const locale = await i18n.resolveLocale({
+      message,
+      actor,
+      ...(targets[0]?.scopeId ? { scopeId: targets[0].scopeId } : {})
+    });
+    const t = i18n.translator(locale.locale, locale.languagePackScopes);
+    return t('official.nl-assistant.privateTargetAmbiguous', {
+      targets: targets.slice(0, 8).map((target) => `- ${target.displayName}`).join('\n')
+    });
+  };
+
   const resolvePrivateAssistantTarget = async (
+    message: NormalizedMessage,
     actor: MessageActor,
     text: string
   ): Promise<
@@ -758,11 +776,7 @@ async function main(): Promise<void> {
     }
     return {
       kind: 'ambiguous',
-      text: [
-        'I can help, but you belong to multiple managed groups with the assistant enabled.',
-        'Start your message with one exact group name:',
-        ...targets.slice(0, 8).map((target) => `- ${target.displayName}`)
-      ].join('\n')
+      text: await privateAssistantAmbiguousTargetMessage(message, actor, targets)
     };
   };
 
@@ -773,6 +787,7 @@ async function main(): Promise<void> {
       ? {
           scopeId: scope.scopeId,
           displayName: scope.name,
+          matchNames: [scope.name],
           plane: 'platform_admin'
         }
       : undefined;
@@ -782,6 +797,26 @@ async function main(): Promise<void> {
     const groupTargets = await identityAccess.managedGroupTargetsForWids(actor.aliases);
     const targets = new Map<string, PrivateAssistantTarget>();
     for (const groupTarget of groupTargets) {
+      const group = await prisma.groupRegistry.findUnique({
+        where: {
+          runtimeBindingId_chatId: {
+            runtimeBindingId: config.RUNTIME_BINDING_ID,
+            chatId: groupTarget.groupWid
+          }
+        },
+        include: { communityMetadata: true }
+      });
+      const parentChatId = group?.communityMetadata?.linkedParentChatId?.trim();
+      const parentGroup = parentChatId
+        ? await prisma.groupRegistry.findUnique({
+            where: {
+              runtimeBindingId_chatId: {
+                runtimeBindingId: config.RUNTIME_BINDING_ID,
+                chatId: parentChatId
+              }
+            }
+          })
+        : undefined;
       const scopes = await pluginScopeResolver.resolveGroupScopes(groupTarget.groupWid);
       for (const scope of scopes) {
         if (!(await pluginManager.isEnabled(assistantManifest.pluginId, scope.scopeId))) {
@@ -793,12 +828,31 @@ async function main(): Promise<void> {
         if (!assistantConfig.enabled) {
           continue;
         }
-        targets.set(`${scope.scopeId}:${scope.groupWid}`, {
+        const logicalWid = parentChatId || scope.groupWid;
+        const key = `${scope.scopeId}:${logicalWid}`;
+        const displayName = parentGroup?.displayName || groupTarget.displayName || logicalWid;
+        const matchNames = uniqueNonEmptyStrings([
+          logicalWid,
+          displayName,
+          parentGroup?.chatId,
+          parentGroup?.displayName ?? undefined,
+          groupTarget.groupWid,
+          groupTarget.displayName,
+          scope.groupWid,
+          scope.groupDisplayName
+        ]);
+        const existing = targets.get(key);
+        if (existing) {
+          existing.matchNames = uniqueNonEmptyStrings([...existing.matchNames, ...matchNames]);
+          continue;
+        }
+        targets.set(key, {
           scopeId: scope.scopeId,
           groupId: scope.groupId,
           groupWid: scope.groupWid,
           managementMode: scope.managementMode,
-          displayName: groupTarget.displayName,
+          displayName,
+          matchNames,
           plane: 'managed_group'
         });
       }
@@ -815,7 +869,7 @@ async function main(): Promise<void> {
     const trimmed = text.trim();
     const normalized = trimmed.toLowerCase();
     for (const target of targets) {
-      const names = [target.displayName, target.groupWid].filter((value): value is string => Boolean(value));
+      const names = uniqueNonEmptyStrings([target.displayName, target.groupWid, ...target.matchNames]);
       for (const name of names) {
         const prefix = name.toLowerCase();
         if (normalized === prefix) {

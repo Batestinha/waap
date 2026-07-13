@@ -535,18 +535,6 @@ export function resolveFlowStepInput(
   if (isFlowCancelCommand(lowered)) {
     return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
   }
-  if (lowered === 'back') {
-    const previousStepId = state.history.at(-1);
-    if (!previousStepId) {
-      return { status: 'error', state, reply: definition.t('core.flow.alreadyAtFirstStep') };
-    }
-    const nextState = {
-      ...state,
-      currentStepId: previousStepId,
-      history: state.history.slice(0, -1)
-    };
-    return continueToStep(definition, nextState, previousStepId);
-  }
 
   if (step.skipOnSymbolInput && isSymbolOnlyFlowInput(normalized)) {
     return recordStepAndAdvance(definition, state, step, step.kind === 'choice' ? [] : null);
@@ -566,9 +554,6 @@ export function resolveFlowStepInput(
     if (parsed.kind === 'command') {
       if (parsed.command === 'cancel') {
         return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
-      }
-      if (parsed.command === 'back') {
-        return { status: 'error', state, reply: definition.t('core.flow.alreadyAtFirstStep') };
       }
       const values = parsed.command === 'all' ? options.map((option) => option.value) : [];
       return recordStepAndAdvance(definition, state, step, values);
@@ -612,20 +597,7 @@ function resolveChoiceControlInput(
   if (isFlowCancelCommand(normalized)) {
     return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
   }
-  if (normalized !== 'back') {
-    return undefined;
-  }
-
-  const previousStepId = state.history.at(-1);
-  if (!previousStepId) {
-    return { status: 'error', state, reply: definition.t('core.flow.alreadyAtFirstStep') };
-  }
-  const nextState = {
-    ...state,
-    currentStepId: previousStepId,
-    history: state.history.slice(0, -1)
-  };
-  return continueToStep(definition, nextState, previousStepId);
+  return undefined;
 }
 
 function recordStepAndAdvance(
