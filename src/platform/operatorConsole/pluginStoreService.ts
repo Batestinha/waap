@@ -674,6 +674,7 @@ function buildPluginRows(input: {
       requiredBotCapabilities: manifestSummary.requiredBotCapabilities,
       dangerousActions: manifestSummary.dangerousActions,
       backgroundJobs: manifestSummary.backgroundJobs,
+      cancellation: manifestSummary.cancellation,
       dependencies: manifestSummary.dependencies,
       operatorConsole: packageManifest?.operatorConsole ?? selectedRegistry?.version.operatorConsole,
       ...(installBlockedReason({

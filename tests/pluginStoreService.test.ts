@@ -49,8 +49,13 @@ describe('PluginStoreService', () => {
       'vendor.installed',
       'vendor.registry'
     ]));
-    expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
-      .toMatchObject({ installed: false, sourceSummary: 'registry', trust: 'OFFICIAL' });
+    const piwigo = response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery');
+    expect(piwigo).toMatchObject({ installed: false, sourceSummary: 'registry', trust: 'OFFICIAL' });
+    expect(piwigo?.commands).not.toContain('/cancel');
+    expect(piwigo?.cancellation?.workflows.map((workflow) => workflow.id)).toEqual([
+      'gallery-upload-setup',
+      'gallery-upload-batch'
+    ]);
     expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.registry')?.operatorConsole)
       .toMatchObject({ configPaths: ['enabled'] });
     expect(response.registries).toEqual(expect.arrayContaining([
