@@ -42,6 +42,7 @@ export const schedulerManifest: PluginManifest = {
     'quiet-hours.lock',
     'quiet-hours.unlock'
   ],
+  cancellation: { workflows: [] },
   assistant: {
     summary: 'Scheduled announcements, immediate announcements, quiet hours, and scheduled group locks for a managed group.',
     useCases: [

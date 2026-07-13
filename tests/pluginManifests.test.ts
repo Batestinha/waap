@@ -131,6 +131,7 @@ function testManifest(overrides: Partial<PluginManifest> = {}): PluginManifest {
     configSchema: z.object({}).strict(),
     dangerousActions: [],
     backgroundJobs: [],
+    cancellation: { workflows: [] },
     ...overrides
   };
 }

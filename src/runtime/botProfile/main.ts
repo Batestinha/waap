@@ -109,6 +109,7 @@ import {
   parseCommunityPermanentMemberTagConfig
 } from '../../plugins/official/community-permanent-member-tag/config';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
+import type { PluginCancellationRegistration } from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
@@ -123,6 +124,10 @@ const GROUP_PARTICIPANT_SYNC_ACTIONS = new Set<NormalizedParticipantChangeEvent[
   'promote',
   'demote'
 ]);
+
+type RuntimePluginCancellationRegistration = PluginCancellationRegistration & {
+  pluginId: string;
+};
 
 async function main(): Promise<void> {
   assertContainerRuntime('Bot instance runtime', 'docker compose up bot operator-console');
@@ -937,7 +942,26 @@ async function main(): Promise<void> {
     return true;
   };
 
-  const handleAssistantCancelCommand = async (
+  const pluginCancellationHandlers: RuntimePluginCancellationRegistration[] = [];
+
+  const cancellationScopeIdsForMessage = async (message: NormalizedMessage): Promise<string[]> => {
+    if (message.context !== 'group') {
+      return [];
+    }
+    try {
+      const groupScopes = await pluginScopeResolver.resolveGroupScopes(message.chatId);
+      const scopeIds = await Promise.all(groupScopes.map(async (groupScope) => [
+        groupScope.scopeId,
+        ...await pluginScopeResolver.resolveEffectiveScopeIds(groupScope.scopeId).catch((): string[] => [])
+      ]));
+      return uniqueNonEmptyStrings(scopeIds.flat());
+    } catch (error) {
+      logger.warn({ error, chatId: message.chatId }, 'Unable to resolve cancellation scopes for message');
+      return [];
+    }
+  };
+
+  const handleCancelCommand = async (
     message: NormalizedMessage,
     actor: MessageActor
   ): Promise<boolean> => {
@@ -945,11 +969,14 @@ async function main(): Promise<void> {
     if (normalized !== '/cancel' && normalized !== '/stop') {
       return false;
     }
-    if (await flowEngine.hasActiveFlow(message, { actor })) {
-      return false;
-    }
 
     const actorWids = [...new Set([actor.wid, ...actor.aliases].filter(Boolean))];
+    const cancelledFlows = await flowEngine.cancelActiveFlow(message, { actor })
+      .then((flow) => flow ? [flow] : []);
+    const scopeIds = uniqueNonEmptyStrings([
+      ...cancelledFlows.map((flow) => flow.scopeId),
+      ...await cancellationScopeIdsForMessage(message)
+    ]);
     const cancelledRuns = assistantRunRegistry.cancel({
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       chatId: message.chatId,
@@ -962,8 +989,32 @@ async function main(): Promise<void> {
       chatId: message.chatId,
       actorWids
     });
-    if (cancelledRuns.length === 0 && cancelledApprovals === 0) {
-      return false;
+    const pluginCancellationTexts: string[] = [];
+    let cancelledPluginWork = 0;
+    for (const handler of pluginCancellationHandlers) {
+      try {
+        const result = await handler.cancel({
+          message,
+          actor,
+          actorWids,
+          scopeIds,
+          cancelledFlows
+        });
+        if (!result?.cancelled) {
+          continue;
+        }
+        cancelledPluginWork += 1;
+        if (result.text?.trim()) {
+          pluginCancellationTexts.push(result.text);
+        }
+      } catch (error) {
+        logger.warn({
+          error,
+          pluginId: handler.pluginId,
+          workflowId: handler.workflowId,
+          messageId: message.id
+        }, 'Plugin cancellation handler failed');
+      }
     }
 
     const scopeId = cancelledRuns[0]?.scopeId;
@@ -973,7 +1024,13 @@ async function main(): Promise<void> {
       ...(scopeId ? { scopeId } : {})
     });
     const t = i18n.translator(locale.locale, locale.languagePackScopes);
-    await transport.sendText(message.chatId, t('official.nl-assistant.cancelled'), {
+    const responseTexts = [
+      ...(cancelledFlows.length > 0 ? [t('core.flow.cancelled')] : []),
+      ...(cancelledRuns.length > 0 || cancelledApprovals > 0 ? [t('official.nl-assistant.cancelled')] : []),
+      ...pluginCancellationTexts
+    ];
+    const cancelledWorkCount = cancelledFlows.length + cancelledRuns.length + cancelledApprovals + cancelledPluginWork;
+    await transport.sendText(message.chatId, uniqueNonEmptyStrings(responseTexts).join('\n') || t(cancelledWorkCount > 0 ? 'core.cancel.cancelled' : 'core.cancel.nothing'), {
       quotedMessageId: message.id
     });
     return true;
@@ -1142,6 +1199,29 @@ async function main(): Promise<void> {
   registerLanguageCommands(router, i18n);
   for (const plugin of loadedPlugins) {
     plugin.registerCommands?.(pluginCommandContextFor(plugin, assistantTools));
+    const declaredCancellations = new Map(plugin.manifest.cancellation.workflows.map((workflow) => [workflow.id, workflow]));
+    const registrations = plugin.registerCancellations?.(pluginCommandContextFor(plugin, assistantTools)) ?? [];
+    const registeredWorkflowIds = new Set<string>();
+    for (const registration of registrations) {
+      const workflow = declaredCancellations.get(registration.workflowId);
+      if (!workflow) {
+        throw new Error(`Plugin ${plugin.manifest.pluginId} registered undeclared cancellation workflow ${registration.workflowId}.`);
+      }
+      if (workflow.mode !== 'plugin-handler' && workflow.mode !== 'core-flow') {
+        throw new Error(`Plugin ${plugin.manifest.pluginId} registered non-handler cancellation workflow ${registration.workflowId}.`);
+      }
+      registeredWorkflowIds.add(registration.workflowId);
+      pluginCancellationHandlers.push({
+        ...registration,
+        pluginId: plugin.manifest.pluginId
+      });
+    }
+    const missingHandler = plugin.manifest.cancellation.workflows.find((workflow) =>
+      workflow.mode === 'plugin-handler' && !registeredWorkflowIds.has(workflow.id)
+    );
+    if (missingHandler) {
+      throw new Error(`Plugin ${plugin.manifest.pluginId} must register cancellation workflow ${missingHandler.id}.`);
+    }
   }
   await pluginEventDispatcher.initialize();
   assertHelpCoverage(router.listCommands(), loadedPluginManifests);
@@ -1284,7 +1364,7 @@ async function main(): Promise<void> {
         });
         const knownActor = await actorWithKnownAliases(actor);
 
-        if (await handleAssistantCancelCommand(actorMessage, knownActor)) {
+        if (await handleCancelCommand(actorMessage, knownActor)) {
           return;
         }
 

@@ -52,6 +52,7 @@ export const climbingGuideManifest: PluginManifest = {
   configSchema: climbingGuideConfigSchema,
   dangerousActions: [],
   backgroundJobs: [],
+  cancellation: { workflows: [] },
   dependencies: [],
   databases: climbingGuideDatabases,
   dataVersion: '2',

@@ -112,6 +112,7 @@ function registryPlugin(pluginId: string, sourceDir: string, dependencies: any[]
       version,
       coreApiRange: '>=0.1.0',
       source: { kind: 'directory', uri: sourceDir },
+      cancellation: { workflows: [] },
       dependencies
     }]
   };

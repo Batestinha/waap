@@ -129,6 +129,7 @@ export const doasManifest: PluginManifest = {
     'chat.delete'
   ],
   backgroundJobs: [],
+  cancellation: { workflows: [] },
   assistant: {
     summary: 'Delegated, scoped WhatsApp group and community administration actions performed by the bot after permission, mode, capability, preview, and confirmation checks.',
     useCases: [

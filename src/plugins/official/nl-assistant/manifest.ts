@@ -25,6 +25,20 @@ export const assistantManifest: PluginManifest = {
   configSchema: assistantConfigSchema,
   dangerousActions: [],
   backgroundJobs: [],
+  cancellation: {
+    workflows: [
+      {
+        id: 'assistant-run',
+        description: 'In-flight assistant model runs and pending assistant tool approvals.',
+        mode: 'core-owned',
+        scope: 'actor-chat',
+        commands: ['/assistant ask', '/assistant platform'],
+        cancellableStates: ['running', 'pending-approval'],
+        terminalStates: ['completed', 'cancelled', 'failed'],
+        effects: ['abort-run', 'clear-pending-tool-approval']
+      }
+    ]
+  },
   assistant: {
     summary: 'Natural-language assistant that answers scoped operations questions and can call audited runtime tools from supplied context.',
     useCases: [

@@ -27,6 +27,7 @@ export const insightsManifest: PluginManifest = {
   configSchema: insightsConfigSchema,
   dangerousActions: [],
   backgroundJobs: ['weekly.report'],
+  cancellation: { workflows: [] },
   assistant: {
     summary: 'Group insights and reports for message activity, member activity, links, media, and moderation events.',
     useCases: [

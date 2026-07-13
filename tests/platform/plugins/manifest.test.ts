@@ -19,6 +19,17 @@ describe('plugin manifest v0.2 validation', () => {
       .toThrow('must declare at least one command or event subscription');
   });
 
+  it('requires cancellation declarations and rejects reserved cancel commands', () => {
+    expect(() => validatePluginManifest({
+      ...manifest(),
+      cancellation: undefined as never
+    })).toThrow('must declare cancellation workflows');
+
+    expect(() => validatePluginManifest(manifest({
+      commands: ['/cancel']
+    }))).toThrow('cannot declare reserved core command /cancel');
+  });
+
   it('rejects malformed event subscriptions', () => {
     expect(() => validatePluginManifest(manifest({
       eventSubscriptions: ['participant_change'] as never
@@ -55,6 +66,7 @@ function manifest(overrides: Partial<PluginManifest> = {}): PluginManifest {
     configSchema: z.object({}).strict(),
     dangerousActions: [],
     backgroundJobs: [],
+    cancellation: { workflows: [] },
     ...overrides
   };
 }

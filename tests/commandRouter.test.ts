@@ -60,6 +60,17 @@ describe('CommandRouter', () => {
       .toThrow('Duplicate command registration: core:status');
   });
 
+  it('rejects plugin registrations for reserved core commands', () => {
+    const router = new CommandRouter();
+
+    expect(() => router.register('cancel', '*', {
+      plane: 'group_operation',
+      mutation: 'durable',
+      pluginId: 'example.plugin'
+    }, async () => ({ handled: true, text: 'plugin' })))
+      .toThrow('reserved core command namespace: cancel');
+  });
+
   it('turns handler exceptions into command responses', async () => {
     const router = new CommandRouter({
       authorize: async () => ({ allowed: true })

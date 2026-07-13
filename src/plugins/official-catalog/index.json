@@ -27,6 +27,7 @@
           "requiredBotCapabilities": [],
           "dangerousActions": [],
           "backgroundJobs": [],
+          "cancellation": { "workflows": [] },
           "dependencies": [],
           "operatorConsole": {
             "configPaths": [
@@ -186,6 +187,30 @@
             "message.unpin"
           ],
           "backgroundJobs": [],
+          "cancellation": {
+            "workflows": [
+              {
+                "id": "subgroup-create",
+                "description": "Guided subgroup creation before the managed group is created.",
+                "mode": "core-flow",
+                "scope": "actor-chat",
+                "commands": ["/subgroup create"],
+                "cancellableStates": ["active"],
+                "terminalStates": ["completed", "cancelled", "expired"],
+                "effects": ["discard-subgroup-draft"]
+              },
+              {
+                "id": "pin-duration",
+                "description": "Guided pin-duration choice before a quoted message is pinned.",
+                "mode": "core-flow",
+                "scope": "actor-chat",
+                "commands": ["/pin"],
+                "cancellableStates": ["active"],
+                "terminalStates": ["completed", "cancelled", "expired"],
+                "effects": ["discard-pin-draft"]
+              }
+            ]
+          },
           "dependencies": [],
           "operatorConsole": {
             "configPaths": [
@@ -415,6 +440,38 @@
           "requiredBotCapabilities": [],
           "dangerousActions": [],
           "backgroundJobs": ["event.close", "event.cleanup"],
+          "cancellation": {
+            "workflows": [
+              {
+                "id": "event-create",
+                "description": "Guided event setup before an event poll is published.",
+                "mode": "core-flow",
+                "scope": "actor-chat",
+                "commands": ["/event"],
+                "cancellableStates": ["active"],
+                "terminalStates": ["completed", "cancelled", "expired"],
+                "effects": ["discard-event-draft"]
+              },
+              {
+                "id": "event-cancel-confirmation",
+                "description": "Guided confirmation before cancelling a published event lifecycle.",
+                "mode": "core-flow",
+                "scope": "actor-chat",
+                "commands": ["/event cancel"],
+                "cancellableStates": ["active"],
+                "terminalStates": ["completed", "cancelled", "expired"],
+                "effects": ["discard-event-cancellation-draft"]
+              },
+              {
+                "id": "published-event-lifecycle",
+                "description": "Published event lifecycles must be cancelled with the explicit event cancellation workflow.",
+                "mode": "not-cancellable",
+                "scope": "scope",
+                "commands": ["/event cancel"],
+                "notCancellableReason": "Published event cancellation can affect polls, calendars, and managed event groups, so it requires explicit event selection and confirmation."
+              }
+            ]
+          },
           "dependencies": [
             { "pluginId": "official.doas", "versionRange": ">=0.1.0" },
             { "pluginId": "official.community-subgroups", "versionRange": ">=0.1.0" }
@@ -568,7 +625,6 @@
             "/gallery download",
             "/send gallery",
             "/upload",
-            "/cancel",
             "/accept",
             "/refuse",
             "/login gallery",
@@ -583,6 +639,31 @@
           "requiredBotCapabilities": [],
           "dangerousActions": [],
           "backgroundJobs": ["piwigo-gallery.finalize", "piwigo-gallery.announce-new-album"],
+          "cancellation": {
+            "workflows": [
+              {
+                "id": "gallery-upload-setup",
+                "description": "Guided gallery upload setup before document collection starts.",
+                "mode": "core-flow",
+                "scope": "actor-chat",
+                "commands": ["/send gallery"],
+                "cancellableStates": ["active"],
+                "terminalStates": ["completed", "cancelled", "expired"],
+                "effects": ["discard-gallery-upload-draft"]
+              },
+              {
+                "id": "gallery-upload-batch",
+                "description": "Active gallery document collection or upload batch.",
+                "mode": "plugin-handler",
+                "scope": "actor-chat",
+                "commands": ["/send gallery", "/upload"],
+                "cancellableStates": ["collecting", "uploading"],
+                "terminalStates": ["completed", "cancelled", "expired", "failed"],
+                "effects": ["delete-staged-media", "clear-active-batch"],
+                "auditAction": "piwigo-gallery.upload.cancel"
+              }
+            ]
+          },
           "dependencies": [],
           "operatorConsole": {
             "configPaths": [
@@ -738,6 +819,7 @@
           "requiredBotCapabilities": [],
           "dangerousActions": [],
           "backgroundJobs": [],
+          "cancellation": { "workflows": [] },
           "dependencies": [],
           "databases": [
             {

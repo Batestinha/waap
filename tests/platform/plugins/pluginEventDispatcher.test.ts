@@ -267,7 +267,8 @@ function manifest(pluginId: string, eventSubscriptions: BotPlugin['manifest']['e
     requiredBotCapabilities: [],
     configSchema: z.object({}).strict(),
     dangerousActions: [],
-    backgroundJobs: ['digest']
+    backgroundJobs: ['digest'],
+    cancellation: { workflows: [] }
   };
 }
 

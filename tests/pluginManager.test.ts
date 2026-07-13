@@ -28,7 +28,8 @@ const TEST_PLUGIN_MANIFESTS = [
       authMode: z.enum(['api_key', 'session_login']).optional()
     }),
     dangerousActions: [],
-    backgroundJobs: []
+    backgroundJobs: [],
+    cancellation: { workflows: [] }
   })
 ];
 
@@ -222,7 +223,8 @@ describe('PluginManager', () => {
         label: z.string().default('default')
       }).default({}),
       dangerousActions: [],
-      backgroundJobs: []
+      backgroundJobs: [],
+      cancellation: { workflows: [] }
     });
     const manager = new PluginManager(store.db, [manifest]);
     store.pluginInstallations.push({
@@ -256,6 +258,7 @@ describe('PluginManager', () => {
         requiredBotCapabilities: [],
         dangerousActions: [],
         backgroundJobs: [],
+        cancellation: { workflows: [] },
         dependencies: []
       },
       compatibilityJson: { coreApiRange: manifest.coreApiRange, compatible: true },

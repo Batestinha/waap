@@ -32,7 +32,8 @@ const TEST_MANIFEST: PluginManifest = {
     defaultCloseMinutes: z.number().int().positive().optional()
   }),
   dangerousActions: [],
-  backgroundJobs: []
+  backgroundJobs: [],
+  cancellation: { workflows: [] }
 };
 
 describe('plugin config reset commands', () => {

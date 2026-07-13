@@ -36,6 +36,7 @@ export const moderationManifest: PluginManifest = {
     'group.revokeInvite'
   ],
   backgroundJobs: ['warning.expire', 'raid.unlock', 'temporary.lock.expire'],
+  cancellation: { workflows: [] },
   assistant: {
     summary: 'Basic group moderation policies for links, banned phrases, flooding, media, warnings, locks, and raid response.',
     useCases: [

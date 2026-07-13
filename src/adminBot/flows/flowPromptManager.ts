@@ -342,6 +342,17 @@ export class FlowPromptManager {
     return result.count;
   }
 
+  async cancelByFlowSessionId(flowSessionId: string): Promise<number> {
+    const result = await this.db.flowPrompt.updateMany({
+      where: {
+        flowSessionId,
+        status: FlowPromptStatus.OPEN
+      },
+      data: { status: FlowPromptStatus.CANCELLED }
+    });
+    return result.count;
+  }
+
   async reconcile(flowPromptId: string, transport: TransportAdapter): Promise<FlowPromptObservationResult[]> {
     const messages = await this.db.flowPromptMessage.findMany({
       where: {

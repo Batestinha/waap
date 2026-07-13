@@ -108,6 +108,7 @@ module.exports = {
     requiredBotCapabilities: [],
     dangerousActions: [],
     backgroundJobs: [],
+    cancellation: { workflows: [] },
     dependencies: [],
     configSchema: { parse(value) { return value || {}; } }
   },

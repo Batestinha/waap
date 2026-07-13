@@ -344,6 +344,7 @@ function registryIndex(pluginId: string) {
         requiredBotCapabilities: [],
         dangerousActions: ['message.sendText'],
         backgroundJobs: [],
+        cancellation: { workflows: [] },
         dependencies: [],
         operatorConsole: {
           configPaths: ['enabled'],
@@ -380,6 +381,7 @@ function packageManifest(pluginId: string, version: string) {
     requiredBotCapabilities: [],
     dangerousActions: [],
     backgroundJobs: [],
+    cancellation: { workflows: [] },
     dependencies: []
   };
 }

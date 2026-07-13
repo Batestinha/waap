@@ -271,6 +271,7 @@ export function createPluginPackage(
     requiredBotCapabilities: [],
     dangerousActions: [],
     backgroundJobs: [],
+    cancellation: { workflows: [] },
     dependencies: [],
     ...packageManifestInput
   };
@@ -343,6 +344,7 @@ const manifest = ${JSON.stringify({
     requiredBotCapabilities: manifest.requiredBotCapabilities,
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,
+    cancellation: manifest.cancellation,
     dependencies: manifest.dependencies,
     databases: manifest.databases,
     dataVersion: manifest.dataVersion

@@ -8,7 +8,7 @@ import {
 import { prisma } from '../db/prisma';
 import type { AppConfig } from '../config/runtimeConfig';
 import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
-import type { PluginDependency, PluginManifest } from '../pluginRuntime/manifest';
+import type { PluginCancellationManifest, PluginDependency, PluginManifest } from '../pluginRuntime/manifest';
 import { BUNDLED_PLUGIN_SOURCES, BUNDLED_PLUGINS } from '../pluginRuntime/registry';
 import { OFFICIAL_CATALOG_PLUGINS } from '../../plugins/official';
 import { compareSemver, satisfiesSemverRange } from '../pluginRuntime/semver';
@@ -102,6 +102,7 @@ export interface StorePluginRow {
   requiredBotCapabilities: string[];
   dangerousActions: string[];
   backgroundJobs: string[];
+  cancellation?: PluginCancellationManifest | undefined;
   dependencies: PluginDependency[];
   operatorConsole?: PluginOperatorConsoleMetadata | undefined;
   installBlockedReason?: string | undefined;
@@ -716,6 +717,7 @@ function manifestSummaryFor(input: {
     requiredBotCapabilities: packageManifest?.requiredBotCapabilities ?? manifest?.requiredBotCapabilities ?? registryManifestArray(registryVersion, 'requiredBotCapabilities'),
     dangerousActions: packageManifest?.dangerousActions ?? manifest?.dangerousActions ?? registryManifestArray(registryVersion, 'dangerousActions'),
     backgroundJobs: packageManifest?.backgroundJobs ?? manifest?.backgroundJobs ?? registryManifestArray(registryVersion, 'backgroundJobs'),
+    cancellation: packageManifest?.cancellation ?? manifest?.cancellation ?? registryVersion?.cancellation,
     dependencies: packageManifest?.dependencies ?? registryVersion?.dependencies ?? manifest?.dependencies ?? []
   };
 }

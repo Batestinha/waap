@@ -256,6 +256,36 @@ export class FlowEngine {
     return Boolean(session);
   }
 
+  async cancelActiveFlow(message: NormalizedMessage, context?: FlowLookupContext | undefined): Promise<FlowSessionSnapshot | undefined> {
+    const session = await this.findLatestActiveSession(message, context);
+    if (!session) {
+      return undefined;
+    }
+    const updated = await this.db.flowSession.updateMany({
+      where: {
+        id: session.id,
+        status: FlowSessionStatus.ACTIVE
+      },
+      data: { status: FlowSessionStatus.CANCELLED }
+    });
+    if (updated.count !== 1) {
+      return undefined;
+    }
+    await this.prompts.cancelByFlowSessionId(session.id);
+    return {
+      id: session.id,
+      flowType: session.flowType,
+      status: FlowSessionStatus.CANCELLED,
+      chatId: session.chatId,
+      ...(session.originChatId ? { originChatId: session.originChatId } : {}),
+      ...(session.conversationChatId ? { conversationChatId: session.conversationChatId } : {}),
+      identityId: session.identityId,
+      ...(session.scopeId ? { scopeId: session.scopeId } : {}),
+      state: parseFlowState(session.stateJson),
+      expiresAt: session.expiresAt
+    };
+  }
+
   async getSessionSnapshot(sessionId: string): Promise<FlowSessionSnapshot | undefined> {
     const session = await this.db.flowSession.findUnique({
       where: { id: sessionId }

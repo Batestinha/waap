@@ -21,7 +21,8 @@ const TEST_MANIFEST: PluginManifest = {
   requiredBotCapabilities: [],
   configSchema: z.object({}).strict(),
   dangerousActions: [],
-  backgroundJobs: []
+  backgroundJobs: [],
+  cancellation: { workflows: [] }
 };
 
 describe('plugin commands', () => {

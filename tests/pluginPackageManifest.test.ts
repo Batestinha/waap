@@ -47,6 +47,14 @@ describe('plugin package manifest', () => {
       .toThrow();
   });
 
+  it('requires cancellation metadata and rejects reserved cancel commands', () => {
+    const { cancellation: _cancellation, ...withoutCancellation } = packageManifest();
+    expect(() => pluginPackageManifestSchema.parse(withoutCancellation))
+      .toThrow();
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ commands: ['/cancel'] })))
+      .toThrow('reserved core command /cancel');
+  });
+
   it('reports core compatibility from the package manifest', () => {
     expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^0.2.0' }))).toBe(true);
     expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^2.0.0' }))).toBe(false);
@@ -181,6 +189,7 @@ describe('plugin package manifest', () => {
       configSchema: { parse: (value: unknown) => value },
       dangerousActions: safe.dangerousActions,
       backgroundJobs: safe.backgroundJobs,
+      cancellation: safe.cancellation,
       dependencies: safe.dependencies,
       databases: safe.databases,
       dataVersion: safe.dataVersion
@@ -239,6 +248,7 @@ function packageManifest(overrides: Record<string, unknown> = {}) {
     requiredBotCapabilities: [],
     dangerousActions: [],
     backgroundJobs: [],
+    cancellation: { workflows: [] },
     dependencies: [
       { pluginId: 'vendor.other', versionRange: '^1.0.0', optional: false }
     ],

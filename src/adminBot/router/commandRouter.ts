@@ -17,6 +17,7 @@ import { I18nService, type TranslateFn } from '../../platform/i18n';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { ResolvedCommandTargets } from './commandTargets';
 import { isAssistantCancellation, throwIfAborted } from '../../platform/nlAssistant/cancellation';
+import { isReservedCoreCommandNamespace } from '../../platform/commands/reservedCommands';
 
 export interface CommandRouteInput {
   message: NormalizedMessage;
@@ -101,10 +102,15 @@ export class CommandRouter {
       throw new Error(`Duplicate command registration: ${key}`);
     }
 
+    const resolvedMetadata = resolveCommandMetadata(metadata);
+    if (resolvedMetadata.pluginId && isReservedCoreCommandNamespace(namespace)) {
+      throw new Error(`Plugin command cannot use reserved core command namespace: ${namespace}`);
+    }
+
     this.handlers.set(key, {
       namespace: namespace.toLowerCase(),
       subcommand: subcommand.toLowerCase(),
-      metadata: resolveCommandMetadata(metadata),
+      metadata: resolvedMetadata,
       handler,
       registrationOrder: this.registrationSequence
     });

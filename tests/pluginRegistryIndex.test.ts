@@ -133,6 +133,7 @@ function versionEntry(overrides: Record<string, unknown> = {}) {
       keyId: 'example-key',
       signature: 'base64signature'
     },
+    cancellation: { workflows: [] },
     dependencies: [],
     ...overrides
   };

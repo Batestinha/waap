@@ -82,6 +82,7 @@ function testPlugin(): BotPlugin {
       requiredBotCapabilities: [],
       dangerousActions: [],
       backgroundJobs: [],
+      cancellation: { workflows: [] },
       dependencies: [],
       configSchema: { parse: (value: unknown) => value ?? {} } as never,
       databases: [{

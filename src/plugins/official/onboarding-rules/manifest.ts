@@ -40,6 +40,7 @@ export const onboardingManifest: PluginManifest = {
     'group.rejectMembershipRequest'
   ],
   backgroundJobs: ['captcha.timeout', 'probation.expire'],
+  cancellation: { workflows: [] },
   assistant: {
     summary: 'Onboarding automation for welcome messages, rules acceptance, captcha checks, join request policy, and probation windows.',
     useCases: [

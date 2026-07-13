@@ -3,11 +3,12 @@ import { access, lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { BotPlugin } from '../types';
-import type { PluginAssistantMetadata, PluginDatabaseManifest, PluginDependency, PluginKind, PluginManifest } from '../manifest';
-import { PLUGIN_EVENT_SUBSCRIPTIONS } from '../manifest';
+import type { PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginKind, PluginManifest } from '../manifest';
+import { PLUGIN_CANCELLATION_MODES, PLUGIN_CANCELLATION_SCOPES, PLUGIN_EVENT_SUBSCRIPTIONS } from '../manifest';
 import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
+import { reservedCoreCommandNamespace } from '../../commands/reservedCommands';
 
 export const PLUGIN_PACKAGE_MANIFEST_FILE = 'wa-plugin.json';
 export const MAX_PLUGIN_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
@@ -41,6 +42,43 @@ export const pluginAssistantMetadataSchema: z.ZodType<PluginAssistantMetadata> =
   prerequisites: z.array(z.string().min(1).max(1000)).optional(),
   limitations: z.array(z.string().min(1).max(1000)).optional(),
   workflows: z.array(pluginAssistantWorkflowSchema).optional()
+});
+
+export const pluginCancellationWorkflowSchema = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9_-]*$/, 'Invalid cancellation workflow id'),
+  description: z.string().min(1).max(1000),
+  mode: z.enum(PLUGIN_CANCELLATION_MODES),
+  scope: z.enum(PLUGIN_CANCELLATION_SCOPES),
+  commands: z.array(z.string().min(1)).default([]),
+  cancellableStates: z.array(z.string().min(1)).default([]),
+  terminalStates: z.array(z.string().min(1)).default([]),
+  effects: z.array(z.string().min(1)).default([]),
+  auditAction: z.string().min(1).optional(),
+  notCancellableReason: z.string().min(1).max(1000).optional()
+}).superRefine((workflow, ctx) => {
+  if (workflow.mode === 'not-cancellable' && !workflow.notCancellableReason) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Not-cancellable workflows must explain why they are not cancellable',
+      path: ['notCancellableReason']
+    });
+  }
+});
+
+export const pluginCancellationManifestSchema: z.ZodType<PluginCancellationManifest> = z.object({
+  workflows: z.array(pluginCancellationWorkflowSchema)
+}).superRefine((cancellation, ctx) => {
+  const ids = new Set<string>();
+  for (const [index, workflow] of cancellation.workflows.entries()) {
+    if (ids.has(workflow.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate cancellation workflow ${workflow.id}`,
+        path: ['workflows', index, 'id']
+      });
+    }
+    ids.add(workflow.id);
+  }
 });
 
 export const pluginEntrypointSchema = z.string().min(1).superRefine((value, ctx) => {
@@ -78,6 +116,7 @@ export const pluginPackageManifestSchema = z.object({
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
+  cancellation: pluginCancellationManifestSchema,
   dependencies: z.array(pluginDependencySchema).default([]),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   dataVersion: z.string().min(1).optional(),
@@ -95,6 +134,16 @@ export const pluginPackageManifestSchema = z.object({
       message: 'Plugin package must declare at least one command or event subscription',
       path: ['commands']
     });
+  }
+  for (const [index, command] of manifest.commands.entries()) {
+    const reserved = reservedCoreCommandNamespace(command);
+    if (reserved) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Plugins cannot declare reserved core command /${reserved}`,
+        path: ['commands', index]
+      });
+    }
   }
   for (const [index, control] of manifest.operatorConsole.controls.entries()) {
     if (control.pluginId && control.pluginId !== manifest.pluginId) {
@@ -123,6 +172,17 @@ export const pluginPackageManifestSchema = z.object({
           code: z.ZodIssueCode.custom,
           message: `Assistant workflow references undeclared command ${command}`,
           path: ['assistant', 'workflows', workflowIndex, 'commands', commandIndex]
+        });
+      }
+    }
+  }
+  for (const [workflowIndex, workflow] of manifest.cancellation.workflows.entries()) {
+    for (const [commandIndex, command] of (workflow.commands ?? []).entries()) {
+      if (!manifest.commands.includes(command)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Cancellation workflow references undeclared command ${command}`,
+          path: ['cancellation', 'workflows', workflowIndex, 'commands', commandIndex]
         });
       }
     }
@@ -180,6 +240,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     requiredBotCapabilities: packageManifest.requiredBotCapabilities,
     dangerousActions: packageManifest.dangerousActions,
     backgroundJobs: packageManifest.backgroundJobs,
+    cancellation: packageManifest.cancellation,
     dependencies: packageManifest.dependencies,
     databases: packageManifest.databases,
     dataVersion: packageManifest.dataVersion,
@@ -216,6 +277,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('requiredBotCapabilities', runtimeManifest.requiredBotCapabilities, packageManifest.requiredBotCapabilities);
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
   compareArray('backgroundJobs', runtimeManifest.backgroundJobs, packageManifest.backgroundJobs);
+  compareJson('cancellation', normalizeCancellationManifest(runtimeManifest.cancellation), packageManifest.cancellation);
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
@@ -254,6 +316,23 @@ function compareJson(field: string, runtimeValue: unknown, packageValue: unknown
   if (JSON.stringify(runtimeValue) !== JSON.stringify(packageValue)) {
     throw new Error(`Runtime plugin manifest ${field} does not match package manifest.`);
   }
+}
+
+function normalizeCancellationManifest(cancellation: PluginCancellationManifest): PluginCancellationManifest {
+  return {
+    workflows: cancellation.workflows.map((workflow): PluginCancellationWorkflow => ({
+      id: workflow.id,
+      description: workflow.description,
+      mode: workflow.mode,
+      scope: workflow.scope,
+      commands: workflow.commands ?? [],
+      cancellableStates: workflow.cancellableStates ?? [],
+      terminalStates: workflow.terminalStates ?? [],
+      effects: workflow.effects ?? [],
+      ...(workflow.auditAction ? { auditAction: workflow.auditAction } : {}),
+      ...(workflow.notCancellableReason ? { notCancellableReason: workflow.notCancellableReason } : {})
+    }))
+  };
 }
 
 function isBotPlugin(value: unknown): value is BotPlugin {

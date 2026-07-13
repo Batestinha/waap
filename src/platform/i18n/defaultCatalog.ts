@@ -6,6 +6,8 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'router.unknownCommand': 'Unknown command. Try /help.',
   'router.notAuthorized': 'Not authorized.',
   'router.commandFailed': 'Command failed. Check the bot logs for details.',
+  'cancel.cancelled': 'Cancelled active work.',
+  'cancel.nothing': 'Nothing active to cancel.',
 
   'flow.menuHelp': 'Reply with 1, 2, 3, 1/2/3, all, none, /cancel, or /stop.',
   'flow.confirmHelp': 'Reply CONFIRM, /cancel, or /stop.',

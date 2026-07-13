@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type { MessageCatalog } from '../i18n';
 import { isSemver, isSemverRange } from './semver';
+import { reservedCoreCommandNamespace } from '../commands/reservedCommands';
 
 export type PluginKind = 'managed_group';
 
@@ -42,6 +43,29 @@ export interface PluginAssistantMetadata {
   workflows?: PluginAssistantWorkflow[] | undefined;
 }
 
+export const PLUGIN_CANCELLATION_MODES = ['core-flow', 'core-owned', 'plugin-handler', 'not-cancellable'] as const;
+export const PLUGIN_CANCELLATION_SCOPES = ['actor-chat', 'actor-scope', 'chat', 'scope'] as const;
+
+export type PluginCancellationMode = (typeof PLUGIN_CANCELLATION_MODES)[number];
+export type PluginCancellationScope = (typeof PLUGIN_CANCELLATION_SCOPES)[number];
+
+export interface PluginCancellationWorkflow {
+  id: string;
+  description: string;
+  mode: PluginCancellationMode;
+  scope: PluginCancellationScope;
+  commands?: string[] | undefined;
+  cancellableStates?: string[] | undefined;
+  terminalStates?: string[] | undefined;
+  effects?: string[] | undefined;
+  auditAction?: string | undefined;
+  notCancellableReason?: string | undefined;
+}
+
+export interface PluginCancellationManifest {
+  workflows: PluginCancellationWorkflow[];
+}
+
 export interface PluginDatabaseManifest {
   name: string;
   engine: 'sqlite';
@@ -64,6 +88,7 @@ export interface PluginManifest {
   configSchema: z.ZodTypeAny;
   dangerousActions: string[];
   backgroundJobs: string[];
+  cancellation: PluginCancellationManifest;
   dependencies?: PluginDependency[] | undefined;
   databases?: PluginDatabaseManifest[] | undefined;
   package?: PluginPackageMetadata | undefined;
@@ -92,6 +117,12 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
   }
   if (manifest.commands.length === 0 && eventSubscriptions.length === 0) {
     throw new Error(`Plugin ${manifest.pluginId} must declare at least one command or event subscription.`);
+  }
+  for (const command of manifest.commands) {
+    const reserved = reservedCoreCommandNamespace(command);
+    if (reserved) {
+      throw new Error(`Plugin ${manifest.pluginId} cannot declare reserved core command /${reserved}.`);
+    }
   }
   if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/.test(manifest.messageNamespace)) {
     throw new Error(`Invalid plugin message namespace: ${manifest.messageNamespace}`);
@@ -126,6 +157,7 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
       throw new Error(`Invalid database migrations path for ${manifest.pluginId}: ${database.migrations}`);
     }
   }
+  validateCancellationManifest(manifest);
   if (manifest.assistant) {
     if (!manifest.assistant.summary.trim()) {
       throw new Error(`Plugin ${manifest.pluginId} assistant summary must not be empty.`);
@@ -152,4 +184,37 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
 
 export function isPluginEventSubscription(value: unknown): value is PluginEventSubscription {
   return typeof value === 'string' && (PLUGIN_EVENT_SUBSCRIPTIONS as readonly string[]).includes(value);
+}
+
+function validateCancellationManifest(manifest: PluginManifest): void {
+  if (!manifest.cancellation || !Array.isArray(manifest.cancellation.workflows)) {
+    throw new Error(`Plugin ${manifest.pluginId} must declare cancellation workflows.`);
+  }
+  const workflowIds = new Set<string>();
+  for (const workflow of manifest.cancellation.workflows) {
+    if (!/^[a-z][a-z0-9_-]*$/.test(workflow.id)) {
+      throw new Error(`Invalid cancellation workflow id for ${manifest.pluginId}: ${workflow.id}`);
+    }
+    if (workflowIds.has(workflow.id)) {
+      throw new Error(`Duplicate cancellation workflow id for ${manifest.pluginId}: ${workflow.id}`);
+    }
+    workflowIds.add(workflow.id);
+    if (!workflow.description.trim()) {
+      throw new Error(`Plugin ${manifest.pluginId} cancellation workflow ${workflow.id} must include a description.`);
+    }
+    if (!(PLUGIN_CANCELLATION_MODES as readonly string[]).includes(workflow.mode)) {
+      throw new Error(`Invalid cancellation mode for ${manifest.pluginId}: ${workflow.mode}`);
+    }
+    if (!(PLUGIN_CANCELLATION_SCOPES as readonly string[]).includes(workflow.scope)) {
+      throw new Error(`Invalid cancellation scope for ${manifest.pluginId}: ${workflow.scope}`);
+    }
+    if (workflow.mode === 'not-cancellable' && !workflow.notCancellableReason?.trim()) {
+      throw new Error(`Plugin ${manifest.pluginId} cancellation workflow ${workflow.id} must explain why it is not cancellable.`);
+    }
+    for (const command of workflow.commands ?? []) {
+      if (!manifest.commands.includes(command)) {
+        throw new Error(`Plugin ${manifest.pluginId} cancellation workflow ${workflow.id} references undeclared command ${command}.`);
+      }
+    }
+  }
 }

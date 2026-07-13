@@ -19,6 +19,7 @@
   "requiredBotCapabilities": [],
   "dangerousActions": [],
   "backgroundJobs": [],
+  "cancellation": { "workflows": [] },
   "dependencies": [],
   "assistant": {
     "summary": "Automatically sends existing non-empty PDF chat archive exports to new members after they join or are approved.",

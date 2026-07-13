@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {
   pluginDependencySchema,
+  pluginCancellationManifestSchema,
   pluginDatabaseManifestSchema,
   pluginIdSchema,
   semverRangeSchema,
@@ -43,6 +44,7 @@ export const registryPluginVersionSchema = z.object({
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
+  cancellation: pluginCancellationManifestSchema,
   dependencies: z.array(pluginDependencySchema).default([]),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   operatorConsole: pluginOperatorConsoleMetadataSchema.optional()

@@ -1207,7 +1207,8 @@ function manifest(dangerousActions: string[], backgroundJobs: string[]): PluginM
     requiredBotCapabilities: [],
     configSchema: z.object({}).strict(),
     dangerousActions,
-    backgroundJobs
+    backgroundJobs,
+    cancellation: { workflows: [] }
   };
 }
 

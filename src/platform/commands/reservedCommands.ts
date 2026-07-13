@@ -1,0 +1,13 @@
+export const RESERVED_CORE_COMMAND_NAMESPACES = ['cancel', 'stop'] as const;
+
+export type ReservedCoreCommandNamespace = (typeof RESERVED_CORE_COMMAND_NAMESPACES)[number];
+
+export function isReservedCoreCommandNamespace(namespace: string): namespace is ReservedCoreCommandNamespace {
+  return (RESERVED_CORE_COMMAND_NAMESPACES as readonly string[]).includes(namespace.trim().toLowerCase());
+}
+
+export function reservedCoreCommandNamespace(command: string): ReservedCoreCommandNamespace | undefined {
+  const match = command.trim().toLowerCase().match(/^\/([a-z][a-z0-9_-]*)(?:\s|$)/);
+  const namespace = match?.[1];
+  return namespace && isReservedCoreCommandNamespace(namespace) ? namespace : undefined;
+}

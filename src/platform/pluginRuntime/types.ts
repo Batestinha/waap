@@ -6,7 +6,7 @@ import type { DecommissionManagedGroupResult, DecommissionManagedGroupStep } fro
 import type { MessageActor } from '../identity/messageActor';
 import type { I18nService } from '../i18n';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
-import type { FlowEngine } from '../../adminBot/flows/flowEngine';
+import type { FlowEngine, FlowSessionSnapshot } from '../../adminBot/flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
 import type { CommandRouter } from '../../adminBot/router/commandRouter';
 import type { CreatedGroup, GroupCapabilities, GroupParticipant, NormalizedMessage, OutboundSendResult, PollVoteUpdate } from '../transport/transportTypes';
@@ -181,9 +181,30 @@ export interface PluginGroupDecommissionResult {
   managementMarkLeftFailed?: string | undefined;
 }
 
+export interface PluginCancellationRequest {
+  message: NormalizedMessage;
+  actor: MessageActor;
+  actorWids: string[];
+  scopeIds: string[];
+  cancelledFlows: FlowSessionSnapshot[];
+}
+
+export interface PluginCancellationResult {
+  workflowId: string;
+  cancelled: boolean;
+  text?: string | undefined;
+  reason?: string | undefined;
+}
+
+export interface PluginCancellationRegistration {
+  workflowId: string;
+  cancel(input: PluginCancellationRequest): Promise<PluginCancellationResult | undefined> | PluginCancellationResult | undefined;
+}
+
 export interface BotPlugin {
   manifest: PluginManifest;
   registerCommands?(context: PluginCommandContext): void;
+  registerCancellations?(context: PluginCommandContext): PluginCancellationRegistration[] | void;
   registerHooks?(context: PluginRuntimeContext): PluginRuntimeHooks | void;
   registerAssistantTools?(context: PluginCommandContext): AssistantTool[] | void;
   lifecycle?: PluginLifecycleHooks | undefined;

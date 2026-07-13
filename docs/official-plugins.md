@@ -219,13 +219,12 @@ Commands:
 - `/gallery configure enabled=yes auto=30 max=536870912`
 - `/send gallery`
 - `/upload`
-- `/cancel`
 - `/accept`
 - `/refuse`
 - `/login gallery CODE`
 - `/register gallery Your Name`
 
-Notes: the plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. The gallery URL is an internal deployment setting (`PIWIGO_GALLERY_DEFAULT_BASE_URL`, `http://piwigo-gallery` in the local Docker deployment); the bot-to-Piwigo shared secret comes from `PIWIGO_GALLERY_DEFAULT_BOT_SECRET` or `PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE`. There is no bot-profile-global gallery fallback: every upload, link, and registration path resolves through a Piwigo-enabled scope. Existing-account link confirmations and WhatsApp-originated registration requests are accepted only from WhatsApp identities that belong to an enrolled managed group where this plugin is enabled and `enabled=true` on the group scope or an ancestor scope. The matching Piwigo-side plugin is `piwigo-wabp-integration`, exposed to the bot at `http://piwigo-gallery` in the local Docker deployment and serving the `wabp.piwigo.*` webservice namespace.
+Notes: active gallery upload setup and document collection are cancelled through the core `/cancel` or `/stop` controls, not a plugin-owned command. The plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. The gallery URL is an internal deployment setting (`PIWIGO_GALLERY_DEFAULT_BASE_URL`, `http://piwigo-gallery` in the local Docker deployment); the bot-to-Piwigo shared secret comes from `PIWIGO_GALLERY_DEFAULT_BOT_SECRET` or `PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE`. There is no bot-profile-global gallery fallback: every upload, link, and registration path resolves through a Piwigo-enabled scope. Existing-account link confirmations and WhatsApp-originated registration requests are accepted only from WhatsApp identities that belong to an enrolled managed group where this plugin is enabled and `enabled=true` on the group scope or an ancestor scope. The matching Piwigo-side plugin is `piwigo-wabp-integration`, exposed to the bot at `http://piwigo-gallery` in the local Docker deployment and serving the `wabp.piwigo.*` webservice namespace.
 
 ## `official.climbing-guide`
 
