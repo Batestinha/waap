@@ -787,6 +787,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (typeof client.createGroup !== 'function') {
       throw new Error('Transport method not supported by current whatsapp-web.js Client: createGroup');
     }
+    const createGroup = client.createGroup.bind(client);
     const resolvedParticipantWids = unique(participantWids);
     const rawErrorContext = {
       titleLength: title.length,
@@ -794,29 +795,62 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       resolvedParticipantWids,
       options
     };
-    let result: Awaited<ReturnType<NonNullable<WhatsappClientLike['createGroup']>>>;
-    try {
-      result = await client.createGroup(title, resolvedParticipantWids, options);
-    } catch (error) {
-      this.recordRawError('group.create', error, rawErrorContext, 'error');
-      throw error;
-    }
-    if (typeof result === 'string') {
-      this.recordRawError('group.create', result, rawErrorContext, 'error');
-      throw new Error(`WhatsApp createGroup failed: ${sanitizeWhatsAppFailureDetail(result)}`);
-    }
+    const attemptCreateGroup = async (
+      attemptedParticipantWids: string[],
+      attempt: 'requested' | 'phone-alias'
+    ): Promise<CreatedGroup> => {
+      const attemptContext = {
+        ...rawErrorContext,
+        attempt,
+        resolvedParticipantWids: attemptedParticipantWids
+      };
+      let result: Awaited<ReturnType<NonNullable<WhatsappClientLike['createGroup']>>>;
+      try {
+        result = await createGroup(title, attemptedParticipantWids, options);
+      } catch (error) {
+        this.recordRawError('group.create', error, attemptContext, 'error');
+        throw error;
+      }
+      if (typeof result === 'string') {
+        this.recordRawError('group.create', result, attemptContext, 'error');
+        throw new Error(`WhatsApp createGroup failed: ${sanitizeWhatsAppFailureDetail(result)}`);
+      }
 
-    const chatId = normalizeCreatedGroupChatId(result?.gid);
-    if (!chatId) {
-      this.recordRawError('group.create.invalidResult', result, rawErrorContext, 'error');
-      throw new Error('WhatsApp createGroup did not return a group chat id.');
-    }
+      const chatId = normalizeCreatedGroupChatId(result?.gid);
+      if (!chatId) {
+        this.recordRawError('group.create.invalidResult', result, attemptContext, 'error');
+        throw new Error('WhatsApp createGroup did not return a group chat id.');
+      }
 
-    return {
-      chatId,
-      title: typeof result?.title === 'string' ? result.title : title,
-      participants: normalizeCreateGroupParticipants(result?.participants)
+      return {
+        chatId,
+        title: typeof result?.title === 'string' ? result.title : title,
+        participants: normalizeCreateGroupParticipants(result?.participants)
+      };
     };
+    try {
+      return await attemptCreateGroup(resolvedParticipantWids, 'requested');
+    } catch (error) {
+      if (options.parentGroupId) {
+        throw error;
+      }
+      const phoneAliasParticipantWids = await this.phoneAliasParticipantWids(resolvedParticipantWids);
+      if (sameStringArray(phoneAliasParticipantWids, resolvedParticipantWids)) {
+        throw error;
+      }
+      try {
+        return await attemptCreateGroup(phoneAliasParticipantWids, 'phone-alias');
+      } catch (aliasError) {
+        throw new Error(`WhatsApp createGroup failed after phone-alias retry: ${errorMessage(aliasError)}`);
+      }
+    }
+  }
+
+  private async phoneAliasParticipantWids(participantWids: string[]): Promise<string[]> {
+    const aliasSets = await Promise.all(participantWids.map(async (wid) => this.getContactAliases(wid).catch(() => [wid])));
+    return unique(aliasSets.map((aliases, index) =>
+      aliases.find((alias) => alias.endsWith('@c.us')) ?? participantWids[index]
+    ));
   }
 
   async createCommunity(title: string, options: CreateCommunityOptions = {}): Promise<CreatedCommunity> {
@@ -2367,6 +2401,10 @@ function fitsCharacterLimit(value: string, maxCharacters: number | undefined): b
 
 function unique(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
+}
+
+function sameStringArray(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
 function clientSendMessageArgs(content: string, sendOptions: Record<string, unknown>): {

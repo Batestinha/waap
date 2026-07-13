@@ -1244,6 +1244,40 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('retries standalone group creation with phone aliases when WhatsApp rejects lid participants', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.contactLidAndPhone.set('user@lid', { lid: 'user@lid', pn: '351123456789@c.us' });
+    fake.client.createGroupResults = [
+      'CreateGroupError: An unknown error occupied while creating a group',
+      {
+        title: 'Launch Crew',
+        gid: { _serialized: 'created-group@g.us' },
+        participants: {}
+      }
+    ];
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.createGroup('Launch Crew', ['user@lid'])).resolves.toMatchObject({
+      chatId: 'created-group@g.us',
+      title: 'Launch Crew'
+    });
+
+    expect(fake.client.createGroupCalls).toEqual([
+      {
+        title: 'Launch Crew',
+        participants: ['user@lid'],
+        options: {}
+      },
+      {
+        title: 'Launch Crew',
+        participants: ['351123456789@c.us'],
+        options: {}
+      }
+    ]);
+  });
+
   it('preserves caller-selected WIDs when creating groups with lid participants', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.contactLidAndPhone.set('user@lid', { lid: 'user@lid', pn: '351123456789@c.us' });
@@ -1707,6 +1741,7 @@ class FakeWhatsappClient {
   contactLidAndPhone = new Map<string, { lid?: string; pn?: string }>();
   privatePageSendErrors = new Map<string, Error>();
   createGroupError: Error | undefined;
+  createGroupResults: unknown[] = [];
   createGroupResult: unknown = {
     title: 'Created Group',
     gid: { _serialized: 'created-group@g.us' },
@@ -1833,6 +1868,9 @@ class FakeWhatsappClient {
     this.createGroupCalls.push({ title, participants, ...(options ? { options } : {}) });
     if (this.createGroupError) {
       throw this.createGroupError;
+    }
+    if (this.createGroupResults.length > 0) {
+      return this.createGroupResults.shift();
     }
     return this.createGroupResult;
   }
