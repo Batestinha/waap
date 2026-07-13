@@ -21,6 +21,9 @@ export interface BotJobProcessorDeps {
 
 export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJobProcessorDeps): Promise<void> {
   switch (job.data.type) {
+    case 'flowSession.expire':
+      await deps.flowEngine.expireSessionIfDue(job.data.payload.flowSessionId);
+      break;
     case 'flowPrompt.reconcile': {
       const results = await deps.flowEngine.reconcilePrompt(job.data.payload.flowPromptId, deps.transport);
       await deps.flowEngine.dispatchPromptObservationResults(results, deps.transport);

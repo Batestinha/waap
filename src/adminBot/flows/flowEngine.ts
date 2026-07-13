@@ -1,7 +1,7 @@
-import { ChatContext, FlowSessionStatus, PollSelectionRule, Prisma, type PrismaClient } from '@prisma/client';
+import { ChatContext, FlowPromptStatus, FlowSessionStatus, PollSelectionRule, Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../platform/db/prisma';
 import type { AuditLogger } from '../../platform/audit/auditLog';
-import type { BotJobQueue } from '../../platform/jobs/queue';
+import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
 import type {
   NormalizedMessage,
   OutboundSendResult,
@@ -51,6 +51,12 @@ export interface FlowSessionSnapshot {
   expiresAt: Date;
 }
 
+export type FlowSessionExpirationResult =
+  | { status: 'expired'; flowSessionId: string }
+  | { status: 'deferred'; flowSessionId: string; expiresAt: Date }
+  | { status: 'inactive'; flowSessionId: string }
+  | { status: 'missing'; flowSessionId: string };
+
 export class FlowEngine {
   private readonly definitions = new Map<string, FlowDefinition>();
   private readonly promptHandlers = new Map<string, FlowPromptLockHandler[]>();
@@ -61,7 +67,7 @@ export class FlowEngine {
     private readonly transport: TransportAdapter,
     private readonly db: PrismaClient = prisma,
     audit?: AuditLogger | undefined,
-    queue?: BotJobQueue | undefined,
+    private readonly queue?: BotJobQueue | undefined,
     runtimeBindingId?: string | undefined,
     private readonly fallbackT: TranslateFn = defaultCoreT
   ) {
@@ -206,6 +212,7 @@ export class FlowEngine {
     const session = await this.db.flowSession.create({ data });
 
     try {
+      await this.scheduleSessionExpiry(session.id, session.expiresAt);
       await this.replaceMenuOptions(session.id, step);
       await this.sendStep(session, input.definition, step, state);
     } catch (error) {
@@ -216,6 +223,32 @@ export class FlowEngine {
       throw error;
     }
     return session.id;
+  }
+
+  async expireSessionIfDue(
+    flowSessionId: string,
+    input: { now?: Date | undefined; t?: TranslateFn | undefined } = {}
+  ): Promise<FlowSessionExpirationResult> {
+    const session = await this.db.flowSession.findUnique({
+      where: { id: flowSessionId }
+    });
+    if (!session) {
+      return { status: 'missing', flowSessionId };
+    }
+    if (session.status !== FlowSessionStatus.ACTIVE) {
+      return { status: 'inactive', flowSessionId };
+    }
+    const sessionRuntimeBindingId = (session as { runtimeBindingId?: string | undefined }).runtimeBindingId;
+    if (sessionRuntimeBindingId && sessionRuntimeBindingId !== this.runtimeBindingId) {
+      return { status: 'inactive', flowSessionId };
+    }
+    if (session.expiresAt > (input.now ?? new Date())) {
+      await this.scheduleSessionExpiry(session.id, session.expiresAt);
+      return { status: 'deferred', flowSessionId, expiresAt: session.expiresAt };
+    }
+    const definition = this.definitions.get(session.flowType);
+    await this.expireSession(session, session.chatId, definition?.t ?? input.t);
+    return { status: 'expired', flowSessionId };
   }
 
   async hasActiveFlow(message: NormalizedMessage, context?: FlowLookupContext | undefined): Promise<boolean> {
@@ -397,6 +430,7 @@ export class FlowEngine {
           expiresAt
         }
       });
+      await this.scheduleSessionExpiry(session.id, expiresAt);
       await this.replaceMenuOptions(session.id, resolution.nextStep);
       await this.sendStep({ ...session, expiresAt }, definition, resolution.nextStep, resolution.state);
       return;
@@ -417,6 +451,9 @@ export class FlowEngine {
         ...(expiresAt ? { expiresAt } : {})
       }
     });
+    if (expiresAt) {
+      await this.scheduleSessionExpiry(session.id, expiresAt);
+    }
     const sent = await this.transport.sendText(session.chatId, resolution.reply, flowSendTextOptions(resolution.state));
     await this.applyPrivateDeliveryFallbackResult(session.id, sent);
   }
@@ -430,7 +467,12 @@ export class FlowEngine {
       where: { id: session.id },
       data: { expiresAt }
     });
+    await this.scheduleSessionExpiry(session.id, expiresAt);
     return expiresAt;
+  }
+
+  private scheduleSessionExpiry(flowSessionId: string, expiresAt: Date): Promise<void> {
+    return scheduleFlowSessionExpirationJob(this.queue, flowSessionId, expiresAt);
   }
 
   private async expireSession(
@@ -441,6 +483,10 @@ export class FlowEngine {
     await this.db.flowSession.update({
       where: { id: session.id },
       data: { status: FlowSessionStatus.EXPIRED }
+    });
+    await this.db.flowPrompt.updateMany({
+      where: { flowSessionId: session.id, status: FlowPromptStatus.OPEN },
+      data: { status: FlowPromptStatus.EXPIRED }
     });
     const sent = await this.transport.sendText(
       chatId,
@@ -742,6 +788,20 @@ function flowSendTextOptions(state: FlowState, mentionedWids: string[] = []): Se
 
 function refreshedFlowExpiresAt(definition: FlowDefinition): Date {
   return new Date(Date.now() + definition.timeoutMinutes * 60_000);
+}
+
+export async function scheduleFlowSessionExpirationJob(
+  queue: BotJobQueue | undefined,
+  flowSessionId: string,
+  expiresAt: Date
+): Promise<void> {
+  if (!queue) {
+    return;
+  }
+  await enqueueJob(queue, 'flowSession.expire', { flowSessionId }, {
+    delay: Math.max(0, expiresAt.getTime() - Date.now()),
+    jobId: `flowSession.expire:${flowSessionId}:${expiresAt.getTime()}`
+  });
 }
 
 function defaultCoreT(key: string, params?: Record<string, unknown>): string {

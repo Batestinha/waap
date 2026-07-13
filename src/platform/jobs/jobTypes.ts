@@ -1,4 +1,5 @@
 export const JOB_TYPES = [
+  'flowSession.expire',
   'flowPrompt.reconcile',
   'outbox.send',
   'group.capabilityCheck',
@@ -9,6 +10,7 @@ export const JOB_TYPES = [
 export type JobType = (typeof JOB_TYPES)[number];
 
 export interface BotJobPayloads {
+  'flowSession.expire': { flowSessionId: string };
   'flowPrompt.reconcile': { flowPromptId: string };
   'outbox.send': { limit?: number };
   'group.capabilityCheck': { chatId: string };

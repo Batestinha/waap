@@ -14,7 +14,7 @@ describe('recoverStartupJobs', () => {
         findMany: vi.fn().mockResolvedValue([])
       },
       flowSession: {
-        updateMany: vi.fn().mockResolvedValue({ count: 0 })
+        findMany: vi.fn().mockResolvedValue([])
       }
     };
 
@@ -32,16 +32,16 @@ describe('recoverStartupJobs', () => {
         status: FlowPromptStatus.OPEN
       })
     }));
-    expect(db.flowSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    expect(db.flowSession.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         status: FlowSessionStatus.ACTIVE
-      }),
-      data: { status: FlowSessionStatus.EXPIRED }
+      })
     }));
   });
 
   it('rebuilds outbox and flow prompt queue hints from durable state', async () => {
     const expiresAt = new Date(Date.now() + 10 * 60_000);
+    const flowSessionExpiresAt = new Date(Date.now() + 20 * 60_000);
     const queue = { add: vi.fn().mockResolvedValue(undefined) };
     const db = {
       outboxMessage: {
@@ -53,13 +53,16 @@ describe('recoverStartupJobs', () => {
         ])
       },
       flowSession: {
-        updateMany: vi.fn().mockResolvedValue({ count: 2 })
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'flow-session-1', expiresAt: new Date(Date.now() - 5_000) },
+          { id: 'flow-session-2', expiresAt: flowSessionExpiresAt }
+        ])
       }
     };
 
     const result = await recoverStartupJobs(queue as unknown as BotJobQueue, db as unknown as PrismaClient);
 
-    expect(result).toEqual({ pendingOutboxMessages: 3, openFlowPrompts: 1, expiredFlowSessions: 2 });
+    expect(result).toEqual({ pendingOutboxMessages: 3, openFlowPrompts: 1, expiredFlowSessions: 1 });
     expect(queue.add).toHaveBeenCalledWith(
       'outbox.send',
       { type: 'outbox.send', payload: { limit: 25 } },
@@ -76,6 +79,21 @@ describe('recoverStartupJobs', () => {
       expect.objectContaining({
         delay: 5_000,
         jobId: 'flowPrompt.reconcile%3Aflow-prompt-1%3A0'
+      })
+    );
+    expect(queue.add).toHaveBeenCalledWith(
+      'flowSession.expire',
+      { type: 'flowSession.expire', payload: { flowSessionId: 'flow-session-1' } },
+      expect.objectContaining({
+        delay: 0,
+        jobId: expect.stringMatching(/^flowSession\.expire%3Aflow-session-1%3A/)
+      })
+    );
+    expect(queue.add).toHaveBeenCalledWith(
+      'flowSession.expire',
+      { type: 'flowSession.expire', payload: { flowSessionId: 'flow-session-2' } },
+      expect.objectContaining({
+        jobId: `flowSession.expire%3Aflow-session-2%3A${flowSessionExpiresAt.getTime()}`
       })
     );
   });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FlowSessionStatus } from '@prisma/client';
 import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
@@ -47,6 +47,10 @@ const definition: FlowDefinition = {
 };
 
 const state: FlowState = { currentStepId: 'menu', history: [], data: {} };
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('flow step resolution', () => {
   it('resolves menu choices and advances', () => {
@@ -150,6 +154,9 @@ describe('flow step resolution', () => {
       flowSession: {
         findMany: async () => [session],
         update: async () => ({ ...session, status: FlowSessionStatus.EXPIRED })
+      },
+      flowPrompt: {
+        updateMany: async () => ({ count: 1 })
       }
     };
     const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
@@ -162,6 +169,149 @@ describe('flow step resolution', () => {
       chatId: 'owner@c.us',
       payload: expect.objectContaining({ text: 'Flow expired localized.' })
     }));
+  });
+
+  it('schedules a flow session expiration job when starting a flow', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-07T12:00:00.000Z'));
+    const transport = new MockTransportAdapter();
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const textDefinition: FlowDefinition = {
+      flowType: 'test.text-flow',
+      t,
+      initialStepId: 'place',
+      context: 'either',
+      timeoutMinutes: 10,
+      steps: {
+        place: {
+          id: 'place',
+          kind: 'text',
+          prompt: 'Where?'
+        }
+      }
+    };
+    const db = {
+      flowSession: {
+        create: async ({ data }: { data: any }) => ({
+          id: 'flow-session-1',
+          chatId: data.chatId,
+          identityId: data.identityId,
+          stateJson: data.stateJson,
+          expiresAt: data.expiresAt
+        }),
+        update: async () => ({})
+      },
+      menuOption: {
+        deleteMany: async () => ({}),
+        createMany: async () => ({ count: 0 })
+      }
+    };
+    const engine = new FlowEngine(transport, db as never, undefined, queue as never, 'runtime-1');
+
+    await engine.startFlow({
+      definition: textDefinition,
+      message: message('/start')
+    });
+
+    expect(queue.add).toHaveBeenCalledWith(
+      'flowSession.expire',
+      { type: 'flowSession.expire', payload: { flowSessionId: 'flow-session-1' } },
+      expect.objectContaining({
+        delay: 600_000,
+        jobId: 'flowSession.expire%3Aflow-session-1%3A1783426200000'
+      })
+    );
+  });
+
+  it('expires due sessions from scheduled jobs and sends the expiry notice', async () => {
+    const transport = new MockTransportAdapter();
+    const updates: unknown[] = [];
+    const expirePrompts = vi.fn().mockResolvedValue({ count: 1 });
+    const session = {
+      id: 'flow-session-1',
+      runtimeBindingId: 'runtime-1',
+      flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE,
+      chatId: 'owner@c.us',
+      identityId: 'owner@c.us',
+      stateJson: state,
+      expiresAt: new Date('2026-07-07T12:00:00.000Z')
+    };
+    const db = {
+      flowSession: {
+        findUnique: async () => session,
+        update: async (args: { data: unknown }) => {
+          updates.push(args.data);
+          return session;
+        }
+      },
+      flowPrompt: {
+        updateMany: expirePrompts
+      }
+    };
+    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
+    engine.register(definition);
+
+    await expect(engine.expireSessionIfDue('flow-session-1', {
+      now: new Date('2026-07-07T12:31:00.000Z')
+    })).resolves.toEqual({
+      status: 'expired',
+      flowSessionId: 'flow-session-1'
+    });
+
+    expect(updates).toContainEqual({ status: FlowSessionStatus.EXPIRED });
+    expect(expirePrompts).toHaveBeenCalledWith({
+      where: { flowSessionId: 'flow-session-1', status: 'OPEN' },
+      data: { status: 'EXPIRED' }
+    });
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      chatId: 'owner@c.us',
+      payload: expect.objectContaining({ text: 'Flow expired localized.' })
+    }));
+  });
+
+  it('reschedules stale expiration jobs when the session timeout was refreshed', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-07T12:05:00.000Z'));
+    const transport = new MockTransportAdapter();
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const session = {
+      id: 'flow-session-1',
+      runtimeBindingId: 'runtime-1',
+      flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE,
+      chatId: 'owner@c.us',
+      identityId: 'owner@c.us',
+      stateJson: state,
+      expiresAt: new Date('2026-07-07T12:10:00.000Z')
+    };
+    const db = {
+      flowSession: {
+        findUnique: async () => session,
+        update: async () => {
+          throw new Error('stale expiration job should not update the session');
+        }
+      }
+    };
+    const engine = new FlowEngine(transport, db as never, undefined, queue as never, 'runtime-1');
+
+    await expect(engine.expireSessionIfDue('flow-session-1', {
+      now: new Date('2026-07-07T12:05:00.000Z')
+    })).resolves.toEqual({
+      status: 'deferred',
+      flowSessionId: 'flow-session-1',
+      expiresAt: session.expiresAt
+    });
+
+    expect(transport.sentMessages).toEqual([]);
+    expect(queue.add).toHaveBeenCalledWith(
+      'flowSession.expire',
+      { type: 'flowSession.expire', payload: { flowSessionId: 'flow-session-1' } },
+      expect.objectContaining({
+        delay: 300_000,
+        jobId: 'flowSession.expire%3Aflow-session-1%3A1783426200000'
+      })
+    );
   });
 
   it('matches private sessions across actor aliases', async () => {
@@ -220,6 +370,9 @@ describe('flow step resolution', () => {
       flowSession: {
         findMany: async () => [session],
         update: async () => ({ ...session, status: FlowSessionStatus.EXPIRED })
+      },
+      flowPrompt: {
+        updateMany: async () => ({ count: 1 })
       }
     };
     const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
