@@ -513,8 +513,8 @@
                 "description": "IANA timezone used when combining event date and time answers.",
                 "section": "Community Events",
                 "order": 20,
-                "schema": { "type": "string" },
-                "ui": { "widget": "text" }
+                "schema": { "type": "string", "format": "timezone" },
+                "ui": { "widget": "select" }
               },
               {
                 "id": "plugin.official.community-events.eventProfiles",

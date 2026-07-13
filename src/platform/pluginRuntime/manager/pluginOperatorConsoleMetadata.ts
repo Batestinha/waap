@@ -14,7 +14,7 @@ const schemaEnumOptionSchema = z.object({
 }).strict();
 
 type OperatorConsoleSchemaType = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'enum' | 'secret';
-type OperatorConsoleSchemaFormat = 'url' | 'path' | 'phone' | 'json' | 'token';
+type OperatorConsoleSchemaFormat = 'url' | 'path' | 'phone' | 'json' | 'token' | 'timezone';
 type OperatorConsoleSchemaUnit = 'port' | 'milliseconds' | 'seconds' | 'days' | 'bytes' | 'items';
 
 export interface OperatorConsoleSchemaMetadata {
@@ -33,7 +33,7 @@ export const operatorConsoleSchemaMetadataSchema: z.ZodType<OperatorConsoleSchem
   z.object({
     type: z.enum(['string', 'number', 'boolean', 'array', 'object', 'enum', 'secret']),
     enum: z.array(schemaEnumOptionSchema).optional(),
-    format: z.enum(['url', 'path', 'phone', 'json', 'token']).optional(),
+    format: z.enum(['url', 'path', 'phone', 'json', 'token', 'timezone']).optional(),
     unit: z.enum(['port', 'milliseconds', 'seconds', 'days', 'bytes', 'items']).optional(),
     min: z.number().optional(),
     max: z.number().optional(),

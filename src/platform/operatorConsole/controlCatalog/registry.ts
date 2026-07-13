@@ -698,6 +698,9 @@ function validateValue(descriptor: ControlDescriptor, value: unknown): unknown {
   if (schema.format === 'url' && parsed && !z.string().url().safeParse(parsed).success) {
     throw httpError(400, `${descriptor.label} must be a valid URL.`);
   }
+  if (schema.format === 'timezone' && parsed && !isValidTimeZone(parsed)) {
+    throw httpError(400, `${descriptor.label} must be a valid IANA timezone.`);
+  }
   if (schema.type === 'secret' && schema.min && parsed && parsed.length < schema.min) {
     throw httpError(400, `${descriptor.label} must be at least ${schema.min} characters.`);
   }
@@ -708,7 +711,19 @@ function validationWarnings(descriptor: ControlDescriptor, value: unknown): stri
   if (descriptor.schema.format === 'url' && typeof value === 'string' && value && !z.string().url().safeParse(value).success) {
     return ['Invalid URL.'];
   }
+  if (descriptor.schema.format === 'timezone' && typeof value === 'string' && value && !isValidTimeZone(value)) {
+    return ['Invalid IANA timezone.'];
+  }
   return [];
+}
+
+function isValidTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value }).format(new Date(0));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function secretState(value: unknown): { configured: boolean } {

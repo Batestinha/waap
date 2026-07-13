@@ -32,7 +32,7 @@ export interface SchemaEnumOption {
 export interface ControlSchemaMetadata {
   type: 'string' | 'number' | 'boolean' | 'array' | 'object' | 'enum' | 'secret';
   enum?: SchemaEnumOption[] | undefined;
-  format?: 'url' | 'path' | 'phone' | 'json' | 'token' | undefined;
+  format?: 'url' | 'path' | 'phone' | 'json' | 'token' | 'timezone' | undefined;
   unit?: 'port' | 'milliseconds' | 'seconds' | 'days' | 'bytes' | 'items' | undefined;
   min?: number | undefined;
   max?: number | undefined;

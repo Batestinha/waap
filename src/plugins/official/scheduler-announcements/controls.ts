@@ -26,7 +26,7 @@ function control(path: string, label: string, description: string, order: number
 
 export const schedulerAnnouncementsControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Enable scheduled announcements in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
-  control('timezone', 'Timezone', 'IANA timezone used by schedules.', 20, { type: 'string' }, { widget: 'text' }),
+  control('timezone', 'Timezone', 'IANA timezone used by schedules.', 20, { type: 'string', format: 'timezone' }, { widget: 'select' }),
   control('quietHours.enabled', 'Quiet hours', 'Suppress announcements during quiet hours.', 30, { type: 'boolean' }, { widget: 'toggle' }),
   control('quietHours.start', 'Quiet start', 'Quiet-hours start time.', 40, { type: 'string' }, { widget: 'text' }),
   control('quietHours.end', 'Quiet end', 'Quiet-hours end time.', 50, { type: 'string' }, { widget: 'text' }),

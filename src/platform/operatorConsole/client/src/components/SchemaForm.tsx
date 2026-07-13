@@ -168,7 +168,7 @@ export function SchemaValueInput(props: {
   onChange: (value: unknown) => void;
   onCommit: (value: unknown) => void;
 }): ReactElement {
-  const options = props.ui?.options ?? props.schema.enum ?? [];
+  const options = props.ui?.options ?? props.schema.enum ?? timezoneOptionsForSchema(props.schema);
   const stringOptions = props.stringOptionsByPath?.[(props.path ?? []).join('.')];
   if (props.schema.type === 'secret' && props.schema.format === 'json') {
     return (
@@ -242,6 +242,9 @@ export function SchemaValueInput(props: {
         disabled={Boolean(props.disabled)}
         value={props.value === '' ? undefined : String(props.value)}
         placeholder="Unset"
+        showSearch={options.length > 8}
+        optionFilterProp="label"
+        style={{ minWidth: 260, width: '100%', maxWidth: 480 }}
         options={options.map((option) => ({ value: option.value, label: option.label }))}
         onChange={(value) => {
           props.onChange(value);
@@ -272,6 +275,26 @@ export function SchemaValueInput(props: {
       {...(props.redacted ? { placeholder: 'Configured; enter a new value to replace' } : {})}
     />
   );
+}
+
+function timezoneOptionsForSchema(schema: ControlSchemaMetadata): Array<{ value: string; label: string }> {
+  if (schema.format !== 'timezone') {
+    return [];
+  }
+  const supportedValuesOf = (Intl as typeof Intl & {
+    supportedValuesOf?: (key: string) => string[];
+  }).supportedValuesOf;
+  const supported = supportedValuesOf ? supportedValuesOf('timeZone') : [];
+  const values = uniqueStrings(['UTC', ...supported]).sort((left, right) => {
+    if (left === 'UTC') return -1;
+    if (right === 'UTC') return 1;
+    return left.localeCompare(right);
+  });
+  return values.map((value) => ({ value, label: value }));
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.filter((value) => value.trim()))];
 }
 
 export interface StringListInputOption {

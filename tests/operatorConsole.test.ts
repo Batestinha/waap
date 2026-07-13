@@ -572,7 +572,7 @@ describe('operator console', () => {
       registry,
       profiles: { launcherState: vi.fn() } as never,
       operations: {} as never,
-      controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
+      controlCatalog: new ControlCatalogService(config, controlCatalogDb({ installedPluginIds: ['official.community-events'] }) as never)
     });
 
     const headers = await authenticatedHeaders(server);
@@ -583,21 +583,38 @@ describe('operator console', () => {
     await server.close();
 
     expect(catalog.statusCode).toBe(200);
-    expect(catalog.json()).toMatchObject({
-      controls: expect.arrayContaining([
-        expect.objectContaining({ id: 'bootstrap.DATABASE_URL' }),
-        expect.objectContaining({ id: 'botSetting.modelCredentials.openai.apiKey' }),
-        expect.objectContaining({ id: 'botSetting.modelCredentials.anthropic.apiKey' }),
-        expect.objectContaining({ id: 'botSetting.modelCredentials.google.apiKey' }),
-        expect.objectContaining({ id: 'botSetting.modelCredentials.openrouter.apiKey' }),
-        expect.objectContaining({ id: 'botSetting.modelCredentials.ollama.apiKey' })
-      ]),
-      actions: expect.arrayContaining([expect.objectContaining({ id: 'compose.bot.restart' })])
+    const catalogBody = catalog.json();
+    const controls = catalogBody.controls as Array<{ id: string; schema?: unknown; ui?: unknown }>;
+    expect(controls.find((control) => control.id === 'bootstrap.DATABASE_URL')).toBeTruthy();
+    expect(controls.find((control) => control.id === 'plugin.official.community-events.timezone')).toMatchObject({
+      schema: { type: 'string', format: 'timezone' },
+      ui: { widget: 'select' }
     });
+    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.openai.apiKey')).toBeTruthy();
+    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.anthropic.apiKey')).toBeTruthy();
+    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.google.apiKey')).toBeTruthy();
+    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.openrouter.apiKey')).toBeTruthy();
+    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.ollama.apiKey')).toBeTruthy();
+    expect(catalogBody.actions).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'compose.bot.restart' })]));
     expect(search.statusCode).toBe(200);
     expect(search.json().actions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'compose.bot.restart' })
     ]));
+  });
+
+  it('validates timezone formatted controls', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const service = new ControlCatalogService(config, controlCatalogDb({ installedPluginIds: ['official.community-events'] }) as never);
+
+    await expect(service.patchControl('plugin.official.community-events.timezone', {
+      value: 'Not/A_Timezone',
+      scopeId: 'scope-1',
+      runtimeBindingId: 'runtime-1'
+    })).rejects.toThrow('Timezone must be a valid IANA timezone.');
   });
 
   it('registers official events profile permissions when event profile config is patched', async () => {
@@ -2374,6 +2391,9 @@ describe('operator console', () => {
     expect(app).toContain('onCommit={(value) => void input.save(value)}');
     expect(app).toContain('props.onCommit(checked)');
     expect(app).toContain('function SchemaValueInput');
+    expect(app).toContain("supportedValuesOf('timeZone')");
+    expect(app).toContain("schema.format !== 'timezone'");
+    expect(app).toContain('showSearch={options.length > 8}');
     expect(app).toContain('window.confirm');
     expect(app).toContain('descriptor.dangerous');
     expect(app).not.toContain('window.location.reload');
@@ -3193,10 +3213,14 @@ function makeTempDir(): string {
   return dir;
 }
 
-function controlCatalogDb() {
+function controlCatalogDb(input: { installedPluginIds?: string[] | undefined } = {}) {
   return {
     pluginInstallation: {
-      findMany: vi.fn(async () => [])
+      findMany: vi.fn(async () => (input.installedPluginIds ?? []).map((pluginId, index) => ({
+        pluginId,
+        status: 'INSTALLED',
+        installedAt: new Date(Date.UTC(2026, 0, index + 1))
+      })))
     }
   };
 }
