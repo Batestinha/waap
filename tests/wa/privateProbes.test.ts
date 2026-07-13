@@ -228,18 +228,19 @@ describe('WhatsApp private probes', () => {
     });
   });
 
-  it('sets a group member tag through a compatible private action module', async () => {
-    const setGroupMemberTag = vi.fn(async () => true);
+  it('sets a group member tag through the current member-label send action', async () => {
+    const sendMemberLabelMsg = vi.fn(async () => ({ messageSendResult: 'OK' }));
+    const chat = { id: 'group@g.us' };
     await withPageGlobals({
       WWebJS: {
-        getChat: vi.fn(async () => ({ id: 'group@g.us' }))
+        getChat: vi.fn(async () => chat)
       },
       require: (moduleName: string) => {
         switch (moduleName) {
-          case 'WAWebWidFactory':
-            return { createWid: (wid: string) => ({ _serialized: wid }) };
-          case 'WAWebSetGroupMemberTagAction':
-            return { setGroupMemberTag };
+          case 'WAWebSendMemberLabelAction':
+            return { sendMemberLabelMsg };
+          case 'WAWebSendMsgResultAction':
+            return { SendMsgResult: { OK: 'OK' } };
           default:
             throw new Error(`missing ${moduleName}`);
         }
@@ -247,7 +248,7 @@ describe('WhatsApp private probes', () => {
     }, async () => {
       await expect(detectPrivateProbe(fakePage(), 'group.memberTag.set')).resolves.toMatchObject({
         status: 'available',
-        detail: 'Using WAWebSetGroupMemberTagAction.setGroupMemberTag.'
+        detail: 'Using WAWebSendMemberLabelAction.sendMemberLabelMsg.'
       });
       await expect(executePrivateProbe<boolean>(fakePage(), 'group.memberTag.set', {
         groupId: 'group@g.us',
@@ -255,7 +256,74 @@ describe('WhatsApp private probes', () => {
       })).resolves.toBe(true);
     });
 
-    expect(setGroupMemberTag).toHaveBeenCalledWith({ id: 'group@g.us' }, 'Sou um bot.');
+    expect(sendMemberLabelMsg).toHaveBeenCalledWith(chat, 'Sou um bot.');
+  });
+
+  it('loads the lazy member-label chunk before setting a group member tag', async () => {
+    const sendMemberLabelMsg = vi.fn(async () => ({ messageSendResult: 'OK' }));
+    const chat = { id: 'group@g.us' };
+    let lazyLoaded = false;
+    await withPageGlobals({
+      WWebJS: {
+        getChat: vi.fn(async () => chat)
+      },
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'JSResourceForInteraction':
+            return () => ({
+              __setRef: () => ({
+                load: async () => {
+                  lazyLoaded = true;
+                }
+              })
+            });
+          case 'WAWebSendMemberLabelAction':
+            if (!lazyLoaded) {
+              throw new Error(`missing ${moduleName}`);
+            }
+            return { sendMemberLabelMsg };
+          case 'WAWebSendMsgResultAction':
+            return { SendMsgResult: { OK: 'OK' } };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'group.memberTag.set')).resolves.toMatchObject({
+        status: 'available',
+        detail: 'Using WAWebSendMemberLabelAction.sendMemberLabelMsg.'
+      });
+      await expect(executePrivateProbe<boolean>(fakePage(), 'group.memberTag.set', {
+        groupId: 'group@g.us',
+        tag: 'Sou um bot.'
+      })).resolves.toBe(true);
+    });
+
+    expect(lazyLoaded).toBe(true);
+    expect(sendMemberLabelMsg).toHaveBeenCalledWith(chat, 'Sou um bot.');
+  });
+
+  it('reports WhatsApp member-label send rejections with the ack code', async () => {
+    await withPageGlobals({
+      WWebJS: {
+        getChat: vi.fn(async () => ({ id: 'group@g.us' }))
+      },
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebSendMemberLabelAction':
+            return { sendMemberLabelMsg: vi.fn(async () => ({ messageSendResult: 'ERROR_UNKNOWN', ackErrorCode: 420 })) };
+          case 'WAWebSendMsgResultAction':
+            return { SendMsgResult: { OK: 'OK' } };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(executePrivateProbe<boolean>(fakePage(), 'group.memberTag.set', {
+        groupId: 'group@g.us',
+        tag: 'Sou um bot.'
+      })).rejects.toThrow('WhatsApp rejected member tag update: ERROR_UNKNOWN (ack 420).');
+    });
   });
 
   it('keeps raw Puppeteer page evaluation inside the private probe layer', () => {

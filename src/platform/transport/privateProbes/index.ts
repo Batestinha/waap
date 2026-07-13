@@ -226,8 +226,9 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'mutation',
     modules: [
       'WWebJS.getChat',
-      'WAWebWidFactory',
-      'WAWebSetGroupMemberTagAction|WAWebGroupMemberTagAction|WAWebGroupParticipantTagAction|WAWebGroupMemberProfileAction'
+      'JSResourceForInteraction',
+      'WAWebSendMemberLabelAction.sendMemberLabelMsg',
+      'WAWebSendMsgResultAction.SendMsgResult'
     ],
     fallback: 'Unsupported when WhatsApp Web does not expose the per-group member tag mutation.'
   },
@@ -387,14 +388,14 @@ export async function runPrivateProbeInPage(
 
   try {
     if (request.mode === 'detect') {
-      return { ok: true, value: detectProbe(request.probeId) };
+      return { ok: true, value: await detectProbe(request.probeId) };
     }
     return { ok: true, value: await executeProbe(request.probeId, request.input) };
   } catch (error) {
     return { ok: false, error: serializeError(error) };
   }
 
-  function detectProbe(probeId: PrivateProbeId): PrivateProbeDetection {
+  async function detectProbe(probeId: PrivateProbeId): Promise<PrivateProbeDetection> {
     switch (probeId) {
       case 'session.webVersion.read': {
         const version = readWhatsAppWebBuild();
@@ -491,12 +492,6 @@ export async function runPrivateProbeInPage(
         const runtime = globalThis as Record<string, any>;
         if (typeof runtime.WWebJS?.getChat !== 'function') {
           return { status: 'degraded', detail: 'WWebJS.getChat is unavailable.' };
-        }
-        const base = requireMethods([
-          ['WAWebWidFactory', ['createWid']]
-        ]);
-        if (base.status !== 'available') {
-          return base;
         }
         return detectGroupMemberTagSetter();
       }
@@ -625,8 +620,23 @@ export async function runPrivateProbeInPage(
     return { status: 'unsupported', detail: `No compatible module/method found: ${missing.join(', ')}.` };
   }
 
-  function detectGroupMemberTagSetter(): PrivateProbeDetection {
-    const setter = resolveGroupMemberTagSetter();
+  type GroupMemberTagSetter =
+    | {
+      kind: 'memberLabelSendAction';
+      moduleName: string;
+      moduleValue: any;
+      methodName: 'sendMemberLabelMsg';
+      resultModule?: any;
+    }
+    | {
+      kind: 'legacyAction';
+      moduleName: string;
+      moduleValue: any;
+      methodName: string;
+    };
+
+  async function detectGroupMemberTagSetter(): Promise<PrivateProbeDetection> {
+    const setter = await resolveGroupMemberTagSetter();
     return setter
       ? { status: 'available', detail: `Using ${setter.moduleName}.${setter.methodName}.` }
       : {
@@ -1438,12 +1448,12 @@ export async function runPrivateProbeInPage(
       throw new Error('group.memberTag.set tag must be 30 characters or fewer.');
     }
     const runtime = globalThis as Record<string, any>;
-    const setter = resolveGroupMemberTagSetter();
+    const setter = await resolveGroupMemberTagSetter();
     if (!setter) {
       throw new Error('WhatsApp group member tag setter modules are unavailable.');
     }
     const chat = await runtime.WWebJS.getChat(groupId, { getAsModel: false });
-    const widFactory = runtime.require('WAWebWidFactory');
+    const widFactory = requireOptional('WAWebWidFactory');
     const groupWid = typeof widFactory?.createWid === 'function' ? widFactory.createWid(groupId) : groupId;
     try {
       const ok = await invokeGroupMemberTagSetter(setter, {
@@ -1461,7 +1471,12 @@ export async function runPrivateProbeInPage(
     }
   }
 
-  function resolveGroupMemberTagSetter(): { moduleName: string; moduleValue: any; methodName: string } | undefined {
+  async function resolveGroupMemberTagSetter(): Promise<GroupMemberTagSetter | undefined> {
+    const memberLabelSender = await resolveMemberLabelSendAction();
+    if (memberLabelSender) {
+      return memberLabelSender;
+    }
+
     const candidates: Array<[string, string[]]> = [
       ['WAWebSetGroupMemberTagAction', [
         'setGroupMemberTag',
@@ -1499,17 +1514,72 @@ export async function runPrivateProbeInPage(
       }
       for (const methodName of methodNames) {
         if (typeof moduleValue?.[methodName] === 'function') {
-          return { moduleName, moduleValue, methodName };
+          return { kind: 'legacyAction', moduleName, moduleValue, methodName };
         }
       }
     }
     return undefined;
   }
 
+  async function resolveMemberLabelSendAction(): Promise<GroupMemberTagSetter | undefined> {
+    let moduleValue = requireOptional('WAWebSendMemberLabelAction');
+    if (typeof moduleValue?.sendMemberLabelMsg !== 'function') {
+      await loadLazyWhatsAppModule('WAWebMemberLabelCreateUpdateModal.react');
+      moduleValue = requireOptional('WAWebSendMemberLabelAction');
+    }
+    if (typeof moduleValue?.sendMemberLabelMsg !== 'function') {
+      return undefined;
+    }
+    return {
+      kind: 'memberLabelSendAction',
+      moduleName: 'WAWebSendMemberLabelAction',
+      moduleValue,
+      methodName: 'sendMemberLabelMsg',
+      resultModule: requireOptional('WAWebSendMsgResultAction')
+    };
+  }
+
+  async function loadLazyWhatsAppModule(moduleName: string): Promise<void> {
+    const jsResourceForInteraction = requireOptional('JSResourceForInteraction');
+    if (typeof jsResourceForInteraction !== 'function') {
+      return;
+    }
+    try {
+      const resource = jsResourceForInteraction(moduleName);
+      const referencedResource = typeof resource?.__setRef === 'function'
+        ? resource.__setRef('group.memberTag.set')
+        : resource;
+      if (typeof referencedResource?.load === 'function') {
+        await withProbeTimeout(
+          Promise.resolve(referencedResource.load()),
+          10_000,
+          `WhatsApp module ${moduleName} did not finish loading.`
+        );
+      }
+    } catch {
+      // Some modules are not JS resources; callers retry the normal module loader.
+    }
+  }
+
   async function invokeGroupMemberTagSetter(
-    setter: { moduleValue: any; methodName: string },
+    setter: GroupMemberTagSetter,
     input: { chat: any; groupWid: any; groupId: string; tag: string }
   ): Promise<unknown> {
+    if (setter.kind === 'memberLabelSendAction') {
+      const result = await withProbeTimeout<any>(
+        setter.moduleValue.sendMemberLabelMsg(input.chat, input.tag),
+        15_000,
+        `WhatsApp group member tag update timed out for ${input.groupId}.`
+      );
+      const okValue = setter.resultModule?.SendMsgResult?.OK ?? 'OK';
+      if (result?.messageSendResult === okValue) {
+        return true;
+      }
+      const resultReason = result?.messageSendResult ? String(result.messageSendResult) : 'missing send result';
+      const ackErrorCode = result?.ackErrorCode == null ? '' : ` (ack ${String(result.ackErrorCode)})`;
+      throw new Error(`WhatsApp rejected member tag update: ${resultReason}${ackErrorCode}.`);
+    }
+
     const fn = setter.moduleValue[setter.methodName];
     const attempts = [
       () => fn.call(setter.moduleValue, input.chat, input.tag),
@@ -1528,6 +1598,26 @@ export async function runPrivateProbeInPage(
       }
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
+  }
+
+  async function withProbeTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    message: string
+  ): Promise<T> {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((_resolve, reject) => {
+          timeoutId = setTimeout(() => reject(new Error(message)), timeoutMs);
+        })
+      ]);
+    } finally {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
+    }
   }
 
   function parseCommunityLinkedGroups(node: unknown, communityJid: string): PrivateProbeCommunityLinkedGroup[] {
