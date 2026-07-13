@@ -1,4 +1,5 @@
 import type { EnrollmentStatus, ManagementMode, OutboxStatus, PluginTrustLevel } from '@prisma/client';
+import type { ControlSchemaMetadata } from './controlCatalog/types';
 
 export interface OperatorConsoleConfig {
   host: string;
@@ -450,6 +451,7 @@ export interface OperatorConsoleActionDescriptor {
   permission?: string | undefined;
   runtime: 'operator-console' | 'bot' | 'docker-compose';
   status: 'implemented' | 'runtime_bridge_required';
+  inputSchema?: ControlSchemaMetadata | undefined;
   requiresReauth?: boolean | undefined;
   confirmation?: {
     required: boolean;

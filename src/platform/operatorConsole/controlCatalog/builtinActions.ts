@@ -149,8 +149,8 @@ export const schemaBackedOperatorActions: ActionDescriptor[] = OPERATOR_CONSOLE_
   order: 1000 + index,
   visibility: 'bot_admin',
   inputSchema: action.dangerous
-    ? { type: 'object', properties: { confirm: { type: 'boolean', required: true } } }
-    : objectSchema,
+    ? action.inputSchema ?? { type: 'object', properties: { confirm: { type: 'boolean', required: true } } }
+    : action.inputSchema ?? objectSchema,
   ui: { widget: 'action' },
   permission: action.permission,
   dangerous: action.dangerous ?? false,

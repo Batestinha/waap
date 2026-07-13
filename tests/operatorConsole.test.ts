@@ -230,6 +230,20 @@ describe('operator console', () => {
         runtime: 'operator-console'
       })
     ]));
+    expect(manifest.modules.find((module) => module.id === 'scopes')?.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'official.community-permanent-member-tag.applyScope',
+        title: 'Apply permanent member tag',
+        domain: 'official-plugin-settings',
+        runtime: 'bot',
+        dangerous: true,
+        inputSchema: expect.objectContaining({
+          properties: expect.objectContaining({
+            scopeId: expect.objectContaining({ type: 'string', required: true })
+          })
+        })
+      })
+    ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-sessions')).toMatchObject({
       title: 'WhatsApp Accounts',
       apiPath: '/api/v1/profiles',
@@ -2177,6 +2191,9 @@ describe('operator console', () => {
     expect(app).toContain('Leave blank for indefinite message/search retention.');
     expect(scopesPage).toContain("stringValue(storage.path) !== 'enabled'");
     expect(scopesPage).toContain("confirmTitle: 'Enable plugin for scope'");
+    expect(scopesPage).toContain('function PluginRelatedActions');
+    expect(scopesPage).toContain('body: { scopeId: props.scopeId }');
+    expect(scopesPage).toContain('function relatedControlActions');
     expect(app).not.toContain('<Drawer title={scopeLabel');
     expect(app).not.toContain('Require managed groups');
     expect(app).not.toContain('Require scoped groups');

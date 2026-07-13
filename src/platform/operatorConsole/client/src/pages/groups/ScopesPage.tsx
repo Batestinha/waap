@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, List, Select, Space, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { Eye, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { Eye, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -15,7 +15,7 @@ import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
-import type { ControlValueResponse } from '../../types';
+import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
 type ScopeActionDrawer = 'create' | 'delete';
@@ -100,6 +100,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                 <ScopeDetail
                   scope={selectedScope}
                   pluginStore={pluginStore.data ?? {}}
+                  actions={props.actions}
                   languageData={language.data ?? {}}
                   archivePolicy={asRecord((archivePolicy.data ?? {}).policy ?? archivePolicy.data)}
                   roles={roles}
@@ -207,6 +208,7 @@ function formatScopeDeleteBlockers(blockers: JsonRecord): string {
 function ScopeDetail(props: {
   scope: JsonRecord;
   pluginStore: JsonRecord;
+  actions: OperatorConsoleActionDescriptor[];
   languageData: JsonRecord;
   archivePolicy: JsonRecord;
   roles: string[];
@@ -235,7 +237,7 @@ function ScopeDetail(props: {
         />
       </Space>
       <Drawer title="Plugins" open={activeDrawer === 'plugins'} onClose={() => setActiveDrawer(null)} width={980} destroyOnClose>
-        <ScopePluginPanel scope={props.scope} pluginStore={props.pluginStore} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />
+        <ScopePluginPanel scope={props.scope} pluginStore={props.pluginStore} actions={props.actions} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />
       </Drawer>
       <Drawer title="Roles" open={activeDrawer === 'roles'} onClose={() => setActiveDrawer(null)} width={760} destroyOnClose>
         <ScopeRolesPanel scope={props.scope} roles={props.roles} runAction={props.runAction} />
@@ -330,7 +332,7 @@ function ScopeConfigMenu(props: {
   );
 }
 
-function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; refreshKey: number; runtimeBindingId: string; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; refreshKey: number; runtimeBindingId: string; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const [query, setQuery] = useState('');
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
@@ -397,6 +399,8 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
                     pluginId={pluginId}
                     pluginName={pluginName}
                     scopeId={scopeId}
+                    actions={props.actions}
+                    runAction={props.runAction}
                     runtimeBindingId={props.runtimeBindingId}
                     refreshKey={props.refreshKey}
                     onAuthLost={props.onAuthLost}
@@ -492,6 +496,8 @@ function PluginConfigDrawer(props: {
   pluginId: string;
   pluginName: string;
   scopeId: string;
+  actions: OperatorConsoleActionDescriptor[];
+  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
   runtimeBindingId: string;
   refreshKey: number;
   onAuthLost: () => void;
@@ -515,6 +521,8 @@ function PluginConfigDrawer(props: {
             <PluginConfigEditor
               pluginId={props.pluginId}
               scopeId={props.scopeId}
+              actions={props.actions}
+              runAction={props.runAction}
               runtimeBindingId={props.runtimeBindingId}
               refreshKey={props.refreshKey}
               onAuthLost={props.onAuthLost}
@@ -529,7 +537,7 @@ function PluginConfigDrawer(props: {
   );
 }
 
-function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void }): ReactElement {
+function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void }): ReactElement {
   const { message } = App.useApp();
   const pluginControls = pluginScopeControls(props.controls, props.pluginId);
   if (!pluginControls.length) {
@@ -540,6 +548,7 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeB
     !(control.descriptor.ui.builderId && control.descriptor.ui.hideWhenBuilderMounted)
   );
   const inlineBuilderControlIds = new Set(inlineBuilderControlsFor(pluginControls).map((control) => control.descriptor.id));
+  const relatedActions = relatedControlActions(pluginControls, props.actions);
   const config = pluginConfigFromControls(pluginControls);
   const builderContext = { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId };
   const builderChanged = () => {
@@ -583,6 +592,11 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeB
         onChanged={builderChanged}
         onConfigSaved={(nextConfig, successMessage) => saveBuilderConfig(nextConfig, successMessage)}
       />
+      <PluginRelatedActions
+        actions={relatedActions}
+        scopeId={props.scopeId}
+        runAction={props.runAction}
+      />
       {formControls.length ? (
         <SchemaForm
           controls={formControls}
@@ -611,6 +625,44 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeB
       ) : null}
     </Space>
   );
+}
+
+function PluginRelatedActions(props: {
+  actions: OperatorConsoleActionDescriptor[];
+  scopeId: string;
+  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
+}): ReactElement | null {
+  if (!props.actions.length) {
+    return null;
+  }
+  return (
+    <Space wrap>
+      {props.actions.map((action) => (
+        <Button
+          key={action.id}
+          danger={Boolean(action.dangerous)}
+          icon={action.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />}
+          onClick={() => void props.runAction({
+            actionId: action.id,
+            body: { scopeId: props.scopeId },
+            confirm: action.dangerous === true || action.confirmation?.required === true,
+            confirmTitle: action.title,
+            confirmContent: action.confirmation?.phrase ? `Confirm ${action.confirmation.phrase}.` : action.description,
+            successMessage: `${action.title} completed.`
+          })}
+        >
+          {action.title}
+        </Button>
+      ))}
+    </Space>
+  );
+}
+
+function relatedControlActions(controls: ControlValueResponse[], actions: OperatorConsoleActionDescriptor[]): OperatorConsoleActionDescriptor[] {
+  const relatedActionIds = uniqueStrings(controls.flatMap((control) => control.descriptor.relatedActionIds));
+  return relatedActionIds
+    .map((actionId) => actions.find((action) => action.id === actionId))
+    .filter((action): action is OperatorConsoleActionDescriptor => Boolean(action && action.status === 'implemented'));
 }
 
 function pluginScopeControls(controls: ControlValueResponse[], pluginId: string): ControlValueResponse[] {

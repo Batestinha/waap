@@ -1029,7 +1029,10 @@ function scopesModule(): OperatorConsoleModule {
       description: 'Scope hierarchy used by plugins, permissions, and language settings.',
       navOrder: 40,
       permissions: ['operator_console.read'],
-      actions: operatorConsoleActionsForDomain('scopes'),
+      actions: [
+        ...operatorConsoleActionsForDomain('scopes'),
+        ...operatorConsoleActionsForDomain('official-plugin-settings')
+      ],
       pages: [{
         id: 'scopes',
         title: 'Scopes',
