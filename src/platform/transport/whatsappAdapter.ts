@@ -787,7 +787,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (typeof client.createGroup !== 'function') {
       throw new Error('Transport method not supported by current whatsapp-web.js Client: createGroup');
     }
-    const resolvedParticipantWids = await this.preferredCreateGroupParticipantWids(participantWids);
+    const resolvedParticipantWids = unique(participantWids);
     const rawErrorContext = {
       titleLength: title.length,
       participantWids,
@@ -817,14 +817,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       title: typeof result?.title === 'string' ? result.title : title,
       participants: normalizeCreateGroupParticipants(result?.participants)
     };
-  }
-
-  private async preferredCreateGroupParticipantWids(participantWids: string[]): Promise<string[]> {
-    const resolved = await Promise.all(participantWids.map(async (participantWid) => {
-      const aliases = await this.getContactAliases(participantWid).catch(() => [participantWid]);
-      return aliases.find(isPhoneWid) ?? aliases.find((wid) => !wid.endsWith('@g.us')) ?? participantWid;
-    }));
-    return unique(resolved);
   }
 
   async createCommunity(title: string, options: CreateCommunityOptions = {}): Promise<CreatedCommunity> {

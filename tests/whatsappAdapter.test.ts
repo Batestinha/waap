@@ -1131,8 +1131,7 @@ describe('WhatsappWebJsAdapter', () => {
 
   it('logs raw create-group string failures with attempted participants when enabled', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.contactLidAndPhone.set('user@lid', { lid: 'user@lid', pn: '351123456789@c.us' });
-    fake.client.createGroupResult = 'CreateGroupError: could not add 351123456789@c.us';
+    fake.client.createGroupResult = 'CreateGroupError: could not add user@lid';
     const adapter = new WhatsappWebJsAdapter({
       WA_TRANSPORT_RAW_ERROR_LOG: 'raw',
       WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000
@@ -1152,14 +1151,14 @@ describe('WhatsappWebJsAdapter', () => {
           operation: 'group.create',
           rawError: expect.objectContaining({
             truncated: false,
-            value: 'CreateGroupError: could not add 351123456789@c.us'
+            value: 'CreateGroupError: could not add user@lid'
           }),
           context: expect.objectContaining({
             truncated: false,
             value: expect.objectContaining({
               titleLength: 11,
               participantWids: ['user@lid'],
-              resolvedParticipantWids: ['351123456789@c.us'],
+              resolvedParticipantWids: ['user@lid'],
               options: { parentGroupId: 'community@g.us' }
             })
           })
@@ -1212,7 +1211,7 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
-  it('prefers phone-number aliases when creating groups with lid participants', async () => {
+  it('preserves caller-selected WIDs when creating groups with lid participants', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.contactLidAndPhone.set('user@lid', { lid: 'user@lid', pn: '351123456789@c.us' });
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -1223,7 +1222,7 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.createGroupCalls).toEqual([
       {
         title: 'Launch Crew',
-        participants: ['351123456789@c.us'],
+        participants: ['user@lid'],
         options: { parentGroupId: 'community@g.us' }
       }
     ]);

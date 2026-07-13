@@ -293,8 +293,8 @@ describe('official.community-events command flow startup', () => {
         const message = normalizedMessage({
           body,
           chatId: 'group@g.us',
-          senderWid: 'creator@c.us',
-          authorWid: 'creator@c.us',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
           senderDisplayName: 'Alice',
           context: 'group'
         });
@@ -307,8 +307,8 @@ describe('official.community-events command flow startup', () => {
           command,
           transport: new MockTransportAdapter(),
           actor: {
-            wid: 'creator@c.us',
-            aliases: ['creator@c.us'],
+            wid: 'creator@lid',
+            aliases: ['creator@lid', 'creator@c.us'],
             fromMe: false
           }
         });
@@ -342,9 +342,9 @@ describe('official.community-events command flow startup', () => {
         expect(doasPublishPoll).not.toHaveBeenCalled();
         expect(createManagedCommunitySubgroup).toHaveBeenCalledWith(expect.objectContaining({
           scopeId: 'scope-1',
-          actorWid: 'creator@c.us',
+          actorWid: 'creator@lid',
           title: expect.stringContaining('Bouldering in Sintra'),
-          participantWids: ['creator@c.us'],
+          participantWids: ['creator@lid'],
           parentCommunityWid: 'community@g.us'
         }));
         expect(ensureChatArchivePolicyForScope).toHaveBeenCalledWith('scope-1');
@@ -374,7 +374,7 @@ describe('official.community-events command flow startup', () => {
             }
           }),
           expect.objectContaining({
-            chatId: 'creator@c.us',
+            chatId: 'creator@lid',
             kind: 'text',
             payload: {
               text: eventsManifest.defaultMessages['official.community-events.unplannedPublished']
