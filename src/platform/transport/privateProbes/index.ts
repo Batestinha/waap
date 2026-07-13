@@ -20,6 +20,7 @@ export type PrivateProbeId =
   | 'community.create'
   | 'community.group.link'
   | 'community.group.unlink'
+  | 'group.create'
   | 'group.invite.reset'
   | 'group.historyBundle.check'
   | 'group.historyBundle.inspect'
@@ -62,6 +63,17 @@ export interface PrivateProbeCreatedCommunity {
   announcementGroupChatId?: string | undefined;
 }
 
+export interface PrivateProbeCreatedGroup {
+  chatId: string;
+  title?: string | undefined;
+  participants?: Record<string, {
+    statusCode?: number | undefined;
+    message?: string | undefined;
+    isGroupCreator: boolean;
+    isInviteV4Sent: boolean;
+  }> | undefined;
+}
+
 export interface PrivateProbeHistoryBundleResult {
   selectedMessageCount: 25 | 50 | 100;
   requestedParticipantWids: string[];
@@ -80,6 +92,7 @@ export interface SerializedPrivateProbeError {
   typeName?: string | undefined;
   typeText?: string | undefined;
   typeCode?: number | string | undefined;
+  statusCode?: number | string | undefined;
 }
 
 type PrivateProbePageResult<T> = {
@@ -177,6 +190,12 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'mutation',
     modules: ['WAWap', 'WADeprecatedSendIq'],
     fallback: 'Unsupported; fail closed unless the child group is read back from the parent community.'
+  },
+  {
+    id: 'group.create',
+    risk: 'mutation',
+    modules: ['WAWebGroupCreateJob', 'WAWebWidFactory', 'WAWebQueryExistsJob'],
+    fallback: 'whatsapp-web.js Client.createGroup when private create-group internals are unavailable.'
   },
   {
     id: 'group.invite.reset',
@@ -339,6 +358,13 @@ export function formatSerializedPrivateProbeError(
   error: SerializedPrivateProbeError,
   rejectedMessage = 'WhatsApp rejected private probe request'
 ): string {
+  if (error.statusCode) {
+    const detail = [error.message, error.string].find((value) => typeof value === 'string' && value.trim())
+      ?? error.name
+      ?? 'server rejected request';
+    const waitHint = String(error.statusCode) === '429' ? ' Wait before trying again.' : '';
+    return `${rejectedMessage}: ${detail} (${String(error.statusCode)}).${waitHint}`;
+  }
   if (error.typeText || error.typeCode) {
     const type = error.typeText && error.typeCode
       ? `${error.typeText} (${String(error.typeCode)})`
@@ -390,7 +416,12 @@ export async function runPrivateProbeInPage(
     typeText: typeof error?.type?.value?.text === 'string' ? error.type.value.text : undefined,
     typeCode: typeof error?.type?.value?.code === 'number' || typeof error?.type?.value?.code === 'string'
       ? error.type.value.code
-      : undefined
+      : undefined,
+    statusCode: typeof error?.statusCode === 'number' || typeof error?.statusCode === 'string'
+      ? error.statusCode
+      : typeof error?.status === 'number' || typeof error?.status === 'string'
+        ? error.status
+        : undefined
   });
 
   try {
@@ -474,6 +505,12 @@ export async function runPrivateProbeInPage(
           ['WAWebCommunityCreateUtils', ['createCommunity', 'create']],
           ['WAWebCommunityCreateStore', ['createCommunity', 'create']]
         ]);
+      case 'group.create':
+        return requireMethods([
+          ['WAWebGroupCreateJob', ['createGroup']],
+          ['WAWebWidFactory', ['createWid']],
+          ['WAWebQueryExistsJob', ['queryWidExists']]
+        ]);
       case 'group.invite.reset':
         return requireMethods([
           ['WAWebWidFactory', ['createWid']],
@@ -543,6 +580,8 @@ export async function runPrivateProbeInPage(
       case 'community.group.unlink':
         await unlinkCommunityGroup(input);
         return null;
+      case 'group.create':
+        return createGroup(input);
       case 'group.invite.reset':
         return resetGroupInvite(input);
       case 'group.historyBundle.check':
@@ -927,6 +966,151 @@ export async function runPrivateProbeInPage(
       'WhatsApp Web community creation modules are unavailable or rejected the request.' +
       (lastError ? ' Last error: ' + String(lastError?.message ?? lastError) : '')
     );
+  }
+
+  async function createGroup(input: unknown): Promise<PrivateProbeCreatedGroup> {
+    const record = isRecord(input) ? input : {};
+    const title = String(record.title ?? '').trim();
+    if (!title) {
+      throw new Error('group.create requires a title.');
+    }
+    const options = isRecord(record.options) ? record.options : {};
+    const requestedParticipantWids = stringArray(record.participantWids);
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const widFactory = requireModule('WAWebWidFactory');
+    const queryExists = requireModule('WAWebQueryExistsJob');
+    const groupCreate = requireModule('WAWebGroupCreateJob');
+    if (
+      typeof widFactory?.createWid !== 'function' ||
+      typeof queryExists?.queryWidExists !== 'function' ||
+      typeof groupCreate?.createGroup !== 'function'
+    ) {
+      throw new Error('WhatsApp group creation modules are unavailable.');
+    }
+
+    const participantData: NonNullable<PrivateProbeCreatedGroup['participants']> = {};
+    const participantWidInputs = [];
+    const failedParticipantWids: string[] = [];
+    const addParticipantResultCodes: Record<string | number, string> = {
+      default: 'An unknown error occupied while adding a participant',
+      200: 'The participant was added successfully',
+      403: 'The participant can be added by sending private invitation only',
+      404: 'The phone number is not registered on WhatsApp'
+    };
+
+    for (const participantWid of requestedParticipantWids) {
+      const pWid = widFactory.createWid(participantWid);
+      if ((await queryExists.queryWidExists(pWid))?.wid) {
+        participantWidInputs.push({ phoneNumber: pWid });
+      } else {
+        failedParticipantWids.push(participantWid);
+      }
+    }
+
+    const explicitAddressingMode = typeof options.addressingModeOverride === 'string'
+      ? options.addressingModeOverride.trim()
+      : '';
+    const addressingModeOverride = explicitAddressingMode
+      || (requestedParticipantWids.length === 0
+        ? ''
+        : requestedParticipantWids.every((participantWid) => participantWid.endsWith('@c.us'))
+          ? 'pn'
+          : 'lid');
+    const parentGroupId = typeof options.parentGroupId === 'string' && options.parentGroupId.trim()
+      ? widFactory.createWid(options.parentGroupId.trim())
+      : undefined;
+    const messageTimer = Number(options.messageTimer ?? 0);
+    const createOptions = {
+      ...(addressingModeOverride ? { addressingModeOverride } : {}),
+      memberAddMode: options.memberAddMode ?? false,
+      membershipApprovalMode: options.membershipApprovalMode ?? false,
+      announce: options.isAnnounce ?? options.announce ?? false,
+      restrict: options.isRestrict !== undefined ? !options.isRestrict : false,
+      ephemeralDuration: Number.isFinite(messageTimer) ? messageTimer : 0,
+      ...(parentGroupId ? { parentGroupId } : {}),
+      title
+    };
+
+    const createGroupResult = await withProbeTimeout<any>(
+      groupCreate.createGroup(createOptions, participantWidInputs),
+      30_000,
+      `WhatsApp group creation timed out for title length ${String(title.length)}.`
+    );
+
+    for (const participant of Array.isArray(createGroupResult?.participants) ? createGroupResult.participants : []) {
+      let participantWid = participant?.wid;
+      if (participantWid?.server === 'lid') {
+        const apiContact = requireOptional('WAWebApiContact');
+        if (typeof apiContact?.getPhoneNumber === 'function') {
+          participantWid = apiContact.getPhoneNumber(participantWid);
+        }
+      }
+      const participantId = normalizeWid(participantWid);
+      const statusCode = typeof participant?.error === 'number' ? participant.error : 200;
+      let isInviteV4Sent = false;
+      if (options.autoSendInviteV4 !== false && statusCode === 403) {
+        isInviteV4Sent = await sendCreateGroupInviteV4(createGroupResult, participant, String(options.comment ?? ''));
+      }
+      participantData[participantId || String(participant?.wid ?? 'unknown')] = {
+        statusCode,
+        message: addParticipantResultCodes[statusCode] || addParticipantResultCodes.default,
+        isGroupCreator: participant?.type === 'superadmin',
+        isInviteV4Sent
+      };
+    }
+
+    for (const failedParticipantWid of failedParticipantWids) {
+      participantData[failedParticipantWid] = {
+        statusCode: 404,
+        message: addParticipantResultCodes[404],
+        isGroupCreator: false,
+        isInviteV4Sent: false
+      };
+    }
+
+    const chatId = normalizeWid(createGroupResult?.wid ?? createGroupResult?.gid);
+    if (!chatId) {
+      throw new Error('WhatsApp private createGroup returned no group chat id.');
+    }
+    return {
+      chatId,
+      title: typeof createGroupResult?.subject === 'string' ? createGroupResult.subject : title,
+      participants: participantData
+    };
+  }
+
+  async function sendCreateGroupInviteV4(createGroupResult: any, participant: any, comment: string): Promise<boolean> {
+    try {
+      const collections = requireOptional('WAWebCollections');
+      const chatSendMessages = requireOptional('WAWebChatSendMessages');
+      const runtime = globalThis as Record<string, any>;
+      if (
+        typeof collections?.Contact?.gadd !== 'function' ||
+        typeof collections?.Chat?.get !== 'function' ||
+        typeof collections?.Chat?.find !== 'function' ||
+        typeof chatSendMessages?.sendGroupInviteMessage !== 'function' ||
+        typeof runtime.WWebJS?.getProfilePicThumbToBase64 !== 'function'
+      ) {
+        return false;
+      }
+      collections.Contact.gadd(participant.wid, { silent: true });
+      const userChat = collections.Chat.get(participant.wid) || (await collections.Chat.find(participant.wid));
+      const addParticipantResult = await chatSendMessages.sendGroupInviteMessage(
+        userChat,
+        createGroupResult.wid._serialized,
+        createGroupResult.subject,
+        participant.invite_code,
+        participant.invite_code_exp,
+        comment,
+        await runtime.WWebJS.getProfilePicThumbToBase64(createGroupResult.wid)
+      );
+      return addParticipantResult?.messageSendResult === 'OK';
+    } catch {
+      return false;
+    }
   }
 
   async function unlinkCommunityGroup(input: unknown): Promise<void> {

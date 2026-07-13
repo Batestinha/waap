@@ -18,6 +18,7 @@ import {
   installedWhatsappWebJsVersion,
   type PrivateProbeCommunityLinkedGroup,
   type PrivateProbeCreatedCommunity,
+  type PrivateProbeCreatedGroup,
   type PrivateProbeHistoryBundleCheckResult,
   type PrivateProbeHistoryBundleResult,
   type PrivateProbeId,
@@ -784,10 +785,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     options: CreateGroupOptions = {}
   ): Promise<CreatedGroup> {
     const client = this.requireClient();
-    if (typeof client.createGroup !== 'function') {
-      throw new Error('Transport method not supported by current whatsapp-web.js Client: createGroup');
-    }
-    const createGroup = client.createGroup.bind(client);
+    const createGroup = typeof client.createGroup === 'function'
+      ? client.createGroup.bind(client)
+      : undefined;
     const resolvedParticipantWids = unique(participantWids);
     const rawErrorContext = {
       titleLength: title.length,
@@ -804,6 +804,26 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         attempt,
         resolvedParticipantWids: attemptedParticipantWids
       };
+      try {
+        const privateResult = await this.executePrivateProbe<PrivateProbeCreatedGroup>('group.create', {
+          title,
+          participantWids: attemptedParticipantWids,
+          options
+        });
+        return {
+          chatId: privateResult.chatId,
+          title: privateResult.title?.trim() || title,
+          participants: normalizeCreateGroupParticipants(privateResult.participants)
+        };
+      } catch (error) {
+        if (!isPrivateGroupCreateUnavailable(error)) {
+          throw new Error(`WhatsApp createGroup failed: ${sanitizeWhatsAppFailureDetail(errorMessage(error))}`);
+        }
+      }
+
+      if (!createGroup) {
+        throw new Error('Transport method not supported by current whatsapp-web.js Client: createGroup');
+      }
       let result: Awaited<ReturnType<NonNullable<WhatsappClientLike['createGroup']>>>;
       try {
         result = await createGroup(title, attemptedParticipantWids, options);
@@ -831,6 +851,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     try {
       return await attemptCreateGroup(resolvedParticipantWids, 'requested');
     } catch (error) {
+      if (isWhatsAppCreateGroupTemporaryBlock(error)) {
+        throw error;
+      }
       if (options.parentGroupId) {
         throw error;
       }
@@ -841,6 +864,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       try {
         return await attemptCreateGroup(phoneAliasParticipantWids, 'phone-alias');
       } catch (aliasError) {
+        if (isWhatsAppCreateGroupTemporaryBlock(aliasError)) {
+          throw aliasError;
+        }
         throw new Error(`WhatsApp createGroup failed after phone-alias retry: ${errorMessage(aliasError)}`);
       }
     }
@@ -2405,6 +2431,25 @@ function unique(values: Array<string | null | undefined>): string[] {
 
 function sameStringArray(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function isPrivateGroupCreateUnavailable(error: unknown): boolean {
+  const message = errorMessage(error);
+  return message.includes('WhatsApp page runtime is unavailable') ||
+    message.includes('WhatsApp runtime module loader is unavailable') ||
+    message.includes('WhatsApp group creation modules are unavailable') ||
+    message.includes('Unknown private probe: group.create') ||
+    message.includes('Missing module: WAWebGroupCreateJob') ||
+    message.includes('Missing module: WAWebWidFactory') ||
+    message.includes('Missing module: WAWebQueryExistsJob');
+}
+
+function isWhatsAppCreateGroupTemporaryBlock(error: unknown): boolean {
+  const message = errorMessage(error).toLowerCase();
+  return message.includes('rate-overlimit') ||
+    message.includes('account_reachout_restricted') ||
+    /\b429\b/.test(message) ||
+    /\b463\b/.test(message);
 }
 
 function clientSendMessageArgs(content: string, sendOptions: Record<string, unknown>): {

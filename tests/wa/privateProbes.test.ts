@@ -4,6 +4,7 @@ import { join, relative } from 'node:path';
 import {
   detectPrivateProbe,
   executePrivateProbe,
+  formatSerializedPrivateProbeError,
   type PrivateProbePage
 } from '../../src/platform/transport/privateProbes';
 
@@ -107,6 +108,76 @@ describe('WhatsApp private probes', () => {
         propertyValue: true
       })).resolves.toBe(false);
     });
+  });
+
+  it('creates groups through the private create-group probe', async () => {
+    const createWid = (wid: string) => {
+      const [user, server] = wid.split('@');
+      return { _serialized: wid, user, server };
+    };
+    const createGroup = vi.fn(async (options: Record<string, unknown>, participants: Array<{ phoneNumber: unknown }>) => ({
+      wid: createWid('created@g.us'),
+      subject: String(options.title),
+      participants: participants.map((participant) => ({
+        wid: participant.phoneNumber,
+        type: 'participant'
+      }))
+    }));
+    const queryWidExists = vi.fn(async (wid: unknown) => ({ wid }));
+
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebWidFactory':
+            return { createWid };
+          case 'WAWebQueryExistsJob':
+            return { queryWidExists };
+          case 'WAWebGroupCreateJob':
+            return { createGroup };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'group.create')).resolves.toMatchObject({
+        status: 'available'
+      });
+      await expect(executePrivateProbe(fakePage(), 'group.create', {
+        title: 'Launch Crew',
+        participantWids: ['user@c.us'],
+        options: { isRestrict: true }
+      })).resolves.toMatchObject({
+        chatId: 'created@g.us',
+        title: 'Launch Crew',
+        participants: {
+          'user@c.us': {
+            statusCode: 200,
+            isInviteV4Sent: false
+          }
+        }
+      });
+    });
+
+    expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
+      addressingModeOverride: 'pn',
+      restrict: false,
+      title: 'Launch Crew'
+    }), [{ phoneNumber: createWid('user@c.us') }]);
+  });
+
+  it('formats WhatsApp server status codes from private probes', () => {
+    expect(formatSerializedPrivateProbeError({
+      name: 'ServerStatusCodeError',
+      message: 'account_reachout_restricted',
+      string: 'ServerStatusCodeError: account_reachout_restricted',
+      statusCode: 463
+    })).toBe('WhatsApp rejected private probe request: account_reachout_restricted (463).');
+    expect(formatSerializedPrivateProbeError({
+      name: 'ServerStatusCodeError',
+      message: 'rate-overlimit',
+      string: 'ServerStatusCodeError: rate-overlimit',
+      statusCode: 429
+    })).toBe('WhatsApp rejected private probe request: rate-overlimit (429). Wait before trying again.');
   });
 
   it('detects the group history bundle sender modules', async () => {

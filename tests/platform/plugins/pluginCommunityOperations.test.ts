@@ -160,7 +160,7 @@ describe('PluginCommunityOperations', () => {
       scopeId: 'scope-1',
       actorWid: 'creator@c.us',
       title: 'Launch Crew',
-      participantWids: ['creator@c.us'],
+      participantWids: ['creator@c.us', 'friend@c.us'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: {
         autoSendInviteV4: false,
@@ -174,7 +174,7 @@ describe('PluginCommunityOperations', () => {
       }
     });
 
-    expect(transport.createGroup).toHaveBeenCalledWith('Launch Crew', ['creator@c.us'], {
+    expect(transport.createGroup).toHaveBeenCalledWith('Launch Crew', ['creator@c.us', 'friend@c.us'], {
       parentGroupId: 'community@g.us',
       messageTimer: 604800,
       autoSendInviteV4: false,
@@ -196,7 +196,7 @@ describe('PluginCommunityOperations', () => {
     ]);
   });
 
-  it('falls back to create then community-link for single-participant subgroup create failures', async () => {
+  it('falls back to attendee create then community-link when invite-only subgroup creation is unavailable', async () => {
     const calls: string[] = [];
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
@@ -206,7 +206,11 @@ describe('PluginCommunityOperations', () => {
       setGroupAddMembersAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
         calls.push(`member-add:${chatId}:${String(enabled)}`);
       }),
-      createGroup: vi.fn(async (_title: string, _participants: string[], options?: { parentGroupId?: string }) => {
+      createGroup: vi.fn(async (_title: string, participants: string[], options?: { parentGroupId?: string }) => {
+        if (participants.length === 0) {
+          calls.push('create-invite-only');
+          throw new Error('Invite-only create unavailable');
+        }
         if (options?.parentGroupId) {
           calls.push('create-parent');
           throw new Error('CreateGroupError');
@@ -265,8 +269,7 @@ describe('PluginCommunityOperations', () => {
       participantCount: 1
     });
 
-    expect(transport.createGroup).toHaveBeenNthCalledWith(1, 'Launch Crew', ['creator@lid'], {
-      parentGroupId: 'community@g.us',
+    expect(transport.createGroup).toHaveBeenNthCalledWith(1, 'Launch Crew', [], {
       messageTimer: 0,
       autoSendInviteV4: true,
       memberAddMode: false,
@@ -275,6 +278,15 @@ describe('PluginCommunityOperations', () => {
       isAnnounce: false
     });
     expect(transport.createGroup).toHaveBeenNthCalledWith(2, 'Launch Crew', ['creator@lid'], {
+      parentGroupId: 'community@g.us',
+      messageTimer: 0,
+      autoSendInviteV4: true,
+      memberAddMode: false,
+      membershipApprovalMode: false,
+      isRestrict: true,
+      isAnnounce: false
+    });
+    expect(transport.createGroup).toHaveBeenNthCalledWith(3, 'Launch Crew', ['creator@lid'], {
       messageTimer: 0,
       autoSendInviteV4: true,
       memberAddMode: false,
@@ -294,6 +306,7 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual([
       'parent-group-add:community@g.us:false',
       'member-add:community@g.us:false',
+      'create-invite-only',
       'create-parent',
       'create-standalone',
       'link',
@@ -353,21 +366,14 @@ describe('PluginCommunityOperations', () => {
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
   });
 
-  it('creates and links a self-only subgroup when WhatsApp rejects the only attendee', async () => {
+  it('creates and links an invite-only subgroup before trying to reach the only attendee', async () => {
     const calls: string[] = [];
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
       setCommunityGroupAddEveryoneAllowed: vi.fn(async () => undefined),
       setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
-      createGroup: vi.fn(async (_title: string, participants: string[], options?: { parentGroupId?: string }) => {
-        if (options?.parentGroupId) {
-          calls.push('create-parent');
-          throw new Error('parent create failed');
-        }
-        if (participants.length > 0) {
-          calls.push('create-attendee');
-          throw new Error('attendee create failed');
-        }
+      createGroup: vi.fn(async (_title: string, participants: string[]) => {
+        expect(participants).toEqual([]);
         calls.push('create-self-only');
         return {
           chatId: 'child@g.us',
@@ -422,13 +428,8 @@ describe('PluginCommunityOperations', () => {
       participantCount: 1
     });
 
-    expect(transport.createGroup).toHaveBeenNthCalledWith(1, 'Launch Crew', ['creator@lid'], expect.objectContaining({
-      parentGroupId: 'community@g.us'
-    }));
-    expect(transport.createGroup).toHaveBeenNthCalledWith(2, 'Launch Crew', ['creator@lid'], expect.not.objectContaining({
-      parentGroupId: expect.any(String)
-    }));
-    expect(transport.createGroup).toHaveBeenNthCalledWith(3, 'Launch Crew', [], expect.not.objectContaining({
+    expect(transport.createGroup).toHaveBeenCalledTimes(1);
+    expect(transport.createGroup).toHaveBeenCalledWith('Launch Crew', [], expect.not.objectContaining({
       parentGroupId: expect.any(String)
     }));
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
@@ -438,8 +439,6 @@ describe('PluginCommunityOperations', () => {
       scopeId: 'scope-1'
     }));
     expect(calls).toEqual([
-      'create-parent',
-      'create-attendee',
       'create-self-only',
       'link',
       'register'

@@ -216,18 +216,27 @@ export function createPluginCommunityOperations(
         isAnnounce: messagesAdminsOnly
       };
       let created: CreatedGroup;
-      try {
-        created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
-      } catch (error) {
-        if (participantWids.length !== 1) {
-          throw error;
-        }
+      if (participantWids.length === 1) {
         try {
-          created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
-        } catch {
           created = await deps.transport.createGroup(title, [], childGroupOptions);
+          await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
+        } catch (inviteOnlyError) {
+          if (isWhatsAppCreateGroupTemporaryBlock(inviteOnlyError)) {
+            throw inviteOnlyError;
+          }
+          try {
+            created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
+          } catch (error) {
+            try {
+              created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
+            } catch {
+              throw error;
+            }
+            await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
+          }
         }
-        await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
+      } else {
+        created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
       }
       await deps.groups.registerLinkedCommunityChild({
         childChatId: created.chatId,
@@ -328,6 +337,14 @@ function sameStringSet(left: string[], right: string[]): boolean {
   const normalizedRight = uniqueStrings(right);
   return normalizedLeft.length === normalizedRight.length &&
     normalizedLeft.every((value, index) => value === normalizedRight[index]);
+}
+
+function isWhatsAppCreateGroupTemporaryBlock(error: unknown): boolean {
+  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return message.includes('rate-overlimit') ||
+    message.includes('account_reachout_restricted') ||
+    /\b429\b/.test(message) ||
+    /\b463\b/.test(message);
 }
 
 function disappearingMessagesSeconds(value: ManagedCommunitySubgroupCreationPolicy['disappearingMessages']): number {
