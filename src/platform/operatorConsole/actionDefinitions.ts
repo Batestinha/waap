@@ -569,18 +569,15 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     domain: 'official-plugin-settings',
     commands: [],
     mutation: 'durable',
-    dangerous: true,
     permission: 'plugin.configure',
     runtime: 'bot',
     status: 'implemented',
     inputSchema: {
       type: 'object',
       properties: {
-        scopeId: { type: 'string', required: true },
-        confirm: { type: 'boolean', required: true }
+        scopeId: { type: 'string', required: true }
       }
-    },
-    confirmation: { required: true }
+    }
   }),
 
   ...([
