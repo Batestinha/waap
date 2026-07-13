@@ -197,7 +197,8 @@ export function createPluginCommunityOperations(
         policy.parentMemberAddPermission === 'community_admins'
       );
 
-      const created = await deps.transport.createGroup(title, uniqueStrings(input.participantWids), {
+      const participantWids = uniqueStrings(input.participantWids);
+      const parentGroupOptions = {
         parentGroupId: input.parentCommunityWid,
         messageTimer: disappearingSeconds,
         autoSendInviteV4: policy.autoSendInviteV4,
@@ -205,7 +206,25 @@ export function createPluginCommunityOperations(
         membershipApprovalMode: policy.joinApproval,
         isRestrict: infoAdminsOnly,
         isAnnounce: messagesAdminsOnly
-      });
+      };
+      const childGroupOptions = {
+        messageTimer: disappearingSeconds,
+        autoSendInviteV4: policy.autoSendInviteV4,
+        memberAddMode: memberAddAdminsOnly,
+        membershipApprovalMode: policy.joinApproval,
+        isRestrict: infoAdminsOnly,
+        isAnnounce: messagesAdminsOnly
+      };
+      let created: CreatedGroup;
+      try {
+        created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
+      } catch (error) {
+        if (participantWids.length !== 1) {
+          throw error;
+        }
+        created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
+        await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
+      }
       await deps.groups.registerLinkedCommunityChild({
         childChatId: created.chatId,
         parentCommunityChatId: input.parentCommunityWid,

@@ -978,6 +978,39 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
+  it('links groups to communities through a WhatsApp community iq stanza', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      groupMetadata: {
+        linkedParent: { _serialized: 'community@g.us' },
+        participants: []
+      }
+    };
+    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
+    const wap = wapTestModule();
+    const requireModule = vi.fn((moduleName: string) => {
+      if (moduleName === 'WAWap') return wap;
+      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+      throw new Error();
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({ require: requireModule }, async () => {
+      await adapter.start({});
+      await adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    });
+
+    expect(deprecatedCastStanza).toHaveBeenCalledWith({
+      tag: 'iq',
+      attrs: { id: 'iq-1', to: 'community@g.us', type: 'set', xmlns: 'w:g2' },
+      content: [{
+        tag: 'link',
+        attrs: { link_type: 'sub_group' },
+        content: [{ tag: 'group', attrs: { jid: 'child@g.us' }, content: [] }]
+      }]
+    });
+  });
+
   it('accepts community unlink when parent linked-group list no longer includes child despite stale child metadata', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.getChatByIdResult = {

@@ -1171,6 +1171,56 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     throw new Error(`WhatsApp community unlink verification failed: ${childGroupJid} is still linked to ${parentCommunityJid}.${detail}`);
   }
 
+  async linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    assertGroupJid(childGroupJid, "childGroupJid");
+    assertGroupJid(parentCommunityJid, "parentCommunityJid");
+    const failures: string[] = [];
+    for (let mutationAttempt = 0; mutationAttempt < 3; mutationAttempt += 1) {
+      if (mutationAttempt > 0) {
+        await sleep(750);
+      }
+      try {
+        await this.executePrivateProbe<null>('community.group.link', {
+          groupJid: childGroupJid,
+          communityJid: parentCommunityJid
+        });
+      } catch (error) {
+        this.recordRawError('community.group.link', error, {
+          childGroupJid,
+          parentCommunityJid,
+          mutationAttempt
+        });
+        failures.push(errorMessage(error));
+        continue;
+      }
+      if (await this.verifyCommunityGroupLinked(childGroupJid, parentCommunityJid)) {
+        this.notePrivateProbeVerified('community.group.link');
+        return;
+      }
+      failures.push('Community link verification failed.');
+    }
+    const detail = failures.length > 0 ? ` ${failures.join(' ')}` : '';
+    this.notePrivateProbeError('community.group.link', 'Community link verification failed.');
+    throw new Error(`WhatsApp community link verification failed: ${childGroupJid} is not linked to ${parentCommunityJid}.${detail}`);
+  }
+
+  private async verifyCommunityGroupLinked(childGroupJid: string, parentCommunityJid: string): Promise<boolean> {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      if (attempt > 0) {
+        await sleep(500);
+      }
+      const metadata = await this.getGroupMetadataSnapshot(childGroupJid).catch(() => null);
+      if (metadata?.linkedParent === parentCommunityJid) {
+        return true;
+      }
+      const linkedGroups = await this.getCommunityLinkedGroups(parentCommunityJid).catch(() => undefined);
+      if (linkedGroups?.some((group) => group.chatId === childGroupJid)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private async verifyCommunityGroupUnlinked(childGroupJid: string, parentCommunityJid: string): Promise<boolean> {
     for (let attempt = 0; attempt < 8; attempt += 1) {
       if (attempt > 0) {

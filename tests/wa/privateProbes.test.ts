@@ -53,6 +53,36 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('links a group to a community through a WhatsApp community iq stanza', async () => {
+    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
+    const wap = {
+      generateId: () => 'iq-1',
+      wap: (tag: string, attrs: Record<string, unknown>, content: unknown[] = []) => ({ tag, attrs, content })
+    };
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        if (moduleName === 'WAWap') return wap;
+        if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+        throw new Error(`missing ${moduleName}`);
+      }
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'community.group.link', {
+        groupJid: 'child@g.us',
+        communityJid: 'community@g.us'
+      })).resolves.toBeNull();
+    });
+
+    expect(deprecatedCastStanza).toHaveBeenCalledWith({
+      tag: 'iq',
+      attrs: { id: 'iq-1', to: 'community@g.us', type: 'set', xmlns: 'w:g2' },
+      content: [{
+        tag: 'link',
+        attrs: { link_type: 'sub_group' },
+        content: [{ tag: 'group', attrs: { jid: 'child@g.us' }, content: [] }]
+      }]
+    });
+  });
+
   it('turns WhatsApp server status errors into rejected private property writes', async () => {
     await withPageGlobals({
       WWebJS: {

@@ -425,6 +425,7 @@ export interface TransportAdapter {
   deleteGroupPicture(chatId: string): Promise<void>;
   getGroupInviteCode(chatId: string): Promise<string | null>;
   revokeGroupInvite(chatId: string): Promise<string | null>;
+  linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
   unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
   deleteChat(chatId: string): Promise<boolean>;
@@ -845,6 +846,21 @@ export class MockTransportAdapter implements TransportAdapter {
   async revokeGroupInvite(chatId: string): Promise<string | null> {
     this.sent.push({ chatId, kind: 'revokeGroupInvite', payload: {} });
     return 'mock-invite-code';
+  }
+
+  async linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    this.sent.push({ chatId: parentCommunityJid, kind: 'linkCommunityGroup', payload: { childGroupJid } });
+    const group = this.groups.find((knownGroup) => knownGroup.chatId === childGroupJid);
+    if (!group) {
+      this.groups.push({ chatId: childGroupJid, displayName: childGroupJid });
+    }
+    this.groupMetadataSnapshots[childGroupJid] = {
+      ...(this.groupMetadataSnapshots[childGroupJid] ?? { chatId: childGroupJid, metadataKeys: [], source: 'chat.groupMetadata' }),
+      chatId: childGroupJid,
+      linkedParent: parentCommunityJid,
+      metadataKeys: unique([...(this.groupMetadataSnapshots[childGroupJid]?.metadataKeys ?? []), 'linkedParent']),
+      source: 'chat.groupMetadata'
+    };
   }
 
   async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {

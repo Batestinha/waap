@@ -33,6 +33,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
     await transport.setGroupPicture('group@g.us', { filename: 'icon.png', mimeType: 'image/png', buffer: Buffer.from('icon') });
     await transport.deleteGroupPicture('group@g.us');
     await expect(transport.getGroupInviteCode('group@g.us')).resolves.toBe('mock-invite-code');
+    await transport.linkCommunityGroup('group@g.us', 'community@g.us');
     await transport.leaveGroup('group@g.us');
     await transport.deleteChat('group@g.us');
 
@@ -54,6 +55,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
       'setGroupPicture',
       'deleteGroupPicture',
       'getGroupInviteCode',
+      'linkCommunityGroup',
       'leaveGroup',
       'deleteChat'
     ]);

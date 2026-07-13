@@ -18,6 +18,7 @@ export type PrivateProbeId =
   | 'metadata.groupCollection.read'
   | 'community.linkedGroups.list'
   | 'community.create'
+  | 'community.group.link'
   | 'community.group.unlink'
   | 'group.invite.reset'
   | 'group.historyBundle.check'
@@ -170,6 +171,12 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'dangerous-mutation',
     modules: ['WAWap', 'WADeprecatedSendIq'],
     fallback: 'Unsupported; fail closed for destructive community unlink operations.'
+  },
+  {
+    id: 'community.group.link',
+    risk: 'mutation',
+    modules: ['WAWap', 'WADeprecatedSendIq'],
+    fallback: 'Unsupported; fail closed unless the child group is read back from the parent community.'
   },
   {
     id: 'group.invite.reset',
@@ -455,6 +462,7 @@ export async function runPrivateProbeInPage(
           ['WAWebWidFactory']
         ]);
       case 'community.linkedGroups.list':
+      case 'community.group.link':
       case 'community.group.unlink':
         return requireMethods([
           ['WAWap', ['wap']],
@@ -529,6 +537,9 @@ export async function runPrivateProbeInPage(
         return listCommunityLinkedGroups(input);
       case 'community.create':
         return createCommunity(input);
+      case 'community.group.link':
+        await linkCommunityGroup(input);
+        return null;
       case 'community.group.unlink':
         await unlinkCommunityGroup(input);
         return null;
@@ -938,6 +949,32 @@ export async function runPrivateProbeInPage(
       xmlns: 'w:g2'
     }, [
       wap.wap('unlink', { unlink_type: 'sub_group' }, [
+        wap.wap('group', { jid: groupJid })
+      ])
+    ]);
+    await sendIq.deprecatedCastStanza(stanza);
+  }
+
+  async function linkCommunityGroup(input: unknown): Promise<void> {
+    const record = isRecord(input) ? input : {};
+    const groupJid = String(record.groupJid ?? '');
+    const communityJid = String(record.communityJid ?? '');
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const wap = requireModule('WAWap');
+    const sendIq = requireModule('WADeprecatedSendIq');
+    if (typeof wap?.wap !== 'function' || typeof sendIq?.deprecatedCastStanza !== 'function') {
+      throw new Error('WhatsApp community link modules are unavailable.');
+    }
+    const stanza = wap.wap('iq', {
+      id: typeof wap.generateId === 'function' ? wap.generateId() : 'community-' + Date.now(),
+      to: communityJid,
+      type: 'set',
+      xmlns: 'w:g2'
+    }, [
+      wap.wap('link', { link_type: 'sub_group' }, [
         wap.wap('group', { jid: groupJid })
       ])
     ]);

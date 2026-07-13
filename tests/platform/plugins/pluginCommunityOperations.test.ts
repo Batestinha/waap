@@ -196,6 +196,163 @@ describe('PluginCommunityOperations', () => {
     ]);
   });
 
+  it('falls back to create then community-link for single-participant subgroup create failures', async () => {
+    const calls: string[] = [];
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => capabilities()),
+      setCommunityGroupAddEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`parent-group-add:${chatId}:${String(enabled)}`);
+      }),
+      setGroupAddMembersAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`member-add:${chatId}:${String(enabled)}`);
+      }),
+      createGroup: vi.fn(async (_title: string, _participants: string[], options?: { parentGroupId?: string }) => {
+        if (options?.parentGroupId) {
+          calls.push('create-parent');
+          throw new Error('CreateGroupError');
+        }
+        calls.push('create-standalone');
+        return { chatId: 'child@g.us', title: 'Launch Crew', participants: {} };
+      }),
+      linkCommunityGroup: vi.fn(async () => {
+        calls.push('link');
+      }),
+      setGroupDescription: vi.fn(async () => undefined),
+      setGroupDisappearingMessages: vi.fn(async (chatId: string, duration: number) => {
+        calls.push(`disappearing:${chatId}:${String(duration)}`);
+      }),
+      setGroupInfoAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`info:${chatId}:${String(enabled)}`);
+      }),
+      setGroupMessagesAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`messages:${chatId}:${String(enabled)}`);
+      }),
+      setGroupMembershipApprovalMode: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`approval:${chatId}:${String(enabled)}`);
+      })
+    };
+    const groups = {
+      registerLinkedCommunityChild: vi.fn(async () => {
+        calls.push('register');
+      }),
+      syncCurrentGroupMembers: vi.fn(async () => {
+        calls.push('participants');
+        return 1;
+      })
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      botProfileId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.createManagedCommunitySubgroup({
+      scopeId: 'scope-1',
+      actorWid: 'creator@c.us',
+      title: 'Launch Crew',
+      participantWids: ['creator@lid', 'creator@lid'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).resolves.toMatchObject({
+      created: { chatId: 'child@g.us', title: 'Launch Crew' },
+      participantCount: 1
+    });
+
+    expect(transport.createGroup).toHaveBeenNthCalledWith(1, 'Launch Crew', ['creator@lid'], {
+      parentGroupId: 'community@g.us',
+      messageTimer: 0,
+      autoSendInviteV4: true,
+      memberAddMode: false,
+      membershipApprovalMode: false,
+      isRestrict: true,
+      isAnnounce: false
+    });
+    expect(transport.createGroup).toHaveBeenNthCalledWith(2, 'Launch Crew', ['creator@lid'], {
+      messageTimer: 0,
+      autoSendInviteV4: true,
+      memberAddMode: false,
+      membershipApprovalMode: false,
+      isRestrict: true,
+      isAnnounce: false
+    });
+    expect(transport.linkCommunityGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
+      childChatId: 'child@g.us',
+      parentCommunityChatId: 'community@g.us',
+      displayName: 'Launch Crew',
+      scopeId: 'scope-1',
+      metadataSource: 'plugin.communitySubgroup.create',
+      transport
+    });
+    expect(calls).toEqual([
+      'parent-group-add:community@g.us:false',
+      'member-add:community@g.us:false',
+      'create-parent',
+      'create-standalone',
+      'link',
+      'register',
+      'disappearing:child@g.us:0',
+      'info:child@g.us:true',
+      'messages:child@g.us:false',
+      'member-add:child@g.us:false',
+      'approval:child@g.us:false',
+      'participants'
+    ]);
+  });
+
+  it('does not fallback when multi-participant subgroup creation fails', async () => {
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => capabilities()),
+      setCommunityGroupAddEveryoneAllowed: vi.fn(async () => undefined),
+      setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
+      createGroup: vi.fn(async () => {
+        throw new Error('parent create failed');
+      }),
+      linkCommunityGroup: vi.fn(async () => undefined),
+      setGroupDescription: vi.fn(async () => undefined),
+      setGroupDisappearingMessages: vi.fn(async () => undefined),
+      setGroupInfoAdminsOnly: vi.fn(async () => undefined),
+      setGroupMessagesAdminsOnly: vi.fn(async () => undefined),
+      setGroupMembershipApprovalMode: vi.fn(async () => undefined)
+    };
+    const groups = {
+      registerLinkedCommunityChild: vi.fn(async () => undefined),
+      syncCurrentGroupMembers: vi.fn(async () => undefined)
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      botProfileId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.createManagedCommunitySubgroup({
+      scopeId: 'scope-1',
+      actorWid: 'creator@c.us',
+      title: 'Launch Crew',
+      participantWids: ['creator@lid', 'friend@lid'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).rejects.toThrow('parent create failed');
+
+    expect(transport.createGroup).toHaveBeenCalledTimes(1);
+    expect(transport.linkCommunityGroup).not.toHaveBeenCalled();
+    expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
+  });
+
   it('archives recent chat history before deleting a group for all members', async () => {
     const calls: string[] = [];
     const archiveReplay = {
