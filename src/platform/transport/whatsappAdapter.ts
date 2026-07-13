@@ -788,13 +788,27 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error('Transport method not supported by current whatsapp-web.js Client: createGroup');
     }
     const resolvedParticipantWids = await this.preferredCreateGroupParticipantWids(participantWids);
-    const result = await client.createGroup(title, resolvedParticipantWids, options);
+    const rawErrorContext = {
+      titleLength: title.length,
+      participantWids,
+      resolvedParticipantWids,
+      options
+    };
+    let result: Awaited<ReturnType<NonNullable<WhatsappClientLike['createGroup']>>>;
+    try {
+      result = await client.createGroup(title, resolvedParticipantWids, options);
+    } catch (error) {
+      this.recordRawError('group.create', error, rawErrorContext, 'error');
+      throw error;
+    }
     if (typeof result === 'string') {
+      this.recordRawError('group.create', result, rawErrorContext, 'error');
       throw new Error(`WhatsApp createGroup failed: ${sanitizeWhatsAppFailureDetail(result)}`);
     }
 
     const chatId = normalizeCreatedGroupChatId(result?.gid);
     if (!chatId) {
+      this.recordRawError('group.create.invalidResult', result, rawErrorContext, 'error');
       throw new Error('WhatsApp createGroup did not return a group chat id.');
     }
 

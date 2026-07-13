@@ -1129,6 +1129,89 @@ describe('WhatsappWebJsAdapter', () => {
       .toThrow('WhatsApp createGroup failed: CreateGroupError: could not add [wid]');
   });
 
+  it('logs raw create-group string failures with attempted participants when enabled', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.contactLidAndPhone.set('user@lid', { lid: 'user@lid', pn: '351123456789@c.us' });
+    fake.client.createGroupResult = 'CreateGroupError: could not add 351123456789@c.us';
+    const adapter = new WhatsappWebJsAdapter({
+      WA_TRANSPORT_RAW_ERROR_LOG: 'raw',
+      WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000
+    } as AppConfig);
+    const loggerError = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+
+    try {
+      await adapter.start({});
+
+      await expect(adapter.createGroup('Launch Crew', ['user@lid'], { parentGroupId: 'community@g.us' }))
+        .rejects
+        .toThrow('WhatsApp createGroup failed: CreateGroupError: could not add [wid]');
+
+      expect(loggerError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transport: 'whatsapp-web.js',
+          operation: 'group.create',
+          rawError: expect.objectContaining({
+            truncated: false,
+            value: 'CreateGroupError: could not add 351123456789@c.us'
+          }),
+          context: expect.objectContaining({
+            truncated: false,
+            value: expect.objectContaining({
+              titleLength: 11,
+              participantWids: ['user@lid'],
+              resolvedParticipantWids: ['351123456789@c.us'],
+              options: { parentGroupId: 'community@g.us' }
+            })
+          })
+        }),
+        'WhatsApp transport raw error'
+      );
+    } finally {
+      loggerError.mockRestore();
+    }
+  });
+
+  it('logs raw create-group thrown errors when enabled', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.createGroupError = new Error('create failed from page runtime');
+    const adapter = new WhatsappWebJsAdapter({
+      WA_TRANSPORT_RAW_ERROR_LOG: 'redacted',
+      WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000
+    } as AppConfig);
+    const loggerError = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+
+    try {
+      await adapter.start({});
+
+      await expect(adapter.createGroup('Launch Crew', ['123456789@c.us']))
+        .rejects
+        .toThrow('create failed from page runtime');
+
+      expect(loggerError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transport: 'whatsapp-web.js',
+          operation: 'group.create',
+          rawError: expect.objectContaining({
+            truncated: false,
+            value: expect.objectContaining({
+              message: 'create failed from page runtime'
+            })
+          }),
+          context: expect.objectContaining({
+            truncated: false,
+            value: expect.objectContaining({
+              participantWids: ['[wid]'],
+              resolvedParticipantWids: ['[wid]']
+            })
+          })
+        }),
+        'WhatsApp transport raw error'
+      );
+    } finally {
+      loggerError.mockRestore();
+    }
+  });
+
   it('prefers phone-number aliases when creating groups with lid participants', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.contactLidAndPhone.set('user@lid', { lid: 'user@lid', pn: '351123456789@c.us' });
@@ -1591,6 +1674,7 @@ class FakeWhatsappClient {
   sendMessageAcks: number[] = [];
   contactLidAndPhone = new Map<string, { lid?: string; pn?: string }>();
   privatePageSendErrors = new Map<string, Error>();
+  createGroupError: Error | undefined;
   createGroupResult: unknown = {
     title: 'Created Group',
     gid: { _serialized: 'created-group@g.us' },
@@ -1715,6 +1799,9 @@ class FakeWhatsappClient {
 
   async createGroup(title: string, participants: string[], options?: Record<string, unknown>): Promise<unknown> {
     this.createGroupCalls.push({ title, participants, ...(options ? { options } : {}) });
+    if (this.createGroupError) {
+      throw this.createGroupError;
+    }
     return this.createGroupResult;
   }
 
