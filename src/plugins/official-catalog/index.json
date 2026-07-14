@@ -638,7 +638,7 @@
           ],
           "requiredBotCapabilities": [],
           "dangerousActions": [],
-          "backgroundJobs": ["piwigo-gallery.finalize", "piwigo-gallery.announce-new-album"],
+          "backgroundJobs": ["piwigo-gallery.finalize", "piwigo-gallery.announce-new-album", "piwigo-gallery.media-dump-hint"],
           "cancellation": {
             "workflows": [
               {

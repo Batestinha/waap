@@ -3,14 +3,18 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { I18nService } from '../src/platform/i18n';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import type { PluginMessageEvent } from '../src/platform/pluginRuntime/types';
+import type { PluginJobEvent, PluginMessageEvent } from '../src/platform/pluginRuntime/types';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 import { formatWhatsappLinkRequestMessage } from '../src/runtime/botProfile/piwigoRuntimeActions';
 import { parsePiwigoGalleryConfig } from '../src/plugins/official/piwigo-gallery/config';
 import { linkChoiceCountForScopes, type ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
 import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
 import { createPiwigoGalleryHooks } from '../src/plugins/official/piwigo-gallery/hooks';
-import { PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB, PIWIGO_GALLERY_FINALIZE_JOB } from '../src/plugins/official/piwigo-gallery/manifest';
+import {
+  PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
+  PIWIGO_GALLERY_FINALIZE_JOB,
+  PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB
+} from '../src/plugins/official/piwigo-gallery/manifest';
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
 import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
 import {
@@ -504,7 +508,28 @@ describe('Piwigo gallery scoped contract', () => {
       .resolves.toBeUndefined();
   });
 
-  it('quote-replies with the localized document hint when an album media dump is observed', async () => {
+  it('enqueues a delayed document hint when an album media dump is observed', async () => {
+    const hooks = createPiwigoMessageHooks();
+
+    const actions = await hooks.onMessage?.(piwigoMediaEvent('album-message-1', 'album'));
+
+    expect(actions).toEqual([{
+      type: 'plugin.enqueueJob',
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      jobName: PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB,
+      scopeId: 'scope-1',
+      runAt: new Date('2026-07-06T12:01:05.000Z'),
+      payload: {
+        chatId: 'group@g.us',
+        messageId: 'album-message-1',
+        actorWid: '118000720031768@lid',
+        actorAliases: ['118000720031768@lid', '351928338869@c.us']
+      },
+      dedupeKey: `${PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB}:scope-1:group@g.us:album-message-1`
+    }]);
+  });
+
+  it('quote-replies with the localized document hint when the delayed album media dump job runs', async () => {
     const hooks = createPiwigoMessageHooks({
       i18n: piwigoTestI18n((key, params) => {
         if (key === 'official.piwigo-gallery.mediaDumpDocumentsHint') {
@@ -514,7 +539,7 @@ describe('Piwigo gallery scoped contract', () => {
       })
     });
 
-    const actions = await hooks.onMessage?.(piwigoMediaEvent('album-message-1', 'album', { hasMedia: false }));
+    const actions = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('album-message-1'));
 
     expect(actions).toEqual([{
       type: 'message.sendText',
@@ -524,6 +549,14 @@ describe('Piwigo gallery scoped contract', () => {
     }]);
   });
 
+  it('ignores album messages without downloadable media for media dump hints', async () => {
+    const hooks = createPiwigoMessageHooks();
+
+    const actions = await hooks.onMessage?.(piwigoMediaEvent('album-message-1', 'album', { hasMedia: false }));
+
+    expect(actions).toBeUndefined();
+  });
+
   it('ignores bot-sent media dumps defensively', async () => {
     const hooks = createPiwigoMessageHooks();
 
@@ -531,13 +564,13 @@ describe('Piwigo gallery scoped contract', () => {
       authorWid: 'bot@c.us',
       senderWid: 'bot@c.us',
       fromMe: true,
-      hasMedia: false
+      hasMedia: true
     }));
 
     expect(actions).toBeUndefined();
   });
 
-  it('uses configured media dump hint text when one is set for the scope', async () => {
+  it('uses configured media dump hint text when the delayed album media dump job runs', async () => {
     const hooks = createPiwigoMessageHooks({
       config: {
         enabled: true,
@@ -545,7 +578,7 @@ describe('Piwigo gallery scoped contract', () => {
       }
     });
 
-    const actions = await hooks.onMessage?.(piwigoMediaEvent('album-message-1', 'album', { hasMedia: false }));
+    const actions = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('album-message-1'));
 
     expect(actions).toEqual([{
       type: 'message.sendText',
@@ -555,7 +588,7 @@ describe('Piwigo gallery scoped contract', () => {
     }]);
   });
 
-  it('detects repeated image and video media as a single dump reminder', async () => {
+  it('does not send media dump hints for repeated image and video media', async () => {
     const hooks = createPiwigoMessageHooks();
 
     const first = await hooks.onMessage?.(piwigoMediaEvent('media-message-1', 'image'));
@@ -563,16 +596,11 @@ describe('Piwigo gallery scoped contract', () => {
     const third = await hooks.onMessage?.(piwigoMediaEvent('media-message-3', 'image'));
 
     expect(first).toBeUndefined();
-    expect(second).toEqual([expect.objectContaining({
-      type: 'message.sendText',
-      chatId: 'group@g.us',
-      quotedMessageId: 'media-message-2',
-      text: piwigoGalleryMessages['official.piwigo-gallery.mediaDumpDocumentsHint']
-    })]);
+    expect(second).toBeUndefined();
     expect(third).toBeUndefined();
   });
 
-  it('uses the media dump hint immediately for active upload media sent outside documents', async () => {
+  it('uses a single-file document reminder for active upload media sent outside documents', async () => {
     const store = new MemoryPluginDataStore();
     const batch: GalleryUploadBatch = {
       id: 'batch-1',
@@ -611,7 +639,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(actions).toEqual([expect.objectContaining({
       type: 'message.sendText',
       quotedMessageId: 'media-message-1',
-      text: piwigoGalleryMessages['official.piwigo-gallery.mediaDumpDocumentsHint']
+      text: piwigoGalleryMessages['official.piwigo-gallery.sendAsDocument']
     })]);
     expect(stageMessage).not.toHaveBeenCalled();
   });
@@ -1102,6 +1130,25 @@ function piwigoMediaEvent(
       context: 'group',
       ...messagePatch
     }
+  };
+}
+
+function piwigoMediaDumpHintJob(messageId: string, payloadPatch: Record<string, unknown> = {}): PluginJobEvent {
+  return {
+    pluginId: piwigoGalleryPlugin.manifest.pluginId,
+    scopeId: 'scope-1',
+    groupId: 'group-1',
+    groupWid: 'group@g.us',
+    receivedAt: new Date('2026-07-06T12:01:05.000Z'),
+    jobName: PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB,
+    payload: {
+      chatId: 'group@g.us',
+      messageId,
+      actorWid: '118000720031768@lid',
+      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      ...payloadPatch
+    },
+    runAt: new Date('2026-07-06T12:01:05.000Z')
   };
 }
 
