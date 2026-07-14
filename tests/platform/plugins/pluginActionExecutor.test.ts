@@ -797,20 +797,15 @@ describe('PluginActionExecutor', () => {
 
     expect(transport.sentMessages).toMatchObject([
       {
-        kind: 'text',
-        chatId: '351962326736@c.us',
-        payload: {
-          text: 'Catch up here.',
-          options: { waitForServerAck: true }
-        }
-      },
-      {
         kind: 'document',
         chatId: '351962326736@c.us',
         payload: {
           filename: 'history.pdf',
           mimeType: 'application/pdf',
-          options: { waitForServerAck: true }
+          options: {
+            caption: 'Catch up here.',
+            waitForServerAck: true
+          }
         }
       }
     ]);
@@ -818,8 +813,7 @@ describe('PluginActionExecutor', () => {
       action: 'send-group-history.sent',
       metadataJson: expect.objectContaining({
         messageCount: 12,
-        documentAck: 1,
-        textAck: 1
+        documentAck: 1
       })
     }));
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
@@ -827,38 +821,10 @@ describe('PluginActionExecutor', () => {
 
   it('records transport-owned private fallback metadata without retrying aliases in the plugin layer', async () => {
     class FallbackTransport extends MockTransportAdapter {
-      override async sendText(...args: Parameters<MockTransportAdapter['sendText']>): ReturnType<MockTransportAdapter['sendText']> {
-        await super.sendText(...args);
-        return Promise.resolve({
-          messageId: 'true_75570285142027@lid_text',
-          remoteChatId: '75570285142027@lid',
-          ack: 1,
-          addressMode: 'lid',
-          deliveryChatId: '75570285142027@lid',
-          attempts: [
-            {
-              addressMode: 'pn',
-              chatId: '351962326736@c.us',
-              messageId: 'true_351962326736@c.us_text',
-              remoteChatId: '351962326736@c.us',
-              ack: -1,
-              error: 'WhatsApp reported an error ACK for true_351962326736@c.us_text.'
-            },
-            {
-              addressMode: 'lid',
-              chatId: '75570285142027@lid',
-              messageId: 'true_75570285142027@lid_text',
-              remoteChatId: '75570285142027@lid',
-              ack: 1
-            }
-          ]
-        });
-      }
-
       override async sendDocument(...args: Parameters<MockTransportAdapter['sendDocument']>): ReturnType<MockTransportAdapter['sendDocument']> {
         await super.sendDocument(...args);
         return Promise.resolve({
-          messageId: 'true_75570285142027@lid_doc',
+          messageId: 'true_75570285142027@lid_document',
           remoteChatId: '75570285142027@lid',
           ack: 1,
           addressMode: 'lid',
@@ -867,15 +833,15 @@ describe('PluginActionExecutor', () => {
             {
               addressMode: 'pn',
               chatId: '351962326736@c.us',
-              messageId: 'true_351962326736@c.us_doc',
+              messageId: 'true_351962326736@c.us_document',
               remoteChatId: '351962326736@c.us',
               ack: -1,
-              error: 'WhatsApp reported an error ACK for true_351962326736@c.us_doc.'
+              error: 'WhatsApp reported an error ACK for true_351962326736@c.us_document.'
             },
             {
               addressMode: 'lid',
               chatId: '75570285142027@lid',
-              messageId: 'true_75570285142027@lid_doc',
+              messageId: 'true_75570285142027@lid_document',
               remoteChatId: '75570285142027@lid',
               ack: 1
             }
@@ -922,18 +888,13 @@ describe('PluginActionExecutor', () => {
 
     expect(transport.sentMessages).toMatchObject([
       {
-        kind: 'text',
+        kind: 'document',
         chatId: '351962326736@c.us',
         payload: {
-          text: 'Catch up here.',
-          options: { waitForServerAck: true }
-        }
-      },
-      {
-        kind: 'document',
-        chatId: '75570285142027@lid',
-        payload: {
-          options: { waitForServerAck: true }
+          options: {
+            caption: 'Catch up here.',
+            waitForServerAck: true
+          }
         }
       }
     ]);
@@ -955,36 +916,13 @@ describe('PluginActionExecutor', () => {
             ack: 1
           })
         ]),
-        documentAck: 1,
-        textAddressMode: 'lid',
-        textDeliveryChatId: '75570285142027@lid',
-        textAttempts: expect.arrayContaining([
-          expect.objectContaining({
-            addressMode: 'pn',
-            chatId: '351962326736@c.us',
-            ack: -1
-          }),
-          expect.objectContaining({
-            addressMode: 'lid',
-            chatId: '75570285142027@lid',
-            ack: 1
-          })
-        ]),
-        textAck: 1
+        documentAck: 1
       })
     }));
   });
 
   it('collapses private text and document failures into one group fallback with multiple mentions', async () => {
     class PrivateRefusingTransport extends MockTransportAdapter {
-      override async sendText(...args: Parameters<MockTransportAdapter['sendText']>): ReturnType<MockTransportAdapter['sendText']> {
-        const [chatId] = args;
-        if (!chatId.endsWith('@g.us')) {
-          throw new Error(`private refused ${chatId}`);
-        }
-        return super.sendText(...args);
-      }
-
       override async sendDocument(...args: Parameters<MockTransportAdapter['sendDocument']>): ReturnType<MockTransportAdapter['sendDocument']> {
         const [chatId] = args;
         if (!chatId.endsWith('@g.us')) {
@@ -1049,22 +987,15 @@ describe('PluginActionExecutor', () => {
     expect(transport.sentMessages).toEqual([
       {
         chatId: 'group@g.us',
-        kind: 'text',
-        payload: {
-          text: '@351962326736 @351938368502 Catch up here.',
-          options: {
-            mentionedWids: ['351962326736@c.us', '351938368502@c.us'],
-            waitForServerAck: true
-          }
-        }
-      },
-      {
-        chatId: 'group@g.us',
         kind: 'document',
         payload: {
           filename: 'history.pdf',
           mimeType: 'application/pdf',
-          options: { waitForServerAck: true }
+          options: {
+            mentionedWids: ['351962326736@c.us', '351938368502@c.us'],
+            waitForServerAck: true,
+            caption: '@351962326736 @351938368502 Catch up here.'
+          }
         }
       }
     ]);

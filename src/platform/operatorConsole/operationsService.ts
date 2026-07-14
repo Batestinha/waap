@@ -3063,7 +3063,8 @@ export class OperatorConsoleOperationsService {
       includePrivateChats: z.boolean().optional(),
       includeBotMessages: z.boolean().optional(),
       includeCommands: z.boolean().optional(),
-      communityMemberAccess: z.boolean().optional()
+      communityMemberAccess: z.boolean().optional(),
+      historyFetchEnabled: z.boolean().optional()
     }).strict();
     const optionalRetentionDays = z.preprocess((value) => (
       value === null || value === '' ? undefined : value
@@ -3072,6 +3073,7 @@ export class OperatorConsoleOperationsService {
       runtimeBindingId: requiredRuntimeBindingIdSchema,
       archiveAllManagedGroups: z.boolean().optional(),
       communityMemberAccess: z.boolean().optional(),
+      historyFetchAllArchivedGroups: z.boolean().optional(),
       scopeIds: z.array(z.string().trim().min(1)).optional(),
       scopePolicies: z.record(z.string().trim().min(1), scopePolicySchema).optional(),
       retentionDays: optionalRetentionDays

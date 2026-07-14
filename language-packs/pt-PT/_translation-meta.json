@@ -429,6 +429,16 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
+  "core.help.description.historyFetch": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "d7327a4f933a8d041a977ae487fb17038dfd677e7a5f48b639a97c386d121866",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
   "core.help.description.accessExplain": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",

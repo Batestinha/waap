@@ -981,12 +981,12 @@ function SendGroupHistoryPreparePanel(props: {
   const saveIntroText = (nextText: string) => {
     const invalidToken = firstUnknownSendGroupHistoryTemplateToken(nextText);
     if (invalidToken) {
-      message.error(`Message sent with PDF references unknown token {${invalidToken}}.`);
+      message.error(`PDF caption references unknown token {${invalidToken}}.`);
       setIntroText(stringValue(props.config.introText, 'Here is the archived history for this group.'));
       return;
     }
     setIntroText(nextText);
-    void saveSettings({ introText: nextText }, 'Message sent with PDF saved.');
+    void saveSettings({ introText: nextText }, 'PDF caption saved.');
   };
 
   const saveExemptGroups = (nextChatIds: string[]) => {
@@ -1074,7 +1074,7 @@ function SendGroupHistoryPreparePanel(props: {
                 <BuilderItemList>
                   <BuilderItemCard>
                     <BuilderTokenTemplateInput
-                      label="Message sent with PDF"
+                      label="PDF caption"
                       value={introText}
                       variables={SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES}
                       preview={introTextPreview}

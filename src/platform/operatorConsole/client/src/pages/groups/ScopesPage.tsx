@@ -841,10 +841,12 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runti
   const scopeId = stringValue(props.scope.id);
   const archiveAllGroupScopes = props.policy.archiveAllManagedGroups !== false;
   const communityAccessAllScopes = props.policy.communityMemberAccess !== false;
+  const historyFetchAllGroups = props.policy.historyFetchAllArchivedGroups === true;
   const scopeIds = new Set(asArray(props.policy.scopeIds).map(String));
   const included = archiveAllGroupScopes || scopeIds.has(scopeId);
   const scopePolicy = asRecord(asRecord(props.policy.scopePolicies)[scopeId]);
   const communityMemberAccess = communityAccessAllScopes || scopePolicy.communityMemberAccess === true;
+  const historyFetchEnabled = historyFetchAllGroups || scopePolicy.historyFetchEnabled === true;
   const save = async (nextPolicy: JsonRecord) => {
     try {
       await api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: { ...nextPolicy, runtimeBindingId: props.runtimeBindingId } });
@@ -856,12 +858,17 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runti
   };
   const saveScopeKey = (key: string, value: unknown) => {
     const nextPolicy = { ...props.policy, scopePolicies: { ...asRecord(props.policy.scopePolicies), [scopeId]: { ...scopePolicy, [key]: value } } };
-    if (['includeCommands', 'includeBotMessages', 'includePrivateChats', 'communityMemberAccess'].includes(key)) {
+    if (['includeCommands', 'includeBotMessages', 'includePrivateChats', 'communityMemberAccess', 'historyFetchEnabled'].includes(key)) {
       const isAccessChange = key === 'communityMemberAccess';
+      const isHistoryFetchChange = key === 'historyFetchEnabled';
       modal.confirm({
-        title: isAccessChange ? 'Change community member archive access' : 'Change archive capture',
+        title: isAccessChange
+          ? 'Change community member archive access'
+          : isHistoryFetchChange ? 'Change command history fetch' : 'Change archive capture',
         content: isAccessChange
           ? 'This changes whether community members can read child-group archives for this scope when the global toggle is off.'
+          : isHistoryFetchChange
+            ? 'This changes whether /history fetch can replay WhatsApp history for this scope when the global toggle is off.'
           : 'This changes what content is captured into the archive.',
         okButtonProps: { danger: true },
         onOk: () => void save(nextPolicy)
@@ -891,6 +898,8 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runti
       </Space>
       <Checkbox disabled={communityAccessAllScopes} checked={communityMemberAccess} onChange={(event) => saveScopeKey('communityMemberAccess', event.target.checked)}>Community member archive access</Checkbox>
       {communityAccessAllScopes ? <Typography.Text type="secondary">Global toggle enabled: community member access is on for all managed community scopes.</Typography.Text> : null}
+      <Checkbox disabled={historyFetchAllGroups} checked={historyFetchEnabled} onChange={(event) => saveScopeKey('historyFetchEnabled', event.target.checked)}>Command history fetch</Checkbox>
+      {historyFetchAllGroups ? <Typography.Text type="secondary">Global toggle enabled: /history fetch is on for all archived groups.</Typography.Text> : null}
       <Checkbox checked={Boolean(scopePolicy.includeCommands)} onChange={(event) => saveScopeKey('includeCommands', event.target.checked)}>Include commands</Checkbox>
       <Checkbox checked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => saveScopeKey('includeBotMessages', event.target.checked)}>Include bot messages</Checkbox>
       <Checkbox checked={Boolean(scopePolicy.includePrivateChats)} onChange={(event) => saveScopeKey('includePrivateChats', event.target.checked)}>Include private chats</Checkbox>
@@ -905,12 +914,14 @@ function countLabel(count: number, singular: string, plural?: string): string {
 function scopeArchiveSummary(scope: JsonRecord, policy: JsonRecord): { detail: string; tags: string[] } {
   const scopeId = stringValue(scope.id);
   const archiveAllGroupScopes = policy.archiveAllManagedGroups !== false;
+  const historyFetchAllGroups = policy.historyFetchAllArchivedGroups === true;
   const scopeIds = new Set(asArray(policy.scopeIds).map(String));
   const included = archiveAllGroupScopes || scopeIds.has(scopeId);
   const scopePolicy = asRecord(asRecord(policy.scopePolicies)[scopeId]);
   const retention = typeof policy.retentionDays === 'number' ? `${policy.retentionDays} day retention` : 'indefinite retention';
   const tags = [
     archiveAllGroupScopes ? 'global capture' : included ? 'included' : 'not included',
+    historyFetchAllGroups || scopePolicy.historyFetchEnabled ? 'history fetch' : 'no history fetch',
     retention,
     scopePolicy.includeCommands ? 'commands' : 'no commands'
   ];

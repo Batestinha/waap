@@ -2069,10 +2069,7 @@ async function sendConfiguredGroupHistoryManually(
           deliveryChatId: sent.deliveryChatId,
           ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
           ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
-          ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {}),
-          ...(sent.textSent?.messageId ? { textMessageId: sent.textSent.messageId } : {}),
-          ...(sent.textSent?.remoteChatId ? { textRemoteChatId: sent.textSent.remoteChatId } : {}),
-          ...(sent.textSent?.ack !== undefined ? { textAck: sent.textSent.ack } : {})
+          ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
         }
       });
       results.push({
@@ -2084,10 +2081,7 @@ async function sendConfiguredGroupHistoryManually(
         messageCount: document.messageCount,
         ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
         ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
-        ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {}),
-        ...(sent.textSent?.messageId ? { textMessageId: sent.textSent.messageId } : {}),
-        ...(sent.textSent?.remoteChatId ? { textRemoteChatId: sent.textSent.remoteChatId } : {}),
-        ...(sent.textSent?.ack !== undefined ? { textAck: sent.textSent.ack } : {})
+        ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
       });
     } catch (error) {
       fallbackBatch.push({
@@ -2117,7 +2111,6 @@ async function sendConfiguredGroupHistoryManually(
 interface ManualGroupHistoryBundleSendResult {
   deliveryChatId: string;
   documentSent: OutboundSendResult;
-  textSent?: OutboundSendResult | undefined;
 }
 
 interface PendingManualGroupHistoryFallback {
@@ -2152,15 +2145,12 @@ async function flushManualGroupHistoryFallbacks(
 
   for (const bucket of groupManualHistoryFallbacks(fallbackBatch)) {
     try {
-      const text = formatGroupFallbackMentionText(bucket.text, bucket.mentionedWids);
-      let textSent: OutboundSendResult | undefined;
-      if (text.trim()) {
-        textSent = await transport.sendText(bucket.chatId, text, {
-          waitForServerAck: true,
-          mentionedWids: bucket.mentionedWids
-        });
-      }
-      const documentSent = await transport.sendDocument(bucket.chatId, bucket.file, { waitForServerAck: true });
+      const caption = formatGroupFallbackMentionText(bucket.text, bucket.mentionedWids).trim();
+      const documentSent = await transport.sendDocument(bucket.chatId, bucket.file, {
+        waitForServerAck: true,
+        ...(caption ? { caption } : {}),
+        mentionedWids: bucket.mentionedWids
+      });
       const deliveryChatId = documentSent.deliveryChatId ?? bucket.chatId;
       for (const item of bucket.items) {
         await audit.record({
@@ -2179,10 +2169,7 @@ async function flushManualGroupHistoryFallbacks(
             fallbackMentionedWids: bucket.mentionedWids,
             ...(documentSent.messageId ? { messageId: documentSent.messageId } : {}),
             ...(documentSent.remoteChatId ? { remoteChatId: documentSent.remoteChatId } : {}),
-            ...(documentSent.ack !== undefined ? { ack: documentSent.ack } : {}),
-            ...(textSent?.messageId ? { textMessageId: textSent.messageId } : {}),
-            ...(textSent?.remoteChatId ? { textRemoteChatId: textSent.remoteChatId } : {}),
-            ...(textSent?.ack !== undefined ? { textAck: textSent.ack } : {})
+            ...(documentSent.ack !== undefined ? { ack: documentSent.ack } : {})
           }
         });
         results.push({
@@ -2199,10 +2186,7 @@ async function flushManualGroupHistoryFallbacks(
           fallbackMentionedWids: bucket.mentionedWids,
           ...(documentSent.messageId ? { messageId: documentSent.messageId } : {}),
           ...(documentSent.remoteChatId ? { remoteChatId: documentSent.remoteChatId } : {}),
-          ...(documentSent.ack !== undefined ? { ack: documentSent.ack } : {}),
-          ...(textSent?.messageId ? { textMessageId: textSent.messageId } : {}),
-          ...(textSent?.remoteChatId ? { textRemoteChatId: textSent.remoteChatId } : {}),
-          ...(textSent?.ack !== undefined ? { textAck: textSent.ack } : {})
+          ...(documentSent.ack !== undefined ? { ack: documentSent.ack } : {})
         });
       }
     } catch (error) {
@@ -2267,16 +2251,14 @@ async function sendManualGroupHistoryBundle(
   file: TransportFile,
   text: string | undefined
 ): Promise<ManualGroupHistoryBundleSendResult> {
-  let textSent: OutboundSendResult | undefined;
-  if (text?.trim()) {
-    textSent = await transport.sendText(recipient.chatId, text, { waitForServerAck: true });
-  }
-  const documentChatId = textSent?.deliveryChatId ?? recipient.chatId;
-  const documentSent = await transport.sendDocument(documentChatId, file, { waitForServerAck: true });
+  const caption = text?.trim() ? text : undefined;
+  const documentSent = await transport.sendDocument(recipient.chatId, file, {
+    waitForServerAck: true,
+    ...(caption ? { caption } : {})
+  });
   return {
-    deliveryChatId: documentSent.deliveryChatId ?? documentChatId,
-    documentSent,
-    ...(textSent ? { textSent } : {})
+    deliveryChatId: documentSent.deliveryChatId ?? recipient.chatId,
+    documentSent
   };
 }
 

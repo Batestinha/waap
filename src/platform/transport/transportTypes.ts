@@ -46,6 +46,10 @@ export interface SendMediaOptions extends SendTextOptions {
   waitUntilMsgSent?: boolean | undefined;
 }
 
+export interface SendDocumentOptions extends SendTextOptions {
+  caption?: string | undefined;
+}
+
 export interface ChatMessageFetchOptions {
   limit?: number | undefined;
   fromMe?: boolean | undefined;
@@ -388,7 +392,7 @@ export interface TransportAdapter {
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;
   getQuotedMessageChain?(message: NormalizedMessage, options?: QuotedMessageChainOptions): Promise<NormalizedMessage[]>;
   sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
-  sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
+  sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
   deleteMessage(messageId: string): Promise<void>;
   pinMessage(messageId: string, durationSeconds: number): Promise<void>;
@@ -615,7 +619,7 @@ export class MockTransportAdapter implements TransportAdapter {
     }));
   }
 
-  async sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult> {
+  async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
     const cleanOptions = cleanSendOptions(options);
     this.sent.push({
       chatId,
@@ -903,14 +907,15 @@ function mockSendTextOptions(options: SendTextOptions | undefined, chunkIndex: n
   return Object.keys(chunkOptions).length > 0 ? chunkOptions : undefined;
 }
 
-function cleanSendOptions(options: SendTextOptions | undefined): SendTextOptions | undefined {
-  const clean: SendTextOptions = {
+function cleanSendOptions(options: SendDocumentOptions | undefined): SendDocumentOptions | undefined {
+  const clean: SendDocumentOptions = {
     ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
     ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
     ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {}),
     ...(options?.waitForServerAck ? { waitForServerAck: options.waitForServerAck } : {}),
     ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {}),
-    ...(options?.privateDeliveryFallback ? { privateDeliveryFallback: options.privateDeliveryFallback } : {})
+    ...(options?.privateDeliveryFallback ? { privateDeliveryFallback: options.privateDeliveryFallback } : {}),
+    ...(options?.caption ? { caption: options.caption } : {})
   };
   return Object.keys(clean).length > 0 ? clean : undefined;
 }

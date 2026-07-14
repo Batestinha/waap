@@ -2223,8 +2223,10 @@ describe('operator console', () => {
     expect(app).toContain("preferredColumns={['id', 'kind', 'name'");
     expect(app).toContain('Scope Tree');
     expect(app).toContain('Community member archive access');
+    expect(app).toContain('Command history fetch');
     expect(app).toContain('Global toggle enabled: chat archiving is on for all group scopes.');
     expect(app).toContain('Global toggle enabled: community member access is on for all managed community scopes.');
+    expect(app).toContain('Global toggle enabled: /history fetch is on for all archived groups.');
     expect(app).toContain('Leave blank for indefinite message/search retention.');
     expect(scopesPage).toContain("stringValue(storage.path) !== 'enabled'");
     expect(scopesPage).toContain("confirmTitle: 'Enable plugin for scope'");
@@ -2256,7 +2258,7 @@ describe('operator console', () => {
     expect(app).toContain('Managed Group History Backfill');
     expect(app).toContain('Prepare History');
     expect(app).toContain('Delivery Settings');
-    expect(app).toContain('Message sent with PDF');
+    expect(app).toContain('PDF caption');
     expect(app).toContain('Exempt groups');
     expect(app).toContain('History days');
     expect(app).toContain('Sendable');

@@ -54,6 +54,7 @@
   "help.description.archiveChats": "Lista conversas arquivadas que podes ler.",
   "help.description.archiveSearch": "Pesquisa mensagens arquivadas que podes ler.",
   "help.description.archiveExport": "Exporta uma conversa arquivada que podes ler.",
+  "help.description.historyFetch": "Obtém o histórico do WhatsApp para o arquivo de um grupo ativado.",
   "help.description.ownerNewOwner": "Pede ao owner para aprovar novo acesso de subowner.",
   "help.description.ownerAccept": "Aprova um pedido de subowner pendente.",
   "help.description.ownerRefuse": "Recusa um pedido de subowner pendente.",

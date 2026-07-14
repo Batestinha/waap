@@ -256,6 +256,7 @@ describe('runtime env loading', () => {
     await expect(service.chatArchivePolicy(loadConfig(baseEnv()))).resolves.toEqual({
       archiveAllManagedGroups: false,
       communityMemberAccess: false,
+      historyFetchAllArchivedGroups: false,
       scopeIds: [],
       scopePolicies: {}
     });

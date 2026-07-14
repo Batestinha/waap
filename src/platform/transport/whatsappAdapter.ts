@@ -56,6 +56,7 @@ import type {
   PrivateDeliveryFallback,
   QuotedMessageChainOptions,
   ScheduledEventInput,
+  SendDocumentOptions,
   SendMediaOptions,
   SendPollConfig,
   SendTextOptions,
@@ -597,7 +598,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     };
   }
 
-  async sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult> {
+  async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
     const media = await this.messageMediaFromTransportFile(file, 'sendDocument');
     return this.sendMessageWithPrivateDeliveryFallback({
       operation: 'sendDocument',
@@ -605,15 +606,18 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       content: '',
       sendOptions: {
         media,
+        ...(options?.caption ? { caption: options.caption } : {}),
         sendMediaAsDocument: true,
-        quotedMessageId: options?.quotedMessageId
+        quotedMessageId: options?.quotedMessageId,
+        ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
       },
       verifyOptions: options,
-      fallbackNoticeText: (fallback) => formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
+      fallbackNoticeText: (fallback) => options?.caption ? undefined : formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
       fallbackContent: () => '',
       fallbackSendOptions: (fallback) => ({
         media,
         sendMediaAsDocument: true,
+        ...(options?.caption ? { caption: formatPrivateDeliveryFallbackText(options.caption, fallback.mentionedWids) } : {}),
         ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {})
       })
     });

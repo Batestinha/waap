@@ -61,7 +61,6 @@ interface PluginActionRecipientResolutionAudit {
 interface TextAndDocumentSendResult {
   deliveryChatId: string;
   documentSent: OutboundSendResult;
-  textSent?: OutboundSendResult | undefined;
 }
 
 interface PendingTextAndDocumentGroupFallback {
@@ -682,25 +681,17 @@ export class PluginActionExecutor {
   private async sendTextAndDocument(
     action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>
   ): Promise<TextAndDocumentSendResult> {
-    let textSent: OutboundSendResult | undefined;
-    if (action.text?.trim()) {
-      textSent = await this.deps.transport.sendText(action.chatId, action.text, {
-        ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
-        waitForServerAck: true,
-        ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
-      });
-    }
-    const documentChatId = textSent?.deliveryChatId ?? action.chatId;
-    const documentSent = await this.deps.transport.sendDocument(documentChatId, action.file, {
+    const caption = action.text?.trim() ? action.text : undefined;
+    const documentSent = await this.deps.transport.sendDocument(action.chatId, action.file, {
       ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
       waitForServerAck: true,
+      ...(caption ? { caption } : {}),
       ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
     });
 
     return {
-      deliveryChatId: documentSent.deliveryChatId ?? documentChatId,
-      documentSent,
-      ...(textSent ? { textSent } : {})
+      deliveryChatId: documentSent.deliveryChatId ?? action.chatId,
+      documentSent
     };
   }
 
@@ -719,21 +710,15 @@ export class PluginActionExecutor {
         if (!capabilityCheck.ok) {
           throw new Error(capabilityCheck.reason);
         }
-        const text = formatGroupFallbackMentionText(bucket.text, bucket.mentionedWids);
-        let textSent: OutboundSendResult | undefined;
-        if (text.trim()) {
-          textSent = await this.deps.transport.sendText(bucket.chatId, text, {
-            waitForServerAck: true,
-            mentionedWids: bucket.mentionedWids
-          });
-        }
+        const caption = formatGroupFallbackMentionText(bucket.text, bucket.mentionedWids).trim();
         const documentSent = await this.deps.transport.sendDocument(bucket.chatId, bucket.file, {
-          waitForServerAck: true
+          waitForServerAck: true,
+          ...(caption ? { caption } : {}),
+          mentionedWids: bucket.mentionedWids
         });
         const sent: TextAndDocumentSendResult = {
           deliveryChatId: documentSent.deliveryChatId ?? bucket.chatId,
-          documentSent,
-          ...(textSent ? { textSent } : {})
+          documentSent
         };
         for (const item of bucket.items) {
           await this.auditTextAndDocumentSuccess(item.input, item.action, sent, {
@@ -827,13 +812,7 @@ export class PluginActionExecutor {
         ...(sent.documentSent.ack !== undefined ? { documentAck: sent.documentSent.ack } : {}),
         ...(sent.documentSent.addressMode ? { documentAddressMode: sent.documentSent.addressMode } : {}),
         ...(sent.documentSent.deliveryChatId ? { documentDeliveryChatId: sent.documentSent.deliveryChatId } : {}),
-        ...(sent.documentSent.attempts ? { documentAttempts: sent.documentSent.attempts } : {}),
-        ...(sent.textSent?.messageId ? { textMessageId: sent.textSent.messageId } : {}),
-        ...(sent.textSent?.remoteChatId ? { textRemoteChatId: sent.textSent.remoteChatId } : {}),
-        ...(sent.textSent?.ack !== undefined ? { textAck: sent.textSent.ack } : {}),
-        ...(sent.textSent?.addressMode ? { textAddressMode: sent.textSent.addressMode } : {}),
-        ...(sent.textSent?.deliveryChatId ? { textDeliveryChatId: sent.textSent.deliveryChatId } : {}),
-        ...(sent.textSent?.attempts ? { textAttempts: sent.textSent.attempts } : {})
+        ...(sent.documentSent.attempts ? { documentAttempts: sent.documentSent.attempts } : {})
       }
     });
   }

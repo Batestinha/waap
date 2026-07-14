@@ -19,11 +19,13 @@ export interface ChatArchiveScopePolicy {
   includeBotMessages?: boolean | undefined;
   includeCommands?: boolean | undefined;
   communityMemberAccess?: boolean | undefined;
+  historyFetchEnabled?: boolean | undefined;
 }
 
 export interface ChatArchivePolicy {
   archiveAllManagedGroups?: boolean | undefined;
   communityMemberAccess?: boolean | undefined;
+  historyFetchAllArchivedGroups?: boolean | undefined;
   scopeIds?: string[] | undefined;
   scopePolicies?: Record<string, ChatArchiveScopePolicy> | undefined;
   retentionDays?: number | undefined;
@@ -105,6 +107,14 @@ export interface ChatArchiveChatSummary {
   firstMessageAt?: Date | null | undefined;
   lastMessageAt?: Date | null | undefined;
   retired: boolean;
+}
+
+export interface ChatArchiveGroupContext {
+  chatId: string;
+  groupId: string;
+  displayName?: string | null | undefined;
+  enrollmentStatus?: string | null | undefined;
+  scopeIds: string[];
 }
 
 export interface ChatArchiveSearchResult {
@@ -667,6 +677,68 @@ export class ChatArchiveService {
     );
   }
 
+  async listGroupContexts(): Promise<ChatArchiveGroupContext[]> {
+    const groups = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId
+      },
+      select: {
+        id: true,
+        chatId: true,
+        displayName: true,
+        enrollmentStatus: true,
+        communityMetadata: {
+          select: {
+            linkedParentChatId: true
+          }
+        },
+        scopes: {
+          select: {
+            scopeId: true
+          }
+        }
+      },
+      orderBy: [
+        { displayName: 'asc' },
+        { chatId: 'asc' }
+      ]
+    });
+    return Promise.all(groups.map((group) => this.groupContextFromRecord(group)));
+  }
+
+  async resolveGroupContext(chatIdOrGroupId: string): Promise<ChatArchiveGroupContext | null> {
+    const selector = chatIdOrGroupId.trim();
+    if (!selector) {
+      return null;
+    }
+    const group = await this.db.groupRegistry.findFirst({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        OR: [
+          { chatId: selector },
+          { id: selector }
+        ]
+      },
+      select: {
+        id: true,
+        chatId: true,
+        displayName: true,
+        enrollmentStatus: true,
+        communityMetadata: {
+          select: {
+            linkedParentChatId: true
+          }
+        },
+        scopes: {
+          select: {
+            scopeId: true
+          }
+        }
+      }
+    });
+    return group ? this.groupContextFromRecord(group) : null;
+  }
+
   async redactMessageByWaMsgId(waMsgId: string, redactedAt: Date = new Date()): Promise<ChatArchiveRedactResult> {
     const message = await this.db.waMessage.findFirst({
       where: { runtimeBindingId: this.runtimeBindingId, waMsgId },
@@ -1220,6 +1292,37 @@ export class ChatArchiveService {
     }
     return identitiesByWid;
   }
+
+  private async groupContextFromRecord(group: GroupContextRecord): Promise<ChatArchiveGroupContext> {
+    const inheritedCommunityScopeId = await this.resolveCommunityInheritanceScopeForGroup(
+      group.chatId,
+      group.communityMetadata?.linkedParentChatId ?? undefined
+    );
+    const groupScopeIds = uniqueStrings([
+      ...(inheritedCommunityScopeId ? [inheritedCommunityScopeId] : []),
+      ...group.scopes.map((scope) => scope.scopeId)
+    ]);
+    const scopeIds = groupScopeIds.length > 0 ? await this.resolveEffectiveScopeIds(groupScopeIds) : [];
+    const displayName = archiveChatDisplayName(group.displayName, group.chatId);
+    return {
+      chatId: group.chatId,
+      groupId: group.id,
+      ...(displayName ? { displayName } : {}),
+      enrollmentStatus: group.enrollmentStatus,
+      scopeIds
+    };
+  }
+}
+
+interface GroupContextRecord {
+  id: string;
+  chatId: string;
+  displayName: string | null;
+  enrollmentStatus: EnrollmentStatus;
+  communityMetadata?: {
+    linkedParentChatId: string | null;
+  } | null | undefined;
+  scopes: Array<{ scopeId: string }>;
 }
 
 interface EligibleGroupContext {

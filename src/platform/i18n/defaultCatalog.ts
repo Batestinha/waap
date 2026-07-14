@@ -106,6 +106,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'help.description.archiveChats': 'List archived chats you can read.',
   'help.description.archiveSearch': 'Search archived messages you can read.',
   'help.description.archiveExport': 'Export an archived chat transcript as a document.',
+  'help.description.historyFetch': 'Fetch WhatsApp chat history into the archive for an enabled group.',
   'help.description.pluginList': 'List registry, installation, and scope enablement state for operational plugins.',
   'help.description.pluginRegistry': 'List configured plugin registry entries and versions.',
   'help.description.pluginInstall': 'Install a plugin package from the configured registry without enabling it.',

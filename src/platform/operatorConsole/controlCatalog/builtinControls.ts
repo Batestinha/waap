@@ -250,6 +250,7 @@ export const BOT_PROFILE_CONFIG_CONTROL_KEYS = [
 export const CHAT_ARCHIVE_CONTROL_PATHS = [
   'archiveAllManagedGroups',
   'communityMemberAccess',
+  'historyFetchAllArchivedGroups',
   'scopeIds',
   'retentionDays'
 ] as const;
@@ -304,6 +305,7 @@ export const builtinControls: ControlDescriptor[] = [
 
   runtimeSetting({ path: 'archiveAllManagedGroups', label: 'Turn on chat archiving for all group scopes', description: 'Automatically archive every enrolled managed group. When enabled, this overrides scope-level archive toggles that are turned off.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   runtimeSetting({ path: 'communityMemberAccess', label: 'Turn on community member access for all managed community scopes', description: 'Allow current community members to view and export child-group archives. When enabled, this overrides scope-level member-access toggles that are turned off.', order: 15, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeSetting({ path: 'historyFetchAllArchivedGroups', label: 'Turn on command history fetch for all archived groups', description: 'Allow /history fetch to replay WhatsApp history for any readable archived group. When disabled, only scopes with history fetch enabled can use it.', order: 18, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
   runtimeSetting({ path: 'scopeIds', label: 'Included scopes', description: 'Manual archive capture scope list used when automatic managed-group capture is off.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),
   runtimeSetting({ path: 'retentionDays', label: 'Retention', description: 'Retain archived chat documents for this many days. Leave blank for indefinite message/search retention; bulky media still follows its separate large-media retention rule.', order: 80, schema: { type: 'number', unit: 'days', min: 1, max: 3650 }, ui: { widget: 'number' }, defaultValue: 90 }),
 
