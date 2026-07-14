@@ -4,6 +4,36 @@ import { communityPermanentMemberTagManifest } from '../../../../src/plugins/off
 import { runtimeContext } from './testUtils';
 
 describe('official.community-permanent-member-tag', () => {
+  it('sets the configured member tag when a group becomes covered by a scope', async () => {
+    const hooks = createCommunityPermanentMemberTagHooks(runtimeContext({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      manifest: communityPermanentMemberTagManifest,
+      config: {
+        memberTag: 'Sou um bot.'
+      }
+    }));
+
+    await expect(hooks.onGroupScopeCovered?.({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE',
+      receivedAt: new Date('2026-07-13T10:00:00Z'),
+      chatId: 'group@g.us',
+      source: 'community-inheritance',
+      communityGroupWid: 'community@g.us',
+      linkedParentChatId: 'community@g.us',
+      previousEnrollmentStatus: 'DISCOVERED',
+      newEnrollmentStatus: 'ENROLLED'
+    })).resolves.toEqual([{
+      type: 'group.setMemberTag',
+      groupWid: 'group@g.us',
+      tag: 'Sou um bot.',
+      reason: communityPermanentMemberTagManifest.pluginId
+    }]);
+  });
+
   it('sets the configured member tag when the bot joins a covered group', async () => {
     const hooks = createCommunityPermanentMemberTagHooks(runtimeContext({
       pluginId: communityPermanentMemberTagManifest.pluginId,

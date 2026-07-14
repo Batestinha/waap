@@ -189,7 +189,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     commands: ['/gm community-inherit'],
     mutation: 'durable',
     dangerous: true,
-    runtime: 'operator-console',
+    runtime: 'bot',
     status: 'implemented',
     confirmation: { required: true }
   }),
@@ -201,7 +201,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     commands: ['/gm community-map'],
     mutation: 'durable',
     dangerous: true,
-    runtime: 'operator-console',
+    runtime: 'bot',
     status: 'implemented',
     confirmation: { required: true }
   }),
@@ -562,24 +562,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     runtime: 'operator-console',
     status: 'implemented'
   }),
-  action({
-    id: 'official.community-permanent-member-tag.applyScope',
-    title: 'Apply permanent member tag',
-    description: 'Apply the configured bot member tag to every covered group in a scope.',
-    domain: 'official-plugin-settings',
-    commands: [],
-    mutation: 'durable',
-    permission: 'plugin.configure',
-    runtime: 'bot',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        scopeId: { type: 'string', required: true }
-      }
-    }
-  }),
-
   ...([
     ['plugin.list', '/plugin list', 'Read plugin instances.'],
     ['plugin.registry', '/plugin registry', 'Read plugin registry metadata.'],

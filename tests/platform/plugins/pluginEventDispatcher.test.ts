@@ -222,6 +222,55 @@ describe('PluginEventDispatcher', () => {
       actions: [{ type: 'audit.record', action: 'seen' }]
     }));
   });
+
+  it('dispatches group scope coverage events to subscribed plugins', async () => {
+    const onGroupScopeCovered = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'covered' }]);
+    const skipped = vi.fn();
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('coverage.plugin', ['group.scope.covered'], { onGroupScopeCovered }),
+        plugin('message.plugin', ['message'], { onGroupScopeCovered: skipped })
+      ],
+      manager: managerMock({ enabled: { 'coverage.plugin': true, 'message.plugin': true } }),
+      actionExecutor
+    });
+
+    await dispatcher.dispatchGroupScopeCovered({
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      groupDisplayName: 'Group',
+      managementMode: 'MANAGE',
+      source: 'community-inheritance',
+      communityGroupWid: 'community@g.us',
+      linkedParentChatId: 'community@g.us',
+      previousEnrollmentStatus: 'DISCOVERED',
+      newEnrollmentStatus: 'ENROLLED',
+      previousManagementMode: 'OBSERVE',
+      newManagementMode: 'MANAGE'
+    });
+
+    expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'coverage.plugin',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      chatId: 'group@g.us',
+      groupDisplayName: 'Group',
+      source: 'community-inheritance',
+      communityGroupWid: 'community@g.us'
+    }));
+    expect(skipped).not.toHaveBeenCalled();
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'coverage.plugin',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE',
+      actions: [{ type: 'audit.record', action: 'covered' }]
+    }));
+  });
 });
 
 function dispatcherFor(input: {

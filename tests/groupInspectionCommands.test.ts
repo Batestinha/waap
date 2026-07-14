@@ -948,6 +948,7 @@ describe('group inspection commands', () => {
             return {
               id: 'child-group',
               chatId: GROUP_CHAT_ID,
+              displayName: 'Child Group',
               enrollmentStatus: EnrollmentStatus.DISCOVERED,
               managementMode: ManagementMode.OBSERVE
             };
@@ -1004,7 +1005,8 @@ describe('group inspection commands', () => {
         }
       }
     );
-    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
+    const onGroupScopeCovered = vi.fn();
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { onGroupScopeCovered });
 
     await manager.discover(transport);
 
@@ -1032,6 +1034,20 @@ describe('group inspection commands', () => {
         newStatus: EnrollmentStatus.ENROLLED,
         mode: ManagementMode.MANAGE
       })
+    }));
+    expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-community',
+      groupId: 'child-group',
+      groupWid: GROUP_CHAT_ID,
+      groupDisplayName: 'Child Group',
+      managementMode: ManagementMode.MANAGE,
+      source: 'community-inheritance',
+      communityGroupWid: communityChatId,
+      linkedParentChatId: communityChatId,
+      previousEnrollmentStatus: EnrollmentStatus.DISCOVERED,
+      newEnrollmentStatus: EnrollmentStatus.ENROLLED,
+      previousManagementMode: ManagementMode.OBSERVE,
+      newManagementMode: ManagementMode.MANAGE
     }));
   });
 

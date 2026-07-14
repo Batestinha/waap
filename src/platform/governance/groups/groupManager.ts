@@ -189,6 +189,25 @@ export type CommunityInheritancePolicyMutationResult =
   | { kind: 'invalid-scope-kind'; scopeId: string; scopeKind: ScopeKind }
   | { kind: 'updated'; policy: CommunityInheritancePolicySummary };
 
+export interface GroupScopeCoveredEvent {
+  scopeId: string;
+  groupId: string;
+  groupWid: string;
+  groupDisplayName?: string | undefined;
+  managementMode: ManagementMode;
+  source: 'community-inheritance';
+  communityGroupWid: string;
+  linkedParentChatId: string;
+  previousEnrollmentStatus: EnrollmentStatus;
+  newEnrollmentStatus: EnrollmentStatus;
+  previousManagementMode: ManagementMode;
+  newManagementMode: ManagementMode;
+}
+
+export interface GroupManagerOptions {
+  onGroupScopeCovered?: ((event: GroupScopeCoveredEvent) => Promise<void> | void) | undefined;
+}
+
 export class GroupManager {
   private readonly identities: IdentityRepository;
   private readonly access: IdentityAccessService;
@@ -197,7 +216,8 @@ export class GroupManager {
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId),
+    private readonly options: GroupManagerOptions = {}
   ) {
     this.identities = new IdentityRepository(db);
     this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
@@ -1431,6 +1451,7 @@ export class GroupManager {
         select: {
           id: true,
           chatId: true,
+          displayName: true,
           enrollmentStatus: true,
           managementMode: true
         }
@@ -1477,12 +1498,14 @@ export class GroupManager {
     });
     const shouldEnroll = group.enrollmentStatus !== EnrollmentStatus.ENROLLED;
     const shouldInheritMode = group.managementMode !== communityGroup.managementMode;
+    const nextEnrollmentStatus = shouldEnroll ? EnrollmentStatus.ENROLLED : group.enrollmentStatus;
+    const nextManagementMode = shouldEnroll || shouldInheritMode ? communityGroup.managementMode : group.managementMode;
     if (shouldEnroll || shouldInheritMode) {
       await this.db.groupRegistry.update({
         where: { id: group.id },
         data: {
-          enrollmentStatus: EnrollmentStatus.ENROLLED,
-          managementMode: communityGroup.managementMode
+          enrollmentStatus: nextEnrollmentStatus,
+          managementMode: nextManagementMode
         }
       });
     }
@@ -1510,12 +1533,28 @@ export class GroupManager {
           communityChatId: communityGroup.chatId,
           communityScopeId: communityScope.id,
           previousStatus: group.enrollmentStatus,
-          newStatus: shouldEnroll ? EnrollmentStatus.ENROLLED : group.enrollmentStatus,
+          newStatus: nextEnrollmentStatus,
           previousManagementMode: group.managementMode,
-          newManagementMode: shouldEnroll || shouldInheritMode ? communityGroup.managementMode : group.managementMode,
-          mode: shouldEnroll || shouldInheritMode ? communityGroup.managementMode : group.managementMode,
+          newManagementMode: nextManagementMode,
+          mode: nextManagementMode,
           linkedParentChatId
         }
+      });
+    }
+    if (shouldEnroll || !existingLink) {
+      await this.options.onGroupScopeCovered?.({
+        scopeId: communityScope.id,
+        groupId: group.id,
+        groupWid: group.chatId,
+        ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
+        managementMode: nextManagementMode,
+        source: 'community-inheritance',
+        communityGroupWid: communityGroup.chatId,
+        linkedParentChatId,
+        previousEnrollmentStatus: group.enrollmentStatus,
+        newEnrollmentStatus: nextEnrollmentStatus,
+        previousManagementMode: group.managementMode,
+        newManagementMode: nextManagementMode
       });
     }
   }

@@ -32,7 +32,7 @@ import { PermissionManager } from '../../platform/governance/permissions/permiss
 import { registerPermissionCommands } from '../../adminBot/commands/permissionCommands';
 import { AccountManager } from '../../platform/governance/accounts/accountManager';
 import { registerAccountCommands } from '../../adminBot/commands/accountCommands';
-import { GroupManager } from '../../platform/governance/groups/groupManager';
+import { GroupManager, type GroupScopeCoveredEvent } from '../../platform/governance/groups/groupManager';
 import {
   decommissionManagedGroup,
   markDecommissionedGroupsLeftForArchiveLineage,
@@ -105,10 +105,6 @@ import {
   DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
   parseSendGroupHistoryConfig
 } from '../../plugins/official/send-group-history/config';
-import {
-  COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID,
-  parseCommunityPermanentMemberTagConfig
-} from '../../plugins/official/community-permanent-member-tag/config';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginCancellationRegistration, PluginCommandContext } from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
@@ -182,7 +178,26 @@ async function main(): Promise<void> {
   const subownerManager = new SubownerManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const accountManager = new AccountManager(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
-  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+  let pluginEventDispatcher: PluginEventDispatcher | undefined;
+  const dispatchGroupScopeCovered = async (event: GroupScopeCoveredEvent) => {
+    await pluginEventDispatcher?.dispatchGroupScopeCovered({
+      scopeId: event.scopeId,
+      groupId: event.groupId,
+      groupWid: event.groupWid,
+      ...(event.groupDisplayName ? { groupDisplayName: event.groupDisplayName } : {}),
+      managementMode: event.managementMode,
+      source: event.source,
+      communityGroupWid: event.communityGroupWid,
+      linkedParentChatId: event.linkedParentChatId,
+      previousEnrollmentStatus: event.previousEnrollmentStatus,
+      newEnrollmentStatus: event.newEnrollmentStatus,
+      previousManagementMode: event.previousManagementMode,
+      newManagementMode: event.newManagementMode
+    });
+  };
+  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID, {
+    onGroupScopeCovered: dispatchGroupScopeCovered
+  });
   const pluginCommunityOperations = createPluginCommunityOperations({
     db: prisma,
     botProfileId: config.BOT_PROFILE_ID,
@@ -211,7 +226,6 @@ async function main(): Promise<void> {
       configFor: async (pluginId, scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
     }, input);
   const privateRecipientResolver = new PrivateRecipientResolver(prisma, transport, logger);
-  let pluginEventDispatcher: PluginEventDispatcher | undefined;
   const finalizeGroupDecommission = async (
     result: DecommissionManagedGroupResult,
     source: PluginGroupDecommissionSource
@@ -1579,6 +1593,14 @@ const runtimeActionSchemas = {
     scopeId: z.string().trim().min(1),
     chatId: runtimeGroupChatIdSchema
   }),
+  groupCommunityInherit: z.object({
+    chatId: runtimeGroupChatIdSchema,
+    enabled: z.boolean()
+  }),
+  groupCommunityMap: z.object({
+    chatId: runtimeGroupChatIdSchema,
+    scopeId: z.string().trim().min(1)
+  }),
   chatArchiveReplay: z.object({
     chatId: runtimeGroupChatIdSchema.optional(),
     chatIds: z.array(runtimeGroupChatIdSchema).optional(),
@@ -1599,9 +1621,6 @@ const runtimeActionSchemas = {
     actorWid: z.string().trim().min(1).optional(),
     actorLabel: z.string().trim().min(1).optional()
   }).strict(),
-  permanentMemberTagApplyScope: z.object({
-    scopeId: z.string().trim().min(1)
-  }),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
   })
@@ -1644,8 +1663,6 @@ function createRuntimeAdminActions(input: {
       switch (actionId) {
         case 'official.community-events.adopt':
           return input.officialEventsAdopt(body);
-        case 'official.community-permanent-member-tag.applyScope':
-          return applyPermanentMemberTagToScope(body, input);
         case 'official.send-group-history.manualSend':
           return sendConfiguredGroupHistoryManually(body, input);
         case 'group.discover': {
@@ -1753,6 +1770,14 @@ function createRuntimeAdminActions(input: {
         }
         case 'group.health':
           return { text: await input.groups.health(runtimeActionSchemas.groupChat.parse(body).chatId, input.transport) };
+        case 'group.communityInherit': {
+          const parsed = runtimeActionSchemas.groupCommunityInherit.parse(body);
+          return input.groups.setCommunityInheritanceEnabled(parsed.chatId, parsed.enabled, OPERATOR_CONSOLE_ACTOR_WID, input.transport);
+        }
+        case 'group.communityMap': {
+          const parsed = runtimeActionSchemas.groupCommunityMap.parse(body);
+          return input.groups.mapCommunityInheritanceScope(parsed.chatId, parsed.scopeId, OPERATOR_CONSOLE_ACTOR_WID, input.transport);
+        }
         case 'group.settings.update': {
           const parsed = runtimeActionSchemas.groupSettings.parse(body);
           if (parsed.subject !== undefined) {
@@ -1955,99 +1980,6 @@ function createRuntimeAdminActions(input: {
           throw httpError(404, `Unknown runtime admin action: ${actionId}`);
       }
     }
-  };
-}
-
-async function applyPermanentMemberTagToScope(
-  body: unknown,
-  input: {
-    transport: TransportAdapter;
-    pluginManager: PluginManager;
-    scopeResolver: PluginScopeResolver;
-    audit: PrismaAuditLogger;
-  }
-): Promise<unknown> {
-  const parsed = runtimeActionSchemas.permanentMemberTagApplyScope.parse(body);
-  const pluginConfig = parseCommunityPermanentMemberTagConfig(
-    (await input.pluginManager.resolveConfig(COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID, parsed.scopeId)).config
-  );
-  const pluginEnabled = await input.pluginManager.isEnabled(COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID, parsed.scopeId);
-  const memberTag = pluginConfig.memberTag.trim();
-  if (!pluginEnabled || !memberTag) {
-    return {
-      scopeId: parsed.scopeId,
-      enabled: pluginEnabled,
-      memberTagConfigured: Boolean(memberTag),
-      appliedCount: 0,
-      skippedCount: 0,
-      failedCount: 0,
-      results: []
-    };
-  }
-
-  const exemptGroupChatIds = new Set(pluginConfig.exemptGroupChatIds);
-  const groups = await input.scopeResolver.resolveGroupsForEffectiveScope(parsed.scopeId);
-  const results = [];
-  for (const group of groups) {
-    if (exemptGroupChatIds.has(group.groupWid)) {
-      results.push({
-        chatId: group.groupWid,
-        displayName: group.groupDisplayName,
-        status: 'skipped',
-        reason: 'exempt'
-      });
-      continue;
-    }
-    try {
-      const capabilities = await input.transport.getGroupCapabilities(group.groupWid);
-      if (!capabilities.botIsMember) {
-        results.push({
-          chatId: group.groupWid,
-          displayName: group.groupDisplayName,
-          status: 'skipped',
-          reason: 'bot-not-member'
-        });
-        continue;
-      }
-      await input.transport.setGroupMemberTag(group.groupWid, memberTag);
-      results.push({
-        chatId: group.groupWid,
-        displayName: group.groupDisplayName,
-        status: 'applied'
-      });
-    } catch (error) {
-      results.push({
-        chatId: group.groupWid,
-        displayName: group.groupDisplayName,
-        status: 'failed',
-        reason: error instanceof Error ? error.message : String(error)
-      });
-    }
-  }
-
-  const appliedCount = results.filter((result) => result.status === 'applied').length;
-  const skippedCount = results.filter((result) => result.status === 'skipped').length;
-  const failedCount = results.filter((result) => result.status === 'failed').length;
-  await input.audit.record({
-    scopeId: parsed.scopeId,
-    action: 'community-permanent-member-tag.apply_scope',
-    targetJson: {
-      pluginId: COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID,
-      scopeId: parsed.scopeId
-    },
-    metadataJson: {
-      appliedCount,
-      skippedCount,
-      failedCount,
-      groupCount: results.length
-    }
-  });
-  return {
-    scopeId: parsed.scopeId,
-    appliedCount,
-    skippedCount,
-    failedCount,
-    results
   };
 }
 

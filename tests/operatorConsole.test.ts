@@ -232,18 +232,14 @@ describe('operator console', () => {
     ]));
     const scopesModule = manifest.modules.find((module) => module.id === 'scopes');
     expect(scopesModule).toBeTruthy();
-    const permanentMemberTagApplyAction = (scopesModule?.actions ?? []).find((action) => action.id === 'official.community-permanent-member-tag.applyScope');
-    expect(permanentMemberTagApplyAction).toEqual(expect.objectContaining({
-      title: 'Apply permanent member tag',
-      domain: 'official-plugin-settings',
-      runtime: 'bot',
-      inputSchema: expect.objectContaining({
-        properties: expect.objectContaining({
-          scopeId: expect.objectContaining({ type: 'string', required: true })
-        })
-      })
-    }));
-    expect(permanentMemberTagApplyAction?.dangerous).not.toBe(true);
+    const groupsModule = manifest.modules.find((module) => module.id === 'groups');
+    expect(groupsModule?.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'group.communityInherit', runtime: 'bot', dangerous: true }),
+      expect.objectContaining({ id: 'group.communityMap', runtime: 'bot', dangerous: true })
+    ]));
+    expect(scopesModule?.actions).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'official.community-permanent-member-tag.applyScope' })
+    ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-sessions')).toMatchObject({
       title: 'WhatsApp Accounts',
       apiPath: '/api/v1/profiles',

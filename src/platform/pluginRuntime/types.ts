@@ -258,6 +258,18 @@ export interface PluginParticipantChangeEvent extends PluginBaseEvent {
   raw?: unknown | undefined;
 }
 
+export interface PluginGroupScopeCoveredEvent extends PluginBaseEvent {
+  chatId: string;
+  groupDisplayName?: string | undefined;
+  source: 'community-inheritance';
+  communityGroupWid?: string | undefined;
+  linkedParentChatId?: string | undefined;
+  previousEnrollmentStatus?: string | undefined;
+  newEnrollmentStatus?: string | undefined;
+  previousManagementMode?: string | undefined;
+  newManagementMode?: string | undefined;
+}
+
 export interface PluginPollVotePluginEvent extends PluginBaseEvent {
   vote: PollVoteUpdate;
 }
@@ -283,6 +295,9 @@ export interface PluginRuntimeHooks {
   onMessage?(event: PluginMessageEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onParticipantChange?(
     event: PluginParticipantChangeEvent
+  ): Promise<PluginAction[] | void> | PluginAction[] | void;
+  onGroupScopeCovered?(
+    event: PluginGroupScopeCoveredEvent
   ): Promise<PluginAction[] | void> | PluginAction[] | void;
   onPollVote?(event: PluginPollVotePluginEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onPluginJob?(job: PluginJobEvent): Promise<PluginAction[] | void> | PluginAction[] | void;

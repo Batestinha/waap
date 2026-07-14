@@ -20,6 +20,7 @@ import type {
   BotPlugin,
   PluginGroupDecommissionedEvent,
   PluginGroupDecommissionSource,
+  PluginGroupScopeCoveredEvent,
   PluginJobEvent,
   PluginMessageEvent,
   PluginParticipantChangeEvent,
@@ -140,6 +141,22 @@ export interface DispatchPluginParticipantChangeInput {
   receivedAt?: Date | undefined;
 }
 
+export interface DispatchGroupScopeCoveredInput {
+  scopeId: string;
+  groupId: string;
+  groupWid: string;
+  groupDisplayName?: string | undefined;
+  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  source: 'community-inheritance';
+  communityGroupWid?: string | undefined;
+  linkedParentChatId?: string | undefined;
+  previousEnrollmentStatus?: string | undefined;
+  newEnrollmentStatus?: string | undefined;
+  previousManagementMode?: string | undefined;
+  newManagementMode?: string | undefined;
+  receivedAt?: Date | undefined;
+}
+
 export interface DispatchPluginPollVoteInput {
   vote: PollVoteUpdate;
   receivedAt?: Date | undefined;
@@ -242,6 +259,38 @@ export class PluginEventDispatcher {
         ...(input.botWids ? { botWids: input.botWids } : {}),
         action: input.event.action,
         raw: input.event.raw
+      })
+    });
+  }
+
+  async dispatchGroupScopeCovered(input: DispatchGroupScopeCoveredInput): Promise<void> {
+    const scope: DispatchScope = {
+      scopeId: input.scopeId,
+      groupId: input.groupId,
+      groupWid: input.groupWid,
+      ...(input.groupDisplayName ? { groupDisplayName: input.groupDisplayName } : {}),
+      ...(input.managementMode ? { managementMode: input.managementMode } : {})
+    };
+    await this.dispatchToPlugins({
+      subscription: 'group.scope.covered',
+      hookName: 'onGroupScopeCovered',
+      scopes: [scope],
+      buildEvent: (plugin): PluginGroupScopeCoveredEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: input.scopeId,
+        groupId: input.groupId,
+        groupWid: input.groupWid,
+        ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+        receivedAt: input.receivedAt ?? new Date(),
+        chatId: input.groupWid,
+        ...(input.groupDisplayName ? { groupDisplayName: input.groupDisplayName } : {}),
+        source: input.source,
+        ...(input.communityGroupWid ? { communityGroupWid: input.communityGroupWid } : {}),
+        ...(input.linkedParentChatId ? { linkedParentChatId: input.linkedParentChatId } : {}),
+        ...(input.previousEnrollmentStatus ? { previousEnrollmentStatus: input.previousEnrollmentStatus } : {}),
+        ...(input.newEnrollmentStatus ? { newEnrollmentStatus: input.newEnrollmentStatus } : {}),
+        ...(input.previousManagementMode ? { previousManagementMode: input.previousManagementMode } : {}),
+        ...(input.newManagementMode ? { newManagementMode: input.newManagementMode } : {})
       })
     });
   }

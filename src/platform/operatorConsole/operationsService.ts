@@ -233,8 +233,6 @@ const actionSchemas = {
   groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
   groupMode: z.object({ chatId: groupChatIdSchema, mode: z.nativeEnum(ManagementMode) }),
   groupChat: z.object({ chatId: groupChatIdSchema }),
-  groupCommunityInherit: z.object({ chatId: groupChatIdSchema, enabled: z.boolean() }),
-  groupCommunityMap: z.object({ chatId: groupChatIdSchema, scopeId: z.string().min(1) }),
   subownerTargets: z.object({
     targetWids: z.array(z.string().trim().min(1)).min(1)
   }).transform((input) => ({
@@ -1249,17 +1247,6 @@ export class OperatorConsoleOperationsService {
         const context = await this.runtimeContextFromBody(body);
         return this.groupManagerForRuntime(context).getCommunityInheritancePolicy(actionSchemas.groupChat.parse(body).chatId);
       }
-      case 'group.communityInherit': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.groupCommunityInherit.parse(body);
-        return this.groupManagerForRuntime(context).setCommunityInheritanceEnabled(input.chatId, input.enabled, OPERATOR_CONSOLE_ACTOR_WID);
-      }
-      case 'group.communityMap': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.groupCommunityMap.parse(body);
-        return this.groupManagerForRuntime(context).mapCommunityInheritanceScope(input.chatId, input.scopeId, OPERATOR_CONSOLE_ACTOR_WID);
-      }
-
       case 'subowner.list': {
         const context = await this.runtimeContextFromBody(body);
         return this.subownerManagerForRuntime(context).listSubowners();
