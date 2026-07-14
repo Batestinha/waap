@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createCommunityPermanentMemberTagHooks } from '../../../../src/plugins/official/community-permanent-member-tag/hooks';
+import {
+  COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
+  createCommunityPermanentMemberTagHooks
+} from '../../../../src/plugins/official/community-permanent-member-tag/hooks';
 import { communityPermanentMemberTagManifest } from '../../../../src/plugins/official/community-permanent-member-tag/manifest';
 import { runtimeContext } from './testUtils';
 
@@ -32,6 +35,74 @@ describe('official.community-permanent-member-tag', () => {
       tag: 'Sou um bot.',
       reason: communityPermanentMemberTagManifest.pluginId
     }]);
+  });
+
+  it('reconciles all covered groups for an enabled scope using each group scope config', async () => {
+    const hooks = createCommunityPermanentMemberTagHooks(runtimeContext({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      manifest: communityPermanentMemberTagManifest,
+      configFor: async (scopeId) => scopeId === 'scope-child'
+        ? {
+            memberTag: 'Child tag'
+          }
+        : {
+            memberTag: 'Parent tag',
+            exemptGroupChatIds: ['exempt@g.us']
+          },
+      coveredGroupsForScope: async (scopeId) => {
+        expect(scopeId).toBe('scope-parent');
+        return [
+          {
+            scopeId: 'scope-child',
+            groupId: 'group-1',
+            groupWid: 'group@g.us',
+            managementMode: 'MANAGE'
+          },
+          {
+            scopeId: 'scope-parent',
+            groupId: 'group-2',
+            groupWid: 'exempt@g.us',
+            managementMode: 'MANAGE'
+          }
+        ];
+      }
+    }));
+
+    await expect(hooks.onPluginJob?.({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      scopeId: 'scope-parent',
+      receivedAt: new Date('2026-07-14T10:00:00Z'),
+      jobName: COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
+      payload: { trigger: 'runtime-ready' },
+      runAt: new Date('2026-07-14T10:00:00Z')
+    })).resolves.toEqual([{
+      type: 'group.setMemberTag',
+      groupWid: 'group@g.us',
+      tag: 'Child tag',
+      reason: communityPermanentMemberTagManifest.pluginId
+    }]);
+  });
+
+  it('ignores unrelated plugin jobs', async () => {
+    const hooks = createCommunityPermanentMemberTagHooks(runtimeContext({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      manifest: communityPermanentMemberTagManifest,
+      config: {
+        memberTag: 'Sou um bot.'
+      },
+      coveredGroupsForScope: async () => {
+        throw new Error('coveredGroupsForScope should not be called');
+      }
+    }));
+
+    await expect(hooks.onPluginJob?.({
+      pluginId: communityPermanentMemberTagManifest.pluginId,
+      scopeId: 'scope-1',
+      receivedAt: new Date('2026-07-14T10:00:00Z'),
+      jobName: 'other-job',
+      payload: {},
+      runAt: new Date('2026-07-14T10:00:00Z')
+    })).resolves.toBeUndefined();
   });
 
   it('sets the configured member tag when the bot joins a covered group', async () => {

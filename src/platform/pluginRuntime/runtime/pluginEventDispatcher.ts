@@ -90,6 +90,7 @@ export interface PluginEventDispatcherDeps {
   resolvePrivateRecipient?: ((wid: string) => Promise<PrivateRecipientResolution>) | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
+  coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
   doasPublishPoll?: NonNullable<PluginRuntimeContext['doasPublishPoll']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
@@ -492,6 +493,7 @@ export class PluginEventDispatcher {
       ...(this.deps.resolvePrivateRecipient ? { resolvePrivateRecipient: this.deps.resolvePrivateRecipient } : {}),
       ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
       ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
+      ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
       ...(this.deps.doasPublishPoll ? { doasPublishPoll: this.deps.doasPublishPoll } : {}),
       ...(exportChatArchive ? {
         exportChatArchive: async (input: PluginChatArchiveExportInput) => {

@@ -71,6 +71,14 @@ export interface PluginRuntimeCatalog {
   configFor(pluginId: string, scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
 }
 
+export interface PluginCoveredGroup {
+  scopeId: string;
+  groupId: string;
+  groupWid: string;
+  groupDisplayName?: string | undefined;
+  managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
+}
+
 export interface PluginChatArchiveExportInput {
   scopeId: string;
   actorWid: string;
@@ -109,6 +117,7 @@ export interface PluginRuntimeContext {
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
+  coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
   doasPublishPoll?(input: DoasPollPublishInput): Promise<OutboundSendResult>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;

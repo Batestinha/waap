@@ -53,6 +53,8 @@ export function runtimeContext(input: {
   resolvePrivateRecipient?: ((wid: string) => Promise<PrivateRecipientResolution>) | undefined;
   commandInventory?: (() => RegisteredCommand[]) | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
+  configFor?: PluginRuntimeContext['configFor'] | undefined;
+  coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<PluginGroupCapabilities | undefined>) | undefined;
   explainPermission?: ((input: {
     actorWid: string;
@@ -77,12 +79,13 @@ export function runtimeContext(input: {
     ephemeralStore: input.ephemeralStore ?? new MemoryPluginEphemeralStore(input.pluginId),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n,
-    configFor: vi.fn().mockResolvedValue(input.config ?? {}),
+    configFor: input.configFor ?? vi.fn().mockResolvedValue(input.config ?? {}),
     enabledFor: vi.fn().mockResolvedValue(true),
     ...(input.resolvePrivateRecipient ? { resolvePrivateRecipient: input.resolvePrivateRecipient } : {}),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive } : {}),
     ...(input.commandInventory ? { commandInventory: input.commandInventory } : {}),
     ...(input.catalog ? { catalog: input.catalog } : {}),
+    ...(input.coveredGroupsForScope ? { coveredGroupsForScope: input.coveredGroupsForScope } : {}),
     ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
     ...(input.explainPermission ? { explainPermission: input.explainPermission } : {})
   };

@@ -64,6 +64,7 @@ export interface PluginCommandContext {
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
+  coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   doasPublishPoll?(input: DoasPollPublishInput): Promise<OutboundSendResult>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;

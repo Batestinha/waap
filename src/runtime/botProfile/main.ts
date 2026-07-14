@@ -101,6 +101,8 @@ import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
 import { handleEventGroupTitleChangeIntent } from '../../plugins/official/community-events/commands';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
+import { COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID } from '../../plugins/official/community-permanent-member-tag/config';
+import { COMMUNITY_MEMBER_TAG_RECONCILE_JOB } from '../../plugins/official/community-permanent-member-tag/hooks';
 import {
   DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
   parseSendGroupHistoryConfig
@@ -373,6 +375,7 @@ async function main(): Promise<void> {
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
+    coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     doasPublishPoll,
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     ...pluginCommunityOperations,
@@ -1310,6 +1313,7 @@ async function main(): Promise<void> {
         await ownerManager.handleBotReady(botWid);
         await permissionManager.seedDefaults();
         await pluginManager.syncDefinitions();
+        await scheduleCommunityMemberTagReconciliation(pluginManager, queue);
         await scheduleContactRefresh(queue);
         startEmbeddedWorker();
         startCapabilityRefreshTimer();
@@ -2728,6 +2732,30 @@ async function groupBelongsToResolvedScope(
     }
   }
   return false;
+}
+
+async function scheduleCommunityMemberTagReconciliation(
+  pluginManager: PluginManager,
+  queue: ReturnType<typeof createJobQueue>
+): Promise<void> {
+  const scopes = await pluginManager.listEnabledScopes(COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID);
+  for (const scope of scopes) {
+    await enqueuePluginJob(queue, {
+      pluginId: COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID,
+      jobName: COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
+      scopeId: scope.scopeId,
+      payload: {
+        trigger: 'runtime-ready'
+      }
+    });
+  }
+  if (scopes.length > 0) {
+    logger.info({
+      pluginId: COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID,
+      jobName: COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
+      scopeCount: scopes.length
+    }, 'Scheduled community member tag reconciliation');
+  }
 }
 
 function uniqueNonEmptyStrings(values: Array<string | undefined>): string[] {
