@@ -44,6 +44,26 @@ describe('official.community-subgroups', () => {
     expect(result.pluginActions).toBeUndefined();
   });
 
+  it('delegates event-owned title changes before emitting a subject action', async () => {
+    const handleGroupTitleChangeIntent = vi.fn(async () => ({
+      handled: true,
+      text: 'event update started'
+    }));
+    const harness = createHarness({ handleGroupTitleChangeIntent });
+
+    const result = await harness.run('/title Bloco em Eden: terca-feira 14-07-26');
+
+    expect(result.pluginActions).toBeUndefined();
+    expect(result.text).toBe('event update started');
+    expect(handleGroupTitleChangeIntent).toHaveBeenCalledWith(expect.objectContaining({
+      sourcePluginId: communitySubgroupsPlugin.manifest.pluginId,
+      requestedTitle: 'Bloco em Eden: terca-feira 14-07-26',
+      commandContext: expect.objectContaining({
+        groupWid: 'group@g.us'
+      })
+    }));
+  });
+
   it('requires quoted replies for unpin and emits message unpin actions', async () => {
     const harness = createHarness();
 
@@ -166,6 +186,7 @@ function createHarness(input: {
   config?: Record<string, unknown> | undefined;
   metadata?: GroupMetadataSnapshot | undefined;
   createManagedCommunitySubgroup?: ReturnType<typeof vi.fn> | undefined;
+  handleGroupTitleChangeIntent?: ReturnType<typeof vi.fn> | undefined;
 } = {}) {
   const guard = {
     authorize: vi.fn().mockResolvedValue({
@@ -198,6 +219,7 @@ function createHarness(input: {
     configFor: vi.fn(async () => input.config ?? {}),
     enabledFor: vi.fn(async () => true),
     setConfig: vi.fn(),
+    ...(input.handleGroupTitleChangeIntent ? { handleGroupTitleChangeIntent: input.handleGroupTitleChangeIntent } : {}),
     enqueuePluginJob: vi.fn(),
     communityGroupWidForScope: vi.fn(async () => 'community@g.us'),
     communityParentGroupWidForGroup: vi.fn(async () => {

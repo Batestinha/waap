@@ -99,6 +99,7 @@ import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
+import { handleEventGroupTitleChangeIntent } from '../../plugins/official/community-events/commands';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
 import {
   DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
@@ -109,7 +110,7 @@ import {
   parseCommunityPermanentMemberTagConfig
 } from '../../plugins/official/community-permanent-member-tag/config';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
-import type { PluginCancellationRegistration } from '../../platform/pluginRuntime/types';
+import type { PluginCancellationRegistration, PluginCommandContext } from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
@@ -1042,7 +1043,7 @@ async function main(): Promise<void> {
   const pluginCommandContextFor = (
     plugin: (typeof loadedPlugins)[number],
     assistantTools: AssistantTool[]
-  ) => {
+  ): PluginCommandContext => {
     const pluginId = plugin.manifest.pluginId;
     const dataStore = new PrismaPluginDataStore(pluginId, prisma);
     const databases = databaseRegistryFor(plugin);
@@ -1106,6 +1107,14 @@ async function main(): Promise<void> {
         allowCurrentManagedGroupMember?: boolean | undefined;
       }) => pluginPolicy.explain(input),
       executeCommand,
+      handleGroupTitleChangeIntent: async (input) => {
+        const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
+        const scopeId = input.commandContext.targets?.scope?.id ?? input.commandContext.scopeId;
+        if (!plugin || !scopeId || !(await pluginManager.isEnabled(EVENTS_PLUGIN_ID, scopeId))) {
+          return undefined;
+        }
+        return handleEventGroupTitleChangeIntent(pluginCommandContextFor(plugin, assistantTools), input);
+      },
       executeAssistantToolPluginActions: async (input: {
         tool: AssistantTool;
         scopeId: string;

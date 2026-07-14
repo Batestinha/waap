@@ -8,7 +8,7 @@ import type { I18nService } from '../i18n';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
 import type { FlowEngine, FlowSessionSnapshot } from '../../adminBot/flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
-import type { CommandRouter } from '../../adminBot/router/commandRouter';
+import type { CommandContext, CommandResult, CommandRouter } from '../../adminBot/router/commandRouter';
 import type { CreatedGroup, GroupCapabilities, GroupParticipant, NormalizedMessage, OutboundSendResult, PollVoteUpdate } from '../transport/transportTypes';
 import type { PluginManifest } from './manifest';
 import type { PluginDataStore } from './manager/pluginDataStore';
@@ -122,6 +122,7 @@ export interface PluginCommandContext {
     dedupeKey?: string | undefined;
   }): Promise<void>;
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
+  handleGroupTitleChangeIntent?(input: PluginGroupTitleChangeIntent): Promise<CommandResult | undefined>;
   executeAssistantToolPluginActions?(input: {
     tool: AssistantTool;
     scopeId: string;
@@ -150,6 +151,12 @@ export interface PluginCommandContext {
     source: string;
     storeText?: boolean | undefined;
   }): Promise<void>;
+}
+
+export interface PluginGroupTitleChangeIntent {
+  sourcePluginId: string;
+  requestedTitle: string;
+  commandContext: CommandContext;
 }
 
 export interface DoasPollPublishInput {

@@ -419,6 +419,10 @@ function EventsProfileCalendarSubscription(props: {
         const subscriptionUrl = publicUrl || privateUrl;
         const downloadUrl = subscriptionUrl ? withQueryParams(subscriptionUrl, { disposition: 'attachment' }) : '';
         const funnel = asRecord(data.calendarFunnel);
+        const exportStatus = asRecord(data.exportStatus);
+        const generatedAt = stringValue(exportStatus.generatedAt);
+        const generatedEventCount = numberValue(exportStatus.generatedEventCount);
+        const icsFileUpdatedAt = stringValue(exportStatus.icsFileUpdatedAt);
         const funnelActive = funnel.funnel === true;
         const funnelMessage = stringValue(funnel.message);
         const funnelError = stringValue(funnel.lastError);
@@ -432,6 +436,9 @@ function EventsProfileCalendarSubscription(props: {
         const publicationLabel = stringValue(publication.label);
         const publicationMessage = stringValue(publication.message);
         const publicationUpdatedAt = stringValue(publication.updatedAt);
+        const publicationLastSuccessAt = stringValue(publication.lastSuccessAt);
+        const publicationLastErrorAt = stringValue(publication.lastErrorAt);
+        const publicationLastError = stringValue(publication.lastError);
         const publicationStatus = publicationEnabled ? (publicationConfigured ? 'configured' : 'needs URL') : 'disabled';
         return (
           <Space direction="vertical" className="full-width" size="middle">
@@ -448,6 +455,9 @@ function EventsProfileCalendarSubscription(props: {
                 <Descriptions bordered size="small" column={1}>
                   <Descriptions.Item label="Export"><StatusTag value={data.enabled ? 'enabled' : 'disabled'} /></Descriptions.Item>
                   <Descriptions.Item label="Token"><StatusTag value={data.tokenConfigured ? 'configured' : 'missing'} /></Descriptions.Item>
+                  <Descriptions.Item label="Generated ICS">{generatedAt || 'Not generated yet'}</Descriptions.Item>
+                  <Descriptions.Item label="Events in feed">{generatedEventCount}</Descriptions.Item>
+                  <Descriptions.Item label="Local file updated">{icsFileUpdatedAt || 'No local file'}</Descriptions.Item>
                   <Descriptions.Item label="Subscription URL">{subscriptionUrl || 'No subscription URL'}</Descriptions.Item>
                   <Descriptions.Item label="Private URL">{privateUrl || 'No private URL'}</Descriptions.Item>
                 </Descriptions>
@@ -563,8 +573,11 @@ function EventsProfileCalendarSubscription(props: {
                   <Descriptions.Item label="Feed label">{publicationEnabled ? publicationLabel || 'Use calendar label' : 'Disabled'}</Descriptions.Item>
                   <Descriptions.Item label=".ics URL">{publicationDownloadUrl || 'No published .ics URL'}</Descriptions.Item>
                   {publicationUpdatedAt ? <Descriptions.Item label="Last publish">{publicationUpdatedAt}</Descriptions.Item> : null}
+                  {publicationLastSuccessAt ? <Descriptions.Item label="Last successful push">{publicationLastSuccessAt}</Descriptions.Item> : null}
+                  {publicationLastErrorAt ? <Descriptions.Item label="Last push error time">{publicationLastErrorAt}</Descriptions.Item> : null}
                 </Descriptions>
                 {publicationMessage ? <Typography.Text>{publicationMessage}</Typography.Text> : null}
+                {publicationLastError ? <Typography.Text type="danger">{publicationLastError}</Typography.Text> : null}
                 <Space wrap>
                   <Button type={publicationEnabled && publicationConfigured ? 'primary' : 'default'} icon={<Upload size={15} />} loading={publishing} disabled={!publicationEnabled || !publicationConfigured} onClick={() => void publishCalendar()}>
                     Publish now

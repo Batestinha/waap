@@ -1504,7 +1504,15 @@ describe('operator console', () => {
     await expect(operations.eventsCalendarSubscriptionInfo({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' })).resolves.toMatchObject({
       calendarId: 'events',
       tokenConfigured: true,
-      url: 'https://console.example.test/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
+      url: 'https://console.example.test/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
+      exportStatus: {
+        generatedEventCount: 0,
+        icsFileUpdatedAt: expect.any(String)
+      },
+      publication: {
+        enabled: true,
+        configured: true
+      }
     });
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
@@ -2038,6 +2046,9 @@ describe('operator console', () => {
     expect(builderHost).toContain('Write a scoped .ics export for event subscribers.');
     expect(builderHost).toContain('Tailscale Funnel subscription');
     expect(builderHost).toContain('Enable public Funnel');
+    expect(builderHost).toContain('Generated ICS');
+    expect(builderHost).toContain('Events in feed');
+    expect(builderHost).toContain('Local file updated');
     expect(builderHost).not.toContain('Funnel configured');
     expect(builderHost).toContain('Hosted ICS publication');
     expect(builderHost).toContain('Enable hosted ICS publication');
@@ -2046,6 +2057,8 @@ describe('operator console', () => {
     expect(builderHost).toContain('Published feed ID');
     expect(builderHost).toContain('Shared secret');
     expect(builderHost).toContain('Publish now');
+    expect(builderHost).toContain('Last successful push');
+    expect(builderHost).toContain('Last push error time');
     expect(builderHost).toContain('saveCalendarResource');
     expect(builderHost).toContain('onBlur={(event) => void props.onCalendarSaved');
     expect(builderHost).toContain('adoptionSelectOptions');
