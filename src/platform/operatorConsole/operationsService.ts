@@ -89,6 +89,7 @@ import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDat
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../plugins/official/community-events/manifest';
 import { parseEventsConfig } from '../../plugins/official/community-events/config';
 import { calendarPublicationTarget, publishCalendarBody, type CalendarPublicationOutcome } from '../../plugins/official/community-events/calendarPublication';
+import { eventsCalendarSubscriptionUrl } from '../../plugins/official/community-events/calendarSubscription';
 import { scopeCalendarEvents, scopeCalendarPath, writeScopeCalendar } from '../../plugins/official/community-events/ics';
 import {
   eventsDatabase,
@@ -2905,9 +2906,13 @@ export class OperatorConsoleOperationsService {
   }
 
   private eventsCalendarSubscriptionUrl(scopeId: string, calendarId: string, runtimeBindingId: string, token: string): string {
-    const url = new URL(`/api/v1/plugins/official.community-events/calendar/${encodeURIComponent(runtimeBindingId)}/${encodeURIComponent(scopeId)}/${encodeURIComponent(calendarId)}.ics`, this.operatorConsolePublicOrigin());
-    url.searchParams.set('token', token);
-    return url.toString();
+    return eventsCalendarSubscriptionUrl({
+      operatorConsolePublicOrigin: this.operatorConsolePublicOrigin(),
+      runtimeBindingId,
+      scopeId,
+      calendarId,
+      token
+    });
   }
 
   private eventsCalendarPublicationState(
