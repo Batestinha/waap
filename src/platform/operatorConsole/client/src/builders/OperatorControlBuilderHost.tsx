@@ -46,6 +46,13 @@ const EVENTS_UNPLANNED_TEMPLATE_TOKENS = [
   { token: 'groupJoinUrl', label: 'Group join URL' },
   { token: 'subgroupChatId', label: 'Subgroup chat ID' }
 ];
+const EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS = [
+  ...EVENTS_UNPLANNED_TEMPLATE_TOKENS,
+  { token: 'calendarId', label: 'Calendar ID' },
+  { token: 'calendarDisplayName', label: 'Calendar display name' },
+  { token: 'calendarSubscriptionUrl', label: 'Calendar subscription URL' }
+];
+const DEFAULT_EVENTS_CALENDAR_HINT_TEMPLATE = "Event created by {creatorDisplayName}. Subscribe to {calendarDisplayName}'s calendar by tapping this link: {calendarSubscriptionUrl}";
 
 type EventQuestionType = 'text' | 'date' | 'time' | 'choice';
 
@@ -105,7 +112,18 @@ interface EventsProfileDraft {
     durationMinutes: number;
     locationQuestionKey: string;
     descriptionTemplate: string;
+    hint: {
+      sendOnPollPublished: boolean;
+      sendOnUnplannedCreated: boolean;
+      template: string;
+    };
   };
+}
+
+interface TemplateCardDraft {
+  draftId: string;
+  kind: 'text' | 'token';
+  value: string;
 }
 
 interface EventCalendarDraft {
@@ -1612,6 +1630,12 @@ function OfficialEventsProfileBuilder(props: {
                 multiline
                 onChange={(descriptionTemplate) => updateCalendar({ descriptionTemplate })}
               />
+              <EventsCalendarHintBuilder
+                profile={draft}
+                calendar={selectedCalendar}
+                value={draft.calendar.hint}
+                onChange={(hint) => updateCalendar({ hint })}
+              />
               {selectedCalendar ? (
                 <EventsProfileCalendarSubscription
                   control={props.control}
@@ -2182,6 +2206,193 @@ function EventsTemplateBuilder(props: {
   );
 }
 
+function EventsCalendarHintBuilder(props: {
+  profile: EventsProfileDraft;
+  calendar: EventCalendarDraft | undefined;
+  value: EventsProfileDraft['calendar']['hint'];
+  onChange: (value: EventsProfileDraft['calendar']['hint']) => void;
+}): ReactElement {
+  const variables = [...eventsTemplateVariables(props.profile), ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS];
+  const update = (patch: Partial<EventsProfileDraft['calendar']['hint']>) => {
+    props.onChange({ ...props.value, ...patch });
+  };
+  return (
+    <BuilderSection title="Calendar Hint">
+      <Space direction="vertical" size="middle" className="full-width">
+        <Space wrap>
+          <Checkbox
+            checked={props.value.sendOnPollPublished}
+            onChange={(event) => update({ sendOnPollPublished: event.target.checked })}
+          >
+            Send with poll
+          </Checkbox>
+          <Checkbox
+            checked={props.value.sendOnUnplannedCreated}
+            onChange={(event) => update({ sendOnUnplannedCreated: event.target.checked })}
+          >
+            Send with unplanned event
+          </Checkbox>
+        </Space>
+        <EventsTemplateCardBuilder
+          label="Hint template"
+          value={props.value.template}
+          variables={variables}
+          preview={renderEventsTemplatePreview(props.value.template, props.profile, navigator.language || 'en', props.calendar)}
+          onChange={(template) => update({ template })}
+        />
+      </Space>
+    </BuilderSection>
+  );
+}
+
+function EventsTemplateCardBuilder(props: {
+  label: string;
+  value: string;
+  variables: BuilderTemplateVariable[];
+  preview: string;
+  onChange: (value: string) => void;
+}): ReactElement {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+  const [selectedToken, setSelectedToken] = useState(props.variables[0]?.token ?? '');
+  const cards = useMemo(() => templateCardsFromString(props.value), [props.value]);
+  const cardIds = cards.map((card) => card.draftId);
+  const tokenOptions = props.variables.map((variable) => ({
+    value: variable.token,
+    label: `{${variable.token}} - ${variable.label}`
+  }));
+  const commitCards = (nextCards: TemplateCardDraft[]) => props.onChange(templateStringFromCards(nextCards));
+  const updateCard = (draftId: string, patch: Partial<TemplateCardDraft>) => {
+    commitCards(cards.map((card) => card.draftId === draftId ? { ...card, ...patch } : card));
+  };
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) {
+      return;
+    }
+    const oldIndex = cardIds.indexOf(String(active.id));
+    const newIndex = cardIds.indexOf(String(over.id));
+    if (oldIndex === -1 || newIndex === -1) {
+      return;
+    }
+    commitCards(arrayMove(cards, oldIndex, newIndex));
+  };
+  const addTextCard = () => {
+    commitCards([...cards, { draftId: uniqueTemplateCardId(cards), kind: 'text', value: 'Text' }]);
+  };
+  const addTokenCard = (token = selectedToken) => {
+    if (!token) {
+      return;
+    }
+    commitCards([...cards, { draftId: uniqueTemplateCardId(cards), kind: 'token', value: token }]);
+  };
+  return (
+    <div className="events-template-card-builder">
+      <div className="events-template-card-head">
+        <Typography.Text strong>{props.label}</Typography.Text>
+        <Typography.Text type="secondary">{props.preview}</Typography.Text>
+      </div>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        modifiers={[restrictToVerticalAxis]}
+        onDragEnd={handleDragEnd}
+      >
+        <SortableContext items={cardIds} strategy={verticalListSortingStrategy}>
+          <BuilderItemList>
+            {cards.length ? cards.map((card) => (
+              <SortableTemplateCard key={card.draftId} card={card}>
+                {card.kind === 'text' ? (
+                  <Input.TextArea
+                    autoSize={{ minRows: 1, maxRows: 4 }}
+                    value={card.value}
+                    onChange={(event) => updateCard(card.draftId, { value: event.target.value })}
+                  />
+                ) : (
+                  <Select
+                    showSearch
+                    value={card.value}
+                    options={tokenOptions}
+                    optionFilterProp="label"
+                    onChange={(value) => updateCard(card.draftId, { value: value ?? '' })}
+                  />
+                )}
+                <Button
+                  danger
+                  type="text"
+                  icon={<Trash2 size={15} />}
+                  onClick={() => commitCards(cards.filter((candidate) => candidate.draftId !== card.draftId))}
+                >
+                  Remove
+                </Button>
+              </SortableTemplateCard>
+            )) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No template cards" />
+            )}
+          </BuilderItemList>
+        </SortableContext>
+      </DndContext>
+      <Space wrap>
+        <Button icon={<Plus size={15} />} onClick={addTextCard}>Add text</Button>
+        <Select
+          showSearch
+          value={selectedToken || undefined}
+          options={tokenOptions}
+          optionFilterProp="label"
+          className="events-template-token-select"
+          placeholder="Select token"
+          onChange={(value) => setSelectedToken(value ?? '')}
+        />
+        <Button icon={<Plus size={15} />} disabled={!selectedToken} onClick={() => addTokenCard()}>Add token</Button>
+      </Space>
+    </div>
+  );
+}
+
+function SortableTemplateCard(props: { card: TemplateCardDraft; children: ReactNode }): ReactElement {
+  const {
+    attributes,
+    isDragging,
+    listeners,
+    setNodeRef,
+    transform,
+    transition
+  } = useSortable({ id: props.card.draftId });
+  const style: CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition
+  };
+  const label = props.card.kind === 'token' ? `{${props.card.value}}` : 'Text';
+  return (
+    <div
+      ref={setNodeRef}
+      className={['events-sortable-template-card', isDragging ? 'events-sortable-template-card-dragging' : undefined].filter(Boolean).join(' ')}
+      style={style}
+    >
+      <BuilderItemCard>
+        <div className="events-template-card-row">
+          <Tooltip title="Drag to reorder">
+            <Button
+              type="text"
+              className="events-question-drag-handle"
+              icon={<GripVertical size={15} />}
+              aria-label={`Drag ${label}`}
+              {...attributes}
+              {...listeners}
+            />
+          </Tooltip>
+          <Tag>{props.card.kind === 'token' ? 'Token' : 'Text'}</Tag>
+          <div className="events-template-card-main">
+            {props.children}
+          </div>
+        </div>
+      </BuilderItemCard>
+    </div>
+  );
+}
+
 function controlById(controls: ControlValueResponse[], id: string): ControlValueResponse | undefined {
   return controls.find((control) => control.descriptor.id === id);
 }
@@ -2313,6 +2524,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   const group = asRecord(profile.group);
   const unplanned = asRecord(profile.unplanned);
   const calendar = asRecord(profile.calendar);
+  const calendarHint = asRecord(calendar.hint);
   const questions = asArray(profile.questions)
     .map(asRecord)
     .map((question, index) => {
@@ -2378,7 +2590,12 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
       calendarId: stringValue(calendar.calendarId, fallback.calendar.calendarId),
       durationMinutes: Number(calendar.durationMinutes ?? fallback.calendar.durationMinutes),
       locationQuestionKey: stringValue(calendar.locationQuestionKey, fallback.calendar.locationQuestionKey),
-      descriptionTemplate: stringValue(calendar.descriptionTemplate, fallback.calendar.descriptionTemplate)
+      descriptionTemplate: stringValue(calendar.descriptionTemplate, fallback.calendar.descriptionTemplate),
+      hint: {
+        sendOnPollPublished: calendarHint.sendOnPollPublished === true,
+        sendOnUnplannedCreated: calendarHint.sendOnUnplannedCreated === true,
+        template: stringValue(calendarHint.template, fallback.calendar.hint.template)
+      }
     }
   };
 }
@@ -2445,7 +2662,12 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       calendarId: draft.calendar.calendarId.trim(),
       durationMinutes: Number(draft.calendar.durationMinutes),
       locationQuestionKey: draft.calendar.locationQuestionKey.trim(),
-      descriptionTemplate: draft.calendar.descriptionTemplate.trim()
+      descriptionTemplate: draft.calendar.descriptionTemplate.trim(),
+      hint: {
+        sendOnPollPublished: draft.calendar.hint.sendOnPollPublished,
+        sendOnUnplannedCreated: draft.calendar.hint.sendOnUnplannedCreated,
+        template: draft.calendar.hint.template.trim()
+      }
     }
   }, responseClassIds, calendarIds);
   const calendar: JsonRecord = {
@@ -2458,6 +2680,11 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   if (draft.calendar.descriptionTemplate.trim()) {
     calendar.descriptionTemplate = draft.calendar.descriptionTemplate.trim();
   }
+  calendar.hint = {
+    sendOnPollPublished: draft.calendar.hint.sendOnPollPublished,
+    sendOnUnplannedCreated: draft.calendar.hint.sendOnUnplannedCreated,
+    template: draft.calendar.hint.template.trim()
+  };
   const record: JsonRecord = {
     id,
     label,
@@ -2520,7 +2747,12 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
       calendarId: 'events',
       durationMinutes: 240,
       locationQuestionKey: 'place',
-      descriptionTemplate: ''
+      descriptionTemplate: '',
+      hint: {
+        sendOnPollPublished: false,
+        sendOnUnplannedCreated: false,
+        template: DEFAULT_EVENTS_CALENDAR_HINT_TEMPLATE
+      }
     }
   };
 }
@@ -2798,6 +3030,40 @@ function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
+function templateCardsFromString(template: string): TemplateCardDraft[] {
+  const cards: TemplateCardDraft[] = [];
+  let index = 0;
+  for (const match of template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+    const start = match.index ?? 0;
+    const text = template.slice(index, start);
+    if (text) {
+      cards.push({ draftId: `template-card-${cards.length + 1}`, kind: 'text', value: text });
+    }
+    cards.push({ draftId: `template-card-${cards.length + 1}`, kind: 'token', value: match[1] ?? '' });
+    index = start + match[0].length;
+  }
+  const tail = template.slice(index);
+  if (tail) {
+    cards.push({ draftId: `template-card-${cards.length + 1}`, kind: 'text', value: tail });
+  }
+  return cards;
+}
+
+function templateStringFromCards(cards: TemplateCardDraft[]): string {
+  return cards.map((card) => card.kind === 'token' ? `{${card.value}}` : card.value).join('');
+}
+
+function uniqueTemplateCardId(cards: TemplateCardDraft[]): string {
+  const used = new Set(cards.map((card) => card.draftId));
+  let index = cards.length + 1;
+  let candidate = `template-card-${index}`;
+  while (used.has(candidate)) {
+    index += 1;
+    candidate = `template-card-${index}`;
+  }
+  return candidate;
+}
+
 function preferredEventWid(wids: string[], suffix: string): string | undefined {
   return wids.find((wid) => wid.toLowerCase().endsWith(`@${suffix}`));
 }
@@ -2864,9 +3130,10 @@ function eventsTemplateVariables(profile: EventsProfileDraft): BuilderTemplateVa
   return [...questionVariables, ...EVENTS_PROFILE_TEMPLATE_TOKENS, ...EVENTS_DATE_TEMPLATE_TOKENS];
 }
 
-function renderEventsTemplatePreview(template: string, profile: EventsProfileDraft, locale = 'en'): string {
+function renderEventsTemplatePreview(template: string, profile: EventsProfileDraft, locale = 'en', calendar?: EventCalendarDraft | undefined): string {
   if (!template.trim()) return 'No preview';
   const sampleDate = eventPreviewDateTokens(locale);
+  const calendarId = calendar?.id || profile.calendar.calendarId || 'events';
   const samples = new Map<string, string>([
     ['profileId', profile.id || 'event'],
     ['profileLabel', profile.label || 'Event'],
@@ -2875,6 +3142,9 @@ function renderEventsTemplatePreview(template: string, profile: EventsProfileDra
     ['groupDisplayName', profile.group.titleTemplate || 'Event group'],
     ['groupJoinUrl', 'https://chat.whatsapp.com/example'],
     ['subgroupChatId', 'event-group@g.us'],
+    ['calendarId', calendarId],
+    ['calendarDisplayName', calendar?.label || calendarId],
+    ['calendarSubscriptionUrl', 'https://calendar.example/events.ics?token=example'],
     ['weekday', sampleDate.weekday],
     ['dd', sampleDate.dd],
     ['mm', sampleDate.mm],
@@ -3040,11 +3310,18 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (draft.calendar.calendarId && !calendarIds.has(draft.calendar.calendarId)) {
     throw new Error('Calendar export must reference a configured calendar.');
   }
+  if ((draft.calendar.hint.sendOnPollPublished || draft.calendar.hint.sendOnUnplannedCreated) && !draft.calendar.calendarId) {
+    throw new Error('Calendar hint requires a configured calendar export.');
+  }
+  if (!draft.calendar.hint.template) {
+    throw new Error('Calendar hint template is required.');
+  }
   if (draft.calendar.locationQuestionKey && !questionKeys.has(draft.calendar.locationQuestionKey)) {
     throw new Error('Calendar location question must reference an existing question.');
   }
   const allowedTokens = new Set([...questionKeys, ...EVENTS_PROFILE_TEMPLATE_TOKENS.map((item) => item.token), ...EVENTS_DATE_TEMPLATE_TOKENS.map((item) => item.token)]);
   const unplannedTokens = new Set([...allowedTokens, ...EVENTS_UNPLANNED_TEMPLATE_TOKENS.map((item) => item.token)]);
+  const calendarHintTokens = new Set([...allowedTokens, ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
   for (const [label, template] of [
     ['Poll title template', draft.poll.titleTemplate],
     ['Group title template', draft.group.titleTemplate],
@@ -3061,6 +3338,12 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     const tokenName = token[1] ?? '';
     if (!unplannedTokens.has(tokenName)) {
       throw new Error(`Unplanned announcement template references unknown token {${tokenName}}.`);
+    }
+  }
+  for (const token of draft.calendar.hint.template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+    const tokenName = token[1] ?? '';
+    if (!calendarHintTokens.has(tokenName)) {
+      throw new Error(`Calendar hint template references unknown token {${tokenName}}.`);
     }
   }
 }
