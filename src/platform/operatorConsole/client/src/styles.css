@@ -543,7 +543,6 @@ select {
 .events-profile-builder,
 .events-row-section,
 .events-row-list,
-.events-template-builder,
 .events-field {
   display: grid;
   gap: 10px;
@@ -557,8 +556,7 @@ select {
 
 .guided-builder-section-head,
 .guided-template-head,
-.events-row-section-head,
-.events-template-head {
+.events-row-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -568,8 +566,7 @@ select {
 
 .guided-builder-section-head .ant-typography,
 .guided-template-head .ant-typography,
-.events-row-section-head .ant-typography,
-.events-template-head .ant-typography {
+.events-row-section-head .ant-typography {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -667,51 +664,6 @@ select {
   color: rgba(255, 255, 255, 0.88);
 }
 
-.events-template-card-builder,
-.events-template-card-main {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-}
-
-.events-template-card-head {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.events-template-card-head .ant-typography {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.events-sortable-template-card {
-  min-width: 0;
-}
-
-.events-sortable-template-card-dragging {
-  position: relative;
-  z-index: 2;
-}
-
-.events-sortable-template-card-dragging .guided-builder-card {
-  border-color: rgba(64, 128, 255, 0.5);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
-}
-
-.events-template-card-row {
-  display: grid;
-  grid-template-columns: 34px auto minmax(0, 1fr);
-  align-items: start;
-  gap: 10px;
-  min-width: 0;
-}
-
-.events-template-token-select {
-  width: min(360px, 100%);
-  min-width: min(260px, 100%);
-}
-
 .guided-builder-grid,
 .events-row-grid {
   display: grid;
@@ -767,16 +719,14 @@ select {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.guided-template-builder,
-.events-template-builder {
+.guided-template-builder {
   padding: 12px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.025);
 }
 
-.guided-template-builder:focus-within,
-.events-template-builder:focus-within {
+.guided-template-builder:focus-within {
   border-color: rgba(64, 128, 255, 0.48);
 }
 
@@ -819,8 +769,7 @@ select {
   cursor: pointer;
 }
 
-.guided-token-palette,
-.events-token-palette {
+.guided-token-palette {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -831,8 +780,7 @@ select {
   background: rgba(0, 0, 0, 0.16);
 }
 
-.guided-token-button.ant-btn,
-.events-token-button.ant-btn {
+.guided-token-button.ant-btn {
   display: inline-grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
@@ -844,16 +792,13 @@ select {
 }
 
 .guided-token-button span,
-.guided-token-button small,
-.events-token-button span,
-.events-token-button small {
+.guided-token-button small {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.guided-token-button small,
-.events-token-button small {
+.guided-token-button small {
   color: rgba(255, 255, 255, 0.55);
   font-size: 11px;
   line-height: 1.2;
@@ -1263,7 +1208,6 @@ select {
   .guided-template-builder,
   .events-row-card,
   .events-calendar-hosting-panel,
-  .events-template-builder,
   .log-block {
     background: #000 !important;
   }
@@ -1415,8 +1359,7 @@ select {
 
   .guided-builder-section-head,
   .guided-template-head,
-  .events-row-section-head,
-  .events-template-head {
+  .events-row-section-head {
     align-items: stretch;
     flex-direction: column;
   }
@@ -1430,20 +1373,6 @@ select {
   .events-question-card {
     grid-template-columns: 30px minmax(0, 1fr);
     gap: 8px;
-  }
-
-  .events-template-card-row {
-    grid-template-columns: 30px minmax(0, 1fr);
-    gap: 8px;
-  }
-
-  .events-template-card-row .ant-tag {
-    grid-column: 2;
-    justify-self: start;
-  }
-
-  .events-template-card-main {
-    grid-column: 1 / -1;
   }
 
   .events-question-drag-handle.ant-btn {
