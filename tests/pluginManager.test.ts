@@ -148,7 +148,7 @@ describe('PluginManager', () => {
     });
   });
 
-  it('preserves official catalog package controls during definition sync', async () => {
+  it('refreshes official catalog directory installation metadata during definition sync', async () => {
     const store = createPluginDb();
     const manifest = eventsPlugin.manifest;
     store.pluginInstallations.push({
@@ -156,14 +156,14 @@ describe('PluginManager', () => {
       pluginId: manifest.pluginId,
       version: manifest.version,
       status: 'INSTALLED',
-      sourceKind: 'BUNDLED',
+      sourceKind: 'DIRECTORY',
       sourceUri: 'file:///app/src/plugins/official-catalog/community-events',
       installedPath: path.resolve('src/plugins/official-catalog/community-events'),
       packageName: null,
       checksumSha256: null,
       signatureJson: null,
       signerKeyId: null,
-      trustLevel: 'OFFICIAL',
+      trustLevel: 'UNSAFE',
       manifestJson: {},
       packageManifestJson: {
         pluginId: manifest.pluginId,
@@ -185,6 +185,8 @@ describe('PluginManager', () => {
 
     expect(store.pluginInstallations[0]).toMatchObject({
       pluginId: 'official.community-events',
+      sourceKind: 'DIRECTORY',
+      trustLevel: 'UNSAFE',
       packageManifestJson: expect.objectContaining({
         name: 'Community Events',
         operatorConsole: expect.objectContaining({

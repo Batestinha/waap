@@ -216,7 +216,7 @@ export class PluginManager {
         manifest.requiredPermissions,
         (action) => `Allows ${action} for ${manifest.pluginId}.`
       );
-      await this.syncBundledInstallation(manifest);
+      await this.syncSourceBackedInstallation(manifest);
     }
     await this.syncInstalledDefinitions();
   }
@@ -1392,14 +1392,14 @@ export class PluginManager {
     return typeof compatibility.coreApiRange === 'string' ? compatibility.coreApiRange : '*';
   }
 
-  private async syncBundledInstallation(manifest: PluginManifest): Promise<void> {
+  private async syncSourceBackedInstallation(manifest: PluginManifest): Promise<void> {
     if (!this.hasInstallationModel()) {
       return;
     }
     const existing = await this.activeInstallation(manifest.pluginId);
     const packageManifest = await packageManifestForBundledSync(manifest, existing);
     if (existing) {
-      if (existing.sourceKind === 'BUNDLED') {
+      if (existing.sourceKind === 'BUNDLED' || isOfficialCatalogDirectoryInstallation(existing)) {
         await this.db.pluginInstallation.update({
           where: { id: existing.id },
           data: {
@@ -1918,6 +1918,15 @@ async function packageManifestForBundledSync(
     }
   }
   return packageManifestFromRuntime(manifest);
+}
+
+function isOfficialCatalogDirectoryInstallation(installation: PluginInstallation): boolean {
+  if (installation.sourceKind !== 'DIRECTORY') {
+    return false;
+  }
+  return [installation.sourceUri, installation.installedPath]
+    .filter((value): value is string => Boolean(value))
+    .some((value) => value.includes('/src/plugins/official-catalog/'));
 }
 
 function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unknown> {
