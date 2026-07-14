@@ -70,7 +70,7 @@ describe('plugin package manifest', () => {
           description: 'Enable the plugin.',
           order: 10,
           schema: { type: 'boolean' },
-          ui: { widget: 'toggle' }
+          ui: { widget: 'toggle', helpText: 'Enable the plugin.' }
         },
         {
           path: 'limits.maxItems',
@@ -78,7 +78,7 @@ describe('plugin package manifest', () => {
           description: 'Maximum item count.',
           order: 20,
           schema: { type: 'number', unit: 'items', min: 1, max: 100 },
-          ui: { widget: 'number' }
+          ui: { widget: 'number', helpText: 'Maximum item count.' }
         },
         {
           path: 'secretToken',
@@ -86,7 +86,7 @@ describe('plugin package manifest', () => {
           description: 'Token used by the plugin.',
           order: 30,
           schema: { type: 'secret', format: 'token' },
-          ui: { widget: 'secret' },
+          ui: { widget: 'secret', helpText: 'Token used by the plugin.' },
           sensitivity: { sensitive: true, redact: 'configured-state' }
         }
       ],

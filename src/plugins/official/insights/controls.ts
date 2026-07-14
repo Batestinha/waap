@@ -14,7 +14,7 @@ function control(path: string, label: string, description: string, order: number
     configurable: true,
     storage: { kind: 'plugin-scope-config', pluginId: 'official.insights', path },
     schema,
-    ui,
+    ui: { helpText: description, ...ui },
     restartRequirement: 'NO_RESTART',
     dangerous,
     confirmation: dangerous ? { required: true, message: 'This setting changes analytics privacy behavior.' } : undefined,

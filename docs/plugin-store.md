@@ -103,6 +103,8 @@ Optional display fields include `category`, `tags`, `homepageUrl`, `docsUrl`, `c
 
 Registry `operatorConsole` metadata is advisory preview data. The installed package's `wa-plugin.json` is the local authority and must include matching `operatorConsole` metadata for plugin config paths. Each control may only represent plugin-scope config for that package's own plugin ID. Paths intentionally not surfaced in the console must appear in `internalConfigPaths` with a reason. When trusted plugin code is imported, the runtime compares package-declared config paths with the plugin's actual config defaults.
 
+Every plugin operator-console control must declare `ui.helpText`. The console renders it as the operator-facing tooltip for that setting, and registry/package validation rejects plugin controls that omit it.
+
 ## Third-Party Publishing
 
 Publishing is intentionally decentralized:

@@ -239,6 +239,54 @@ describe('operator console container runtime catalog', () => {
     expect(piwigoAnnouncementGroup).toMatchObject({ effectiveValue: '', source: 'default' });
   });
 
+  it('defaults Piwigo announcement group to the scoped community announcement group', async () => {
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      groups: [
+        {
+          id: 'community',
+          chatId: 'community@g.us',
+          displayName: 'Topomare Community',
+          scopeIds: ['scope-1'],
+          communityMetadata: { isCommunity: true },
+          communityPolicy: { enabled: true, communityScopeId: 'scope-1' }
+        },
+        {
+          id: 'announcements',
+          chatId: 'announcements@g.us',
+          displayName: 'Announcements',
+          communityMetadata: {
+            linkedParentChatId: 'community@g.us',
+            isCommunityAnnounce: true
+          }
+        }
+      ],
+      pluginInstallations: [{
+        pluginId: 'official.piwigo-gallery',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+      }]
+    });
+    const { service } = fixture({ db });
+
+    const value = await service.controlValue('plugin.official.piwigo-gallery.announcementGroupWid', {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1'
+    });
+
+    expect(value).toMatchObject({
+      effectiveValue: 'announcements@g.us',
+      defaultValue: 'announcements@g.us',
+      source: 'default',
+      dynamicOptions: expect.arrayContaining([
+        expect.objectContaining({
+          value: 'announcements@g.us',
+          label: 'Announcements',
+          reference: 'announcements@g.us'
+        })
+      ])
+    });
+  });
+
   it('requires a scopeId when patching plugin scope config controls', async () => {
     const { service } = fixture();
 
@@ -1090,7 +1138,25 @@ function fakeDb(seed: {
   botProfileConfig?: { configJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   runtimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   botProfiles?: Array<{ id: string; displayName: string | null }> | undefined;
-  scopes?: Array<{ id: string; botProfileId: string | null }> | undefined;
+  scopes?: Array<{ id: string; botProfileId: string | null; parentScopeId?: string | null | undefined }> | undefined;
+  groups?: Array<{
+    id?: string | undefined;
+    runtimeBindingId?: string | undefined;
+    chatId: string;
+    displayName: string;
+    enrollmentStatus?: string | undefined;
+    managementMode?: string | undefined;
+    scopeIds?: string[] | undefined;
+    communityMetadata?: {
+      linkedParentChatId?: string | null | undefined;
+      isCommunity?: boolean | null | undefined;
+      isCommunityAnnounce?: boolean | null | undefined;
+    } | null | undefined;
+    communityPolicy?: {
+      enabled: boolean;
+      communityScopeId?: string | null | undefined;
+    } | null | undefined;
+  }> | undefined;
   pluginInstallations?: Array<{
     pluginId: string;
     packageManifestJson: Record<string, unknown>;
@@ -1128,7 +1194,25 @@ function fakeDb(seed: {
       appBaseUrl?: string | null | undefined;
     }>;
     deletedRuntimeBindingIds: string[];
-    scopes: Array<{ id: string; botProfileId: string | null }>;
+    scopes: Array<{ id: string; botProfileId: string | null; parentScopeId?: string | null | undefined }>;
+    groups: Array<{
+      id: string;
+      runtimeBindingId: string;
+      chatId: string;
+      displayName: string;
+      enrollmentStatus: string;
+      managementMode: string;
+      scopeIds: string[];
+      communityMetadata?: {
+        linkedParentChatId?: string | null | undefined;
+        isCommunity?: boolean | null | undefined;
+        isCommunityAnnounce?: boolean | null | undefined;
+      } | null | undefined;
+      communityPolicy?: {
+        enabled: boolean;
+        communityScopeId?: string | null | undefined;
+      } | null | undefined;
+    }>;
     pluginInstallations: Array<{
       id: string;
       pluginId: string;
@@ -1156,6 +1240,17 @@ function fakeDb(seed: {
     botProfileBindings: [],
     deletedRuntimeBindingIds: [],
     scopes: seed.scopes ?? [],
+    groups: (seed.groups ?? []).map((group, index) => ({
+      id: group.id ?? `group-${index + 1}`,
+      runtimeBindingId: group.runtimeBindingId ?? 'docker-local',
+      chatId: group.chatId,
+      displayName: group.displayName,
+      enrollmentStatus: group.enrollmentStatus ?? 'ENROLLED',
+      managementMode: group.managementMode ?? 'MANAGE',
+      scopeIds: group.scopeIds ?? [],
+      ...(group.communityMetadata !== undefined ? { communityMetadata: group.communityMetadata } : {}),
+      ...(group.communityPolicy !== undefined ? { communityPolicy: group.communityPolicy } : {})
+    })),
     pluginInstallations: (seed.pluginInstallations ?? []).map((installation) => ({
       id: `installation-${installation.pluginId}`,
       ...installation,
@@ -1427,6 +1522,45 @@ function fakeDb(seed: {
       findUnique: async (input: { where: { id: string }; select?: unknown }) =>
         state.scopes.find((scope) => scope.id === input.where.id) ?? null
     },
+    scopeGroup: {
+      findMany: async (input: { where: { scopeId?: string; group?: { runtimeBindingId?: string } }; take?: number; orderBy?: unknown; include?: unknown }) => {
+        const rows = state.groups
+          .filter((group) => !input.where.group?.runtimeBindingId || group.runtimeBindingId === input.where.group.runtimeBindingId)
+          .flatMap((group) => group.scopeIds.map((scopeId) => ({
+            id: `${scopeId}:${group.id}`,
+            scopeId,
+            groupId: group.id,
+            group: groupRecord(group, { includeScopes: false, includeCommunityPolicy: true })
+          })))
+          .filter((row) => !input.where.scopeId || row.scopeId === input.where.scopeId);
+        return input.take ? rows.slice(0, input.take) : rows;
+      }
+    },
+    groupRegistry: {
+      findFirst: async (input: { where?: Record<string, unknown>; orderBy?: unknown; select?: Record<string, boolean> }) => {
+        const group = state.groups.find((candidate) => matchesGroupWhere(candidate, input.where ?? {}));
+        return group ? groupRecord(group, { select: input.select, includeScopes: true, includeCommunityPolicy: true }) : null;
+      },
+      findMany: async (input?: { where?: Record<string, unknown>; orderBy?: unknown; select?: Record<string, boolean> }) =>
+        state.groups
+          .filter((candidate) => matchesGroupWhere(candidate, input?.where ?? {}))
+          .map((group) => groupRecord(group, { select: input?.select, includeScopes: true, includeCommunityPolicy: true })),
+      findUnique: async (input: {
+        where: { runtimeBindingId_chatId?: { runtimeBindingId: string; chatId: string } };
+        include?: Record<string, unknown>;
+        select?: Record<string, boolean>;
+      }) => {
+        const key = input.where.runtimeBindingId_chatId;
+        const group = state.groups.find((candidate) =>
+          candidate.runtimeBindingId === key?.runtimeBindingId && candidate.chatId === key.chatId
+        );
+        return group ? groupRecord(group, {
+          select: input.select,
+          includeScopes: Boolean(input.include?.scopes),
+          includeCommunityPolicy: Boolean(input.include?.communityPolicy)
+        }) : null;
+      }
+    },
     pluginInstance: {
       findUnique: async (input: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } }; select?: unknown }) => {
         const key = input.where.pluginId_scopeId;
@@ -1468,6 +1602,75 @@ function fakeDb(seed: {
         )
     }
   };
+}
+
+function matchesGroupWhere(group: ReturnType<typeof fakeDb>['state']['groups'][number], where: Record<string, unknown>): boolean {
+  if (typeof where.runtimeBindingId === 'string' && group.runtimeBindingId !== where.runtimeBindingId) {
+    return false;
+  }
+  if (typeof where.enrollmentStatus === 'string' && group.enrollmentStatus !== where.enrollmentStatus) {
+    return false;
+  }
+  const communityPolicy = where.communityPolicy as { is?: { enabled?: boolean; communityScopeId?: string } } | undefined;
+  if (communityPolicy?.is) {
+    if (!group.communityPolicy) return false;
+    if (communityPolicy.is.enabled !== undefined && group.communityPolicy.enabled !== communityPolicy.is.enabled) return false;
+    if (communityPolicy.is.communityScopeId !== undefined && group.communityPolicy.communityScopeId !== communityPolicy.is.communityScopeId) return false;
+  }
+  const communityMetadata = where.communityMetadata as {
+    is?: { linkedParentChatId?: string; isCommunity?: boolean; isCommunityAnnounce?: boolean };
+  } | undefined;
+  if (communityMetadata?.is) {
+    if (!group.communityMetadata) return false;
+    if (communityMetadata.is.linkedParentChatId !== undefined && group.communityMetadata.linkedParentChatId !== communityMetadata.is.linkedParentChatId) return false;
+    if (communityMetadata.is.isCommunity !== undefined && group.communityMetadata.isCommunity !== communityMetadata.is.isCommunity) return false;
+    if (communityMetadata.is.isCommunityAnnounce !== undefined && group.communityMetadata.isCommunityAnnounce !== communityMetadata.is.isCommunityAnnounce) return false;
+  }
+  const scopes = where.scopes as { some?: { scopeId?: string } } | undefined;
+  if (scopes?.some?.scopeId && !group.scopeIds.includes(scopes.some.scopeId)) {
+    return false;
+  }
+  return true;
+}
+
+function groupRecord(
+  group: ReturnType<typeof fakeDb>['state']['groups'][number],
+  options: {
+    select?: Record<string, boolean> | undefined;
+    includeScopes?: boolean | undefined;
+    includeCommunityPolicy?: boolean | undefined;
+  }
+) {
+  const record: Record<string, unknown> = {
+    id: group.id,
+    runtimeBindingId: group.runtimeBindingId,
+    chatId: group.chatId,
+    displayName: group.displayName,
+    enrollmentStatus: group.enrollmentStatus,
+    managementMode: group.managementMode,
+    communityMetadata: group.communityMetadata ?? null,
+    communityPolicy: group.communityPolicy
+      ? {
+          ...group.communityPolicy,
+          communityScope: group.communityPolicy.communityScopeId
+            ? { id: group.communityPolicy.communityScopeId, botProfileId: 'docker-local' }
+            : null
+        }
+      : null,
+    scopes: group.scopeIds.map((scopeId) => ({ id: `${scopeId}:${group.id}`, scopeId }))
+  };
+  if (!options.includeScopes) {
+    record.scopes = [];
+  }
+  if (!options.includeCommunityPolicy) {
+    record.communityPolicy = null;
+  }
+  if (!options.select) {
+    return record;
+  }
+  return Object.fromEntries(Object.entries(options.select)
+    .filter(([, enabled]) => enabled)
+    .map(([key]) => [key, (record as Record<string, unknown>)[key]]));
 }
 
 function makeTempDir(): string {

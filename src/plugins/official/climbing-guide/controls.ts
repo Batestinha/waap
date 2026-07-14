@@ -23,7 +23,7 @@ function control(
     configurable: true,
     storage: { kind: 'plugin-scope-config', pluginId: CLIMBING_GUIDE_PLUGIN_ID, path },
     schema,
-    ui,
+    ui: { helpText: description, ...ui },
     restartRequirement: 'NO_RESTART',
     dangerous,
     confirmation: dangerous ? { required: true, message: 'This changes climbing catalog import behavior.' } : undefined,

@@ -14,7 +14,7 @@ function control(path: string, label: string, description: string, order: number
     configurable: true,
     storage: { kind: 'plugin-scope-config', pluginId: 'official.scheduler-announcements', path },
     schema,
-    ui,
+    ui: { helpText: description, ...ui },
     restartRequirement: 'NO_RESTART',
     dangerous: false,
     sensitivity: { sensitive: false, redact: 'none' },

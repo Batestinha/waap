@@ -9,7 +9,11 @@
       "description": "Send existing archived group history to new members as a private PDF document.",
       "trust": "official",
       "category": "community",
-      "tags": ["archive", "history", "onboarding"],
+      "tags": [
+        "archive",
+        "history",
+        "onboarding"
+      ],
       "dataStored": [
         "Ephemeral duplicate-delivery markers for scope, group, and user archive sends."
       ],
@@ -22,12 +26,18 @@
             "uri": "file:///app/src/plugins/official-catalog/send-group-history"
           },
           "commands": [],
-          "eventSubscriptions": ["participant.change"],
-          "requiredPermissions": ["plugin.configure"],
+          "eventSubscriptions": [
+            "participant.change"
+          ],
+          "requiredPermissions": [
+            "plugin.configure"
+          ],
           "requiredBotCapabilities": [],
           "dangerousActions": [],
           "backgroundJobs": [],
-          "cancellation": { "workflows": [] },
+          "cancellation": {
+            "workflows": []
+          },
           "dependencies": [],
           "operatorConsole": {
             "configPaths": [
@@ -49,7 +59,9 @@
                 "description": "Send existing archived group history to new members.",
                 "section": "Send Group History",
                 "order": 10,
-                "schema": { "type": "boolean" },
+                "schema": {
+                  "type": "boolean"
+                },
                 "ui": {
                   "widget": "builder",
                   "builderId": "official.send-group-history.prepare-history.v1",
@@ -57,7 +69,8 @@
                     "state": "/api/v1/plugins/official.send-group-history/:scopeId/preparation",
                     "ensurePolicy": "/api/v1/operator-console/actions/official.send-group-history.ensureArchivePolicy",
                     "replay": "/api/v1/operator-console/actions/chatArchive.replayNow"
-                  }
+                  },
+                  "helpText": "Send existing archived group history to new members."
                 }
               },
               {
@@ -67,8 +80,13 @@
                 "description": "Send history when WhatsApp reports a direct join.",
                 "section": "Send Group History",
                 "order": 20,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Send history when WhatsApp reports a direct join."
+                }
               },
               {
                 "id": "plugin.official.send-group-history.sendOnAdd",
@@ -77,8 +95,13 @@
                 "description": "Send history when a member is added by an admin.",
                 "section": "Send Group History",
                 "order": 30,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Send history when a member is added by an admin."
+                }
               },
               {
                 "id": "plugin.official.send-group-history.sendOnApproval",
@@ -87,8 +110,13 @@
                 "description": "Send history after an admin approves a membership request.",
                 "section": "Send Group History",
                 "order": 40,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Send history after an admin approves a membership request."
+                }
               },
               {
                 "id": "plugin.official.send-group-history.ensureArchivePolicy",
@@ -97,8 +125,13 @@
                 "description": "When preparing or enabling this plugin, include this scope in future chat archive capture when needed.",
                 "section": "Send Group History",
                 "order": 50,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "When preparing or enabling this plugin, include this scope in future chat archive capture when needed."
+                }
               },
               {
                 "id": "plugin.official.send-group-history.exemptGroupChatIds",
@@ -107,10 +140,16 @@
                 "description": "Managed groups in this affected scope that should not receive automatic history delivery.",
                 "section": "Send Group History",
                 "order": 56,
-                "schema": { "type": "array", "items": { "type": "string" } },
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "ui": {
                   "widget": "builder",
-                  "builderId": "official.send-group-history.prepare-history.v1"
+                  "builderId": "official.send-group-history.prepare-history.v1",
+                  "helpText": "Managed groups in this affected scope that should not receive automatic history delivery."
                 }
               },
               {
@@ -120,10 +159,16 @@
                 "description": "Number of days of archived history to send. Blank sends all available history.",
                 "section": "Send Group History",
                 "order": 57,
-                "schema": { "type": "number", "unit": "days", "min": 1, "max": 3650 },
+                "schema": {
+                  "type": "number",
+                  "unit": "days",
+                  "min": 1,
+                  "max": 3650
+                },
                 "ui": {
                   "widget": "builder",
-                  "builderId": "official.send-group-history.prepare-history.v1"
+                  "builderId": "official.send-group-history.prepare-history.v1",
+                  "helpText": "Number of days of archived history to send. Blank sends all available history."
                 }
               },
               {
@@ -133,10 +178,13 @@
                 "description": "Private message sent before the archive document. Leave blank to send only the document.",
                 "section": "Send Group History",
                 "order": 60,
-                "schema": { "type": "string" },
+                "schema": {
+                  "type": "string"
+                },
                 "ui": {
                   "widget": "builder",
-                  "builderId": "official.send-group-history.prepare-history.v1"
+                  "builderId": "official.send-group-history.prepare-history.v1",
+                  "helpText": "Private message sent before the archive document. Leave blank to send only the document."
                 }
               },
               {
@@ -146,8 +194,16 @@
                 "description": "Seconds to suppress duplicate delivery for the same scope, group, and user.",
                 "section": "Send Group History",
                 "order": 70,
-                "schema": { "type": "number", "unit": "seconds", "min": 1, "max": 2592000 },
-                "ui": { "widget": "duration" }
+                "schema": {
+                  "type": "number",
+                  "unit": "seconds",
+                  "min": 1,
+                  "max": 2592000
+                },
+                "ui": {
+                  "widget": "duration",
+                  "helpText": "Seconds to suppress duplicate delivery for the same scope, group, and user."
+                }
               }
             ],
             "internalConfigPaths": []
@@ -161,7 +217,11 @@
       "description": "Member-facing community subgroup creation and subgroup profile controls.",
       "trust": "official",
       "category": "community",
-      "tags": ["community", "subgroups", "moderation"],
+      "tags": [
+        "community",
+        "subgroups",
+        "moderation"
+      ],
       "versions": [
         {
           "version": "0.1.0",
@@ -194,20 +254,40 @@
                 "description": "Guided subgroup creation before the managed group is created.",
                 "mode": "core-flow",
                 "scope": "actor-chat",
-                "commands": ["/subgroup create"],
-                "cancellableStates": ["active"],
-                "terminalStates": ["completed", "cancelled", "expired"],
-                "effects": ["discard-subgroup-draft"]
+                "commands": [
+                  "/subgroup create"
+                ],
+                "cancellableStates": [
+                  "active"
+                ],
+                "terminalStates": [
+                  "completed",
+                  "cancelled",
+                  "expired"
+                ],
+                "effects": [
+                  "discard-subgroup-draft"
+                ]
               },
               {
                 "id": "pin-duration",
                 "description": "Guided pin-duration choice before a quoted message is pinned.",
                 "mode": "core-flow",
                 "scope": "actor-chat",
-                "commands": ["/pin"],
-                "cancellableStates": ["active"],
-                "terminalStates": ["completed", "cancelled", "expired"],
-                "effects": ["discard-pin-draft"]
+                "commands": [
+                  "/pin"
+                ],
+                "cancellableStates": [
+                  "active"
+                ],
+                "terminalStates": [
+                  "completed",
+                  "cancelled",
+                  "expired"
+                ],
+                "effects": [
+                  "discard-pin-draft"
+                ]
               }
             ]
           },
@@ -233,8 +313,13 @@
                 "description": "Allow members to create and manage community subgroups through the bot.",
                 "section": "Community subgroups",
                 "order": 10,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Allow members to create and manage community subgroups through the bot."
+                }
               },
               {
                 "id": "plugin.official.community-subgroups.maxParticipants",
@@ -243,8 +328,16 @@
                 "description": "Maximum number of requested members in one subgroup creation flow.",
                 "section": "Community subgroups",
                 "order": 30,
-                "schema": { "type": "number", "unit": "items", "min": 1, "max": 256 },
-                "ui": { "widget": "number" }
+                "schema": {
+                  "type": "number",
+                  "unit": "items",
+                  "min": 1,
+                  "max": 256
+                },
+                "ui": {
+                  "widget": "number",
+                  "helpText": "Maximum number of requested members in one subgroup creation flow."
+                }
               },
               {
                 "id": "plugin.official.community-subgroups.creationPolicy.autoSendInviteV4",
@@ -253,8 +346,13 @@
                 "description": "Send WhatsApp invite requests when members cannot be added directly.",
                 "section": "New subgroup defaults",
                 "order": 100,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Send WhatsApp invite requests when members cannot be added directly."
+                }
               },
               {
                 "id": "plugin.official.community-subgroups.creationPolicy.infoEditPermission",
@@ -266,16 +364,29 @@
                 "schema": {
                   "type": "enum",
                   "enum": [
-                    { "value": "all_members", "label": "All members" },
-                    { "value": "admins_only", "label": "Only admins" }
+                    {
+                      "value": "all_members",
+                      "label": "All members"
+                    },
+                    {
+                      "value": "admins_only",
+                      "label": "Only admins"
+                    }
                   ]
                 },
                 "ui": {
                   "widget": "select",
                   "options": [
-                    { "value": "all_members", "label": "All members" },
-                    { "value": "admins_only", "label": "Only admins" }
-                  ]
+                    {
+                      "value": "all_members",
+                      "label": "All members"
+                    },
+                    {
+                      "value": "admins_only",
+                      "label": "Only admins"
+                    }
+                  ],
+                  "helpText": "Choose who can edit the new subgroup name, icon, description, and settings."
                 }
               },
               {
@@ -288,16 +399,29 @@
                 "schema": {
                   "type": "enum",
                   "enum": [
-                    { "value": "all_members", "label": "All members" },
-                    { "value": "admins_only", "label": "Only admins" }
+                    {
+                      "value": "all_members",
+                      "label": "All members"
+                    },
+                    {
+                      "value": "admins_only",
+                      "label": "Only admins"
+                    }
                   ]
                 },
                 "ui": {
                   "widget": "select",
                   "options": [
-                    { "value": "all_members", "label": "All members" },
-                    { "value": "admins_only", "label": "Only admins" }
-                  ]
+                    {
+                      "value": "all_members",
+                      "label": "All members"
+                    },
+                    {
+                      "value": "admins_only",
+                      "label": "Only admins"
+                    }
+                  ],
+                  "helpText": "Choose whether all members or only admins can send messages in new subgroups."
                 }
               },
               {
@@ -310,16 +434,29 @@
                 "schema": {
                   "type": "enum",
                   "enum": [
-                    { "value": "all_members", "label": "All members" },
-                    { "value": "admins_only", "label": "Only admins" }
+                    {
+                      "value": "all_members",
+                      "label": "All members"
+                    },
+                    {
+                      "value": "admins_only",
+                      "label": "Only admins"
+                    }
                   ]
                 },
                 "ui": {
                   "widget": "select",
                   "options": [
-                    { "value": "all_members", "label": "All members" },
-                    { "value": "admins_only", "label": "Only admins" }
-                  ]
+                    {
+                      "value": "all_members",
+                      "label": "All members"
+                    },
+                    {
+                      "value": "admins_only",
+                      "label": "Only admins"
+                    }
+                  ],
+                  "helpText": "Choose who can add members and create or share invite links in new subgroups."
                 }
               },
               {
@@ -329,8 +466,13 @@
                 "description": "Require admins to approve new subgroup join requests.",
                 "section": "New subgroup defaults",
                 "order": 140,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Require admins to approve new subgroup join requests."
+                }
               },
               {
                 "id": "plugin.official.community-subgroups.creationPolicy.disappearingMessages",
@@ -342,20 +484,45 @@
                 "schema": {
                   "type": "enum",
                   "enum": [
-                    { "value": "off", "label": "Off" },
-                    { "value": "24h", "label": "24 hours" },
-                    { "value": "7d", "label": "7 days" },
-                    { "value": "90d", "label": "90 days" }
+                    {
+                      "value": "off",
+                      "label": "Off"
+                    },
+                    {
+                      "value": "24h",
+                      "label": "24 hours"
+                    },
+                    {
+                      "value": "7d",
+                      "label": "7 days"
+                    },
+                    {
+                      "value": "90d",
+                      "label": "90 days"
+                    }
                   ]
                 },
                 "ui": {
                   "widget": "select",
                   "options": [
-                    { "value": "off", "label": "Off" },
-                    { "value": "24h", "label": "24 hours" },
-                    { "value": "7d", "label": "7 days" },
-                    { "value": "90d", "label": "90 days" }
-                  ]
+                    {
+                      "value": "off",
+                      "label": "Off"
+                    },
+                    {
+                      "value": "24h",
+                      "label": "24 hours"
+                    },
+                    {
+                      "value": "7d",
+                      "label": "7 days"
+                    },
+                    {
+                      "value": "90d",
+                      "label": "90 days"
+                    }
+                  ],
+                  "helpText": "Set the disappearing-message timer for new subgroups."
                 }
               },
               {
@@ -368,16 +535,29 @@
                 "schema": {
                   "type": "enum",
                   "enum": [
-                    { "value": "everyone", "label": "Everyone" },
-                    { "value": "community_admins", "label": "Only community admins" }
+                    {
+                      "value": "everyone",
+                      "label": "Everyone"
+                    },
+                    {
+                      "value": "community_admins",
+                      "label": "Only community admins"
+                    }
                   ]
                 },
                 "ui": {
                   "widget": "select",
                   "options": [
-                    { "value": "everyone", "label": "Everyone" },
-                    { "value": "community_admins", "label": "Only community admins" }
-                  ]
+                    {
+                      "value": "everyone",
+                      "label": "Everyone"
+                    },
+                    {
+                      "value": "community_admins",
+                      "label": "Only community admins"
+                    }
+                  ],
+                  "helpText": "Choose who can add groups to the parent community before creating a subgroup."
                 }
               },
               {
@@ -390,16 +570,29 @@
                 "schema": {
                   "type": "enum",
                   "enum": [
-                    { "value": "everyone", "label": "Everyone" },
-                    { "value": "community_admins", "label": "Only community admins" }
+                    {
+                      "value": "everyone",
+                      "label": "Everyone"
+                    },
+                    {
+                      "value": "community_admins",
+                      "label": "Only community admins"
+                    }
                   ]
                 },
                 "ui": {
                   "widget": "select",
                   "options": [
-                    { "value": "everyone", "label": "Everyone" },
-                    { "value": "community_admins", "label": "Only community admins" }
-                  ]
+                    {
+                      "value": "everyone",
+                      "label": "Everyone"
+                    },
+                    {
+                      "value": "community_admins",
+                      "label": "Only community admins"
+                    }
+                  ],
+                  "helpText": "Choose who can add new members to the parent community before creating a subgroup."
                 }
               }
             ],
@@ -414,7 +607,12 @@
       "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
       "trust": "official",
       "category": "community",
-      "tags": ["events", "polls", "calendar", "subgroups"],
+      "tags": [
+        "events",
+        "polls",
+        "calendar",
+        "subgroups"
+      ],
       "dataStored": [
         "Plugin-owned SQLite event records, poll votes, event subgroup participants, and lifecycle logs."
       ],
@@ -431,7 +629,11 @@
             "/event status",
             "/event cancel"
           ],
-          "eventSubscriptions": ["poll.vote", "plugin.job", "group.decommissioned"],
+          "eventSubscriptions": [
+            "poll.vote",
+            "plugin.job",
+            "group.decommissioned"
+          ],
           "requiredPermissions": [
             "events.configure",
             "events.manage",
@@ -439,7 +641,10 @@
           ],
           "requiredBotCapabilities": [],
           "dangerousActions": [],
-          "backgroundJobs": ["event.close", "event.cleanup"],
+          "backgroundJobs": [
+            "event.close",
+            "event.cleanup"
+          ],
           "cancellation": {
             "workflows": [
               {
@@ -447,34 +652,62 @@
                 "description": "Guided event setup before an event poll is published.",
                 "mode": "core-flow",
                 "scope": "actor-chat",
-                "commands": ["/event"],
-                "cancellableStates": ["active"],
-                "terminalStates": ["completed", "cancelled", "expired"],
-                "effects": ["discard-event-draft"]
+                "commands": [
+                  "/event"
+                ],
+                "cancellableStates": [
+                  "active"
+                ],
+                "terminalStates": [
+                  "completed",
+                  "cancelled",
+                  "expired"
+                ],
+                "effects": [
+                  "discard-event-draft"
+                ]
               },
               {
                 "id": "event-cancel-confirmation",
                 "description": "Guided confirmation before cancelling a published event lifecycle.",
                 "mode": "core-flow",
                 "scope": "actor-chat",
-                "commands": ["/event cancel"],
-                "cancellableStates": ["active"],
-                "terminalStates": ["completed", "cancelled", "expired"],
-                "effects": ["discard-event-cancellation-draft"]
+                "commands": [
+                  "/event cancel"
+                ],
+                "cancellableStates": [
+                  "active"
+                ],
+                "terminalStates": [
+                  "completed",
+                  "cancelled",
+                  "expired"
+                ],
+                "effects": [
+                  "discard-event-cancellation-draft"
+                ]
               },
               {
                 "id": "published-event-lifecycle",
                 "description": "Published event lifecycles must be cancelled with the explicit event cancellation workflow.",
                 "mode": "not-cancellable",
                 "scope": "scope",
-                "commands": ["/event cancel"],
+                "commands": [
+                  "/event cancel"
+                ],
                 "notCancellableReason": "Published event cancellation can affect polls, calendars, and managed event groups, so it requires explicit event selection and confirmation."
               }
             ]
           },
           "dependencies": [
-            { "pluginId": "official.doas", "versionRange": ">=0.1.0" },
-            { "pluginId": "official.community-subgroups", "versionRange": ">=0.1.0" }
+            {
+              "pluginId": "official.doas",
+              "versionRange": ">=0.1.0"
+            },
+            {
+              "pluginId": "official.community-subgroups",
+              "versionRange": ">=0.1.0"
+            }
           ],
           "databases": [
             {
@@ -503,8 +736,13 @@
                 "description": "Enable guided event creation in this scope.",
                 "section": "Community Events",
                 "order": 10,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Enable guided event creation in this scope."
+                }
               },
               {
                 "id": "plugin.official.community-events.timezone",
@@ -513,8 +751,14 @@
                 "description": "IANA timezone used when combining event date and time answers.",
                 "section": "Community Events",
                 "order": 20,
-                "schema": { "type": "string", "format": "timezone" },
-                "ui": { "widget": "select" }
+                "schema": {
+                  "type": "string",
+                  "format": "timezone"
+                },
+                "ui": {
+                  "widget": "select",
+                  "helpText": "IANA timezone used when combining event date and time answers."
+                }
               },
               {
                 "id": "plugin.official.community-events.eventProfiles",
@@ -523,7 +767,12 @@
                 "description": "Event profile definitions managed by the event profile builder.",
                 "section": "Community Events",
                 "order": 60,
-                "schema": { "type": "array", "items": { "type": "object" } },
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
                 "ui": {
                   "widget": "builder",
                   "builderId": "official.community-events.event-profiles.v1",
@@ -533,7 +782,8 @@
                     "configureFunnel": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel",
                     "publishPiwigo": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/piwigo",
                     "rotateToken": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token"
-                  }
+                  },
+                  "helpText": "Event profile definitions managed by the event profile builder."
                 }
               },
               {
@@ -543,11 +793,17 @@
                 "description": "Reusable calendar export resources managed by the event profile builder.",
                 "section": "Community Events",
                 "order": 65,
-                "schema": { "type": "array", "items": { "type": "object" } },
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
                 "ui": {
                   "widget": "builder",
                   "builderId": "official.community-events.event-profiles.v1",
-                  "hideWhenBuilderMounted": true
+                  "hideWhenBuilderMounted": true,
+                  "helpText": "Reusable calendar export resources managed by the event profile builder."
                 }
               },
               {
@@ -557,7 +813,10 @@
                 "description": "Adopt an existing WhatsApp poll or event group into official.community-events lifecycle management.",
                 "section": "Community Events",
                 "order": 70,
-                "schema": { "type": "object", "properties": {} },
+                "schema": {
+                  "type": "object",
+                  "properties": {}
+                },
                 "ui": {
                   "widget": "builder",
                   "builderId": "official.community-events.adoption.v1",
@@ -565,7 +824,8 @@
                     "options": "/api/v1/plugins/official.community-events/adoptions/:scopeId/options",
                     "adopt": "/api/v1/plugins/official.community-events/adoptions"
                   },
-                  "hideWhenBuilderMounted": true
+                  "hideWhenBuilderMounted": true,
+                  "helpText": "Adopt an existing WhatsApp poll or event group into official.community-events lifecycle management."
                 }
               },
               {
@@ -575,8 +835,16 @@
                 "description": "Retry delays, in minutes, for subgroup transcript capture or deletion failures.",
                 "section": "Community Events",
                 "order": 80,
-                "schema": { "type": "array", "items": { "type": "number" } },
-                "ui": { "widget": "number" }
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "ui": {
+                  "widget": "number",
+                  "helpText": "Retry delays, in minutes, for subgroup transcript capture or deletion failures."
+                }
               },
               {
                 "id": "plugin.official.community-events.cleanup.lastFailureMessage",
@@ -585,8 +853,13 @@
                 "description": "Most recent subgroup transcript capture or deletion failure.",
                 "section": "Community Events",
                 "order": 90,
-                "schema": { "type": "string" },
-                "ui": { "widget": "text" }
+                "schema": {
+                  "type": "string"
+                },
+                "ui": {
+                  "widget": "text",
+                  "helpText": "Most recent subgroup transcript capture or deletion failure."
+                }
               },
               {
                 "id": "plugin.official.community-events.cleanup.lastFailureAt",
@@ -595,8 +868,13 @@
                 "description": "ISO timestamp for the most recent subgroup cleanup failure.",
                 "section": "Community Events",
                 "order": 100,
-                "schema": { "type": "string" },
-                "ui": { "widget": "text" }
+                "schema": {
+                  "type": "string"
+                },
+                "ui": {
+                  "widget": "text",
+                  "helpText": "ISO timestamp for the most recent subgroup cleanup failure."
+                }
               }
             ],
             "internalConfigPaths": []
@@ -610,7 +888,11 @@
       "description": "WhatsApp document upload workflow for managed Piwigo galleries.",
       "trust": "official",
       "category": "media",
-      "tags": ["gallery", "piwigo", "media"],
+      "tags": [
+        "gallery",
+        "piwigo",
+        "media"
+      ],
       "versions": [
         {
           "version": "0.1.0",
@@ -630,7 +912,10 @@
             "/login gallery",
             "/register gallery"
           ],
-          "eventSubscriptions": ["message", "plugin.job"],
+          "eventSubscriptions": [
+            "message",
+            "plugin.job"
+          ],
           "requiredPermissions": [
             "piwigo-gallery.configure",
             "piwigo-gallery.upload",
@@ -638,7 +923,11 @@
           ],
           "requiredBotCapabilities": [],
           "dangerousActions": [],
-          "backgroundJobs": ["piwigo-gallery.finalize", "piwigo-gallery.announce-new-album", "piwigo-gallery.media-dump-hint"],
+          "backgroundJobs": [
+            "piwigo-gallery.finalize",
+            "piwigo-gallery.announce-new-album",
+            "piwigo-gallery.media-dump-hint"
+          ],
           "cancellation": {
             "workflows": [
               {
@@ -646,20 +935,44 @@
                 "description": "Guided gallery upload setup before document collection starts.",
                 "mode": "core-flow",
                 "scope": "actor-chat",
-                "commands": ["/send gallery"],
-                "cancellableStates": ["active"],
-                "terminalStates": ["completed", "cancelled", "expired"],
-                "effects": ["discard-gallery-upload-draft"]
+                "commands": [
+                  "/send gallery"
+                ],
+                "cancellableStates": [
+                  "active"
+                ],
+                "terminalStates": [
+                  "completed",
+                  "cancelled",
+                  "expired"
+                ],
+                "effects": [
+                  "discard-gallery-upload-draft"
+                ]
               },
               {
                 "id": "gallery-upload-batch",
                 "description": "Active gallery document collection or upload batch.",
                 "mode": "plugin-handler",
                 "scope": "actor-chat",
-                "commands": ["/send gallery", "/upload"],
-                "cancellableStates": ["collecting", "uploading"],
-                "terminalStates": ["completed", "cancelled", "expired", "failed"],
-                "effects": ["delete-staged-media", "clear-active-batch"],
+                "commands": [
+                  "/send gallery",
+                  "/upload"
+                ],
+                "cancellableStates": [
+                  "collecting",
+                  "uploading"
+                ],
+                "terminalStates": [
+                  "completed",
+                  "cancelled",
+                  "expired",
+                  "failed"
+                ],
+                "effects": [
+                  "delete-staged-media",
+                  "clear-active-batch"
+                ],
                 "auditAction": "piwigo-gallery.upload.cancel"
               }
             ]
@@ -685,8 +998,13 @@
                 "description": "Enable Piwigo gallery uploads in this scope.",
                 "section": "Piwigo Gallery",
                 "order": 10,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Enable Piwigo gallery uploads in this scope."
+                }
               },
               {
                 "id": "plugin.official.piwigo-gallery.autoFinalizeMinutes",
@@ -695,8 +1013,15 @@
                 "description": "Minutes after the last accepted document before a gallery upload is finalized automatically.",
                 "section": "Piwigo Gallery",
                 "order": 40,
-                "schema": { "type": "number", "min": 1, "max": 1440 },
-                "ui": { "widget": "number" }
+                "schema": {
+                  "type": "number",
+                  "min": 1,
+                  "max": 1440
+                },
+                "ui": {
+                  "widget": "number",
+                  "helpText": "Minutes after the last accepted document before a gallery upload is finalized automatically."
+                }
               },
               {
                 "id": "plugin.official.piwigo-gallery.maxFileBytes",
@@ -705,18 +1030,33 @@
                 "description": "Maximum accepted WhatsApp document size for gallery uploads.",
                 "section": "Piwigo Gallery",
                 "order": 50,
-                "schema": { "type": "number", "unit": "bytes", "min": 1, "max": 26843545600 },
-                "ui": { "widget": "number" }
+                "schema": {
+                  "type": "number",
+                  "unit": "bytes",
+                  "min": 1,
+                  "max": 26843545600
+                },
+                "ui": {
+                  "widget": "number",
+                  "helpText": "Maximum accepted WhatsApp document size for gallery uploads."
+                }
               },
               {
                 "id": "plugin.official.piwigo-gallery.mediaDumpDocumentsHint",
                 "path": "mediaDumpDocumentsHint",
                 "label": "Media dump hint",
-                "description": "Quote-reply text sent when WhatsApp photos/videos arrive as a media dump. Leave blank to use the localized language-pack message.",
+                "description": "Optional quote-reply text sent when WhatsApp photos/videos arrive as a media dump.",
                 "section": "Piwigo Gallery",
                 "order": 60,
-                "schema": { "type": "string", "max": 500 },
-                "ui": { "widget": "text" }
+                "schema": {
+                  "type": "string",
+                  "max": 500
+                },
+                "ui": {
+                  "widget": "text",
+                  "helpText": "Custom WhatsApp reply for media-dump albums. Leave empty to use the default localized message: If you send those files as documents instead of as media (preserves quality), I can upload them directly to the gallery for you.",
+                  "placeholder": "If you send those files as documents instead of as media (preserves quality), I can upload them directly to the gallery for you."
+                }
               },
               {
                 "id": "plugin.official.piwigo-gallery.accountCreationLabel",
@@ -725,18 +1065,14 @@
                 "description": "Name shown in WhatsApp when an upload user needs to create a Piwigo account.",
                 "section": "Piwigo Gallery",
                 "order": 62,
-                "schema": { "type": "string", "max": 120 },
-                "ui": { "widget": "text" }
-              },
-              {
-                "id": "plugin.official.piwigo-gallery.accountProfileUrl",
-                "path": "accountProfileUrl",
-                "label": "Account profile URL",
-                "description": "Public Piwigo profile page where existing users can log in and add their WhatsApp phone number.",
-                "section": "Piwigo Gallery",
-                "order": 64,
-                "schema": { "type": "string", "format": "url" },
-                "ui": { "widget": "url" }
+                "schema": {
+                  "type": "string",
+                  "max": 120
+                },
+                "ui": {
+                  "widget": "text",
+                  "helpText": "Name shown in WhatsApp when an upload user needs to create a Piwigo account."
+                }
               },
               {
                 "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementsEnabled",
@@ -745,8 +1081,13 @@
                 "description": "Announce newly populated Piwigo albums to a WhatsApp group.",
                 "section": "Piwigo Gallery",
                 "order": 70,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Announce newly populated Piwigo albums to a WhatsApp group."
+                }
               },
               {
                 "id": "plugin.official.piwigo-gallery.announcementGroupWid",
@@ -755,18 +1096,39 @@
                 "description": "WhatsApp group JID inside this scope where new album announcements are sent.",
                 "section": "Piwigo Gallery",
                 "order": 80,
-                "schema": { "type": "string" },
-                "ui": { "widget": "entity-picker", "label": "Group" }
+                "schema": {
+                  "type": "string"
+                },
+                "ui": {
+                  "widget": "entity-picker",
+                  "label": "Group",
+                  "helpText": "WhatsApp group inside this scope that receives new-album announcements. Community scopes default to their WhatsApp announcement group when one is known.",
+                  "placeholder": "Select announcement group"
+                }
               },
               {
                 "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementDelayMinutes",
                 "path": "newAlbumAnnouncementDelayMinutes",
-                "label": "Announcement delay",
+                "label": "Announcement delay minutes",
                 "description": "Minutes after Piwigo reports a new album upload before the WhatsApp album announcement is sent.",
                 "section": "Piwigo Gallery",
                 "order": 90,
-                "schema": { "type": "number", "min": 1, "max": 1440 },
-                "ui": { "widget": "number" }
+                "schema": {
+                  "type": "number",
+                  "min": 1,
+                  "max": 1440,
+                  "unit": "minutes"
+                },
+                "ui": {
+                  "widget": "number",
+                  "helpText": "Minutes after Piwigo reports a new album upload before the WhatsApp album announcement is sent."
+                }
+              }
+            ],
+            "internalConfigPaths": [
+              {
+                "path": "accountProfileUrl",
+                "reason": "Legacy scoped profile URL; new deployments use PIWIGO_GALLERY_ACCOUNT_PROFILE_URL as a deployment-level invariant."
               }
             ]
           }
@@ -779,7 +1141,12 @@
       "description": "Searchable climbing crag, sector, route, boulder, location, and approach catalog.",
       "trust": "official",
       "category": "outdoors",
-      "tags": ["climbing", "crags", "routes", "bouldering"],
+      "tags": [
+        "climbing",
+        "crags",
+        "routes",
+        "bouldering"
+      ],
       "dataStored": [
         "Plugin-owned SQLite catalog of imported crags, sectors, lines, aliases, source metadata, and import runs."
       ],
@@ -819,7 +1186,9 @@
           "requiredBotCapabilities": [],
           "dangerousActions": [],
           "backgroundJobs": [],
-          "cancellation": { "workflows": [] },
+          "cancellation": {
+            "workflows": []
+          },
           "dependencies": [],
           "databases": [
             {
@@ -846,8 +1215,13 @@
                 "description": "Enable climbing guide catalog commands in this scope.",
                 "section": "Climbing Guide",
                 "order": 10,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Enable climbing guide catalog commands in this scope."
+                }
               },
               {
                 "id": "plugin.official.climbing-guide.maxResults",
@@ -856,8 +1230,15 @@
                 "description": "Maximum search results returned in chat.",
                 "section": "Climbing Guide",
                 "order": 20,
-                "schema": { "type": "number", "min": 1, "max": 20 },
-                "ui": { "widget": "number" }
+                "schema": {
+                  "type": "number",
+                  "min": 1,
+                  "max": 20
+                },
+                "ui": {
+                  "widget": "number",
+                  "helpText": "Maximum search results returned in chat."
+                }
               },
               {
                 "id": "plugin.official.climbing-guide.showCoordinates",
@@ -866,8 +1247,13 @@
                 "description": "Include coordinates in crag detail responses.",
                 "section": "Climbing Guide",
                 "order": 30,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Include coordinates in crag detail responses."
+                }
               },
               {
                 "id": "plugin.official.climbing-guide.attributionFooter",
@@ -876,8 +1262,13 @@
                 "description": "Append source attribution when imported data has attribution.",
                 "section": "Climbing Guide",
                 "order": 40,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" }
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Append source attribution when imported data has attribution."
+                }
               },
               {
                 "id": "plugin.official.climbing-guide.allowOnlineImports",
@@ -886,8 +1277,13 @@
                 "description": "Allow importing climbing-guide JSON documents from HTTPS URLs.",
                 "section": "Climbing Guide",
                 "order": 50,
-                "schema": { "type": "boolean" },
-                "ui": { "widget": "toggle" },
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Allow importing climbing-guide JSON documents from HTTPS URLs."
+                },
                 "dangerous": true,
                 "confirmation": {
                   "required": true,
@@ -901,8 +1297,16 @@
                 "description": "Maximum JSON import document size.",
                 "section": "Climbing Guide",
                 "order": 60,
-                "schema": { "type": "number", "unit": "bytes", "min": 1024, "max": 5242880 },
-                "ui": { "widget": "number" }
+                "schema": {
+                  "type": "number",
+                  "unit": "bytes",
+                  "min": 1024,
+                  "max": 5242880
+                },
+                "ui": {
+                  "widget": "number",
+                  "helpText": "Maximum JSON import document size."
+                }
               }
             ],
             "internalConfigPaths": []

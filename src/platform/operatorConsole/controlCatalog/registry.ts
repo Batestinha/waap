@@ -16,6 +16,9 @@ import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/pluginConfig';
 import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
 import { PluginRuntimeLoader } from '../../pluginRuntime/manager/pluginRuntimeLoader';
+import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
+import { defaultPiwigoAnnouncementGroupWidForScope } from '../../../plugins/official/piwigo-gallery/announcementDefaults';
+import { PIWIGO_GALLERY_PLUGIN_ID } from '../../../plugins/official/piwigo-gallery/manifest';
 import { builtinActions } from './builtinActions';
 import { builtinControls } from './builtinControls';
 import { pluginPackageControlDescriptors } from './pluginPackageControls';
@@ -24,6 +27,7 @@ import type {
   CatalogResponse,
   ControlDescriptor,
   ControlReadContext,
+  ControlValueOption,
   ControlValueResponse,
   PatchControlInput
 } from './types';
@@ -285,14 +289,18 @@ export class ControlCatalogService {
     const scopeId = context.scopeId;
     const topLevelEnablement = isTopLevelPluginEnablementControl(descriptor);
     const defaultConfig = await this.pluginDefaultConfig(descriptor.storage.pluginId);
-    const defaultValue = topLevelEnablement ? false : getPath(defaultConfig, descriptor.storage.path) ?? descriptor.defaultValue;
+    const staticDefaultValue = topLevelEnablement ? false : getPath(defaultConfig, descriptor.storage.path) ?? descriptor.defaultValue;
     if (!scopeId) {
-      return this.valueResponse(descriptor, defaultValue, 'default', {
-        defaultValue,
+      return this.valueResponse(descriptor, staticDefaultValue, 'default', {
+        defaultValue: staticDefaultValue,
         validationWarnings: ['Select a scope to read or write plugin config.']
       });
     }
     await this.assertScopeBelongsToInstance(scopeId, runtime.botProfileId);
+    const [defaultValue, dynamicOptions] = await Promise.all([
+      this.contextualPluginDefaultValue(descriptor, runtime, scopeId, staticDefaultValue),
+      this.dynamicOptionsForPluginControl(descriptor, runtime, scopeId)
+    ]);
     const row = await this.db.pluginInstance.findUnique({
       where: {
         pluginId_scopeId: {
@@ -308,8 +316,50 @@ export class ControlCatalogService {
     const effective = configured ?? defaultValue;
     return this.valueResponse(descriptor, effective, configured !== undefined ? 'db' : 'default', {
       defaultValue,
+      dynamicOptions,
       dbOverride: configured,
       lastChanged: row?.updatedAt ? { updatedAt: row.updatedAt.toISOString() } : undefined
+    });
+  }
+
+  private async contextualPluginDefaultValue(
+    descriptor: ControlDescriptor,
+    runtime: RuntimeControlContext,
+    scopeId: string,
+    staticDefaultValue: unknown
+  ): Promise<unknown> {
+    if (isPiwigoAnnouncementGroupControl(descriptor)) {
+      const defaultGroupWid = await defaultPiwigoAnnouncementGroupWidForScope({
+        db: this.db,
+        runtimeBindingId: runtime.runtimeBindingId,
+        scopeId
+      }).catch(() => undefined);
+      return defaultGroupWid ?? staticDefaultValue;
+    }
+    return staticDefaultValue;
+  }
+
+  private async dynamicOptionsForPluginControl(
+    descriptor: ControlDescriptor,
+    runtime: RuntimeControlContext,
+    scopeId: string
+  ): Promise<ControlValueOption[] | undefined> {
+    if (descriptor.ui.widget !== 'entity-picker' || descriptor.ui.label !== 'Group') {
+      return undefined;
+    }
+    const groups = await new PluginScopeResolver(
+      this.db,
+      runtime.botProfileId,
+      runtime.runtimeBindingId
+    ).resolveGroupsForEffectiveScope(scopeId).catch(() => []);
+    return groups.map((group) => {
+      const label = group.groupDisplayName?.trim() || group.groupWid;
+      return {
+        value: group.groupWid,
+        label,
+        reference: group.groupWid,
+        searchText: `${label} ${group.groupWid}`
+      };
     });
   }
 
@@ -778,6 +828,12 @@ function isTopLevelPluginEnablementControl(control: ControlDescriptor): boolean 
   return control.storage.kind === 'plugin-scope-config' &&
     control.storage.path === 'enabled' &&
     control.schema.type === 'boolean';
+}
+
+function isPiwigoAnnouncementGroupControl(control: ControlDescriptor): boolean {
+  return control.storage.kind === 'plugin-scope-config' &&
+    control.storage.pluginId === PIWIGO_GALLERY_PLUGIN_ID &&
+    control.storage.path === 'announcementGroupWid';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

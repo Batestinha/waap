@@ -3343,6 +3343,7 @@ function appConfig(input: {
   PLUGIN_DATABASE_DIR?: string | undefined;
   PIWIGO_GALLERY_DEFAULT_BASE_URL?: string | undefined;
   PIWIGO_GALLERY_DEFAULT_BOT_SECRET?: string | undefined;
+  PIWIGO_GALLERY_ACCOUNT_PROFILE_URL?: string | undefined;
 }) {
   return {
     WHATSAPP_SESSION_ID: input.BOT_PROFILE_ID,
@@ -3351,6 +3352,7 @@ function appConfig(input: {
     PLUGIN_DATABASE_DIR: input.PLUGIN_DATABASE_DIR ?? makeTempDir(),
     PIWIGO_GALLERY_DEFAULT_BASE_URL: input.PIWIGO_GALLERY_DEFAULT_BASE_URL ?? '',
     PIWIGO_GALLERY_DEFAULT_BOT_SECRET: input.PIWIGO_GALLERY_DEFAULT_BOT_SECRET ?? '',
+    PIWIGO_GALLERY_ACCOUNT_PROFILE_URL: input.PIWIGO_GALLERY_ACCOUNT_PROFILE_URL ?? '',
     APP_BASE_URL: 'http://localhost:3000',
     BOT_INTERNAL_ADMIN_TOKEN: '',
     SECRET_PROVIDER: 'local',

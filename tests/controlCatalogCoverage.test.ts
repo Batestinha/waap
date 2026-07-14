@@ -55,8 +55,9 @@ describe('operator console control catalog coverage', () => {
     for (const control of [...builtinControls, ...OFFICIAL_PLUGIN_CONTROLS]) {
       if (control.dangerous) expect(control.confirmation?.required, control.id).toBe(true);
       if (control.configurable) expect(Boolean(control.auditAction || control.auditExemptReason), control.id).toBe(true);
+      if (control.storage.kind === 'plugin-scope-config') expect(control.ui.helpText?.trim(), control.id).toBeTruthy();
       if (!/SECRET_PROVIDER/i.test(control.id) && /TOKEN|SECRET|PASSWORD|KEY|DATABASE_URL|REDIS_URL|VAULT_TOKEN/i.test(control.id)) expect(control.sensitivity.sensitive, control.id).toBe(true);
-      if (['port', 'milliseconds', 'seconds', 'days', 'bytes'].includes(String(control.schema.unit))) {
+      if (['port', 'milliseconds', 'seconds', 'minutes', 'days', 'bytes'].includes(String(control.schema.unit))) {
         expect(control.schema.min, control.id).toBeTypeOf('number');
         expect(control.schema.max, control.id).toBeTypeOf('number');
       }

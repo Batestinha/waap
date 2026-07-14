@@ -55,7 +55,7 @@ describe('plugin install lifecycle', () => {
           description: 'Enable configured behavior.',
           order: 10,
           schema: { type: 'boolean' },
-          ui: { widget: 'toggle' }
+          ui: { widget: 'toggle', helpText: 'Enable configured behavior.' }
         }],
         internalConfigPaths: []
       }

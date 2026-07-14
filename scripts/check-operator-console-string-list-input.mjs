@@ -16,6 +16,18 @@ function walk(dir) {
   });
 }
 
+function openingTag(lines, index) {
+  const result = [];
+  for (let cursor = index; cursor < lines.length; cursor += 1) {
+    const line = lines[cursor] ?? '';
+    result.push(line);
+    if (line.includes('>')) {
+      break;
+    }
+  }
+  return result.join('\n');
+}
+
 const findings = [];
 
 for (const file of walk(clientRoot)) {
@@ -25,7 +37,7 @@ for (const file of walk(clientRoot)) {
     if (!lines[index]?.includes('<Select')) {
       continue;
     }
-    const selectBlock = lines.slice(index, Math.min(lines.length, index + 24)).join('\n');
+    const selectBlock = openingTag(lines, index);
     const modeMatch = selectBlock.match(/<Select\b[\s\S]*?\bmode\s*=\s*["'](multiple|tags)["']/);
     if (!modeMatch) {
       continue;

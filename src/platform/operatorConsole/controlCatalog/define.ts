@@ -25,6 +25,9 @@ function validateDescriptor(input: ControlDescriptor): void {
   if (input.configurable && !input.auditAction && !input.auditExemptReason) {
     throw new Error(`Mutating control ${input.id} must declare auditAction or auditExemptReason.`);
   }
+  if (input.storage.kind === 'plugin-scope-config' && !input.ui.helpText?.trim()) {
+    throw new Error(`Plugin control ${input.id} must declare ui.helpText for operator-console tooltips.`);
+  }
   if (looksSensitive(input.id) && !input.sensitivity.sensitive) {
     throw new Error(`Secret-like control ${input.id} must be marked sensitive.`);
   }
@@ -35,7 +38,7 @@ function validateDescriptor(input: ControlDescriptor): void {
     throw new Error(`Builder control ${input.id} must declare ui.builderId.`);
   }
   if (
-    (input.schema.unit === 'port' || input.schema.unit === 'milliseconds' || input.schema.unit === 'seconds' || input.schema.unit === 'days' || input.schema.unit === 'bytes') &&
+    (input.schema.unit === 'port' || input.schema.unit === 'milliseconds' || input.schema.unit === 'seconds' || input.schema.unit === 'minutes' || input.schema.unit === 'days' || input.schema.unit === 'bytes') &&
     (input.schema.min === undefined || input.schema.max === undefined)
   ) {
     throw new Error(`Numeric unit control ${input.id} must declare bounds.`);

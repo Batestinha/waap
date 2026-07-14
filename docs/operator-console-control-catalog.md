@@ -49,6 +49,8 @@ Each control descriptor must include:
 
 Each action descriptor must include schema-backed input metadata. Dangerous durable actions must require confirmation.
 
+Plugin-scope controls must also declare `ui.helpText`. The operator console renders this as an inline tooltip beside the label, so plugin configuration metadata must explain the operational effect of each setting instead of relying on terse labels or hidden defaults.
+
 ## Control UX
 
 Operator-console controls should auto-save by default, including non-dangerous secret fields. Use explicit save/apply buttons only when the control is dangerous or otherwise requires a deliberate confirmation step. Dangerous controls should still prompt and save as soon as the field loses focus or changes, with the explicit button kept as a fallback. Auto-save should not reload the whole page or move the user's scroll position; update inline status and leave the user where they are.

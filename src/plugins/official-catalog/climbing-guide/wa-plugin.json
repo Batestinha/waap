@@ -34,7 +34,9 @@
   "requiredBotCapabilities": [],
   "dangerousActions": [],
   "backgroundJobs": [],
-  "cancellation": { "workflows": [] },
+  "cancellation": {
+    "workflows": []
+  },
   "dependencies": [],
   "databases": [
     {
@@ -65,32 +67,50 @@
       {
         "intent": "crag_search",
         "description": "Search crags or show crag details.",
-        "commands": ["/crag search", "/crag info", "/crag near"]
+        "commands": [
+          "/crag search",
+          "/crag info",
+          "/crag near"
+        ]
       },
       {
         "intent": "sector_lookup",
         "description": "List sectors at a crag or show sector details.",
-        "commands": ["/sector list", "/sector info"]
+        "commands": [
+          "/sector list",
+          "/sector info"
+        ]
       },
       {
         "intent": "route_search",
         "description": "Search routes, boulders, or line details.",
-        "commands": ["/route search", "/route info"]
+        "commands": [
+          "/route search",
+          "/route info"
+        ]
       },
       {
         "intent": "approach_lookup",
         "description": "Show approach notes for catalog entries.",
-        "commands": ["/approach"]
+        "commands": [
+          "/approach"
+        ]
       },
       {
         "intent": "catalog_import",
         "description": "Import climbing-guide JSON from pasted text, a replied document, or an allowed URL.",
-        "commands": ["/crag import", "/crag import-doc", "/crag import-url"]
+        "commands": [
+          "/crag import",
+          "/crag import-doc",
+          "/crag import-url"
+        ]
       },
       {
         "intent": "catalog_alias",
         "description": "Add local aliases for crags, sectors, routes, boulders, and lines.",
-        "commands": ["/crag alias"]
+        "commands": [
+          "/crag alias"
+        ]
       }
     ]
   },
@@ -111,8 +131,13 @@
         "description": "Enable climbing guide catalog commands in this scope.",
         "section": "Climbing Guide",
         "order": 10,
-        "schema": { "type": "boolean" },
-        "ui": { "widget": "toggle" }
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Enable climbing guide catalog commands in this scope."
+        }
       },
       {
         "id": "plugin.official.climbing-guide.maxResults",
@@ -121,8 +146,15 @@
         "description": "Maximum search results returned in chat.",
         "section": "Climbing Guide",
         "order": 20,
-        "schema": { "type": "number", "min": 1, "max": 20 },
-        "ui": { "widget": "number" }
+        "schema": {
+          "type": "number",
+          "min": 1,
+          "max": 20
+        },
+        "ui": {
+          "widget": "number",
+          "helpText": "Maximum search results returned in chat."
+        }
       },
       {
         "id": "plugin.official.climbing-guide.showCoordinates",
@@ -131,8 +163,13 @@
         "description": "Include coordinates in crag detail responses.",
         "section": "Climbing Guide",
         "order": 30,
-        "schema": { "type": "boolean" },
-        "ui": { "widget": "toggle" }
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Include coordinates in crag detail responses."
+        }
       },
       {
         "id": "plugin.official.climbing-guide.attributionFooter",
@@ -141,8 +178,13 @@
         "description": "Append source attribution when imported data has attribution.",
         "section": "Climbing Guide",
         "order": 40,
-        "schema": { "type": "boolean" },
-        "ui": { "widget": "toggle" }
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Append source attribution when imported data has attribution."
+        }
       },
       {
         "id": "plugin.official.climbing-guide.allowOnlineImports",
@@ -151,8 +193,13 @@
         "description": "Allow importing climbing-guide JSON documents from HTTPS URLs.",
         "section": "Climbing Guide",
         "order": 50,
-        "schema": { "type": "boolean" },
-        "ui": { "widget": "toggle" },
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Allow importing climbing-guide JSON documents from HTTPS URLs."
+        },
         "dangerous": true,
         "confirmation": {
           "required": true,
@@ -166,8 +213,16 @@
         "description": "Maximum JSON import document size.",
         "section": "Climbing Guide",
         "order": 60,
-        "schema": { "type": "number", "unit": "bytes", "min": 1024, "max": 5242880 },
-        "ui": { "widget": "number" }
+        "schema": {
+          "type": "number",
+          "unit": "bytes",
+          "min": 1024,
+          "max": 5242880
+        },
+        "ui": {
+          "widget": "number",
+          "helpText": "Maximum JSON import document size."
+        }
       }
     ],
     "internalConfigPaths": []

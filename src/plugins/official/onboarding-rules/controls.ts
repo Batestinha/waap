@@ -19,7 +19,7 @@ function control(path: string, label: string, description: string, order: number
     configurable: true,
     storage: { kind: 'plugin-scope-config', pluginId: 'official.onboarding-rules', path },
     schema,
-    ui,
+    ui: { helpText: description, ...ui },
     restartRequirement: 'NO_RESTART',
     dangerous: false,
     sensitivity: { sensitive: false, redact: 'none' },

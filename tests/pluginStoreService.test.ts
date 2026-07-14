@@ -359,7 +359,7 @@ function registryIndex(pluginId: string) {
             description: 'Enable registry plugin behavior.',
             order: 10,
             schema: { type: 'boolean' },
-            ui: { widget: 'toggle' }
+            ui: { widget: 'toggle', helpText: 'Enable registry plugin behavior.' }
           }],
           internalConfigPaths: []
         }
@@ -416,6 +416,7 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     PIWIGO_GALLERY_DEFAULT_BASE_URL: '',
     PIWIGO_GALLERY_DEFAULT_BOT_SECRET: '',
     PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: '',
+    PIWIGO_GALLERY_ACCOUNT_PROFILE_URL: '',
     BOT_INTERNAL_ADMIN_TOKEN: '',
     BOT_INTERNAL_ADMIN_TOKEN_FILE: '',
     SECRET_PROVIDER: 'local',

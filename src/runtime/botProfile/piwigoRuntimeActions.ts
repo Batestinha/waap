@@ -9,7 +9,8 @@ import { enqueuePluginJob } from '../../platform/jobs/queue';
 import type { PluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import type { TransportAdapter } from '../../platform/transport/transportTypes';
-import { resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
+import { resolveBotProfileId, resolveRuntimeBindingId } from '../../platform/tenancy/botProfileTenant';
+import { defaultPiwigoAnnouncementGroupWidForScope } from '../../plugins/official/piwigo-gallery/announcementDefaults';
 import { parsePiwigoGalleryConfig } from '../../plugins/official/piwigo-gallery/config';
 import {
   linkChoiceCountForScopes,
@@ -308,10 +309,12 @@ export class PiwigoRuntimeActions {
     if (!config.newAlbumAnnouncementsEnabled) {
       return { accepted: false, duplicate: false, reason: 'new album announcements are disabled for this scope' };
     }
-    if (!config.announcementGroupWid) {
+    const announcementGroupWid = config.announcementGroupWid ||
+      await this.defaultAnnouncementGroupWidForScope(input.scopeId);
+    if (!announcementGroupWid) {
       return { accepted: false, duplicate: false, reason: 'announcementGroupWid is not configured for this scope' };
     }
-    if (!(await this.announcementGroupBelongsToScope(input.scopeId, config.announcementGroupWid))) {
+    if (!(await this.announcementGroupBelongsToScope(input.scopeId, announcementGroupWid))) {
       return { accepted: false, duplicate: false, reason: 'announcementGroupWid does not belong to the callback scope' };
     }
 
@@ -356,7 +359,7 @@ export class PiwigoRuntimeActions {
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       jobName: PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
       scopeId: input.scopeId,
-      groupWid: config.announcementGroupWid,
+      groupWid: announcementGroupWid,
       runAt: new Date(announceAt),
       payload: { announcementId },
       dedupeKey: `${PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB}:${announcementId}`
@@ -385,6 +388,14 @@ export class PiwigoRuntimeActions {
 
   private async announcementGroupBelongsToScope(scopeId: string, groupWid: string): Promise<boolean> {
     return this.input.groupBelongsToScope?.(scopeId, groupWid) ?? true;
+  }
+
+  private async defaultAnnouncementGroupWidForScope(scopeId: string): Promise<string | undefined> {
+    return defaultPiwigoAnnouncementGroupWidForScope({
+      db: this.input.db ?? prisma,
+      runtimeBindingId: resolveRuntimeBindingId(undefined, this.botProfileId),
+      scopeId
+    }).catch(() => undefined);
   }
 
   private async pruneExpiredRegistrationOtps(): Promise<void> {

@@ -140,6 +140,22 @@ select {
   overflow-wrap: anywhere;
 }
 
+.schema-form-label {
+  align-items: center;
+}
+
+.schema-form-help-icon {
+  color: #7a7f87;
+  cursor: help;
+  display: inline-flex;
+  line-height: 1;
+}
+
+.schema-form-help-icon:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+}
+
 .page-stack {
   display: flex;
   flex-direction: column;

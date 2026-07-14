@@ -27,7 +27,7 @@ function control(
     configurable: true,
     storage: { kind: 'plugin-scope-config', pluginId: 'official.nl-assistant', path },
     schema,
-    ui,
+    ui: { helpText: description, ...ui },
     restartRequirement: 'NO_RESTART',
     dangerous: false,
     sensitivity: sensitive ? { sensitive: true, redact: 'configured-state' } : { sensitive: false, redact: 'none' },

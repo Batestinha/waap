@@ -325,6 +325,7 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BASE_URL', reason: 'Internal deployment URL used by official.piwigo-gallery.', order: 960, schema: { type: 'string', format: 'url' } }),
   internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BOT_SECRET', reason: 'Internal deployment secret used by official.piwigo-gallery when no secret file is configured.', order: 961 }),
   internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE', reason: 'Internal deployment secret file used by official.piwigo-gallery.', order: 962 }),
+  internalBootstrapEnv({ key: 'PIWIGO_GALLERY_ACCOUNT_PROFILE_URL', reason: 'Deployment-level Piwigo account profile URL used by official.piwigo-gallery account-link instructions.', order: 963, schema: { type: 'string', format: 'url' } }),
   internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
   internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
   internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Bootstrap default for chatArchive.policy retention; normal edits use RuntimeSetting.', 1010)

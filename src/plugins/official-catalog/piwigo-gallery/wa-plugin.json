@@ -43,20 +43,44 @@
         "description": "Guided gallery upload setup before document collection starts.",
         "mode": "core-flow",
         "scope": "actor-chat",
-        "commands": ["/send gallery"],
-        "cancellableStates": ["active"],
-        "terminalStates": ["completed", "cancelled", "expired"],
-        "effects": ["discard-gallery-upload-draft"]
+        "commands": [
+          "/send gallery"
+        ],
+        "cancellableStates": [
+          "active"
+        ],
+        "terminalStates": [
+          "completed",
+          "cancelled",
+          "expired"
+        ],
+        "effects": [
+          "discard-gallery-upload-draft"
+        ]
       },
       {
         "id": "gallery-upload-batch",
         "description": "Active gallery document collection or upload batch.",
         "mode": "plugin-handler",
         "scope": "actor-chat",
-        "commands": ["/send gallery", "/upload"],
-        "cancellableStates": ["collecting", "uploading"],
-        "terminalStates": ["completed", "cancelled", "expired", "failed"],
-        "effects": ["delete-staged-media", "clear-active-batch"],
+        "commands": [
+          "/send gallery",
+          "/upload"
+        ],
+        "cancellableStates": [
+          "collecting",
+          "uploading"
+        ],
+        "terminalStates": [
+          "completed",
+          "cancelled",
+          "expired",
+          "failed"
+        ],
+        "effects": [
+          "delete-staged-media",
+          "clear-active-batch"
+        ],
         "auditAction": "piwigo-gallery.upload.cancel"
       }
     ]
@@ -80,27 +104,41 @@
       {
         "intent": "gallery_status",
         "description": "Inspect gallery configuration and connection state.",
-        "commands": ["/gallery status"]
+        "commands": [
+          "/gallery status"
+        ]
       },
       {
         "intent": "gallery_configure",
         "description": "Configure upload enablement and upload limits for the scope.",
-        "commands": ["/gallery configure"]
+        "commands": [
+          "/gallery configure"
+        ]
       },
       {
         "intent": "gallery_upload",
         "description": "Start, finalize, or cancel a guided gallery upload batch.",
-        "commands": ["/send gallery", "/upload"]
+        "commands": [
+          "/send gallery",
+          "/upload"
+        ]
       },
       {
         "intent": "gallery_download",
         "description": "Download a gallery file into WhatsApp.",
-        "commands": ["/gallery download"]
+        "commands": [
+          "/gallery download"
+        ]
       },
       {
         "intent": "gallery_account",
         "description": "Accept, refuse, log in, or register a linked gallery account.",
-        "commands": ["/accept", "/refuse", "/login gallery", "/register gallery"]
+        "commands": [
+          "/accept",
+          "/refuse",
+          "/login gallery",
+          "/register gallery"
+        ]
       }
     ]
   },
@@ -124,8 +162,13 @@
         "description": "Enable Piwigo gallery uploads in this scope.",
         "section": "Piwigo Gallery",
         "order": 10,
-        "schema": { "type": "boolean" },
-        "ui": { "widget": "toggle" }
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Enable Piwigo gallery uploads in this scope."
+        }
       },
       {
         "id": "plugin.official.piwigo-gallery.autoFinalizeMinutes",
@@ -134,8 +177,15 @@
         "description": "Minutes after the last accepted document before a gallery upload is finalized automatically.",
         "section": "Piwigo Gallery",
         "order": 40,
-        "schema": { "type": "number", "min": 1, "max": 1440 },
-        "ui": { "widget": "number" }
+        "schema": {
+          "type": "number",
+          "min": 1,
+          "max": 1440
+        },
+        "ui": {
+          "widget": "number",
+          "helpText": "Minutes after the last accepted document before a gallery upload is finalized automatically."
+        }
       },
       {
         "id": "plugin.official.piwigo-gallery.maxFileBytes",
@@ -144,18 +194,33 @@
         "description": "Maximum accepted WhatsApp document size for gallery uploads.",
         "section": "Piwigo Gallery",
         "order": 50,
-        "schema": { "type": "number", "unit": "bytes", "min": 1, "max": 26843545600 },
-        "ui": { "widget": "number" }
+        "schema": {
+          "type": "number",
+          "unit": "bytes",
+          "min": 1,
+          "max": 26843545600
+        },
+        "ui": {
+          "widget": "number",
+          "helpText": "Maximum accepted WhatsApp document size for gallery uploads."
+        }
       },
       {
         "id": "plugin.official.piwigo-gallery.mediaDumpDocumentsHint",
         "path": "mediaDumpDocumentsHint",
         "label": "Media dump hint",
-        "description": "Quote-reply text sent when WhatsApp photos/videos arrive as a media dump. Leave blank to use the localized language-pack message.",
+        "description": "Optional quote-reply text sent when WhatsApp photos/videos arrive as a media dump.",
         "section": "Piwigo Gallery",
         "order": 60,
-        "schema": { "type": "string", "max": 500 },
-        "ui": { "widget": "text" }
+        "schema": {
+          "type": "string",
+          "max": 500
+        },
+        "ui": {
+          "widget": "text",
+          "helpText": "Custom WhatsApp reply for media-dump albums. Leave empty to use the default localized message: If you send those files as documents instead of as media (preserves quality), I can upload them directly to the gallery for you.",
+          "placeholder": "If you send those files as documents instead of as media (preserves quality), I can upload them directly to the gallery for you."
+        }
       },
       {
         "id": "plugin.official.piwigo-gallery.accountCreationLabel",
@@ -164,18 +229,14 @@
         "description": "Name shown in WhatsApp when an upload user needs to create a Piwigo account.",
         "section": "Piwigo Gallery",
         "order": 62,
-        "schema": { "type": "string", "max": 120 },
-        "ui": { "widget": "text" }
-      },
-      {
-        "id": "plugin.official.piwigo-gallery.accountProfileUrl",
-        "path": "accountProfileUrl",
-        "label": "Account profile URL",
-        "description": "Public Piwigo profile page where existing users can log in and add their WhatsApp phone number.",
-        "section": "Piwigo Gallery",
-        "order": 64,
-        "schema": { "type": "string", "format": "url" },
-        "ui": { "widget": "url" }
+        "schema": {
+          "type": "string",
+          "max": 120
+        },
+        "ui": {
+          "widget": "text",
+          "helpText": "Name shown in WhatsApp when an upload user needs to create a Piwigo account."
+        }
       },
       {
         "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementsEnabled",
@@ -184,8 +245,13 @@
         "description": "Announce newly populated Piwigo albums to a WhatsApp group.",
         "section": "Piwigo Gallery",
         "order": 70,
-        "schema": { "type": "boolean" },
-        "ui": { "widget": "toggle" }
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Announce newly populated Piwigo albums to a WhatsApp group."
+        }
       },
       {
         "id": "plugin.official.piwigo-gallery.announcementGroupWid",
@@ -194,18 +260,39 @@
         "description": "WhatsApp group JID inside this scope where new album announcements are sent.",
         "section": "Piwigo Gallery",
         "order": 80,
-        "schema": { "type": "string" },
-        "ui": { "widget": "entity-picker", "label": "Group" }
+        "schema": {
+          "type": "string"
+        },
+        "ui": {
+          "widget": "entity-picker",
+          "label": "Group",
+          "helpText": "WhatsApp group inside this scope that receives new-album announcements. Community scopes default to their WhatsApp announcement group when one is known.",
+          "placeholder": "Select announcement group"
+        }
       },
       {
         "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementDelayMinutes",
         "path": "newAlbumAnnouncementDelayMinutes",
-        "label": "Announcement delay",
+        "label": "Announcement delay minutes",
         "description": "Minutes after Piwigo reports a new album upload before the WhatsApp album announcement is sent.",
         "section": "Piwigo Gallery",
         "order": 90,
-        "schema": { "type": "number", "min": 1, "max": 1440 },
-        "ui": { "widget": "number" }
+        "schema": {
+          "type": "number",
+          "min": 1,
+          "max": 1440,
+          "unit": "minutes"
+        },
+        "ui": {
+          "widget": "number",
+          "helpText": "Minutes after Piwigo reports a new album upload before the WhatsApp album announcement is sent."
+        }
+      }
+    ],
+    "internalConfigPaths": [
+      {
+        "path": "accountProfileUrl",
+        "reason": "Legacy scoped profile URL; new deployments use PIWIGO_GALLERY_ACCOUNT_PROFILE_URL as a deployment-level invariant."
       }
     ]
   }

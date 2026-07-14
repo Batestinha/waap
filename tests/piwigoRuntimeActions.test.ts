@@ -163,6 +163,68 @@ describe('Piwigo runtime actions', () => {
     }
   });
 
+  it('defaults Piwigo new-album announcements to the scoped community announcement group', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-07T10:00:00.000Z'));
+    vi.stubEnv('RUNTIME_BINDING_ID', 'docker-local');
+    try {
+      const queue = { add: vi.fn(async () => undefined) };
+      const db = {
+        groupRegistry: {
+          findFirst: vi.fn(async (input: { where: Record<string, unknown> }) => {
+            if ('communityPolicy' in input.where) {
+              return { chatId: 'community@g.us' };
+            }
+            return { chatId: 'announcements@g.us' };
+          })
+        }
+      };
+      const actions = new PiwigoRuntimeActions({
+        transport: new MockTransportAdapter(),
+        dataStore: new MemoryPluginDataStore(),
+        db: db as never,
+        queue: queue as never,
+        configForScope: async () => ({
+          enabled: true,
+          newAlbumAnnouncementsEnabled: true,
+          announcementGroupWid: '',
+          newAlbumAnnouncementDelayMinutes: 120
+        }),
+        groupBelongsToScope: async (_scopeId, groupWid) => groupWid === 'announcements@g.us'
+      });
+
+      await expect(actions.execute('piwigo.albumUploadObserved', {
+        eventId: 'upload-1',
+        scopeId: 'scope-1',
+        albumName: 'Praia',
+        siteLabel: 'topomare.de',
+        userDisplayName: 'Diogo',
+        observedAt: '2026-07-07T09:30:00.000Z',
+        files: [{
+          imageId: 100,
+          filename: 'photo.jpg',
+          mimeType: 'image/jpeg'
+        }]
+      })).resolves.toMatchObject({
+        accepted: true,
+        duplicate: false
+      });
+
+      expect(queue.add).toHaveBeenCalledWith(
+        'plugin.job',
+        expect.objectContaining({
+          payload: expect.objectContaining({
+            groupWid: 'announcements@g.us'
+          })
+        }),
+        expect.any(Object)
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('ignores Piwigo new-album callbacks when announcements are disabled for the scope', async () => {
     const queue = { add: vi.fn(async () => undefined) };
     const actions = new PiwigoRuntimeActions({

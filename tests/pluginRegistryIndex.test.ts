@@ -71,7 +71,7 @@ describe('plugin registry index', () => {
               description: 'Enable the plugin.',
               order: 10,
               schema: { type: 'boolean' },
-              ui: { widget: 'toggle' }
+              ui: { widget: 'toggle', helpText: 'Enable the plugin.' }
             }],
             internalConfigPaths: []
           }

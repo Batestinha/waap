@@ -14,6 +14,7 @@ import type {
   ControlDescriptor,
   ControlSchemaMetadata,
   ControlUiHint,
+  ControlValueOption,
   ControlValueResponse
 } from '../../controlCatalog/types';
 
@@ -23,6 +24,7 @@ export type {
   ControlDescriptor,
   ControlSchemaMetadata,
   ControlUiHint,
+  ControlValueOption,
   ControlValueResponse,
   OperatorConsoleActionDescriptor,
   OperatorConsoleControlFilter,

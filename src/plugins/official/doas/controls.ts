@@ -16,7 +16,7 @@ function control(path: string, label: string, description: string, order: number
     configurable: true,
     storage: { kind: 'plugin-scope-config', pluginId: DOAS_PLUGIN_ID, path },
     schema,
-    ui,
+    ui: { helpText: description, ...ui },
     restartRequirement: 'NO_RESTART',
     dangerous,
     ...(dangerous

@@ -33,7 +33,7 @@ export interface ControlSchemaMetadata {
   type: 'string' | 'number' | 'boolean' | 'array' | 'object' | 'enum' | 'secret';
   enum?: SchemaEnumOption[] | undefined;
   format?: 'url' | 'path' | 'phone' | 'json' | 'token' | 'timezone' | undefined;
-  unit?: 'port' | 'milliseconds' | 'seconds' | 'days' | 'bytes' | 'items' | undefined;
+  unit?: 'port' | 'milliseconds' | 'seconds' | 'minutes' | 'days' | 'bytes' | 'items' | undefined;
   min?: number | undefined;
   max?: number | undefined;
   required?: boolean | undefined;
@@ -60,6 +60,7 @@ export interface ControlUiHint {
     | 'action';
   label?: string | undefined;
   helpText?: string | undefined;
+  placeholder?: string | undefined;
   affectedService?: string | undefined;
   options?: SchemaEnumOption[] | undefined;
   builderId?: string | undefined;
@@ -130,6 +131,7 @@ export interface ControlValueResponse {
   descriptor: ControlDescriptor;
   effectiveValue: unknown;
   defaultValue?: unknown;
+  dynamicOptions?: ControlValueOption[] | undefined;
   source: 'env' | 'db' | 'default' | 'mixed' | 'internal';
   envFallback?: unknown;
   dbOverride?: unknown;
@@ -141,6 +143,14 @@ export interface ControlValueResponse {
     updatedAt?: string | undefined;
     importedFromEnvAt?: string | undefined;
   } | undefined;
+}
+
+export interface ControlValueOption {
+  value: string;
+  label: string;
+  reference?: string | undefined;
+  searchText?: string | undefined;
+  disabled?: boolean | undefined;
 }
 
 export interface CatalogResponse {

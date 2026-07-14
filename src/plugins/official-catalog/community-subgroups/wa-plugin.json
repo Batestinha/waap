@@ -33,20 +33,40 @@
         "description": "Guided subgroup creation before the managed group is created.",
         "mode": "core-flow",
         "scope": "actor-chat",
-        "commands": ["/subgroup create"],
-        "cancellableStates": ["active"],
-        "terminalStates": ["completed", "cancelled", "expired"],
-        "effects": ["discard-subgroup-draft"]
+        "commands": [
+          "/subgroup create"
+        ],
+        "cancellableStates": [
+          "active"
+        ],
+        "terminalStates": [
+          "completed",
+          "cancelled",
+          "expired"
+        ],
+        "effects": [
+          "discard-subgroup-draft"
+        ]
       },
       {
         "id": "pin-duration",
         "description": "Guided pin-duration choice before a quoted message is pinned.",
         "mode": "core-flow",
         "scope": "actor-chat",
-        "commands": ["/pin"],
-        "cancellableStates": ["active"],
-        "terminalStates": ["completed", "cancelled", "expired"],
-        "effects": ["discard-pin-draft"]
+        "commands": [
+          "/pin"
+        ],
+        "cancellableStates": [
+          "active"
+        ],
+        "terminalStates": [
+          "completed",
+          "cancelled",
+          "expired"
+        ],
+        "effects": [
+          "discard-pin-draft"
+        ]
       }
     ]
   },
@@ -67,17 +87,25 @@
       {
         "intent": "community_subgroup_create",
         "description": "Start a guided subgroup creation flow.",
-        "commands": ["/subgroup create"]
+        "commands": [
+          "/subgroup create"
+        ]
       },
       {
         "intent": "community_subgroup_profile",
         "description": "Change the title or description of the current subgroup.",
-        "commands": ["/title", "/description"]
+        "commands": [
+          "/title",
+          "/description"
+        ]
       },
       {
         "intent": "community_subgroup_pin",
         "description": "Pin or unpin a quoted subgroup message.",
-        "commands": ["/pin", "/unpin"]
+        "commands": [
+          "/pin",
+          "/unpin"
+        ]
       }
     ]
   },
@@ -102,8 +130,13 @@
         "description": "Allow members to create and manage community subgroups through the bot.",
         "section": "Community subgroups",
         "order": 10,
-        "schema": { "type": "boolean" },
-        "ui": { "widget": "toggle" }
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Allow members to create and manage community subgroups through the bot."
+        }
       },
       {
         "id": "plugin.official.community-subgroups.maxParticipants",
@@ -112,8 +145,16 @@
         "description": "Maximum number of requested members in one subgroup creation flow.",
         "section": "Community subgroups",
         "order": 30,
-        "schema": { "type": "number", "unit": "items", "min": 1, "max": 256 },
-        "ui": { "widget": "number" }
+        "schema": {
+          "type": "number",
+          "unit": "items",
+          "min": 1,
+          "max": 256
+        },
+        "ui": {
+          "widget": "number",
+          "helpText": "Maximum number of requested members in one subgroup creation flow."
+        }
       },
       {
         "id": "plugin.official.community-subgroups.creationPolicy.autoSendInviteV4",
@@ -122,8 +163,13 @@
         "description": "Send WhatsApp invite requests when members cannot be added directly.",
         "section": "New subgroup defaults",
         "order": 100,
-        "schema": { "type": "boolean" },
-        "ui": { "widget": "toggle" }
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Send WhatsApp invite requests when members cannot be added directly."
+        }
       },
       {
         "id": "plugin.official.community-subgroups.creationPolicy.infoEditPermission",
@@ -135,16 +181,29 @@
         "schema": {
           "type": "enum",
           "enum": [
-            { "value": "all_members", "label": "All members" },
-            { "value": "admins_only", "label": "Only admins" }
+            {
+              "value": "all_members",
+              "label": "All members"
+            },
+            {
+              "value": "admins_only",
+              "label": "Only admins"
+            }
           ]
         },
         "ui": {
           "widget": "select",
           "options": [
-            { "value": "all_members", "label": "All members" },
-            { "value": "admins_only", "label": "Only admins" }
-          ]
+            {
+              "value": "all_members",
+              "label": "All members"
+            },
+            {
+              "value": "admins_only",
+              "label": "Only admins"
+            }
+          ],
+          "helpText": "Choose who can edit the new subgroup name, icon, description, and settings."
         }
       },
       {
@@ -157,16 +216,29 @@
         "schema": {
           "type": "enum",
           "enum": [
-            { "value": "all_members", "label": "All members" },
-            { "value": "admins_only", "label": "Only admins" }
+            {
+              "value": "all_members",
+              "label": "All members"
+            },
+            {
+              "value": "admins_only",
+              "label": "Only admins"
+            }
           ]
         },
         "ui": {
           "widget": "select",
           "options": [
-            { "value": "all_members", "label": "All members" },
-            { "value": "admins_only", "label": "Only admins" }
-          ]
+            {
+              "value": "all_members",
+              "label": "All members"
+            },
+            {
+              "value": "admins_only",
+              "label": "Only admins"
+            }
+          ],
+          "helpText": "Choose whether all members or only admins can send messages in new subgroups."
         }
       },
       {
@@ -179,16 +251,29 @@
         "schema": {
           "type": "enum",
           "enum": [
-            { "value": "all_members", "label": "All members" },
-            { "value": "admins_only", "label": "Only admins" }
+            {
+              "value": "all_members",
+              "label": "All members"
+            },
+            {
+              "value": "admins_only",
+              "label": "Only admins"
+            }
           ]
         },
         "ui": {
           "widget": "select",
           "options": [
-            { "value": "all_members", "label": "All members" },
-            { "value": "admins_only", "label": "Only admins" }
-          ]
+            {
+              "value": "all_members",
+              "label": "All members"
+            },
+            {
+              "value": "admins_only",
+              "label": "Only admins"
+            }
+          ],
+          "helpText": "Choose who can add members and create or share invite links in new subgroups."
         }
       },
       {
@@ -198,8 +283,13 @@
         "description": "Require admins to approve new subgroup join requests.",
         "section": "New subgroup defaults",
         "order": 140,
-        "schema": { "type": "boolean" },
-        "ui": { "widget": "toggle" }
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Require admins to approve new subgroup join requests."
+        }
       },
       {
         "id": "plugin.official.community-subgroups.creationPolicy.disappearingMessages",
@@ -211,20 +301,45 @@
         "schema": {
           "type": "enum",
           "enum": [
-            { "value": "off", "label": "Off" },
-            { "value": "24h", "label": "24 hours" },
-            { "value": "7d", "label": "7 days" },
-            { "value": "90d", "label": "90 days" }
+            {
+              "value": "off",
+              "label": "Off"
+            },
+            {
+              "value": "24h",
+              "label": "24 hours"
+            },
+            {
+              "value": "7d",
+              "label": "7 days"
+            },
+            {
+              "value": "90d",
+              "label": "90 days"
+            }
           ]
         },
         "ui": {
           "widget": "select",
           "options": [
-            { "value": "off", "label": "Off" },
-            { "value": "24h", "label": "24 hours" },
-            { "value": "7d", "label": "7 days" },
-            { "value": "90d", "label": "90 days" }
-          ]
+            {
+              "value": "off",
+              "label": "Off"
+            },
+            {
+              "value": "24h",
+              "label": "24 hours"
+            },
+            {
+              "value": "7d",
+              "label": "7 days"
+            },
+            {
+              "value": "90d",
+              "label": "90 days"
+            }
+          ],
+          "helpText": "Set the disappearing-message timer for new subgroups."
         }
       },
       {
@@ -237,16 +352,29 @@
         "schema": {
           "type": "enum",
           "enum": [
-            { "value": "everyone", "label": "Everyone" },
-            { "value": "community_admins", "label": "Only community admins" }
+            {
+              "value": "everyone",
+              "label": "Everyone"
+            },
+            {
+              "value": "community_admins",
+              "label": "Only community admins"
+            }
           ]
         },
         "ui": {
           "widget": "select",
           "options": [
-            { "value": "everyone", "label": "Everyone" },
-            { "value": "community_admins", "label": "Only community admins" }
-          ]
+            {
+              "value": "everyone",
+              "label": "Everyone"
+            },
+            {
+              "value": "community_admins",
+              "label": "Only community admins"
+            }
+          ],
+          "helpText": "Choose who can add groups to the parent community before creating a subgroup."
         }
       },
       {
@@ -259,16 +387,29 @@
         "schema": {
           "type": "enum",
           "enum": [
-            { "value": "everyone", "label": "Everyone" },
-            { "value": "community_admins", "label": "Only community admins" }
+            {
+              "value": "everyone",
+              "label": "Everyone"
+            },
+            {
+              "value": "community_admins",
+              "label": "Only community admins"
+            }
           ]
         },
         "ui": {
           "widget": "select",
           "options": [
-            { "value": "everyone", "label": "Everyone" },
-            { "value": "community_admins", "label": "Only community admins" }
-          ]
+            {
+              "value": "everyone",
+              "label": "Everyone"
+            },
+            {
+              "value": "community_admins",
+              "label": "Only community admins"
+            }
+          ],
+          "helpText": "Choose who can add new members to the parent community before creating a subgroup."
         }
       }
     ],

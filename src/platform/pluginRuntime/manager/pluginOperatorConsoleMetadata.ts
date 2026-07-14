@@ -15,7 +15,7 @@ const schemaEnumOptionSchema = z.object({
 
 type OperatorConsoleSchemaType = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'enum' | 'secret';
 type OperatorConsoleSchemaFormat = 'url' | 'path' | 'phone' | 'json' | 'token' | 'timezone';
-type OperatorConsoleSchemaUnit = 'port' | 'milliseconds' | 'seconds' | 'days' | 'bytes' | 'items';
+type OperatorConsoleSchemaUnit = 'port' | 'milliseconds' | 'seconds' | 'minutes' | 'days' | 'bytes' | 'items';
 
 export interface OperatorConsoleSchemaMetadata {
   type: OperatorConsoleSchemaType;
@@ -34,7 +34,7 @@ export const operatorConsoleSchemaMetadataSchema: z.ZodType<OperatorConsoleSchem
     type: z.enum(['string', 'number', 'boolean', 'array', 'object', 'enum', 'secret']),
     enum: z.array(schemaEnumOptionSchema).optional(),
     format: z.enum(['url', 'path', 'phone', 'json', 'token', 'timezone']).optional(),
-    unit: z.enum(['port', 'milliseconds', 'seconds', 'days', 'bytes', 'items']).optional(),
+    unit: z.enum(['port', 'milliseconds', 'seconds', 'minutes', 'days', 'bytes', 'items']).optional(),
     min: z.number().optional(),
     max: z.number().optional(),
     required: z.boolean().optional(),
@@ -45,7 +45,7 @@ export const operatorConsoleSchemaMetadataSchema: z.ZodType<OperatorConsoleSchem
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enum controls must declare options', path: ['enum'] });
     }
     if (
-      ['port', 'milliseconds', 'seconds', 'days', 'bytes'].includes(String(schema.unit)) &&
+      ['port', 'milliseconds', 'seconds', 'minutes', 'days', 'bytes'].includes(String(schema.unit)) &&
       (schema.min === undefined || schema.max === undefined)
     ) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Numeric unit controls must declare min and max' });
@@ -72,7 +72,8 @@ const operatorConsoleUiHintSchema = z.object({
     'action'
   ]),
   label: z.string().min(1).optional(),
-  helpText: z.string().min(1).optional(),
+  helpText: z.string().min(1),
+  placeholder: z.string().min(1).optional(),
   affectedService: z.string().min(1).optional(),
   options: z.array(schemaEnumOptionSchema).optional(),
   builderId: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\.v[0-9]+$/).optional(),

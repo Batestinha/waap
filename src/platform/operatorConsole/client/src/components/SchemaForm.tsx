@@ -1,9 +1,9 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { SelectProps } from 'antd';
-import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, Typography } from 'antd';
-import { Plus, Trash2 } from 'lucide-react';
-import type { ControlSchemaMetadata, ControlUiHint, ControlValueResponse } from '../types';
+import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, Tooltip, Typography } from 'antd';
+import { CircleHelp, Plus, Trash2 } from 'lucide-react';
+import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
 
 export function SchemaForm(props: {
@@ -119,10 +119,11 @@ function ControlField(props: {
     descriptor.restartRequirement !== 'NO_RESTART' ? `Restart: ${descriptor.restartRequirement}` : '',
     props.control.validationWarnings.join(' ')
   ].filter(Boolean).join(' ');
+  const tooltip = descriptor.ui.helpText?.trim();
 
   return (
     <Form.Item
-      label={descriptor.label}
+      label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
       className="schema-form-item"
       {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
       {...(props.control.validationWarnings.length ? { validateStatus: 'warning' as const } : {})}
@@ -150,9 +151,26 @@ function renderControlInput(input: {
       value={input.draft}
       disabled={Boolean(input.disabled)}
       redacted={input.control.redacted}
+      stringOptions={input.control.dynamicOptions}
       onChange={input.setDraft}
       onCommit={(value) => void input.save(value)}
     />
+  );
+}
+
+function ControlLabel(props: { label: string; tooltip?: string | undefined }): ReactElement {
+  if (!props.tooltip) {
+    return <span>{props.label}</span>;
+  }
+  return (
+    <Space size={4} className="schema-form-label">
+      <span>{props.label}</span>
+      <Tooltip title={props.tooltip}>
+        <span className="schema-form-help-icon" tabIndex={0} aria-label={`Help: ${props.tooltip}`}>
+          <CircleHelp size={14} />
+        </span>
+      </Tooltip>
+    </Space>
   );
 }
 
@@ -163,13 +181,14 @@ export function SchemaValueInput(props: {
   disabled?: boolean | undefined;
   redacted?: boolean | undefined;
   autoCommitStringLists?: boolean | undefined;
+  stringOptions?: ControlValueOption[] | undefined;
   stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
   path?: string[] | undefined;
   onChange: (value: unknown) => void;
   onCommit: (value: unknown) => void;
 }): ReactElement {
   const options = props.ui?.options ?? props.schema.enum ?? timezoneOptionsForSchema(props.schema);
-  const stringOptions = props.stringOptionsByPath?.[(props.path ?? []).join('.')];
+  const stringOptions = props.stringOptions ?? props.stringOptionsByPath?.[(props.path ?? []).join('.')];
   if (props.schema.type === 'secret' && props.schema.format === 'json') {
     return (
       <StringListInput
@@ -253,6 +272,23 @@ export function SchemaValueInput(props: {
       />
     );
   }
+  if (props.ui?.widget === 'entity-picker' && props.schema.type === 'string') {
+    const current = String(props.value ?? '').trim();
+    const values = current ? [current] : [];
+    return (
+      <StringListInput
+        value={values}
+        disabled={Boolean(props.disabled)}
+        mode="multiple"
+        allowClear
+        maxCount={1}
+        options={stringOptionsWithCurrent(stringOptions, current)}
+        placeholder={props.ui.placeholder ?? `Select ${props.ui.label?.toLowerCase() ?? 'item'}`}
+        onChange={(value) => props.onChange(value[0] ?? '')}
+        onCommit={(value) => props.onCommit(value[0] ?? '')}
+      />
+    );
+  }
   if (props.schema.type === 'number' || props.ui?.widget === 'number' || props.ui?.widget === 'port' || props.ui?.widget === 'duration') {
     return (
       <InputNumber
@@ -260,6 +296,7 @@ export function SchemaValueInput(props: {
         value={typeof props.value === 'number' ? props.value : Number(props.value)}
         onChange={(value) => props.onChange(value)}
         onBlur={() => props.onCommit(props.value)}
+        {...(props.schema.unit ? { addonAfter: unitLabel(props.schema.unit) } : {})}
         {...(props.schema.min !== undefined ? { min: props.schema.min } : {})}
         {...(props.schema.max !== undefined ? { max: props.schema.max } : {})}
       />
@@ -272,9 +309,50 @@ export function SchemaValueInput(props: {
       onChange={(event) => props.onChange(event.target.value)}
       onBlur={() => props.onCommit(props.value)}
       {...(props.schema.type === 'secret' || props.ui?.widget === 'secret' ? { type: 'password' } : {})}
-      {...(props.redacted ? { placeholder: 'Configured; enter a new value to replace' } : {})}
+      placeholder={props.redacted ? 'Configured; enter a new value to replace' : props.ui?.placeholder}
     />
   );
+}
+
+function unitLabel(unit: NonNullable<ControlSchemaMetadata['unit']>): string {
+  switch (unit) {
+    case 'milliseconds':
+      return 'ms';
+    case 'seconds':
+      return 'seconds';
+    case 'minutes':
+      return 'minutes';
+    case 'days':
+      return 'days';
+    case 'bytes':
+      return 'bytes';
+    case 'items':
+      return 'items';
+    case 'port':
+      return 'port';
+    default:
+      return unit;
+  }
+}
+
+function stringOptionsWithCurrent(
+  options: ControlValueOption[] | undefined,
+  current: string
+): ControlValueOption[] | undefined {
+  if (!current) {
+    return options;
+  }
+  if (options?.some((option) => option.value === current)) {
+    return options;
+  }
+  return [
+    ...(options ?? []),
+    {
+      value: current,
+      label: current,
+      reference: 'Current value'
+    }
+  ];
 }
 
 function timezoneOptionsForSchema(schema: ControlSchemaMetadata): Array<{ value: string; label: string }> {
@@ -300,9 +378,9 @@ function uniqueStrings(values: string[]): string[] {
 export interface StringListInputOption {
   value: string;
   label: ReactNode;
-  reference?: string;
-  searchText?: string;
-  disabled?: boolean;
+  reference?: string | undefined;
+  searchText?: string | undefined;
+  disabled?: boolean | undefined;
 }
 
 export function StringListInput(props: {
@@ -328,6 +406,13 @@ export function StringListInput(props: {
   const mode = props.mode ?? 'tags';
   const className = ['full-width', props.className].filter(Boolean).join(' ');
   const optionFilterProp = props.optionFilterProp ?? (props.options?.some((option) => option.searchText) ? 'searchText' : 'label');
+  const options = props.options?.map((option) => ({
+    value: option.value,
+    label: option.label,
+    ...(option.reference ? { reference: option.reference } : {}),
+    ...(option.searchText ? { searchText: option.searchText } : {}),
+    ...(option.disabled !== undefined ? { disabled: option.disabled } : {})
+  }));
   return (
     <Select
       mode={mode}
@@ -335,7 +420,7 @@ export function StringListInput(props: {
       value={props.value ?? []}
       {...(props.allowClear !== undefined ? { allowClear: props.allowClear } : {})}
       {...(props.loading !== undefined ? { loading: props.loading } : {})}
-      {...(props.options ? { options: props.options } : {})}
+      {...(options ? { options } : {})}
       {...(props.maxCount !== undefined ? { maxCount: props.maxCount } : {})}
       {...(props.maxTagCount !== undefined ? { maxTagCount: props.maxTagCount } : {})}
       showSearch
@@ -456,6 +541,7 @@ function ObjectInput(props: {
             schema={schema}
             value={props.value[key] ?? defaultForSchema(schema)}
             disabled={Boolean(props.disabled)}
+            stringOptions={props.stringOptionsByPath?.[[...props.path, key].join('.')]}
             stringOptionsByPath={props.stringOptionsByPath}
             path={[...props.path, key]}
             autoCommitStringLists={props.autoCommitStringLists}
