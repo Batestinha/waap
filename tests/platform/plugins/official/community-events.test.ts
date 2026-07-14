@@ -15,6 +15,7 @@ import type { GroupCapabilities, PollVoteUpdate } from '../../../../src/platform
 import { parseCommunitySubgroupsConfig } from '../../../../src/plugins/official/community-subgroups/config';
 import { COMMUNITY_SUBGROUPS_PLUGIN_ID } from '../../../../src/plugins/official/community-subgroups/manifest';
 import { adoptEventLifecycle } from '../../../../src/plugins/official/community-events/adoption';
+import { eventsCalendarSubscriptionUrl } from '../../../../src/plugins/official/community-events/calendarSubscription';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 import { createEventsHooks } from '../../../../src/plugins/official/community-events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
@@ -85,6 +86,24 @@ describe('official.community-events', () => {
         eventId: 'evt-1234abcd'
       }
     })).toBe('Alice created Bouldering in Sintra. Tap this link to join: https://chat.whatsapp.com/example');
+    expect(renderEventTemplate({
+      template: profile.calendar.hint.template,
+      profile,
+      answers: {
+        place: 'Sintra',
+        style: 'Bouldering'
+      },
+      startsAt: startsAt!,
+      timezone: 'Europe/Lisbon',
+      creatorDisplayName: 'Alice',
+      extraTokens: {
+        eventId: 'evt-1234abcd',
+        groupDisplayName: 'Bouldering in Sintra',
+        calendarId: 'events',
+        calendarDisplayName: 'Events',
+        calendarSubscriptionUrl: 'https://operator.example/events.ics?token=token'
+      }
+    })).toBe("Event created by Alice. Subscribe to Events's calendar by tapping this link: https://operator.example/events.ics?token=token");
     expect(createEventFlowDefinition({
       t: (key) => key,
       profiles: [profile],
@@ -128,6 +147,7 @@ describe('official.community-events', () => {
         'official.community-events.profile.climbing.poll.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy} Por: {creatorDisplayName}',
         'official.community-events.profile.climbing.group.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}',
         'official.community-events.profile.climbing.unplanned.announcementTemplate': '{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}',
+        'official.community-events.profile.climbing.calendar.hint.template': 'Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}',
         'official.community-events.profile.climbing.responseClass.event_group_member': 'Membro do grupo do evento',
         'official.community-events.profile.climbing.poll.option.going': 'Vou',
         'official.community-events.profile.climbing.poll.option.ride': 'Preciso de boleia'
@@ -149,6 +169,7 @@ describe('official.community-events', () => {
     expect(profile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Data', 'Hora', 'Estilo de escalada']);
     expect(profile.poll.options.map((option) => option.label)).toEqual(['Vou', 'Preciso de boleia']);
     expect(profile.unplanned.announcementTemplate).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
+    expect(profile.calendar.hint.template).toBe('Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}');
     expect(definition.steps.profile).toMatchObject({
       prompt: 'Que tipo de evento?',
       options: [{ label: 'Escalada', value: 'climbing' }],
@@ -177,6 +198,7 @@ describe('official.community-events', () => {
     expect(localizedSavedProfile.group.cleanupOffsetHoursAfterStart).toBe(72);
     expect(localizedSavedProfile.label).toBe('Escalada');
     expect(localizedSavedProfile.unplanned.announcementTemplate).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
+    expect(localizedSavedProfile.calendar.hint.template).toBe('Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}');
     expect(localizedSavedProfile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Data', 'Hora', 'Estilo de escalada']);
 
     const editedProfile = parseEventsConfig({
@@ -202,6 +224,37 @@ describe('official.community-events', () => {
     }).eventProfiles[0]!;
 
     expect(profile.allowScopeMemberCreation).toBe(true);
+  });
+
+  it('builds tokenized calendar subscription URLs for the operator console route', () => {
+    expect(eventsCalendarSubscriptionUrl({
+      operatorConsolePublicOrigin: 'https://operator.example/base',
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope 1',
+      calendarId: 'events',
+      token: 'abc'
+    })).toBe('https://operator.example/api/v1/plugins/official.community-events/calendar/runtime-1/scope%201/events.ics?token=abc');
+    expect(eventsCalendarSubscriptionUrl({
+      operatorConsolePublicOrigin: '',
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope-1',
+      calendarId: 'events',
+      token: 'abc'
+    })).toBe('');
+    expect(eventsCalendarSubscriptionUrl({
+      operatorConsolePublicOrigin: 'https://operator.example',
+      runtimeBindingId: '',
+      scopeId: 'scope-1',
+      calendarId: 'events',
+      token: 'abc'
+    })).toBe('');
+    expect(eventsCalendarSubscriptionUrl({
+      operatorConsolePublicOrigin: 'https://operator.example',
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope-1',
+      calendarId: 'events',
+      token: ''
+    })).toBe('');
   });
 
   it('normalizes saved single start question event profiles to split date and time questions', () => {
@@ -299,6 +352,20 @@ describe('official.community-events', () => {
         }
       }]
     })).toThrow(/unknown template variable \{missingLink\}/);
+
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...profile,
+        calendar: {
+          ...profile.calendar,
+          hint: {
+            ...profile.calendar.hint,
+            sendOnPollPublished: true,
+            template: '{creatorDisplayName} {calendarSubscriptionURL}'
+          }
+        }
+      }]
+    })).toThrow(/unknown template variable \{calendarSubscriptionURL\}/);
 
     expect(() => parseEventsConfig({
       eventProfiles: [{

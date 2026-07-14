@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,8 @@ import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../.
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
 import { eventsPlugin } from '../../../../src/plugins/official/community-events';
+import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import { eventsDatabase, getEvent, insertEvent, listCalendarEvents, newEventId, type StoredEventRecord } from '../../../../src/plugins/official/community-events/store';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
@@ -475,6 +477,111 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('sends the configured calendar hint after publishing an event poll', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, eventsConfigWithCalendarHint({
+        sendOnPollPublished: true,
+        template: 'Subscribe to {calendarDisplayName}: {calendarSubscriptionUrl}'
+      }));
+      try {
+        await harness.completeEventFlow(24);
+
+        expect(harness.doasPublishPoll).toHaveBeenCalledWith(expect.objectContaining({
+          groupWid: 'announce@g.us',
+          sourcePluginId: EVENTS_PLUGIN_ID
+        }));
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'announce@g.us',
+            kind: 'text',
+            payload: {
+              text: 'Subscribe to Events: https://operator.example/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
+            }
+          }),
+          expect.objectContaining({
+            chatId: 'creator@lid',
+            kind: 'text',
+            payload: {
+              text: eventsManifest.defaultMessages['official.community-events.pollPublished']
+            }
+          })
+        ]));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('sends the configured calendar hint after creating an unplanned event group', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, eventsConfigWithCalendarHint({
+        sendOnUnplannedCreated: true,
+        template: 'Event {eventId}: {groupDisplayName}. Calendar: {calendarSubscriptionUrl}'
+      }));
+      try {
+        await harness.completeEventFlow(2);
+
+        expect(harness.doasPublishPoll).not.toHaveBeenCalled();
+        const hint = harness.activeTransport.sentMessages.find((entry) =>
+          entry.chatId === 'announce@g.us' &&
+          sentTextIncludes(entry, 'Calendar: https://operator.example/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token')
+        );
+        expect(hint).toMatchObject({
+          kind: 'text',
+          payload: {
+            text: expect.stringContaining('Event evt-')
+          }
+        });
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips an enabled calendar hint without failing event creation when the subscription token is missing', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, eventsConfigWithCalendarHint({
+        sendOnPollPublished: true,
+        template: 'Subscribe: {calendarSubscriptionUrl}'
+      }, ''));
+      try {
+        await harness.completeEventFlow(24);
+
+        expect(harness.doasPublishPoll).toHaveBeenCalled();
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'creator@lid',
+            kind: 'text',
+            payload: {
+              text: eventsManifest.defaultMessages['official.community-events.pollPublished']
+            }
+          })
+        ]));
+        expect(harness.activeTransport.sentMessages.some((entry) =>
+          entry.chatId === 'announce@g.us' &&
+          sentTextIncludes(entry, 'Subscribe:')
+        )).toBe(false);
+        const log = readFileSync(eventJsonLogPath({
+          BOT_PROFILE_ID: 'profile-1',
+          PLUGIN_DATABASE_DIR: rootDir
+        } as never, 'scope-1'), 'utf8');
+        expect(log).toContain('"action":"event.calendar_hint_skipped"');
+        expect(log).toContain('"reason":"subscription_url_unavailable"');
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('lets the event creator cancel a scheduled event after confirmation', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -690,6 +797,13 @@ function i18nForEvents(): I18nService {
   return i18n;
 }
 
+function sentTextIncludes(entry: { payload: unknown }, text: string): boolean {
+  return typeof entry.payload === 'object' &&
+    entry.payload !== null &&
+    typeof (entry.payload as { text?: unknown }).text === 'string' &&
+    (entry.payload as { text: string }).text.includes(text);
+}
+
 function eventInputDateHoursFromNow(hours: number): [string, string] {
   const parts = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Europe/Lisbon',
@@ -705,6 +819,164 @@ function eventInputDateHoursFromNow(hours: number): [string, string] {
     `${value('year')}-${value('month')}-${value('day')}`,
     `${value('hour')}:${value('minute')}`
   ];
+}
+
+function eventsConfigWithCalendarHint(
+  hint: Partial<ReturnType<typeof parseEventsConfig>['eventProfiles'][number]['calendar']['hint']>,
+  subscriptionToken = 'calendar-token'
+): ReturnType<typeof parseEventsConfig> {
+  const base = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+  const profile = base.eventProfiles[0]!;
+  const calendar = base.calendars[0]!;
+  return {
+    ...base,
+    calendars: [{ ...calendar, subscriptionToken }],
+    eventProfiles: [{
+      ...profile,
+      calendar: {
+        ...profile.calendar,
+        hint: {
+          ...profile.calendar.hint,
+          ...hint
+        }
+      }
+    }]
+  };
+}
+
+async function createCreationHarness(rootDir: string, config: ReturnType<typeof parseEventsConfig>) {
+  await migratePluginDatabases({
+    rootDir,
+    botProfileId: 'profile-1',
+    pluginId: EVENTS_PLUGIN_ID,
+    declarations: eventsDatabases,
+    packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+  });
+  const registry = createPluginDatabaseRegistry({
+    rootDir,
+    botProfileId: 'profile-1',
+    pluginId: EVENTS_PLUGIN_ID,
+    declarations: eventsDatabases
+  });
+  const router = new CommandRouter({
+    authorize: vi.fn().mockResolvedValue({
+      allowed: true,
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE'
+    })
+  } as never, undefined, false, i18nForEvents());
+  const flowEngine = {
+    startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
+    registerPromptHandler: vi.fn(),
+    getSessionSnapshot: vi.fn()
+  };
+  const activeTransport = new MockTransportAdapter();
+  const doasPublishPoll = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
+  const createManagedCommunitySubgroup = vi.fn(async (input: { title: string; participantWids: string[] }) => ({
+    created: {
+      chatId: 'event-group@g.us',
+      title: input.title,
+      participants: Object.fromEntries(input.participantWids.map((wid) => [
+        wid,
+        { statusCode: 200, message: 'added', isGroupCreator: false, isInviteV4Sent: false }
+      ]))
+    },
+    participantCount: input.participantWids.length
+  }));
+
+  eventsPlugin.registerCommands?.({
+    router,
+    permissions: {} as never,
+    config: {
+      BOT_PROFILE_ID: 'profile-1',
+      PLUGIN_DATABASE_DIR: rootDir,
+      RUNTIME_BINDING_ID: 'runtime-1',
+      OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
+    } as never,
+    flowEngine: flowEngine as never,
+    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    i18n: i18nForEvents(),
+    pluginId: EVENTS_PLUGIN_ID,
+    manifest: eventsManifest,
+    dataStore: new MemoryPluginDataStore(),
+    ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+    databases: registry,
+    configFor: vi.fn().mockResolvedValue(config),
+    enabledFor: vi.fn().mockResolvedValue(true),
+    setConfig: vi.fn().mockResolvedValue(undefined),
+    catalog: {
+      listManifests: vi.fn(() => [eventsManifest]),
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({})
+    },
+    communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
+    communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+    ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] }),
+    createManagedCommunitySubgroup,
+    getGroupInviteCode: vi.fn().mockResolvedValue('invite-code'),
+    doasPublishPoll,
+    explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
+    enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
+  });
+
+  return {
+    registry,
+    activeTransport,
+    doasPublishPoll,
+    createManagedCommunitySubgroup,
+    async completeEventFlow(hours: number) {
+      const body = '/event';
+      const message = normalizedMessage({
+        body,
+        chatId: 'group@g.us',
+        senderWid: 'creator@lid',
+        authorWid: 'creator@lid',
+        senderDisplayName: 'Alice',
+        context: 'group'
+      });
+      const command = parseCommand(body, message.mentionedWids);
+      if (!command) {
+        throw new Error('Expected /event to parse as a command.');
+      }
+      const result = await router.route({
+        message,
+        command,
+        transport: new MockTransportAdapter(),
+        actor: {
+          wid: 'creator@lid',
+          aliases: ['creator@lid', 'creator@c.us'],
+          fromMe: false
+        }
+      });
+      expect(result.response).toMatchObject({
+        kind: 'text',
+        text: eventsManifest.defaultMessages['official.community-events.startedPrivate']
+      });
+
+      const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
+      const definition = startInput.definition;
+      let state: any = {
+        currentStepId: definition.initialStepId,
+        history: [],
+        data: startInput.initialData
+      };
+      for (const answer of ['Sintra', ...eventInputDateHoursFromNow(hours), 'Bouldering', '1']) {
+        const resolution = resolveFlowStepInput(definition, state, answer);
+        expect(['continue', 'complete']).toContain(resolution.status);
+        state = resolution.state;
+      }
+      flowEngine.getSessionSnapshot.mockResolvedValue({
+        id: 'flow-session-1',
+        flowType: definition.flowType,
+        scopeId: 'scope-1',
+        state
+      });
+      const handler = flowEngine.registerPromptHandler.mock.calls[0]?.[1];
+      await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
+    }
+  };
 }
 
 async function createCancellationHarness(rootDir: string, overrides: {
