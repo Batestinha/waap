@@ -461,10 +461,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       const noticeText = input.fallbackNoticeText?.(fallback)?.trim();
       if (noticeText) {
         await this.sendMessageWithPrivateAddressing(`${input.operation}.fallbackNotice`, fallback.chatId, noticeText, {
-          ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {})
+          ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {}),
+          ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {})
         }, fallbackVerifyOptions);
       }
-      const fallbackResult = await this.sendMessageWithPrivateAddressing(input.operation, fallback.chatId, input.fallbackContent(fallback), input.fallbackSendOptions(fallback), fallbackVerifyOptions);
+      const fallbackResult = await this.sendMessageWithPrivateAddressing(input.operation, fallback.chatId, input.fallbackContent(fallback), {
+        ...input.fallbackSendOptions(fallback),
+        ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {})
+      }, fallbackVerifyOptions);
       return {
         ...fallbackResult,
         privateDeliveryFallback: {

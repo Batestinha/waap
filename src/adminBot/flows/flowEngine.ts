@@ -7,6 +7,7 @@ import type {
   OutboundSendResult,
   PollVoteUpdate,
   PrivateDeliveryFallback,
+  PrivateDeliveryFallbackResult,
   SendTextOptions,
   TransportAdapter
 } from '../../platform/transport/transportTypes';
@@ -56,6 +57,11 @@ export type FlowSessionExpirationResult =
   | { status: 'deferred'; flowSessionId: string; expiresAt: Date }
   | { status: 'inactive'; flowSessionId: string }
   | { status: 'missing'; flowSessionId: string };
+
+export interface FlowStartResult {
+  flowSessionId: string;
+  privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
+}
 
 export class FlowEngine {
   private readonly definitions = new Map<string, FlowDefinition>();
@@ -183,7 +189,7 @@ export class FlowEngine {
     initialData?: Record<string, unknown> | undefined;
     initialHistory?: string[] | undefined;
     privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
-  }): Promise<string> {
+  }): Promise<FlowStartResult> {
     assertContext(input.definition, input.message);
     this.register(input.definition);
     const state: FlowState = {
@@ -214,7 +220,11 @@ export class FlowEngine {
     try {
       await this.scheduleSessionExpiry(session.id, session.expiresAt);
       await this.replaceMenuOptions(session.id, step);
-      await this.sendStep(session, input.definition, step, state);
+      const privateDeliveryFallback = await this.sendStep(session, input.definition, step, state);
+      return {
+        flowSessionId: session.id,
+        ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
+      };
     } catch (error) {
       await this.db.flowSession.update({
         where: { id: session.id },
@@ -222,7 +232,6 @@ export class FlowEngine {
       });
       throw error;
     }
-    return session.id;
   }
 
   async expireSessionIfDue(
@@ -531,7 +540,7 @@ export class FlowEngine {
     definition: FlowDefinition,
     step: FlowStep,
     state: FlowState
-  ): Promise<void> {
+  ): Promise<PrivateDeliveryFallbackResult | undefined> {
     const prompt = step.promptForState?.(state) ?? step.prompt;
     const mentionedWids = step.mentionedWidsForState?.(state) ?? [];
     if (step.kind === 'choice') {
@@ -557,8 +566,7 @@ export class FlowEngine {
         expiresAt: session.expiresAt,
         t: definition.t
       }, this.transport);
-      await this.applyPrivateDeliveryFallbackResult(session.id, promptResult);
-      return;
+      return this.applyPrivateDeliveryFallbackResult(session.id, promptResult);
     }
 
     const sent = await this.transport.sendText(
@@ -566,16 +574,16 @@ export class FlowEngine {
       renderStepPrompt({ ...step, prompt }, definition.t),
       flowSendTextOptions(state, mentionedWids)
     );
-    await this.applyPrivateDeliveryFallbackResult(session.id, sent);
+    return this.applyPrivateDeliveryFallbackResult(session.id, sent);
   }
 
   private async applyPrivateDeliveryFallbackResult(
     sessionId: string,
     sent: Pick<OutboundSendResult, 'privateDeliveryFallback'> | undefined
-  ): Promise<void> {
+  ): Promise<PrivateDeliveryFallbackResult | undefined> {
     const fallback = sent?.privateDeliveryFallback;
     if (!fallback) {
-      return;
+      return undefined;
     }
     await this.db.flowSession.update({
       where: { id: sessionId },
@@ -585,6 +593,7 @@ export class FlowEngine {
         conversationContext: ChatContext.GROUP
       }
     });
+    return fallback;
   }
 }
 
@@ -803,7 +812,8 @@ function flowPrivateDeliveryFallback(state: FlowState): PrivateDeliveryFallback 
     chatId: String(record.chatId ?? ''),
     mentionedWids: Array.isArray(record.mentionedWids)
       ? record.mentionedWids.map((wid) => String(wid))
-      : []
+      : [],
+    quotedMessageId: typeof record.quotedMessageId === 'string' ? record.quotedMessageId : undefined
   });
 }
 

@@ -26,7 +26,7 @@ describe('official.community-events command flow startup', () => {
       })
     } as never, undefined, false, i18nForEvents());
     const flowEngine = {
-      startFlow: vi.fn().mockResolvedValue('flow-session-1'),
+      startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
       registerPromptHandler: vi.fn(),
       getSessionSnapshot: vi.fn()
     };
@@ -92,7 +92,7 @@ describe('official.community-events command flow startup', () => {
     } as never, undefined, false, i18nForEvents());
     const dataStore = new MemoryPluginDataStore();
     const flowEngine = {
-      startFlow: vi.fn().mockResolvedValue('flow-session-1'),
+      startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
       registerPromptHandler: vi.fn(),
       getSessionSnapshot: vi.fn()
     };
@@ -157,6 +157,11 @@ describe('official.community-events command flow startup', () => {
       definition: expect.objectContaining({
         initialStepId: 'q-climbing-place'
       }),
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['351928338869@c.us'],
+        quotedMessageId: 'msg-1'
+      },
       message: expect.objectContaining({
         chatId: 'group@g.us',
         senderWid: '118000720031768@lid',
@@ -210,6 +215,83 @@ describe('official.community-events command flow startup', () => {
     });
   });
 
+  it('acknowledges group fallback when private event setup cannot be delivered', async () => {
+    const router = new CommandRouter({
+      authorize: vi.fn().mockResolvedValue({
+        allowed: true,
+        scopeId: 'scope-1',
+        groupId: 'group-1',
+        groupWid: 'group@g.us',
+        managementMode: 'MANAGE'
+      })
+    } as never, undefined, false, i18nForEvents());
+    const dataStore = new MemoryPluginDataStore();
+    const flowEngine = {
+      startFlow: vi.fn().mockResolvedValue({
+        flowSessionId: 'flow-session-1',
+        privateDeliveryFallback: {
+          chatId: 'group@g.us',
+          mentionedWids: ['creator@c.us'],
+          quotedMessageId: 'message-1',
+          reason: 'private refused'
+        }
+      }),
+      registerPromptHandler: vi.fn(),
+      getSessionSnapshot: vi.fn()
+    };
+
+    eventsPlugin.registerCommands?.({
+      router,
+      permissions: {} as never,
+      config: {} as never,
+      flowEngine: flowEngine as never,
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: i18nForEvents(),
+      pluginId: EVENTS_PLUGIN_ID,
+      manifest: eventsManifest,
+      dataStore,
+      ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+      configFor: vi.fn().mockResolvedValue({ enabled: true, timezone: 'Europe/Lisbon' }),
+      enabledFor: vi.fn().mockResolvedValue(true),
+      setConfig: vi.fn().mockResolvedValue(undefined),
+      communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
+      explainPermission: vi.fn(),
+      enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
+    });
+
+    const message = normalizedMessage({
+      body: '/event',
+      chatId: 'group@g.us',
+      senderWid: 'creator@c.us',
+      authorWid: 'creator@c.us',
+      context: 'group'
+    });
+    const command = parseCommand('/event', message.mentionedWids);
+    if (!command) {
+      throw new Error('Expected /event to parse as a command.');
+    }
+
+    const result = await router.route({
+      message,
+      command,
+      transport: new MockTransportAdapter(),
+      actor: {
+        wid: 'creator@c.us',
+        aliases: ['creator@c.us'],
+        fromMe: false
+      }
+    });
+
+    expect(result.response).toMatchObject({
+      kind: 'text',
+      text: eventsManifest.defaultMessages['official.community-events.startedInGroupFallback']
+    });
+    expect(dataStore.values()[0]).toMatchObject({
+      flowSessionId: 'flow-session-1',
+      chatId: 'creator@c.us'
+    });
+  });
+
   it('creates unplanned event groups immediately and sends a join-link announcement instead of a poll', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -237,7 +319,7 @@ describe('official.community-events command flow startup', () => {
           })
         } as never, undefined, false, i18nForEvents());
         const flowEngine = {
-          startFlow: vi.fn().mockResolvedValue('flow-session-1'),
+          startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
           registerPromptHandler: vi.fn(),
           getSessionSnapshot: vi.fn()
         };
@@ -653,7 +735,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
   } as never, undefined, false, i18nForEvents());
   const dataStore = new MemoryPluginDataStore();
   const flowEngine = {
-    startFlow: vi.fn().mockResolvedValue('flow-session-1'),
+    startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
     registerPromptHandler: vi.fn(),
     getSessionSnapshot: vi.fn()
   };

@@ -86,6 +86,71 @@ describe('dispatchCommandResponse', () => {
     });
   });
 
+  it('quotes group command responses sent back to the same group', async () => {
+    const transport = new MockTransportAdapter();
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+    const groupMessage = normalizedMessage({
+      chatId: 'group@g.us',
+      senderWid: 'user@c.us',
+      authorWid: 'user@c.us',
+      context: 'group'
+    });
+
+    await dispatchCommandResponse({
+      message: groupMessage,
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Queued group reply' },
+      transport,
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      payload: { kind: 'text', text: 'Queued group reply', quotedMessageId: 'message-1' }
+    }));
+
+    await dispatchCommandResponse({
+      message: groupMessage,
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Direct group reply' },
+      transport
+    });
+
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      chatId: 'group@g.us',
+      kind: 'text',
+      payload: {
+        text: 'Direct group reply',
+        options: { quotedMessageId: 'message-1' }
+      }
+    });
+  });
+
+  it('does not default a quote for private or cross-chat group responses', async () => {
+    const transport = new MockTransportAdapter();
+
+    await dispatchCommandResponse({
+      message: normalizedMessage({
+        chatId: 'source@g.us',
+        senderWid: 'user@c.us',
+        authorWid: 'user@c.us',
+        context: 'group'
+      }),
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Different group', chatId: 'target@g.us' },
+      transport
+    });
+
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      chatId: 'target@g.us',
+      kind: 'text',
+      payload: {
+        text: 'Different group'
+      }
+    });
+    expect(transport.sentMessages.at(-1)?.payload).not.toHaveProperty('options.quotedMessageId');
+  });
+
   it('adds private delivery fallback metadata for group-to-private replies', async () => {
     const transport = new MockTransportAdapter();
     const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
@@ -116,7 +181,8 @@ describe('dispatchCommandResponse', () => {
         text: 'Started.',
         privateDeliveryFallback: {
           chatId: 'group@g.us',
-          mentionedWids: ['351928338869@c.us']
+          mentionedWids: ['351928338869@c.us'],
+          quotedMessageId: 'message-1'
         }
       }
     });

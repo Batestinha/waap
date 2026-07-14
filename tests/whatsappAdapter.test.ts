@@ -1458,7 +1458,8 @@ describe('WhatsappWebJsAdapter', () => {
     await expect(adapter.sendText('351962326736@c.us', 'Catch up here.', {
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['351962326736@c.us']
+        mentionedWids: ['351962326736@c.us'],
+        quotedMessageId: 'quoted-message-1'
       }
     })).resolves.toMatchObject({
       messageId: 'true_group@g.us_3EB0FALLBACK',
@@ -1467,6 +1468,7 @@ describe('WhatsappWebJsAdapter', () => {
       privateDeliveryFallback: {
         chatId: 'group@g.us',
         mentionedWids: ['351962326736@c.us'],
+        quotedMessageId: 'quoted-message-1',
         reason: expect.stringContaining('sendText failed for 351962326736@c.us')
       }
     });
@@ -1479,7 +1481,10 @@ describe('WhatsappWebJsAdapter', () => {
       {
         chatId: 'group@g.us',
         content: '@351962326736 Catch up here.',
-        options: { mentions: ['351962326736@c.us'] }
+        options: {
+          mentions: ['351962326736@c.us'],
+          quotedMessageId: 'quoted-message-1'
+        }
       }
     ]);
   });

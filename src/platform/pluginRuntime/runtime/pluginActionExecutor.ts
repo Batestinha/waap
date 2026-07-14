@@ -4,7 +4,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import type { BotJobQueue } from '../../jobs/queue';
 import { enqueueJob, enqueuePluginJob } from '../../jobs/queue';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
-import type { GroupCapabilities, OutboundSendResult, TransportAdapter } from '../../transport/transportTypes';
+import type { GroupCapabilities, NormalizedMessage, OutboundSendResult, TransportAdapter } from '../../transport/transportTypes';
 import { decommissionManagedGroup, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
@@ -40,6 +40,7 @@ export interface ExecutePluginActionInput {
   groupWid?: string | undefined;
   managementMode?: ManagementMode | undefined;
   action: PluginAction;
+  sourceMessage?: NormalizedMessage | undefined;
   signal?: AbortSignal | undefined;
 }
 
@@ -116,32 +117,34 @@ export class PluginActionExecutor {
       return;
     }
 
-    if (isDangerousPluginActionType(input.action.type)) {
-      if (!input.manifest.dangerousActions.includes(input.action.type)) {
-        await this.audit(input, 'rejected', `Dangerous action ${input.action.type} is not declared in plugin manifest`);
+    const quotedInput = this.withSourceMessageQuote(input);
+
+    if (isDangerousPluginActionType(quotedInput.action.type)) {
+      if (!quotedInput.manifest.dangerousActions.includes(quotedInput.action.type)) {
+        await this.audit(quotedInput, 'rejected', `Dangerous action ${quotedInput.action.type} is not declared in plugin manifest`);
         return;
       }
 
-      const capabilityCheck = await this.checkCapabilities(input);
+      const capabilityCheck = await this.checkCapabilities(quotedInput);
       throwIfAborted(input.signal);
       if (!capabilityCheck.ok) {
-        await this.audit(input, 'rejected', capabilityCheck.reason);
+        await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
         return;
       }
     }
 
-    if (this.isGroupMessageSend(input.action)) {
-      const capabilityCheck = await this.checkMessageSendCapabilities(input.action.chatId);
+    if (this.isGroupMessageSend(quotedInput.action)) {
+      const capabilityCheck = await this.checkMessageSendCapabilities(quotedInput.action.chatId);
       throwIfAborted(input.signal);
       if (!capabilityCheck.ok) {
-        await this.audit(input, 'rejected', capabilityCheck.reason);
+        await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
         return;
       }
     }
 
     try {
       throwIfAborted(input.signal);
-      const resolvedInput = await this.withResolvedPrivateRecipient(input);
+      const resolvedInput = await this.withResolvedPrivateRecipient(quotedInput);
       throwIfAborted(input.signal);
       const result = await this.executeKnownAction(resolvedInput, fallbackBatch);
       if (result.deferredGroupFallback) {
@@ -153,8 +156,38 @@ export class PluginActionExecutor {
       if (isAssistantCancellation(error)) {
         throw error;
       }
-      await this.audit(input, 'failed', error instanceof Error ? error.message : String(error));
+      await this.audit(quotedInput, 'failed', error instanceof Error ? error.message : String(error));
     }
+  }
+
+  private withSourceMessageQuote(input: ExecutePluginActionInput): ExecutePluginActionInput {
+    const source = input.sourceMessage;
+    if (!source || source.context !== 'group') {
+      return input;
+    }
+    const action = input.action;
+    if (!this.isQuoteCapableMessageSendAction(action)) {
+      return input;
+    }
+
+    let quotedAction = action;
+    if (!quotedAction.quotedMessageId && quotedAction.chatId === source.chatId) {
+      quotedAction = { ...quotedAction, quotedMessageId: source.id };
+    }
+    if (
+      quotedAction.privateDeliveryFallback &&
+      !quotedAction.privateDeliveryFallback.quotedMessageId &&
+      quotedAction.privateDeliveryFallback.chatId === source.chatId
+    ) {
+      quotedAction = {
+        ...quotedAction,
+        privateDeliveryFallback: {
+          ...quotedAction.privateDeliveryFallback,
+          quotedMessageId: source.id
+        }
+      };
+    }
+    return quotedAction === action ? input : { ...input, action: quotedAction };
   }
 
   private allowedByMode(input: ExecutePluginActionInput, mode: ManagementMode): boolean {
@@ -348,6 +381,16 @@ export class PluginActionExecutor {
     return action.type === 'message.sendText' ||
       action.type === 'message.sendPoll' ||
       action.type === 'message.sendScheduledEvent' ||
+      action.type === 'message.sendDocument' ||
+      action.type === 'message.sendMedia' ||
+      action.type === 'message.sendTextAndDocument';
+  }
+
+  private isQuoteCapableMessageSendAction(action: PluginAction): action is Extract<
+    PluginAction,
+    { type: 'message.sendText' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
+  > {
+    return action.type === 'message.sendText' ||
       action.type === 'message.sendDocument' ||
       action.type === 'message.sendMedia' ||
       action.type === 'message.sendTextAndDocument';
@@ -642,12 +685,14 @@ export class PluginActionExecutor {
     let textSent: OutboundSendResult | undefined;
     if (action.text?.trim()) {
       textSent = await this.deps.transport.sendText(action.chatId, action.text, {
+        ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
         waitForServerAck: true,
         ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
       });
     }
     const documentChatId = textSent?.deliveryChatId ?? action.chatId;
     const documentSent = await this.deps.transport.sendDocument(documentChatId, action.file, {
+      ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
       waitForServerAck: true,
       ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
     });

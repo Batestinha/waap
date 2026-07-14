@@ -40,6 +40,7 @@ export async function dispatchCommandResponse(input: {
 
   const chatId = response.chatId ?? resolveConversationChatId(input.message, input.metadata.conversation, input.actor);
   const text = await new UserLabelService().render(response.text, input.transport);
+  const quotedMessageId = response.quotedMessageId ?? defaultGroupResponseQuote(input.message, chatId);
   const privateDeliveryFallback = buildPrivateDeliveryFallback({
     targetChatId: chatId,
     fallbackChatId: input.privateDeliveryFallbackChatId,
@@ -53,7 +54,7 @@ export async function dispatchCommandResponse(input: {
       payload: {
         kind: 'text',
         text,
-        ...(response.quotedMessageId ? { quotedMessageId: response.quotedMessageId } : {}),
+        ...(quotedMessageId ? { quotedMessageId } : {}),
         ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
       }
     });
@@ -64,7 +65,7 @@ export async function dispatchCommandResponse(input: {
   }
 
   await input.transport.sendText(chatId, text, {
-    ...(response.quotedMessageId ? { quotedMessageId: response.quotedMessageId } : {}),
+    ...(quotedMessageId ? { quotedMessageId } : {}),
     ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
   });
 }
@@ -107,8 +108,16 @@ function buildPrivateDeliveryFallback(input: {
   }
   const mentionedWids = preferredMentionWids(input.actor, input.message);
   return mentionedWids.length > 0
-    ? { chatId: fallbackChatId, mentionedWids }
+    ? {
+        chatId: fallbackChatId,
+        mentionedWids,
+        ...(input.message.context === 'group' ? { quotedMessageId: input.message.id } : {})
+      }
     : undefined;
+}
+
+function defaultGroupResponseQuote(message: NormalizedMessage, chatId: string): string | undefined {
+  return message.context === 'group' && chatId === message.chatId ? message.id : undefined;
 }
 
 function preferredMentionWids(actor: MessageActor | undefined, message: NormalizedMessage): string[] {

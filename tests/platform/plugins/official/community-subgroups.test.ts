@@ -180,7 +180,7 @@ function createHarness(input: {
   const dataStore = new MemoryPluginDataStore();
   const currentMetadata = () => input.metadata ?? defaultChildMetadata();
   const flowEngine = {
-    startFlow: vi.fn(async (_input: { definition: FlowDefinition }) => 'flow-1'),
+    startFlow: vi.fn(async (_input: { definition: FlowDefinition }) => ({ flowSessionId: 'flow-1' })),
     registerPromptHandler: vi.fn((_purpose: string, _handler: FlowPromptLockHandler) => undefined),
     getSessionSnapshot: vi.fn(async (): Promise<FlowSessionSnapshot | undefined> => undefined)
   };

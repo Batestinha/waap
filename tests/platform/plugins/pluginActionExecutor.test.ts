@@ -108,6 +108,68 @@ describe('PluginActionExecutor', () => {
     ]);
   });
 
+  it('quotes command-sourced group text actions and their private fallback', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.executeMany({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      sourceMessage: {
+        id: 'command-message-1',
+        chatId: 'group@g.us',
+        authorWid: 'user@c.us',
+        senderWid: 'user@c.us',
+        fromMe: false,
+        timestamp: new Date('2026-07-14T00:00:00.000Z'),
+        type: 'chat',
+        body: '/insights',
+        hasMedia: false,
+        links: [],
+        mentionedWids: [],
+        context: 'group'
+      },
+      actions: [
+        { type: 'message.sendText', chatId: 'group@g.us', text: 'Group report' },
+        {
+          type: 'message.sendText',
+          chatId: 'user@c.us',
+          text: 'Private follow-up',
+          privateDeliveryFallback: {
+            chatId: 'group@g.us',
+            mentionedWids: ['user@c.us']
+          }
+        }
+      ]
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'text',
+        chatId: 'group@g.us',
+        payload: {
+          text: 'Group report',
+          options: { quotedMessageId: 'command-message-1' }
+        }
+      },
+      {
+        kind: 'text',
+        chatId: 'user@c.us',
+        payload: {
+          text: 'Private follow-up',
+          options: {
+            privateDeliveryFallback: {
+              chatId: 'group@g.us',
+              mentionedWids: ['user@c.us'],
+              quotedMessageId: 'command-message-1'
+            }
+          }
+        }
+      }
+    ]);
+  });
+
   it('allows poll and scheduled event sends in ASSIST mode', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

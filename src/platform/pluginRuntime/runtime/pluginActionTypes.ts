@@ -52,6 +52,7 @@ export type PluginAction =
       chatId: string;
       text?: string | undefined;
       file: TransportFile;
+      quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
       privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
       successAudit?: PluginActionAuditRecord | undefined;

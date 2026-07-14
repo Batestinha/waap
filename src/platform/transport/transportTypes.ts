@@ -15,6 +15,7 @@ export interface OutboundSendAttempt {
 export interface PrivateDeliveryFallback {
   chatId: string;
   mentionedWids: string[];
+  quotedMessageId?: string | undefined;
 }
 
 export interface PrivateDeliveryFallbackResult extends PrivateDeliveryFallback {

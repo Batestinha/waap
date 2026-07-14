@@ -180,6 +180,7 @@ export async function executeParsedCommand(input: {
         ...(result.groupId ? { groupId: result.groupId } : {}),
         ...(result.groupWid ? { groupWid: result.groupWid } : {}),
         ...(result.managementMode ? { managementMode: result.managementMode } : {}),
+        sourceMessage: input.message,
         actions: result.pluginActions,
         ...(input.signal ? { signal: input.signal } : {})
       });

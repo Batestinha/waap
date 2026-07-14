@@ -248,7 +248,7 @@ describe('Piwigo gallery scoped contract', () => {
 
   it('starts uploads with the Piwigo-linked WhatsApp alias when the sender is a LID', async () => {
     const store = new MemoryPluginDataStore();
-    const startFlow = vi.fn(async () => 'flow-1');
+    const startFlow = vi.fn(async () => ({ flowSessionId: 'flow-1' }));
     const registerPromptHandler = vi.fn();
     const router = new CommandRouter(
       {
@@ -323,7 +323,7 @@ describe('Piwigo gallery scoped contract', () => {
 
   it('directs unlinked upload users to account setup instead of starting an upload', async () => {
     const store = new MemoryPluginDataStore();
-    const startFlow = vi.fn(async () => 'flow-1');
+    const startFlow = vi.fn(async () => ({ flowSessionId: 'flow-1' }));
     const registerPromptHandler = vi.fn();
     const router = new CommandRouter(
       {

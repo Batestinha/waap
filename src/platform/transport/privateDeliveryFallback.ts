@@ -12,7 +12,8 @@ export function normalizePrivateDeliveryFallback(
   }
   return {
     chatId: fallback.chatId.trim(),
-    mentionedWids
+    mentionedWids,
+    ...(fallback.quotedMessageId?.trim() ? { quotedMessageId: fallback.quotedMessageId.trim() } : {})
   };
 }
 

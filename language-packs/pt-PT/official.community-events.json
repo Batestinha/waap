@@ -3,6 +3,7 @@
   "official.community-events.disabled": "Os eventos estao desativados neste ambito.",
   "official.community-events.notConfigured": "Os eventos nao estao configurados neste ambito.",
   "official.community-events.startedPrivate": "Enviei-te uma mensagem privada para terminar a criacao do evento.",
+  "official.community-events.startedInGroupFallback": "Nao consegui enviar-te mensagem privada, por isso iniciei a configuracao do evento aqui.",
   "official.community-events.started": "Configuracao do evento iniciada.",
   "official.community-events.privateStartFailed": "Nao consegui enviar a mensagem privada de configuracao do evento. Inicia uma conversa privada comigo e tenta /event de novo.",
   "official.community-events.startFailed": "Nao consegui iniciar a configuracao do evento. Tenta novamente daqui a pouco.",
