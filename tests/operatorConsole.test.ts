@@ -16,7 +16,7 @@ import { whatsappSessionLocalAuthPath, loadProfileSettings, normalizeCreateProfi
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
-import { parseEventsConfig } from '../src/plugins/official/community-events/config';
+import { DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE, parseEventsConfig } from '../src/plugins/official/community-events/config';
 
 const tempDirs: string[] = [];
 
@@ -699,7 +699,18 @@ describe('operator console', () => {
       scopeId: 'scope-1'
     });
 
-    expect(response.effectiveValue).toEqual(eventProfiles);
+    const expectedProfile = eventProfiles[0]!;
+    expect(response.effectiveValue).toEqual([{
+      ...expectedProfile,
+      calendar: {
+        ...expectedProfile.calendar,
+        hint: {
+          sendOnPollPublished: false,
+          sendOnUnplannedCreated: false,
+          template: DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE
+        }
+      }
+    }]);
     expect(permissionUpsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { action: 'events.create.night-climb' },
       create: expect.objectContaining({ action: 'events.create.night-climb' })
