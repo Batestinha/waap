@@ -5,6 +5,7 @@ import { IdentityResolver } from '../../identity/identityResolver';
 import { IdentityAccessService } from './accessPlanes';
 import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
+import type { MessageParams } from '../../i18n/types';
 
 export interface PolicySnapshot {
   actorWid: string;
@@ -30,21 +31,42 @@ export interface PolicySnapshot {
 export interface PolicyDecision {
   allowed: boolean;
   reasons: string[];
+  reasonMessages?: PolicyReasonMessage[] | undefined;
+}
+
+export interface PolicyReasonMessage {
+  key: string;
+  params?: MessageParams | undefined;
 }
 
 export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision {
   const reasons: string[] = [];
+  const reasonMessages: PolicyReasonMessage[] = [];
+  const addReason = (reason: string, message?: PolicyReasonMessage | undefined): void => {
+    reasons.push(reason);
+    if (message) {
+      reasonMessages.push(message);
+    }
+  };
 
   if (snapshot.pluginId && snapshot.pluginEnabled === false) {
-    reasons.push(`Plugin ${snapshot.pluginId} is disabled in this scope.`);
+    addReason(`Plugin ${snapshot.pluginId} is disabled in this scope.`, {
+      key: 'core.guard.pluginDisabled',
+      params: { pluginId: snapshot.pluginId }
+    });
   }
 
   if (snapshot.requiredBotCapability && snapshot.botCapabilityOk === false) {
-    reasons.push(`Bot lacks required capability: ${snapshot.requiredBotCapability}.`);
+    addReason(`Bot lacks required capability: ${snapshot.requiredBotCapability}.`, {
+      key: 'core.guard.botCapabilityMissing',
+      params: { capability: snapshot.requiredBotCapability }
+    });
   }
 
   if (snapshot.currentManagedGroupMembershipRequired && snapshot.currentManagedGroupMembershipOk === false) {
-    reasons.push('Current managed group membership is required for this action.');
+    addReason('Current managed group membership is required for this action.', {
+      key: 'core.guard.currentManagedGroupMembershipRequired'
+    });
   }
 
   if (
@@ -56,11 +78,16 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
       targetIsSubowner: snapshot.targetIsSubowner
     })
   ) {
-    reasons.push('Role hierarchy prevents targeting a user with equal or higher protected role.');
+    addReason('Role hierarchy prevents targeting a user with equal or higher protected role.', {
+      key: 'core.guard.policyRoleHierarchyDenied'
+    });
   }
 
   if (snapshot.actorPermissionEffects.includes('DENY')) {
-    reasons.push(`A permission override denies ${snapshot.action}.`);
+    addReason(`A permission override denies ${snapshot.action}.`, {
+      key: 'core.guard.policyPermissionOverrideDenied',
+      params: { action: snapshot.action }
+    });
   }
 
   const hasAllow =
@@ -72,12 +99,27 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
     (snapshot.allowCurrentManagedGroupMember === true && snapshot.currentManagedGroupMembershipOk === true);
 
   if (!hasAllow) {
-    reasons.push(`No role or override grants ${snapshot.action}.`);
+    addReason(`No role or override grants ${snapshot.action}.`, {
+      key: 'core.guard.policyNoGrant',
+      params: { action: snapshot.action }
+    });
+  }
+
+  if (reasons.length === 0) {
+    return {
+      allowed: true,
+      reasons: [`Allowed to perform ${snapshot.action}.`],
+      reasonMessages: [{
+        key: 'core.permission.policyAllowed',
+        params: { action: snapshot.action }
+      }]
+    };
   }
 
   return {
-    allowed: reasons.length === 0,
-    reasons: reasons.length === 0 ? [`Allowed to perform ${snapshot.action}.`] : reasons
+    allowed: false,
+    reasons,
+    reasonMessages
   };
 }
 
@@ -130,14 +172,25 @@ export class PolicyEngine {
       : null;
 
     if (!actor && !actorHasBotAdminAccessPlane) {
-      return { allowed: false, reasons: ['Sender identity is unknown to the bot.'] };
+      return {
+        allowed: false,
+        reasons: ['Sender identity is unknown to the bot.'],
+        reasonMessages: [{ key: 'core.guard.senderIdentityUnknown' }]
+      };
     }
 
     const permission = await this.db.permission.findUnique({
       where: { action: input.action }
     });
     if (!permission) {
-      return { allowed: false, reasons: [`Unknown permission action: ${input.action}.`] };
+      return {
+        allowed: false,
+        reasons: [`Unknown permission action: ${input.action}.`],
+        reasonMessages: [{
+          key: 'core.guard.unknownPermissionAction',
+          params: { action: input.action }
+        }]
+      };
     }
 
     const targetBase = input.targetWid ? await this.identityResolver.findByWid(input.targetWid) : null;

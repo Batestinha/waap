@@ -10,10 +10,14 @@ import type { GroupCapabilities } from '../../platform/transport/transportTypes'
 import { PluginScopeResolver, type ResolvedPluginScope } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { resolveCommandTargets, type ResolvedCommandTarget, type ResolvedCommandTargets } from './commandTargets';
 import { resolveRuntimeBindingId, resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
+import type { MessageParams } from '../../platform/i18n';
 
 export interface GuardDecision {
   allowed: boolean;
   reason?: string | undefined;
+  reasonKey?: string | undefined;
+  reasonParams?: MessageParams | undefined;
+  reasonMessages?: GuardReasonMessage[] | undefined;
   silent?: boolean | undefined;
   scopeId?: string | undefined;
   groupId?: string | undefined;
@@ -21,6 +25,11 @@ export interface GuardDecision {
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   targets?: ResolvedCommandTargets | undefined;
   remainingArgs?: string[] | undefined;
+}
+
+export interface GuardReasonMessage {
+  key: string;
+  params?: MessageParams | undefined;
 }
 
 type CommandManagementMode = NonNullable<GuardDecision['managementMode']>;
@@ -61,7 +70,7 @@ interface PrivateManagedTargetResolution {
 
 type PrivateManagedTargetDecision =
   | { ok: true; target: PrivateManagedTargetResolution }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; reasonKey?: string | undefined; reasonParams?: MessageParams | undefined };
 
 export class CommandGuard {
   private readonly policy: PolicyEngine;
@@ -82,10 +91,24 @@ export class CommandGuard {
 
   async authorize(context: CommandContext, metadata: ResolvedCommandMetadata): Promise<GuardDecision> {
     if (metadata.invocation === 'private_only' && context.message.context !== 'private') {
-      return { allowed: false, reason: context.t('core.guard.privateOnly') };
+      const resolved = await this.resolveScope(context);
+      return {
+        allowed: false,
+        reason: context.t('core.guard.privateOnly'),
+        reasonKey: 'core.guard.privateOnly',
+        ...(resolved.scopeId ? { scopeId: resolved.scopeId } : {}),
+        ...(resolved.groupId ? { groupId: resolved.groupId } : {}),
+        ...(resolved.groupWid ? { groupWid: resolved.groupWid } : {}),
+        ...(resolved.managementMode ? { managementMode: resolved.managementMode } : {})
+      };
     }
     if (metadata.invocation === 'group_only' && context.message.context !== 'group') {
-      return { allowed: false, reason: context.t('core.guard.groupOnly') };
+      return {
+        allowed: false,
+        reason: context.t('core.guard.groupOnly'),
+        reasonKey: 'core.guard.groupOnly',
+        ...(context.scopeId ? { scopeId: context.scopeId } : {})
+      };
     }
 
     if (context.message.context === 'private' && metadata.plane !== 'system' && !metadata.pluginId) {
@@ -108,6 +131,8 @@ export class CommandGuard {
       return {
         allowed: false,
         reason: targetResolution.reason,
+        reasonKey: targetResolution.reasonKey,
+        reasonParams: targetResolution.reasonParams,
         targets: targetResolution.targets,
         remainingArgs: targetResolution.remainingArgs
       };
@@ -132,6 +157,8 @@ export class CommandGuard {
         return {
           allowed: false,
           reason: privateTarget.reason,
+          reasonKey: privateTarget.reasonKey,
+          reasonParams: privateTarget.reasonParams,
           targets,
           remainingArgs
         };
@@ -152,7 +179,11 @@ export class CommandGuard {
     const requiresManagedGroup = metadata.requiresManagedGroup ?? metadata.plane === 'group_operation';
     if (requiresManagedGroup) {
       if (!groupId || !scopeId) {
-        return { allowed: false, reason: context.t('core.guard.managedGroupOnly') };
+        return {
+          allowed: false,
+          reason: context.t('core.guard.managedGroupOnly'),
+          reasonKey: 'core.guard.managedGroupOnly'
+        };
       }
     }
 
@@ -166,7 +197,11 @@ export class CommandGuard {
         })
       );
       if (!hasPlane) {
-        return { allowed: false, reason: context.t('core.guard.commandPlaneUnauthorized') };
+        return {
+          allowed: false,
+          reason: context.t('core.guard.commandPlaneUnauthorized'),
+          reasonKey: 'core.guard.commandPlaneUnauthorized'
+        };
       }
     }
 
@@ -182,25 +217,39 @@ export class CommandGuard {
         })
       );
       if (!currentMember) {
-        return { allowed: false, reason: context.t('core.guard.currentManagedGroupMembershipRequired') };
+        return {
+          allowed: false,
+          reason: context.t('core.guard.currentManagedGroupMembershipRequired'),
+          reasonKey: 'core.guard.currentManagedGroupMembershipRequired'
+        };
       }
     }
 
     if (metadata.requiredPrincipal) {
       const allowedByPrincipal = await this.hasAnyRequiredPrincipal(context, metadata.requiredPrincipal, scopeId, groupId);
       if (!allowedByPrincipal) {
-        return { allowed: false, reason: context.t('core.guard.principalUnauthorized') };
+        return {
+          allowed: false,
+          reason: context.t('core.guard.principalUnauthorized'),
+          reasonKey: 'core.guard.principalUnauthorized'
+        };
       }
     }
 
     if (metadata.pluginId && scopeId) {
       if (!(await this.isPluginEnabled(metadata.pluginId, scopeId))) {
-        return { allowed: false, reason: context.t('core.guard.pluginDisabled', { pluginId: metadata.pluginId }) };
+        return {
+          allowed: false,
+          reason: context.t('core.guard.pluginDisabled', { pluginId: metadata.pluginId }),
+          reasonKey: 'core.guard.pluginDisabled',
+          reasonParams: { pluginId: metadata.pluginId }
+        };
       }
     }
 
     if (metadata.permission && scopeId) {
       let firstReasons: string[] | undefined;
+      let firstReasonMessages: GuardReasonMessage[] | undefined;
       let permissionAllowed = false;
       for (const actorWid of actorIdentityWids(context.actor ?? context.message.senderWid)) {
         const decision = await this.policy.explain({
@@ -217,15 +266,17 @@ export class CommandGuard {
           break;
         }
         firstReasons ??= decision.reasons;
+        firstReasonMessages ??= decision.reasonMessages;
       }
       if (!permissionAllowed) {
         return {
           allowed: false,
           reason: firstReasons?.join('\n') ?? context.t('core.router.notAuthorized'),
+          ...(firstReasonMessages?.length ? { reasonMessages: firstReasonMessages } : {}),
           scopeId,
-          groupId,
-          groupWid,
-          managementMode,
+          ...(groupId ? { groupId } : {}),
+          ...(groupWid ? { groupWid } : {}),
+          ...(managementMode ? { managementMode } : {}),
           targets,
           remainingArgs
         };
@@ -236,7 +287,12 @@ export class CommandGuard {
       const capabilities = await this.resolveBotCapabilities(context, groupId);
       for (const capability of metadata.requiredBotCapabilities) {
         if (!capabilityIsAvailable(capabilities, capability)) {
-          return { allowed: false, reason: context.t('core.guard.botCapabilityMissing', { capability }) };
+          return {
+            allowed: false,
+            reason: context.t('core.guard.botCapabilityMissing', { capability }),
+            reasonKey: 'core.guard.botCapabilityMissing',
+            reasonParams: { capability }
+          };
         }
       }
     }
@@ -254,7 +310,9 @@ export class CommandGuard {
           const retryAfterSeconds = Math.max(1, Math.ceil((rateLimit.retryAfterMs ?? 0) / 1000));
           return {
             allowed: false,
-            reason: context.t('core.guard.rateLimitExceeded', { retryAfterSeconds })
+            reason: context.t('core.guard.rateLimitExceeded', { retryAfterSeconds }),
+            reasonKey: 'core.guard.rateLimitExceeded',
+            reasonParams: { retryAfterSeconds }
           };
         }
         return {
@@ -429,7 +487,11 @@ export class CommandGuard {
         const actorWids = actorIdentityWids(context.actor ?? context.message.senderWid);
         const identity = await this.findActorIdentityForPrincipal(actorWids);
         if (!identity) {
-          return { ok: false, reason: context.t('core.guard.privateManagedTargetUnavailable') };
+          return {
+            ok: false,
+            reason: context.t('core.guard.privateManagedTargetUnavailable'),
+            reasonKey: 'core.guard.privateManagedTargetUnavailable'
+          };
         }
 
         const concreteTargets = await this.eligiblePrivateManagedTargets(identity.id, pluginId);
@@ -438,7 +500,11 @@ export class CommandGuard {
           Boolean(spec.collapseCommunities)
         );
         if (logicalTargets.length === 0) {
-          return { ok: false, reason: context.t('core.guard.privateManagedTargetUnavailable') };
+          return {
+            ok: false,
+            reason: context.t('core.guard.privateManagedTargetUnavailable'),
+            reasonKey: 'core.guard.privateManagedTargetUnavailable'
+          };
         }
 
         const explicitTarget = spec.explicitTargetName
@@ -450,9 +516,13 @@ export class CommandGuard {
             return { ok: true, target: toPrivateManagedTargetResolution(exactMatches[0]!, 0) };
           }
           if (exactMatches.length > 1) {
-            return { ok: false, reason: privateManagedTargetAmbiguousMessage(context, exactMatches) };
+            return { ok: false, ...privateManagedTargetAmbiguousMessage(context, exactMatches) };
           }
-          return { ok: false, reason: context.t('core.guard.privateManagedTargetUnavailable') };
+          return {
+            ok: false,
+            reason: context.t('core.guard.privateManagedTargetUnavailable'),
+            reasonKey: 'core.guard.privateManagedTargetUnavailable'
+          };
         }
 
         if (spec.explicitArgPosition !== undefined) {
@@ -463,7 +533,7 @@ export class CommandGuard {
               return { ok: true, target: toPrivateManagedTargetResolution(exactMatches[0]!, 1) };
             }
             if (exactMatches.length > 1) {
-              return { ok: false, reason: privateManagedTargetAmbiguousMessage(context, exactMatches) };
+              return { ok: false, ...privateManagedTargetAmbiguousMessage(context, exactMatches) };
             }
           }
         }
@@ -472,7 +542,7 @@ export class CommandGuard {
           return { ok: true, target: toPrivateManagedTargetResolution(logicalTargets[0]!, 0) };
         }
 
-        return { ok: false, reason: privateManagedTargetAmbiguousMessage(context, logicalTargets) };
+        return { ok: false, ...privateManagedTargetAmbiguousMessage(context, logicalTargets) };
       }
     }
   }
@@ -683,14 +753,19 @@ function toPrivateManagedTargetResolution(
 function privateManagedTargetAmbiguousMessage(
   context: CommandContext,
   targets: LogicalPrivateManagedTarget[]
-): string {
+): { reason: string; reasonKey: string; reasonParams: MessageParams } {
   const labels = displayLabelsForPrivateManagedTargets(targets);
   const command = commandInvocationName(context);
   const example = labels[0] ? `${command} "${labels[0].replace(/"/g, '\\"')}"` : command;
-  return context.t('core.guard.privateManagedTargetAmbiguous', {
+  const reasonParams = {
     targets: labels.map((label, index) => `${index + 1}) ${label}`).join('\n'),
     example
-  });
+  };
+  return {
+    reason: context.t('core.guard.privateManagedTargetAmbiguous', reasonParams),
+    reasonKey: 'core.guard.privateManagedTargetAmbiguous',
+    reasonParams
+  };
 }
 
 function displayLabelsForPrivateManagedTargets(targets: LogicalPrivateManagedTarget[]): string[] {

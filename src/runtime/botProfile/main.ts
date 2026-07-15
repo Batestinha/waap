@@ -309,7 +309,25 @@ async function main(): Promise<void> {
       ]
     };
   };
-  const flowEngine = new FlowEngine(transport, prisma, undefined, queue, config.RUNTIME_BINDING_ID);
+  const flowEngine = new FlowEngine(
+    transport,
+    prisma,
+    undefined,
+    queue,
+    config.RUNTIME_BINDING_ID,
+    undefined,
+    async ({ session, message, actor }) => {
+      if (message) {
+        const locale = await i18n.resolveLocale({
+          message,
+          actor,
+          ...(session.scopeId ? { scopeId: session.scopeId } : {})
+        });
+        return i18n.translator(locale.locale, locale.languagePackScopes);
+      }
+      return i18n.translatorForIdentity(session.identityId, session.scopeId);
+    }
+  );
   const executeCommand = async (input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult> => {
     const command = parseCommand(input.body);
     if (!command) {

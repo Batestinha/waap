@@ -196,7 +196,7 @@ describe('permission inspection commands', () => {
     await expect(route(router, '/pm why plugin.configure --scope scope-1')).resolves.toMatchObject({
       response: { kind: 'text', text: 'allowed by test' }
     });
-    expect(why).toHaveBeenCalledWith('admin@c.us', 'plugin.configure', 'scope-1', undefined);
+    expect(why).toHaveBeenCalledWith('admin@c.us', 'plugin.configure', 'scope-1', undefined, expect.any(Function));
   });
 
   it('computes effective permissions from role grants and explicit overrides', async () => {

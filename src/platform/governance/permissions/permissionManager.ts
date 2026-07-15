@@ -9,6 +9,7 @@ import { IdentityAccessService } from '../authz/accessPlanes';
 import { formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { ensureBotProfile, resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import type { TranslateFn } from '../../i18n';
 
 export type PermissionInspectionFilter =
   | { kind: 'identity'; value: string }
@@ -695,11 +696,17 @@ export class PermissionManager {
     return assignments.map((assignment) => `${formatUserLabel(assignment.identity.wid, assignment.identity.displayName)} via ${assignment.role.name}`);
   }
 
-  async why(actorWid: string, action: string, scopeId?: string, targetWid?: string): Promise<string> {
+  async why(actorWid: string, action: string, scopeId?: string, targetWid?: string, t?: TranslateFn): Promise<string> {
     await this.seedDefaults();
     const effectiveScopeId = scopeId ?? (await this.ensureGlobalScope(actorWid));
     const decision = await this.policy.explain({ actorWid, action, scopeId: effectiveScopeId, targetWid });
-    return `${decision.allowed ? 'ALLOW' : 'DENY'}\n${decision.reasons.join('\n')}`;
+    const status = t
+      ? t(decision.allowed ? 'core.permission.decisionAllow' : 'core.permission.decisionDeny')
+      : decision.allowed ? 'ALLOW' : 'DENY';
+    const reasons = t && decision.reasonMessages?.length
+      ? decision.reasonMessages.map((message) => t(message.key, message.params)).join('\n')
+      : decision.reasons.join('\n');
+    return `${status}\n${reasons}`;
   }
 
   private async resolveOverrideScope(input: {

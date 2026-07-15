@@ -39,6 +39,21 @@ export interface FlowLookupContext {
   t?: TranslateFn | undefined;
 }
 
+export interface FlowSessionTranslatorInput {
+  session: {
+    id: string;
+    flowType: string;
+    chatId: string;
+    identityId: string;
+    scopeId?: string | undefined;
+  };
+  message?: NormalizedMessage | undefined;
+  actor?: MessageActor | undefined;
+  definition?: FlowDefinition | undefined;
+}
+
+export type FlowSessionTranslator = (input: FlowSessionTranslatorInput) => Promise<TranslateFn | undefined>;
+
 export interface FlowSessionSnapshot {
   id: string;
   flowType: string;
@@ -75,7 +90,8 @@ export class FlowEngine {
     audit?: AuditLogger | undefined,
     private readonly queue?: BotJobQueue | undefined,
     runtimeBindingId?: string | undefined,
-    private readonly fallbackT: TranslateFn = defaultCoreT
+    private readonly fallbackT: TranslateFn = defaultCoreT,
+    private readonly resolveSessionTranslator?: FlowSessionTranslator | undefined
   ) {
     this.prompts = new FlowPromptManager(db, audit, queue, fallbackT);
     this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId);
@@ -256,7 +272,8 @@ export class FlowEngine {
       return { status: 'deferred', flowSessionId, expiresAt: session.expiresAt };
     }
     const definition = this.definitions.get(session.flowType);
-    await this.expireSession(session, session.chatId, definition?.t ?? input.t);
+    const t = await this.tForSession(session, { definition, fallback: input.t });
+    await this.expireSession(session, session.chatId, t);
     return { status: 'expired', flowSessionId };
   }
 
@@ -322,21 +339,36 @@ export class FlowEngine {
       return;
     }
 
-    const definition = this.definitions.get(session.flowType);
+    const rawDefinition = this.definitions.get(session.flowType);
     if (session.expiresAt < new Date()) {
-      await this.expireSession(session, message.chatId, definition?.t ?? context?.t);
+      await this.expireSession(session, message.chatId, await this.tForSession(session, {
+        message,
+        actor: context?.actor,
+        definition: rawDefinition,
+        fallback: context?.t
+      }));
       return;
     }
-    if (!definition) {
+    if (!rawDefinition) {
+      const t = await this.tForSession(session, {
+        message,
+        actor: context?.actor,
+        fallback: context?.t
+      });
       const sent = await this.transport.sendText(
         message.chatId,
-        (context?.t ?? this.fallbackT)('core.flow.definitionMissing'),
+        t('core.flow.definitionMissing'),
         flowSendTextOptions(parseFlowState(session.stateJson))
       );
       await this.applyPrivateDeliveryFallbackResult(session.id, sent);
       return;
     }
 
+    const definition = await this.definitionForSession(session, rawDefinition, {
+      message,
+      actor: context?.actor,
+      fallback: context?.t
+    });
     const state = parseFlowState(session.stateJson);
     const step = definition.steps[state.currentStepId];
     if (step?.kind === 'choice') {
@@ -409,17 +441,21 @@ export class FlowEngine {
     if (!session || session.status !== FlowSessionStatus.ACTIVE) {
       return false;
     }
-    const definition = this.definitions.get(session.flowType);
+    const rawDefinition = this.definitions.get(session.flowType);
     if (session.expiresAt < new Date()) {
-      await this.expireSession(session, session.chatId, definition?.t);
+      await this.expireSession(session, session.chatId, await this.tForSession(session, {
+        definition: rawDefinition
+      }));
       return true;
     }
 
-    if (!definition) {
-      const sent = await this.transport.sendText(session.chatId, this.fallbackT('core.flow.definitionMissing'), flowSendTextOptions(parseFlowState(session.stateJson)));
+    if (!rawDefinition) {
+      const t = await this.tForSession(session);
+      const sent = await this.transport.sendText(session.chatId, t('core.flow.definitionMissing'), flowSendTextOptions(parseFlowState(session.stateJson)));
       await this.applyPrivateDeliveryFallbackResult(session.id, sent);
       return true;
     }
+    const definition = await this.definitionForSession(session, rawDefinition);
 
     const state = parseFlowState(session.stateJson);
     if (state.currentStepId !== lock.stepId) {
@@ -512,6 +548,58 @@ export class FlowEngine {
 
   private scheduleSessionExpiry(flowSessionId: string, expiresAt: Date): Promise<void> {
     return scheduleFlowSessionExpirationJob(this.queue, flowSessionId, expiresAt);
+  }
+
+  private async definitionForSession(
+    session: {
+      id: string;
+      flowType: string;
+      chatId: string;
+      identityId: string;
+      scopeId?: string | null | undefined;
+    },
+    definition: FlowDefinition,
+    input: {
+      message?: NormalizedMessage | undefined;
+      actor?: MessageActor | undefined;
+      fallback?: TranslateFn | undefined;
+    } = {}
+  ): Promise<FlowDefinition> {
+    const t = await this.tForSession(session, {
+      ...input,
+      definition
+    });
+    return t === definition.t ? definition : { ...definition, t };
+  }
+
+  private async tForSession(
+    session: {
+      id: string;
+      flowType: string;
+      chatId: string;
+      identityId: string;
+      scopeId?: string | null | undefined;
+    },
+    input: {
+      message?: NormalizedMessage | undefined;
+      actor?: MessageActor | undefined;
+      definition?: FlowDefinition | undefined;
+      fallback?: TranslateFn | undefined;
+    } = {}
+  ): Promise<TranslateFn> {
+    const scoped = await this.resolveSessionTranslator?.({
+      session: {
+        id: session.id,
+        flowType: session.flowType,
+        chatId: session.chatId,
+        identityId: session.identityId,
+        ...(session.scopeId ? { scopeId: session.scopeId } : {})
+      },
+      ...(input.message ? { message: input.message } : {}),
+      ...(input.actor ? { actor: input.actor } : {}),
+      ...(input.definition ? { definition: input.definition } : {})
+    });
+    return scoped ?? input.definition?.t ?? input.fallback ?? this.fallbackT;
   }
 
   private async expireSession(

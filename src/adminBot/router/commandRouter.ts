@@ -179,7 +179,12 @@ export class CommandRouter {
       t: scopedT
     };
     if (!decision.allowed) {
-      await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'denied', decision.reason);
+      const denialText = decision.reasonMessages?.length
+        ? decision.reasonMessages.map((message) => scopedT(message.key, message.params)).join('\n')
+        : decision.reasonKey
+          ? scopedT(decision.reasonKey, decision.reasonParams)
+          : decision.reason ?? scopedT('core.router.notAuthorized');
+      await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'denied', denialText);
       return {
         metadata: registration.metadata,
         handled: true,
@@ -189,7 +194,7 @@ export class CommandRouter {
         ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
         ...(decision.targets ? { targets: decision.targets } : {}),
         ...(decision.remainingArgs ? { remainingArgs: decision.remainingArgs } : {}),
-        response: decision.silent ? { kind: 'none' } : { kind: 'text', text: decision.reason ?? scopedT('core.router.notAuthorized') }
+        response: decision.silent ? { kind: 'none' } : { kind: 'text', text: denialText }
       };
     }
 

@@ -6,6 +6,7 @@ import type {
   ResolvedCommandMetadata
 } from './commandMetadata';
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
+import type { MessageParams } from '../../platform/i18n';
 
 export type CommandTargetSource =
   | 'flag'
@@ -35,6 +36,8 @@ export type CommandTargetResolution =
   | {
       ok: false;
       reason: string;
+      reasonKey?: string | undefined;
+      reasonParams?: MessageParams | undefined;
       targets: ResolvedCommandTargets;
       remainingArgs: string[];
     };
@@ -93,9 +96,12 @@ export function resolveCommandTargets(input: ResolveCommandTargetsInput): Comman
     }
 
     if (spec.required) {
+      const missing = missingTargetReason(spec, targetName);
       return {
         ok: false,
-        reason: missingTargetReason(spec, targetName),
+        reason: missing.reason,
+        reasonKey: missing.reasonKey,
+        reasonParams: missing.reasonParams,
         targets,
         remainingArgs: remainingArgs(input.command.args, parsedArgs.consumedArgIndexes, consumedPositions)
       };
@@ -247,10 +253,25 @@ function remainingArgs(
   return args.filter((_, index) => !consumedArgIndexes.has(index) && !consumedPositions.has(index));
 }
 
-function missingTargetReason(spec: CommandTargetSpec, targetName: string): string {
+function missingTargetReason(spec: CommandTargetSpec, targetName: string): {
+  reason: string;
+  reasonKey: string;
+  reasonParams: MessageParams;
+} {
   const flag = toArray(spec.flag)[0];
-  const flagText = flag ? ` --${normalizeFlag(flag)} <${targetName}>` : '';
-  return `Missing required ${targetName} target.${flagText ? ` Supply${flagText}.` : ''}`;
+  if (flag) {
+    const normalizedFlag = normalizeFlag(flag);
+    return {
+      reason: `Missing required ${targetName} target. Supply --${normalizedFlag} <${targetName}>.`,
+      reasonKey: 'core.guard.missingRequiredTargetWithFlag',
+      reasonParams: { targetName, flag: normalizedFlag }
+    };
+  }
+  return {
+    reason: `Missing required ${targetName} target.`,
+    reasonKey: 'core.guard.missingRequiredTarget',
+    reasonParams: { targetName }
+  };
 }
 
 function normalizeFlag(flag: string): string {

@@ -328,7 +328,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     if (!action) {
       return { handled: true, text: t('core.permission.usageWhy') };
     }
-    return { handled: true, text: await permissions.why(message.senderWid, action, scopeTarget(context), targetWid) };
+    return { handled: true, text: await permissions.why(message.senderWid, action, scopeTarget(context), targetWid, t) };
   });
 
   router.register('pm', 'simulate', {
@@ -350,7 +350,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     if (!action) {
       return { handled: true, text: t('core.permission.usageSimulate') };
     }
-    return { handled: true, text: await permissions.why(message.senderWid, action, scopeTarget(context), targetWid) };
+    return { handled: true, text: await permissions.why(message.senderWid, action, scopeTarget(context), targetWid, t) };
   });
 }
 

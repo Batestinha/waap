@@ -125,6 +125,89 @@ describe('CommandRouter', () => {
     expect(resolveLocale.mock.calls[1]?.[0]).toMatchObject({ scopeId: 'scope-1' });
   });
 
+  it('renders denied guard reason keys with the scoped translator', async () => {
+    const records: AuditRecordInput[] = [];
+    const resolveLocale = vi.fn(async (input: { scopeId?: string | undefined }) => ({
+      locale: input.scopeId === 'scope-1' ? 'pt' : 'en',
+      source: input.scopeId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
+      ...(input.scopeId === 'scope-1' ? { subjectId: input.scopeId } : {}),
+      languagePackScopes: []
+    }));
+    const translator = vi.fn((locale: string) => (key: string) => `${locale}:${key}`);
+    const router = new CommandRouter({
+      authorize: async () => ({
+        allowed: false,
+        reason: 'en:core.guard.privateOnly',
+        reasonKey: 'core.guard.privateOnly',
+        scopeId: 'scope-1',
+        groupId: 'group-1'
+      })
+    } as never, {
+      record: async (input) => {
+        records.push(input);
+      }
+    }, false, {
+      resolveLocale,
+      translator
+    } as never);
+    router.register('scoped', 'private', {
+      plane: 'group_operation',
+      interaction: 'private_same_chat',
+      mutation: 'none',
+      auditAction: 'scoped.private'
+    }, async () => ({ handled: true, text: 'should not run' }));
+
+    await expect(route(router, '/scoped private')).resolves.toMatchObject({
+      handled: true,
+      scopeId: 'scope-1',
+      response: { kind: 'text', text: 'pt:core.guard.privateOnly' }
+    });
+    expect(records).toEqual([
+      expect.objectContaining({
+        action: 'scoped.private',
+        scopeId: 'scope-1',
+        groupId: 'group-1',
+        metadataJson: expect.objectContaining({
+          outcome: 'denied',
+          reason: 'pt:core.guard.privateOnly'
+        })
+      })
+    ]);
+  });
+
+  it('renders denied guard reason message lists with the scoped translator', async () => {
+    const resolveLocale = vi.fn(async (input: { scopeId?: string | undefined }) => ({
+      locale: input.scopeId === 'scope-1' ? 'pt' : 'en',
+      source: input.scopeId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
+      ...(input.scopeId === 'scope-1' ? { subjectId: input.scopeId } : {}),
+      languagePackScopes: []
+    }));
+    const translator = vi.fn((locale: string) => (key: string, params?: Record<string, unknown>) =>
+      `${locale}:${key}${params?.action ? `:${params.action}` : ''}`
+    );
+    const router = new CommandRouter({
+      authorize: async () => ({
+        allowed: false,
+        reason: 'No role or override grants permission.inspect.',
+        reasonMessages: [{
+          key: 'core.guard.policyNoGrant',
+          params: { action: 'permission.inspect' }
+        }],
+        scopeId: 'scope-1'
+      })
+    } as never, undefined, false, {
+      resolveLocale,
+      translator
+    } as never);
+    router.register('scoped', 'denied', async () => ({ handled: true, text: 'should not run' }));
+
+    await expect(route(router, '/scoped denied')).resolves.toMatchObject({
+      handled: true,
+      scopeId: 'scope-1',
+      response: { kind: 'text', text: 'pt:core.guard.policyNoGrant:permission.inspect' }
+    });
+  });
+
   it('records audit metadata for commands that declare audit actions', async () => {
     const records: AuditRecordInput[] = [];
     const router = new CommandRouter({

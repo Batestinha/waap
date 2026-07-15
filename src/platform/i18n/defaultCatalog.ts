@@ -40,6 +40,13 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'guard.privateManagedTargetAmbiguous': 'I can use this command for more than one group. Send it again with one group or community name:\n\n{targets}\n\nExample: {example}',
   'guard.botCapabilityMissing': 'Bot lacks required capability: {capability}.',
   'guard.rateLimitExceeded': 'Rate limit exceeded for this action. Try again in {retryAfterSeconds}s.',
+  'guard.missingRequiredTarget': 'Missing required {targetName} target.',
+  'guard.missingRequiredTargetWithFlag': 'Missing required {targetName} target. Supply --{flag} <{targetName}>.',
+  'guard.senderIdentityUnknown': 'Sender identity is unknown to the bot.',
+  'guard.unknownPermissionAction': 'Unknown permission action: {action}.',
+  'guard.policyRoleHierarchyDenied': 'Role hierarchy prevents targeting a user with equal or higher protected role.',
+  'guard.policyPermissionOverrideDenied': 'A permission override denies {action}.',
+  'guard.policyNoGrant': 'No role or override grants {action}.',
 
   'help.noneAvailable': 'Help\nNo commands are available for your current access plane.',
   'help.dangerousSuffix': ' [dangerous]',
@@ -289,6 +296,9 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'permission.noAssignments': 'No assignments grant {action}.',
   'permission.usageWhy': 'Usage: /pm why permission.action [@target] [--scope scopeId]',
   'permission.usageSimulate': 'Usage: /pm simulate permission.action [@target] [--scope scopeId]',
+  'permission.decisionAllow': 'ALLOW',
+  'permission.decisionDeny': 'DENY',
+  'permission.policyAllowed': 'Allowed to perform {action}.',
 
   'owner.notBound': 'Owner account is not bound yet.',
   'owner.onboardingBlocked': 'Owner onboarding is blocked for this account.',

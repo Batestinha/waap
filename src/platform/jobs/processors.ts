@@ -79,7 +79,15 @@ async function main(): Promise<void> {
     logger
   });
   const queue = createJobQueue(config);
-  const flowEngine = new FlowEngine(transport, prisma, undefined, queue, config.RUNTIME_BINDING_ID);
+  const flowEngine = new FlowEngine(
+    transport,
+    prisma,
+    undefined,
+    queue,
+    config.RUNTIME_BINDING_ID,
+    undefined,
+    async ({ session }) => i18n.translatorForIdentity(session.identityId, session.scopeId)
+  );
   const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID);
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.BOT_PROFILE_ID);

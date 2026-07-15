@@ -171,6 +171,48 @@ describe('flow step resolution', () => {
     }));
   });
 
+  it('renders flow cancellation replies with the session scoped translator', async () => {
+    const transport = new MockTransportAdapter();
+    const session = {
+      id: 'flow-session-1',
+      flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE,
+      chatId: 'owner@c.us',
+      identityId: 'owner@c.us',
+      scopeId: 'scope-pt',
+      stateJson: state,
+      expiresAt: new Date(Date.now() + 10 * 60_000)
+    };
+    const db = {
+      flowSession: {
+        findMany: async () => [session],
+        update: async () => ({ ...session, status: FlowSessionStatus.CANCELLED })
+      }
+    };
+    const pt = (key: string) => key === 'core.flow.cancelled' ? 'Fluxo cancelado.' : key;
+    const resolveSessionTranslator = vi.fn(async () => pt);
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      resolveSessionTranslator
+    );
+    engine.register(definition);
+
+    await engine.handleFlowInput(message('/cancel'), '/cancel');
+
+    expect(resolveSessionTranslator).toHaveBeenCalledWith(expect.objectContaining({
+      session: expect.objectContaining({ id: 'flow-session-1', scopeId: 'scope-pt' })
+    }));
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      chatId: 'owner@c.us',
+      payload: expect.objectContaining({ text: 'Fluxo cancelado.' })
+    }));
+  });
+
   it('schedules a flow session expiration job when starting a flow', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-07T12:00:00.000Z'));

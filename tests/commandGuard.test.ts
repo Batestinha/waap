@@ -79,7 +79,8 @@ describe('CommandGuard principal authorization', () => {
       requiredPrincipal: ['bound_owner', 'active_subowner']
     }))).resolves.toEqual({
       allowed: false,
-      reason: 'core.guard.principalUnauthorized'
+      reason: 'core.guard.principalUnauthorized',
+      reasonKey: 'core.guard.principalUnauthorized'
     });
   });
 });
@@ -117,6 +118,10 @@ describe('CommandGuard permission authorization', () => {
       .resolves.toEqual({
         allowed: false,
         reason: 'No role or override grants permission.inspect.',
+        reasonMessages: [{
+          key: 'core.guard.policyNoGrant',
+          params: { action: 'permission.inspect' }
+        }],
         scopeId: 'scope-global',
         targets: {},
         remainingArgs: []
@@ -180,6 +185,28 @@ describe('CommandGuard community scope authorization', () => {
 });
 
 describe('CommandGuard private plugin managed target authorization', () => {
+  it('returns the current group scope for private-only plugin commands invoked in a group', async () => {
+    const db = privateManagedDb({
+      accessRecords: [],
+      groups: [
+        managedGroup({ id: 'group-child', chatId: 'child@g.us', displayName: 'Child', scopeId: 'scope-1' })
+      ],
+      enabledScopes: []
+    });
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
+
+    await expect(guard.authorize(groupContext(), privatePluginMetadata()))
+      .resolves.toMatchObject({
+        allowed: false,
+        reason: 'core.guard.privateOnly',
+        reasonKey: 'core.guard.privateOnly',
+        scopeId: 'scope-1',
+        groupId: 'group-child',
+        groupWid: 'child@g.us',
+        managementMode: 'MANAGE'
+      });
+  });
+
   it('bypasses the private-message admission gate for plugin commands', async () => {
     const db = privateManagedDb({
       accessRecords: [
