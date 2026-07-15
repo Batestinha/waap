@@ -42,12 +42,14 @@ import type {
   TransportAdapter,
   TransportEventHandlers,
   TransportFile,
-  TransportPrivateProbeHealthReport
+  TransportPrivateProbeHealthReport,
+  TransportStatusSnapshot
 } from './transportTypes';
 import {
   quotedMessageIdFromQuotePolicy,
   quotePolicyFromQuotedMessageId
 } from './transportTypes';
+import { isTransportProviderUnavailableError, TransportProviderUnavailableError } from './transportErrors';
 import { splitTransportText } from './textChunking';
 
 interface WhatsmeowRpcAdapterOptions {
@@ -152,6 +154,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private handlers: TransportEventHandlers = {};
   private emittedReadyWid: string | undefined;
   private emittedPairingCode: string | undefined;
+  private ready = false;
+  private readinessKnown = false;
 
   constructor(
     private readonly config: AppConfig,
@@ -168,6 +172,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.ensureDaemon();
     this.startEventStream();
     const health = await this.request<HealthResponse>('POST', '/v1/start', { emitQr: true });
+    this.readinessKnown = true;
+    this.ready = health.ready && Boolean(health.userJid);
     if (health.ready && health.userJid) {
       await this.emitReady(health.userJid);
     }
@@ -176,6 +182,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   async stop(): Promise<void> {
     this.eventAbortController?.abort();
     this.eventAbortController = undefined;
+    this.ready = false;
+    this.readinessKnown = false;
     try {
       await this.request<HealthResponse>('POST', '/v1/stop');
     } catch (error) {
@@ -197,6 +205,58 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   async unpair(): Promise<void> {
     await this.request<HealthResponse>('POST', '/v1/unpair');
+    this.ready = false;
+    this.readinessKnown = true;
+  }
+
+  async getTransportStatus(): Promise<TransportStatusSnapshot> {
+    try {
+      const health = await this.request<HealthResponse>('GET', '/v1/health');
+      const ready = health.ready && Boolean(health.userJid);
+      this.readinessKnown = true;
+      this.ready = ready;
+      const message = ready
+        ? undefined
+        : health.connected
+          ? 'Whatsmeow daemon is connected but not paired yet.'
+          : 'Whatsmeow daemon is not connected.';
+      return {
+        mode: 'whatsmeow',
+        ...(ready ? { activeProviderId: 'whatsmeow' as const } : {}),
+        fallbackActive: false,
+        ...(message ? { fallbackReason: message } : {}),
+        components: [
+          {
+            providerId: 'whatsmeow',
+            role: 'primary',
+            ready,
+            connected: health.connected,
+            state: ready ? 'ready' : health.connected ? 'starting' : 'disconnected',
+            ...(health.userJid ? { userWid: health.userJid } : {}),
+            ...(message ? { message } : {})
+          }
+        ]
+      };
+    } catch (error) {
+      this.ready = false;
+      this.readinessKnown = true;
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        mode: 'whatsmeow',
+        fallbackActive: false,
+        fallbackReason: message,
+        components: [
+          {
+            providerId: 'whatsmeow',
+            role: 'primary',
+            ready: false,
+            connected: false,
+            state: 'unavailable',
+            message
+          }
+        ]
+      };
+    }
   }
 
   async getCurrentBotWid(): Promise<string> {
@@ -614,6 +674,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     try {
       return await this.sendWithPrivateAddressing(input.operation, input.requestedChatId, input.options, input.send);
     } catch (error) {
+      if (isTransportProviderUnavailableError(error)) {
+        throw error;
+      }
       const fallback = normalizePrivateDeliveryFallback(input.options?.privateDeliveryFallback);
       if (!fallback || !isPrivateWid(input.requestedChatId)) {
         throw error;
@@ -659,6 +722,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         });
         return withPrivateSendMetadata(verified, candidate, attempts, requestedChatId);
       } catch (error) {
+        if (isTransportProviderUnavailableError(error)) {
+          throw error;
+        }
         lastError = error;
         attempts.push({
           addressMode: candidate.addressMode,
@@ -824,6 +890,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       return;
     }
     if (event.type === 'ready' && event.botWid) {
+      this.readinessKnown = true;
+      this.ready = true;
       await this.emitReady(event.botWid);
       return;
     }
@@ -832,6 +900,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       return;
     }
     if (event.type === 'disconnected') {
+      this.readinessKnown = true;
+      this.ready = false;
       await this.handlers.onDisconnected?.(event.reason || event.message || 'disconnected');
     }
   }
@@ -853,6 +923,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 30000): Promise<T> {
+    if (this.readinessKnown && !this.ready && !isWhatsmeowLifecyclePath(path)) {
+      throw new TransportProviderUnavailableError('whatsmeow', 'Whatsmeow daemon is connected but not paired yet.');
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -894,6 +967,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       count: 50
     });
   }
+}
+
+function isWhatsmeowLifecyclePath(path: string): boolean {
+  return path === '/v1/health' ||
+    path === '/v1/start' ||
+    path === '/v1/stop' ||
+    path === '/v1/pairing-code' ||
+    path === '/v1/unpair';
 }
 
 async function readJsonResponse(response: Response): Promise<unknown> {

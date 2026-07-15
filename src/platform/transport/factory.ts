@@ -26,17 +26,17 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   if (config.WA_TRANSPORT_MODE === 'whatsmeow') {
     return createTransportRouter([
       createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'full', 'daemon')
-    ]);
+    ], { mode: 'whatsmeow' });
   }
   if (config.WA_TRANSPORT_MODE === 'hybrid') {
     return createTransportRouter([
       createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'silent', 'hybrid'),
       createWebPrimaryTransportProvider(new WhatsappWebJsAdapter(config))
-    ]);
+    ], { mode: 'hybrid' });
   }
   return createTransportRouter([
     createWebPrimaryTransportProvider(new WhatsappWebJsAdapter(config))
-  ]);
+  ], { mode: 'web' });
 }
 
 export function createWebPrimaryTransportProvider(adapter: TransportAdapter): TransportProviderBinding {

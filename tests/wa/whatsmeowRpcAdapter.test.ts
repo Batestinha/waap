@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../src/platform/config/runtimeConfig';
 import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
+import { TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
 import { MockTransportAdapter, requiredQuotePolicy, type NormalizedMessage } from '../../src/platform/transport/transportTypes';
 import { WhatsmeowRpcAdapter } from '../../src/platform/transport/whatsmeowRpcAdapter';
 
@@ -38,6 +39,38 @@ describe('WhatsmeowRpcAdapter', () => {
       method: 'POST',
       body: JSON.stringify({ chatId: 'user@c.us', text: 'hello' })
     }));
+  });
+
+  it('marks normal RPCs unavailable after health reports an unpaired daemon', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith('/v1/health')) {
+        return jsonResponse({
+          providerId: 'whatsmeow',
+          ready: false,
+          connected: true
+        });
+      }
+      return jsonResponse({
+        messageId: 'msg-1',
+        remoteChatId: 'user@c.us',
+        addressMode: 'pn'
+      });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getTransportStatus()).resolves.toMatchObject({
+      mode: 'whatsmeow',
+      fallbackReason: 'Whatsmeow daemon is connected but not paired yet.',
+      components: [
+        {
+          providerId: 'whatsmeow',
+          ready: false,
+          connected: true,
+          state: 'starting'
+        }
+      ]
+    });
+    await expect(adapter.sendText('user@c.us', 'hello')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
   });
 
   it('sends text with quote and mention context through the daemon RPC API', async () => {

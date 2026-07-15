@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { transportCapabilitySet } from '../../src/platform/transport/capabilities';
 import { createTransportRouter, TransportCapabilityError } from '../../src/platform/transport/router';
-import { MockTransportAdapter, type SendTextOptions } from '../../src/platform/transport/transportTypes';
+import { TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
+import {
+  MockTransportAdapter,
+  type SendTextOptions,
+  type TransportProviderRuntimeId,
+  type TransportProviderState,
+  type TransportStatusSnapshot
+} from '../../src/platform/transport/transportTypes';
 
 describe('createTransportRouter', () => {
   it('routes stable calls to the primary provider and Web-only features to the Web provider', async () => {
@@ -59,10 +66,113 @@ describe('createTransportRouter', () => {
 
     await expect(transport.setGroupMemberTag('chat@g.us', 'speaker')).rejects.toBeInstanceOf(TransportCapabilityError);
   });
+
+  it('falls back to the next capable provider when the preferred provider is unavailable', async () => {
+    const primary = new RecordingTransport('primary@mock', { unavailableSendText: true });
+    const webFallback = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'silent'
+      },
+      {
+        id: 'web',
+        adapter: webFallback,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      }
+    ]);
+
+    await transport.sendText('chat@g.us', 'hello');
+
+    expect(primary.calls).toEqual(['sendText:chat@g.us:hello']);
+    expect(webFallback.calls).toEqual(['sendText:chat@g.us:hello']);
+  });
+
+  it('does not fall back from real provider operation errors', async () => {
+    const primary = new RecordingTransport('primary@mock', { sendTextError: new Error('send failed') });
+    const webFallback = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'silent'
+      },
+      {
+        id: 'web',
+        adapter: webFallback,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      }
+    ]);
+
+    await expect(transport.sendText('chat@g.us', 'hello')).rejects.toThrow('send failed');
+    expect(webFallback.calls).toEqual([]);
+  });
+
+  it('reports hybrid fallback when whatsmeow is unavailable and Web is ready', async () => {
+    const primary = new RecordingTransport('primary@mock', {
+      statusProviderId: 'whatsmeow',
+      transportReady: false,
+      transportConnected: true,
+      transportState: 'starting',
+      transportMessage: 'not paired'
+    });
+    const webFallback = new RecordingTransport('web@mock', {
+      statusProviderId: 'web',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'silent'
+      },
+      {
+        id: 'web',
+        adapter: webFallback,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      }
+    ], { mode: 'hybrid' });
+
+    const status = await transport.getTransportStatus?.();
+
+    expect(status).toMatchObject({
+      mode: 'hybrid',
+      activeProviderId: 'web',
+      fallbackActive: true,
+      fallbackReason: 'not paired',
+      components: [
+        { providerId: 'whatsmeow', role: 'primary', ready: false, connected: true },
+        { providerId: 'web', role: 'fallback', ready: true, connected: true }
+      ]
+    });
+  });
 });
+
+interface RecordingTransportOptions {
+  unavailableSendText?: boolean | undefined;
+  sendTextError?: Error | undefined;
+  statusProviderId?: TransportProviderRuntimeId | undefined;
+  transportReady?: boolean | undefined;
+  transportConnected?: boolean | undefined;
+  transportState?: TransportProviderState | undefined;
+  transportMessage?: string | undefined;
+}
 
 class RecordingTransport extends MockTransportAdapter {
   readonly calls: string[] = [];
+
+  constructor(botWid: string, private readonly options: RecordingTransportOptions = {}) {
+    super(botWid);
+  }
 
   override async start(...args: Parameters<MockTransportAdapter['start']>): ReturnType<MockTransportAdapter['start']> {
     this.calls.push('start');
@@ -71,7 +181,35 @@ class RecordingTransport extends MockTransportAdapter {
 
   override async sendText(chatId: string, text: string, options?: SendTextOptions) {
     this.calls.push(`sendText:${chatId}:${text}`);
+    if (this.options.unavailableSendText) {
+      throw new TransportProviderUnavailableError('whatsmeow', 'not paired');
+    }
+    if (this.options.sendTextError) {
+      throw this.options.sendTextError;
+    }
     return super.sendText(chatId, text, options);
+  }
+
+  override async getTransportStatus(): Promise<TransportStatusSnapshot> {
+    if (!this.options.statusProviderId) {
+      return super.getTransportStatus();
+    }
+    const ready = this.options.transportReady ?? true;
+    return {
+      mode: this.options.statusProviderId === 'web' ? 'web' : 'whatsmeow',
+      ...(ready ? { activeProviderId: this.options.statusProviderId } : {}),
+      fallbackActive: false,
+      components: [
+        {
+          providerId: this.options.statusProviderId,
+          role: 'primary',
+          ready,
+          connected: this.options.transportConnected ?? ready,
+          state: this.options.transportState ?? (ready ? 'ready' : 'starting'),
+          ...(this.options.transportMessage ? { message: this.options.transportMessage } : {})
+        }
+      ]
+    };
   }
 
   override async setGroupMemberTag(chatId: string, tag: string): Promise<void> {

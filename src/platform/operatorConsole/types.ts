@@ -243,9 +243,33 @@ export interface RuntimeQrCodeStatus {
   matrix: string[];
 }
 
+export type TransportRuntimeMode = 'mock' | 'web' | 'whatsmeow' | 'hybrid';
+export type TransportProviderRuntimeId = 'mock' | 'web' | 'whatsmeow';
+export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
+export type TransportProviderState = 'ready' | 'starting' | 'unavailable' | 'disconnected' | 'mock';
+
+export interface TransportProviderStatus {
+  providerId: TransportProviderRuntimeId;
+  role: TransportProviderRole;
+  ready: boolean;
+  connected: boolean;
+  state: TransportProviderState;
+  userWid?: string | undefined;
+  message?: string | undefined;
+}
+
+export interface TransportStatusSnapshot {
+  mode: TransportRuntimeMode;
+  activeProviderId?: TransportProviderRuntimeId | undefined;
+  fallbackActive: boolean;
+  fallbackReason?: string | undefined;
+  components: TransportProviderStatus[];
+}
+
 export interface BotRuntimeConnectionStatus {
   ok: boolean;
-  runtime: 'whatsapp-web.js' | 'mock';
+  runtime: 'whatsapp-web.js' | 'whatsmeow' | 'hybrid' | 'mock';
+  transport: TransportStatusSnapshot;
   whatsAppSessionId: string;
   runtimeBindingId: string;
   botProfileId: string;

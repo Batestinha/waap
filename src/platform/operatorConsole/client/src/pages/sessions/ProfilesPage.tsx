@@ -14,12 +14,15 @@ import type {
   WhatsAppSessionSummary,
   BotProfileDetail,
   BotProfileState,
-	  BotProfileTemplateSummary,
-	  LauncherState,
-	  WhatsAppAccountRouteState,
-	  WhatsAppSessionLinkState,
-	  WhatsappSessionState
-	} from '../../types';
+  BotProfileTemplateSummary,
+  LauncherState,
+  TransportProviderStatus,
+  TransportStatusSnapshot,
+  WhatsAppAccountRouteState,
+  WhatsAppSessionLinkState,
+  WhatsappConnectionState,
+  WhatsappSessionState
+} from '../../types';
 import { api, errorMessage } from '../../api/client';
 
 interface WhatsAppSessionGroup {
@@ -574,7 +577,12 @@ function SessionWorkspace(props: {
               children: selectedProfile
                 ? (
                     <Space direction="vertical" size="large" className="full-width">
-                      <SessionRuntimeControls profile={selectedProfile} onChanged={props.onChanged} />
+                      <SessionRuntimeControls
+                        profile={selectedProfile}
+                        refreshKey={props.refreshKey}
+                        onAuthLost={props.onAuthLost}
+                        onChanged={props.onChanged}
+                      />
                       <ProfileSettingsForm profile={selectedProfile} onChanged={props.onChanged} />
                     </Space>
                   )
@@ -1224,12 +1232,30 @@ function ProfileSettingsForm(props: { profile: BotProfileState; onChanged: () =>
   );
 }
 
-function SessionRuntimeControls(props: { profile: BotProfileState; onChanged: () => void }): ReactElement {
+function SessionRuntimeControls(props: {
+  profile: BotProfileState;
+  refreshKey: number;
+  onAuthLost: () => void;
+  onChanged: () => void;
+}): ReactElement {
   const { message } = App.useApp();
+  const connectionState = useOptionalPageData<WhatsappConnectionState>(
+    `/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/whatsapp-connection`,
+    props.refreshKey,
+    props.onAuthLost
+  );
+  useEffect(() => {
+    if (!props.profile.bot.running) {
+      return;
+    }
+    const timer = window.setInterval(() => connectionState.reload(), 5000);
+    return () => window.clearInterval(timer);
+  }, [connectionState, props.profile.bot.running]);
   const requestRuntimeAction = async (action: 'start' | 'stop' | 'restart') => {
     try {
       await api(`/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/${action}`, { method: 'POST' });
       message.success(action === 'start' ? 'Bot start requested.' : action === 'stop' ? 'Bot stop requested.' : 'Bot restart requested.');
+      connectionState.reload();
       props.onChanged();
     } catch (error) {
       message.error(errorMessage(error));
@@ -1255,9 +1281,85 @@ function SessionRuntimeControls(props: { profile: BotProfileState; onChanged: ()
             Restart
           </Button>
         </Space>
+        <AsyncBoundary state={connectionState}>
+          {(connection) => <RuntimeTransportStatus connection={connection} />}
+        </AsyncBoundary>
       </Space>
     </Card>
   );
+}
+
+function RuntimeTransportStatus(props: { connection: WhatsappConnectionState }): ReactElement {
+  const status = props.connection.runtimeStatus;
+  if (!status) {
+    return (
+      <Alert
+        type="info"
+        showIcon
+        message="Runtime status unavailable"
+        description={props.connection.runtimeStatusError?.message ?? 'The bot runtime is not reachable from the operator console.'}
+      />
+    );
+  }
+  return <TransportStatusSnapshotView status={status.transport} whatsappReady={status.whatsappReady} runtime={status.runtime} />;
+}
+
+function TransportStatusSnapshotView(props: {
+  status: TransportStatusSnapshot;
+  whatsappReady: boolean;
+  runtime: string;
+}): ReactElement {
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      {props.status.fallbackActive ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="Hybrid fallback active"
+          description={props.status.fallbackReason ?? 'Web transport is handling supported operations.'}
+        />
+      ) : null}
+      <Descriptions bordered size="small" column={1}>
+        <Descriptions.Item label="Runtime">{props.runtime}</Descriptions.Item>
+        <Descriptions.Item label="Transport mode"><StatusTag value={props.status.mode} positive={['mock', 'web', 'whatsmeow', 'hybrid']} /></Descriptions.Item>
+        <Descriptions.Item label="Active provider">{props.status.activeProviderId ?? 'none'}</Descriptions.Item>
+        <Descriptions.Item label="WhatsApp ready"><StatusTag value={props.whatsappReady ? 'ready' : 'not ready'} positive={['ready']} negative={['not ready']} /></Descriptions.Item>
+      </Descriptions>
+      <Space direction="vertical" size={8} className="full-width transport-provider-list">
+        {props.status.components.map((component) => (
+          <TransportProviderStatusRow key={`${component.providerId}-${component.role}`} component={component} />
+        ))}
+      </Space>
+    </Space>
+  );
+}
+
+function TransportProviderStatusRow(props: { component: TransportProviderStatus }): ReactElement {
+  const component = props.component;
+  return (
+    <div className="transport-provider-row">
+      <Space direction="vertical" size={2} className="full-width">
+        <Space size={6} wrap>
+          <Typography.Text strong>{transportProviderLabel(component.providerId)}</Typography.Text>
+          <StatusTag value={component.role} positive={['primary', 'fallback', 'feature', 'mock']} />
+          <StatusTag value={component.state} positive={['ready', 'mock']} negative={['unavailable', 'disconnected']} />
+          <StatusTag value={component.connected ? 'connected' : 'not connected'} positive={['connected']} negative={['not connected']} />
+        </Space>
+        {component.userWid ? <Typography.Text type="secondary" copyable>{component.userWid}</Typography.Text> : null}
+        {component.message ? <Typography.Text type="secondary">{component.message}</Typography.Text> : null}
+      </Space>
+    </div>
+  );
+}
+
+function transportProviderLabel(providerId: string): string {
+  if (providerId === 'web') {
+    return 'WhatsApp Web';
+  }
+  if (providerId === 'whatsmeow') {
+    return 'whatsmeow';
+  }
+  return 'Mock';
 }
 
 function SharedProfileSettingsFields(): ReactElement {

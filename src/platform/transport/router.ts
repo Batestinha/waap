@@ -1,10 +1,19 @@
-import type { TransportAdapter, TransportEventHandlers } from './transportTypes';
+import type {
+  TransportAdapter,
+  TransportEventHandlers,
+  TransportProviderRole,
+  TransportProviderRuntimeId,
+  TransportProviderStatus,
+  TransportRuntimeMode,
+  TransportStatusSnapshot
+} from './transportTypes';
 import {
   OPTIONAL_TRANSPORT_METHOD_NAME_SET,
   TRANSPORT_METHOD_NAME_SET,
   type TransportMethodName,
   type TransportProviderId
 } from './capabilities';
+import { isTransportProviderUnavailableError } from './transportErrors';
 
 export type TransportProviderEventMode = 'full' | 'silent';
 
@@ -13,6 +22,10 @@ export interface TransportProviderBinding {
   adapter: TransportAdapter;
   capabilities: ReadonlySet<TransportMethodName>;
   eventMode?: TransportProviderEventMode | undefined;
+}
+
+export interface TransportRouterOptions {
+  mode?: TransportRuntimeMode | undefined;
 }
 
 export class TransportCapabilityError extends Error {
@@ -25,8 +38,8 @@ export class TransportCapabilityError extends Error {
   }
 }
 
-export function createTransportRouter(providers: readonly TransportProviderBinding[]): TransportAdapter {
-  const core = new TransportRouterCore(providers);
+export function createTransportRouter(providers: readonly TransportProviderBinding[], options: TransportRouterOptions = {}): TransportAdapter {
+  const core = new TransportRouterCore(providers, options);
   return new Proxy(core, {
     get(target, property, receiver) {
       if (typeof property !== 'string') {
@@ -49,13 +62,15 @@ export function createTransportRouter(providers: readonly TransportProviderBindi
 
 class TransportRouterCore {
   private readonly providers: readonly TransportProviderBinding[];
+  private readonly mode: TransportRuntimeMode;
   private startedProviders: TransportProviderBinding[] = [];
 
-  constructor(providers: readonly TransportProviderBinding[]) {
+  constructor(providers: readonly TransportProviderBinding[], options: TransportRouterOptions) {
     if (providers.length === 0) {
       throw new Error('At least one WhatsApp transport provider is required.');
     }
     this.providers = providers;
+    this.mode = options.mode ?? inferTransportRuntimeMode(providers);
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -87,26 +102,66 @@ class TransportRouterCore {
     return this.providerFor(methodName) !== undefined;
   }
 
-  invoke(methodName: TransportMethodName, args: readonly unknown[]): unknown {
+  async getTransportStatus(): Promise<TransportStatusSnapshot> {
+    const components = await Promise.all(
+      this.providers.map((provider, index) => this.providerStatus(provider, index))
+    );
+    const preferred = components[0];
+    const web = components.find((component) => component.providerId === 'web');
+    const fallbackActive = this.mode === 'hybrid' && preferred?.providerId === 'whatsmeow' && !preferred.ready && Boolean(web?.ready);
+    const activeProviderId = fallbackActive
+      ? 'web'
+      : components.find((component) => component.ready)?.providerId;
+    const fallbackReason = fallbackActive
+      ? preferred.message ?? 'Whatsmeow is unavailable; Web transport is handling supported operations.'
+      : undefined;
+    return {
+      mode: this.mode,
+      ...(activeProviderId ? { activeProviderId } : {}),
+      fallbackActive,
+      ...(fallbackReason ? { fallbackReason } : {}),
+      components
+    };
+  }
+
+  async invoke(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {
     if (methodName === 'start') {
       return this.start(args[0] as TransportEventHandlers);
     }
     if (methodName === 'stop') {
       return this.stop();
     }
-    const provider = this.providerFor(methodName);
-    if (!provider) {
+    const providers = this.providersFor(methodName);
+    if (providers.length === 0) {
       throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
     }
-    const method = provider.adapter[methodName];
-    if (typeof method !== 'function') {
-      throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
+    let unavailableError: unknown;
+    for (const provider of providers) {
+      const method = provider.adapter[methodName];
+      if (typeof method !== 'function') {
+        continue;
+      }
+      try {
+        return await Reflect.apply(method, provider.adapter, args);
+      } catch (error) {
+        if (!isTransportProviderUnavailableError(error)) {
+          throw error;
+        }
+        unavailableError = error;
+      }
     }
-    return Reflect.apply(method, provider.adapter, args);
+    if (unavailableError) {
+      throw unavailableError;
+    }
+    throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
   }
 
   private providerFor(methodName: TransportMethodName): TransportProviderBinding | undefined {
-    return this.providers.find((provider) => {
+    return this.providersFor(methodName)[0];
+  }
+
+  private providersFor(methodName: TransportMethodName): TransportProviderBinding[] {
+    return this.providers.filter((provider) => {
       if (!provider.capabilities.has(methodName)) {
         return false;
       }
@@ -117,6 +172,51 @@ class TransportRouterCore {
     });
   }
 
+  private async providerStatus(provider: TransportProviderBinding, index: number): Promise<TransportProviderStatus> {
+    const role = this.providerRole(provider, index);
+    try {
+      const snapshot = await provider.adapter.getTransportStatus?.();
+      const component = snapshot?.components.find((entry) => entry.providerId === provider.id) ?? snapshot?.components[0];
+      if (component) {
+        return {
+          ...component,
+          providerId: provider.id as TransportProviderRuntimeId,
+          role
+        };
+      }
+    } catch (error) {
+      return {
+        providerId: provider.id as TransportProviderRuntimeId,
+        role,
+        ready: false,
+        connected: false,
+        state: 'unavailable',
+        message: error instanceof Error ? error.message : String(error)
+      };
+    }
+    return {
+      providerId: provider.id as TransportProviderRuntimeId,
+      role,
+      ready: false,
+      connected: this.startedProviders.includes(provider),
+      state: this.startedProviders.includes(provider) ? 'starting' : 'disconnected',
+      message: `${provider.id} transport status is not available.`
+    };
+  }
+
+  private providerRole(provider: TransportProviderBinding, index: number): TransportProviderRole {
+    if (provider.id === 'mock') {
+      return 'mock';
+    }
+    if (this.mode === 'hybrid') {
+      if (provider.id === 'whatsmeow') {
+        return 'primary';
+      }
+      return provider.capabilities.has('sendText') ? 'fallback' : 'feature';
+    }
+    return index === 0 ? 'primary' : 'fallback';
+  }
+
   private async stopStartedProviders(providers: readonly TransportProviderBinding[]): Promise<void> {
     for (const provider of providers) {
       if (!provider.capabilities.has('stop')) {
@@ -125,4 +225,19 @@ class TransportRouterCore {
       await provider.adapter.stop();
     }
   }
+}
+
+function inferTransportRuntimeMode(providers: readonly TransportProviderBinding[]): TransportRuntimeMode {
+  if (providers.some((provider) => provider.id === 'mock')) {
+    return 'mock';
+  }
+  const hasWeb = providers.some((provider) => provider.id === 'web');
+  const hasWhatsmeow = providers.some((provider) => provider.id === 'whatsmeow');
+  if (hasWeb && hasWhatsmeow) {
+    return 'hybrid';
+  }
+  if (hasWhatsmeow) {
+    return 'whatsmeow';
+  }
+  return 'web';
 }

@@ -821,7 +821,10 @@ describe('operator console', () => {
         appBaseUrl: 'http://bot:3000',
         runtimeStatus: {
           ok: true,
-          runtime: 'whatsapp-web.js',
+          runtime: 'hybrid',
+          transport: hybridFallbackTransportStatus(),
+          whatsAppSessionId: 'wa-account',
+          runtimeBindingId: envFile === '.env.bot-a' ? 'binding-a' : 'binding-local',
           botProfileId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
           whatsappEnabled: true,
           whatsappReady: false,
@@ -858,6 +861,11 @@ describe('operator console', () => {
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.json()).toMatchObject({
       runtimeStatus: {
+        runtime: 'hybrid',
+        transport: {
+          fallbackActive: true,
+          activeProviderId: 'web'
+        },
         pairingCode: {
           code: 'ABCD1234'
         },
@@ -976,6 +984,8 @@ describe('operator console', () => {
     expect(app).not.toContain("path ?? '/api/v1/health'");
     expect(app).toContain('Bot Presets');
     expect(app).toContain('Bot Container');
+    expect(app).toContain('Hybrid fallback active');
+    expect(app).toContain('Transport mode');
     expect(app).toContain('Start bot');
     expect(app).toContain("/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/${action}");
     expect(app).toContain("void requestRuntimeAction('start')");
@@ -3337,6 +3347,33 @@ function runtimeBindingDb(input: {
           }
         : null)
     }
+  };
+}
+
+function hybridFallbackTransportStatus() {
+  return {
+    mode: 'hybrid' as const,
+    activeProviderId: 'web' as const,
+    fallbackActive: true,
+    fallbackReason: 'Whatsmeow daemon is connected but not paired yet.',
+    components: [
+      {
+        providerId: 'whatsmeow' as const,
+        role: 'primary' as const,
+        ready: false,
+        connected: true,
+        state: 'starting' as const,
+        message: 'Whatsmeow daemon is connected but not paired yet.'
+      },
+      {
+        providerId: 'web' as const,
+        role: 'fallback' as const,
+        ready: true,
+        connected: true,
+        state: 'ready' as const,
+        userWid: '351920121402@c.us'
+      }
+    ]
   };
 }
 

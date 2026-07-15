@@ -2,6 +2,7 @@ import cors from '@fastify/cors';
 import fastify, { type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
+import type { TransportRuntimeMode, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
 
 const runtimeActionParamsSchema = z.object({
   actionId: z.string().min(1)
@@ -11,11 +12,12 @@ export interface RuntimeAdminActionRegistry {
   execute(actionId: string, body: unknown): Promise<unknown>;
 }
 
-export type RuntimeKind = 'whatsapp-web.js' | 'mock';
+export type RuntimeKind = 'whatsapp-web.js' | 'whatsmeow' | 'hybrid' | 'mock';
 export type RuntimeReadinessState = 'starting' | 'ready' | 'disconnected' | 'failed' | 'mock';
 
 export interface RuntimeStatus {
   runtime: RuntimeKind;
+  transport: TransportStatusSnapshot;
   whatsAppSessionId: string;
   runtimeBindingId: string;
   botProfileId: string;
@@ -45,7 +47,7 @@ export interface RuntimeQrCodeStatus {
 export function createServer(input: {
   config: AppConfig;
   runtimeActions?: RuntimeAdminActionRegistry | undefined;
-  runtimeStatus?: (() => RuntimeStatus) | undefined;
+  runtimeStatus?: (() => RuntimeStatus | Promise<RuntimeStatus>) | undefined;
 }) {
   const server = fastify({ logger: false });
   void server.register(cors);
@@ -56,7 +58,7 @@ export function createServer(input: {
   }));
 
   server.get('/ready', async (_request, reply) => {
-    const status = input.runtimeStatus?.() ?? defaultRuntimeStatus(input.config);
+    const status = await runtimeStatusFor(input.config, input.runtimeStatus);
     const ok = !status.whatsappEnabled || status.whatsappReady;
     const { pairingCode: _pairingCode, qrCode: _qrCode, ...publicStatus } = status;
     return reply.code(ok ? 200 : 503).send({
@@ -69,7 +71,7 @@ export function createServer(input: {
     assertInternalAdminRequest(request, input.config);
     return {
       ok: true,
-      ...(input.runtimeStatus?.() ?? defaultRuntimeStatus(input.config))
+      ...(await runtimeStatusFor(input.config, input.runtimeStatus))
     };
   });
 
@@ -77,7 +79,7 @@ export function createServer(input: {
     assertInternalAdminRequest(request, input.config);
     return {
       ok: true,
-      ...(input.runtimeStatus?.() ?? defaultRuntimeStatus(input.config))
+      ...(await runtimeStatusFor(input.config, input.runtimeStatus))
     };
   });
 
@@ -97,10 +99,11 @@ export function createServer(input: {
   return server;
 }
 
-function defaultRuntimeStatus(config: AppConfig): RuntimeStatus {
+export function defaultRuntimeStatus(config: AppConfig): RuntimeStatus {
   const whatsappEnabled = config.ENABLE_WHATSAPP_RUNTIME;
   return {
     runtime: runtimeKind(config),
+    transport: defaultTransportStatus(config),
     whatsAppSessionId: config.WHATSAPP_SESSION_ID,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     botProfileId: config.BOT_PROFILE_ID,
@@ -110,8 +113,45 @@ function defaultRuntimeStatus(config: AppConfig): RuntimeStatus {
   };
 }
 
-function runtimeKind(config: AppConfig): RuntimeKind {
-  return config.ENABLE_WHATSAPP_RUNTIME ? 'whatsapp-web.js' : 'mock';
+async function runtimeStatusFor(
+  config: AppConfig,
+  provider?: (() => RuntimeStatus | Promise<RuntimeStatus>) | undefined
+): Promise<RuntimeStatus> {
+  return await (provider?.() ?? defaultRuntimeStatus(config));
+}
+
+export function runtimeKind(config: AppConfig): RuntimeKind {
+  if (!config.ENABLE_WHATSAPP_RUNTIME) {
+    return 'mock';
+  }
+  if (config.WA_TRANSPORT_MODE === 'web') {
+    return 'whatsapp-web.js';
+  }
+  return config.WA_TRANSPORT_MODE;
+}
+
+export function defaultTransportStatus(config: AppConfig): TransportStatusSnapshot {
+  const mode = transportStatusMode(config);
+  const providerId = mode === 'mock' ? 'mock' : mode === 'web' ? 'web' : 'whatsmeow';
+  const state = mode === 'mock' ? 'mock' : 'starting';
+  return {
+    mode,
+    ...(mode === 'mock' ? { activeProviderId: 'mock' as const } : {}),
+    fallbackActive: false,
+    components: [
+      {
+        providerId,
+        role: mode === 'mock' ? 'mock' : 'primary',
+        ready: mode === 'mock',
+        connected: mode === 'mock',
+        state
+      }
+    ]
+  };
+}
+
+function transportStatusMode(config: AppConfig): TransportRuntimeMode {
+  return config.ENABLE_WHATSAPP_RUNTIME ? config.WA_TRANSPORT_MODE : 'mock';
 }
 
 function assertInternalAdminRequest(request: FastifyRequest, config: AppConfig): void {

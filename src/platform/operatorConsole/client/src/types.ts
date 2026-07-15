@@ -218,6 +218,29 @@ export interface WhatsAppSessionLinkState {
   };
 }
 
+export type TransportRuntimeMode = 'mock' | 'web' | 'whatsmeow' | 'hybrid';
+export type TransportProviderRuntimeId = 'mock' | 'web' | 'whatsmeow';
+export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
+export type TransportProviderState = 'ready' | 'starting' | 'unavailable' | 'disconnected' | 'mock';
+
+export interface TransportProviderStatus {
+  providerId: TransportProviderRuntimeId;
+  role: TransportProviderRole;
+  ready: boolean;
+  connected: boolean;
+  state: TransportProviderState;
+  userWid?: string;
+  message?: string;
+}
+
+export interface TransportStatusSnapshot {
+  mode: TransportRuntimeMode;
+  activeProviderId?: TransportProviderRuntimeId;
+  fallbackActive: boolean;
+  fallbackReason?: string;
+  components: TransportProviderStatus[];
+}
+
 export interface RemoteAccessState {
   envFile: string;
   envPath: string;
@@ -295,6 +318,7 @@ export interface WhatsappConnectionState {
   runtimeStatus: {
     ok: boolean;
     runtime: string;
+    transport: TransportStatusSnapshot;
     whatsAppSessionId?: string;
     runtimeBindingId?: string;
     botProfileId?: string;

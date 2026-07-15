@@ -2155,13 +2155,37 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
     return false;
   }
   return value.ok === true &&
-    (value.runtime === 'whatsapp-web.js' || value.runtime === 'mock') &&
+    ['whatsapp-web.js', 'whatsmeow', 'hybrid', 'mock'].includes(String(value.runtime)) &&
+    isTransportStatusSnapshot(value.transport) &&
+    typeof value.whatsAppSessionId === 'string' &&
     typeof value.botProfileId === 'string' &&
     typeof value.runtimeBindingId === 'string' &&
     typeof value.whatsappEnabled === 'boolean' &&
     typeof value.whatsappReady === 'boolean' &&
     ['starting', 'ready', 'disconnected', 'failed', 'mock'].includes(String(value.state)) &&
     (value.qrCode === undefined || isRuntimeQrCodeStatus(value.qrCode));
+}
+
+function isTransportStatusSnapshot(value: unknown): boolean {
+  return isRecord(value) &&
+    ['mock', 'web', 'whatsmeow', 'hybrid'].includes(String(value.mode)) &&
+    (value.activeProviderId === undefined || ['mock', 'web', 'whatsmeow'].includes(String(value.activeProviderId))) &&
+    typeof value.fallbackActive === 'boolean' &&
+    (value.fallbackReason === undefined || typeof value.fallbackReason === 'string') &&
+    Array.isArray(value.components) &&
+    value.components.length > 0 &&
+    value.components.every(isTransportProviderStatus);
+}
+
+function isTransportProviderStatus(value: unknown): boolean {
+  return isRecord(value) &&
+    ['mock', 'web', 'whatsmeow'].includes(String(value.providerId)) &&
+    ['primary', 'fallback', 'feature', 'mock'].includes(String(value.role)) &&
+    typeof value.ready === 'boolean' &&
+    typeof value.connected === 'boolean' &&
+    ['ready', 'starting', 'unavailable', 'disconnected', 'mock'].includes(String(value.state)) &&
+    (value.userWid === undefined || typeof value.userWid === 'string') &&
+    (value.message === undefined || typeof value.message === 'string');
 }
 
 function isRuntimeQrCodeStatus(value: unknown): boolean {

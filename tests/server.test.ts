@@ -71,6 +71,7 @@ describe('app server runtime admin actions', () => {
       config: config({ ENABLE_WHATSAPP_RUNTIME: true }),
       runtimeStatus: () => ({
         runtime: 'whatsapp-web.js',
+        transport: webTransportStatus(false),
         whatsAppSessionId: 'test-account',
         runtimeBindingId: 'test-binding',
         botProfileId: 'test-bot',
@@ -109,6 +110,7 @@ describe('app server runtime admin actions', () => {
       config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token', ENABLE_WHATSAPP_RUNTIME: true }),
       runtimeStatus: () => ({
         runtime: 'whatsapp-web.js',
+        transport: webTransportStatus(false),
         whatsAppSessionId: 'test-account',
         runtimeBindingId: 'test-binding',
         botProfileId: 'test-bot',
@@ -151,6 +153,23 @@ describe('app server runtime admin actions', () => {
     });
   });
 });
+
+function webTransportStatus(ready: boolean) {
+  return {
+    mode: 'web' as const,
+    ...(ready ? { activeProviderId: 'web' as const } : {}),
+    fallbackActive: false,
+    components: [
+      {
+        providerId: 'web' as const,
+        role: 'primary' as const,
+        ready,
+        connected: ready,
+        state: ready ? 'ready' as const : 'starting' as const
+      }
+    ]
+  };
+}
 
 function config(overrides: Partial<AppConfig> = {}): AppConfig {
   return {

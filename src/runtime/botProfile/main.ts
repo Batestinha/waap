@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { Prisma, WhatsAppSessionState } from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../../platform/config/configModel';
 import { logger } from '../../platform/logging/logger';
-import { createServer, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
+import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
 import { OutboxService } from '../../platform/outbox/outboxService';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import {
@@ -437,15 +437,7 @@ async function main(): Promise<void> {
       return actor;
     }
   };
-  const runtimeStatus: RuntimeStatus = {
-    runtime: config.ENABLE_WHATSAPP_RUNTIME ? 'whatsapp-web.js' : 'mock',
-    whatsAppSessionId: config.WHATSAPP_SESSION_ID,
-    runtimeBindingId: config.RUNTIME_BINDING_ID,
-    botProfileId: config.BOT_PROFILE_ID,
-    whatsappEnabled: config.ENABLE_WHATSAPP_RUNTIME,
-    whatsappReady: !config.ENABLE_WHATSAPP_RUNTIME,
-    state: config.ENABLE_WHATSAPP_RUNTIME ? 'starting' : 'mock'
-  };
+  const runtimeStatus: RuntimeStatus = defaultRuntimeStatus(config);
   const updateRuntimeWhatsAppSession = async (data: Prisma.WhatsAppSessionUpdateInput): Promise<void> => {
     try {
       await prisma.whatsAppSession.update({
@@ -483,7 +475,10 @@ async function main(): Promise<void> {
   let officialEventsAdopt: ((body: unknown) => Promise<unknown>) | undefined;
   const server = createServer({
     config,
-    runtimeStatus: () => runtimeStatus,
+    runtimeStatus: async () => ({
+      ...runtimeStatus,
+      ...(transport.getTransportStatus ? { transport: await transport.getTransportStatus() } : {})
+    }),
     runtimeActions: createRuntimeAdminActions({
       groups: groupManager,
       accounts: accountManager,

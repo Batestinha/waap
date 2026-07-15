@@ -197,6 +197,29 @@ export interface TransportPrivateProbeHealthReport {
   probes: TransportPrivateProbeStatus[];
 }
 
+export type TransportRuntimeMode = 'mock' | 'web' | 'whatsmeow' | 'hybrid';
+export type TransportProviderRuntimeId = 'mock' | 'web' | 'whatsmeow';
+export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
+export type TransportProviderState = 'ready' | 'starting' | 'unavailable' | 'disconnected' | 'mock';
+
+export interface TransportProviderStatus {
+  providerId: TransportProviderRuntimeId;
+  role: TransportProviderRole;
+  ready: boolean;
+  connected: boolean;
+  state: TransportProviderState;
+  userWid?: string | undefined;
+  message?: string | undefined;
+}
+
+export interface TransportStatusSnapshot {
+  mode: TransportRuntimeMode;
+  activeProviderId?: TransportProviderRuntimeId | undefined;
+  fallbackActive: boolean;
+  fallbackReason?: string | undefined;
+  components: TransportProviderStatus[];
+}
+
 export interface TransportFile {
   filename: string;
   mimeType: string;
@@ -440,6 +463,7 @@ export interface TransportQrCode {
 export interface TransportAdapter {
   start(handlers: TransportEventHandlers): Promise<void>;
   stop(): Promise<void>;
+  getTransportStatus?(): Promise<TransportStatusSnapshot>;
   requestPairingCode?(phoneNumber?: string, showNotification?: boolean, intervalMs?: number): Promise<void>;
   unpair?(): Promise<void>;
   sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult>;
@@ -530,6 +554,24 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async stop(): Promise<void> {
     this.handlers = {};
+  }
+
+  async getTransportStatus(): Promise<TransportStatusSnapshot> {
+    return {
+      mode: 'mock',
+      activeProviderId: 'mock',
+      fallbackActive: false,
+      components: [
+        {
+          providerId: 'mock',
+          role: 'mock',
+          ready: true,
+          connected: true,
+          state: 'mock',
+          userWid: this.botWid
+        }
+      ]
+    };
   }
 
   async injectMessage(message: NormalizedMessage): Promise<void> {

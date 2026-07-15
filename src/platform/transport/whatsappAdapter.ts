@@ -71,7 +71,8 @@ import type {
   TransportEventHandlers,
   TransportFile,
   TransportPrivateProbeHealthReport,
-  TransportQrCode
+  TransportQrCode,
+  TransportStatusSnapshot
 } from './transportTypes';
 
 type WhatsappClientLike = {
@@ -403,6 +404,28 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     this.rejectAckWaiters(new Error('WhatsApp transport stopped before message delivery was acknowledged.'));
     await this.client?.destroy();
     this.client = undefined;
+    this.readyDelivered = false;
+  }
+
+  async getTransportStatus(): Promise<TransportStatusSnapshot> {
+    const component = {
+      providerId: 'web' as const,
+      role: 'primary' as const,
+      ready: this.readyDelivered,
+      connected: Boolean(this.client),
+      state: this.readyDelivered
+        ? 'ready' as const
+        : this.client
+          ? 'starting' as const
+          : 'disconnected' as const,
+      ...(this.readyDelivered ? { userWid: await this.getCurrentBotWid().catch(() => undefined) } : {})
+    };
+    return {
+      mode: 'web',
+      ...(this.readyDelivered ? { activeProviderId: 'web' as const } : {}),
+      fallbackActive: false,
+      components: [component]
+    };
   }
 
   async unpair(): Promise<void> {
@@ -414,6 +437,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     this.rejectAckWaiters(new Error('WhatsApp transport unpaired before message delivery was acknowledged.'));
     await client.logout();
     this.client = undefined;
+    this.readyDelivered = false;
   }
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
