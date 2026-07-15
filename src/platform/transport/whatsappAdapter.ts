@@ -1514,7 +1514,19 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
     const client = this.requireClient();
     const args = clientSendMessageArgs(content, sendOptions);
+    const quotedMessageId = stringValue(sendOptions.quotedMessageId);
+    const replyTarget = quotedMessageId ? this.cachedReplyTarget(quotedMessageId) : undefined;
+    if (replyTarget) {
+      const replyOptions = { ...args.options };
+      delete replyOptions.quotedMessageId;
+      return replyTarget.reply(args.content, candidate.chatId, replyOptions);
+    }
     return client.sendMessage(candidate.chatId, args.content, args.options);
+  }
+
+  private cachedReplyTarget(messageId: string): { reply(content: unknown, chatId?: string, options?: Record<string, unknown>): Promise<any> } | undefined {
+    const message = this.messageCache.get(messageId);
+    return typeof message?.reply === 'function' ? message : undefined;
   }
 
   private async sendPrivatePageMessage(

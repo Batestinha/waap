@@ -1653,6 +1653,41 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.sentMessages[1]?.options).not.toHaveProperty('quotedMessageId');
   });
 
+  it('uses cached WhatsApp messages for quoted text replies', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const quoted = {
+      ...rawMessage({
+        id: 'source-message',
+        from: 'group@g.us',
+        to: 'owner@c.us',
+        fromMe: false,
+        body: 'question'
+      }),
+      reply: vi.fn(async (content: unknown, chatId?: string, options?: Record<string, unknown>) => ({
+        id: {
+          _serialized: 'true_group@g.us_3EB0REPLY',
+          remote: { _serialized: 'group@g.us' }
+        },
+        content,
+        chatId,
+        options
+      }))
+    };
+
+    await adapter.start({});
+    await fake.client.emit('message', quoted);
+    await adapter.sendText('group@g.us', 'answer', {
+      quotedMessageId: 'source-message',
+      mentionedWids: ['user@c.us']
+    });
+
+    expect(quoted.reply).toHaveBeenCalledWith('answer', 'group@g.us', {
+      mentions: ['user@c.us']
+    });
+    expect(fake.client.sentMessages).toHaveLength(0);
+  });
+
   it('evicts old raw messages from the media lookup cache', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig, { messageCacheLimit: 2 });

@@ -34,6 +34,7 @@ describe('PluginEventDispatcher', () => {
     expect(skipped).not.toHaveBeenCalled();
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'enabled.plugin',
+      sourceMessage: expect.objectContaining({ id: 'msg-1', chatId: 'group@g.us' }),
       actions: [{ type: 'audit.record', action: 'seen' }]
     }));
   });

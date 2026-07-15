@@ -221,6 +221,7 @@ export class PluginEventDispatcher {
       subscription: 'message',
       hookName: 'onMessage',
       scopes,
+      sourceMessage: input.message,
       buildEvent: (plugin, scope): PluginMessageEvent => ({
         pluginId: plugin.manifest.pluginId,
         scopeId: scope.scopeId,
@@ -367,6 +368,7 @@ export class PluginEventDispatcher {
     hookName: HookName;
     scopes: DispatchScope[];
     targetPluginId?: string | undefined;
+    sourceMessage?: NormalizedMessage | undefined;
     buildEvent(plugin: BotPlugin, scope: DispatchScope): Event;
   }): Promise<void> {
     await this.initialize();
@@ -397,6 +399,7 @@ export class PluginEventDispatcher {
             ...(scope.groupId ? { groupId: scope.groupId } : {}),
             ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
             ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+            ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
             actions
           });
         } catch (error) {

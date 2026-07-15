@@ -120,6 +120,7 @@ describe('official.nl-assistant', () => {
 
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'message.sendText',
+      quotedMessageId: 'msg-1',
       text: 'assistant answer'
     }));
     expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({

@@ -339,6 +339,76 @@ describe('PluginManager', () => {
     });
   });
 
+  it('deep-merges nested plugin config from parent scopes to child scopes', async () => {
+    const db = createDb({
+      scopes: {
+        global: null,
+        community: 'global',
+        group: 'community'
+      },
+      pluginInstances: [
+        {
+          pluginId: assistantManifest.pluginId,
+          scopeId: 'global',
+          enabled: true,
+          configJson: {
+            enabled: true,
+            acknowledgement: {
+              enabled: true,
+              text: 'Parent ack'
+            },
+            failure: {
+              text: 'Parent failure'
+            }
+          }
+        },
+        {
+          pluginId: assistantManifest.pluginId,
+          scopeId: 'group',
+          enabled: true,
+          configJson: {
+            acknowledgement: {
+              text: 'Child ack'
+            }
+          }
+        }
+      ]
+    });
+    const manager = new PluginManager(db, [assistantManifest]);
+
+    await expect(manager.resolveConfig(assistantManifest.pluginId, 'group')).resolves.toMatchObject({
+      config: {
+        enabled: true,
+        acknowledgement: {
+          enabled: true,
+          text: 'Child ack'
+        },
+        failure: {
+          text: 'Parent failure'
+        }
+      },
+      sources: [
+        {
+          scopeId: 'global',
+          config: {
+            acknowledgement: {
+              enabled: true,
+              text: 'Parent ack'
+            }
+          }
+        },
+        {
+          scopeId: 'group',
+          config: {
+            acknowledgement: {
+              text: 'Child ack'
+            }
+          }
+        }
+      ]
+    });
+  });
+
   it('applies identity config after scope inheritance when an actor is provided', async () => {
     const db = createDb({
       scopes: {
@@ -476,6 +546,55 @@ describe('PluginManager', () => {
           scopeId: 'group'
         }
       ]
+    });
+  });
+
+  it('deep-merges nested identity config after inherited scope config', async () => {
+    const db = createDb({
+      scopes: {
+        global: null,
+        group: 'global'
+      },
+      identities: [
+        { id: 'identity-1', wid: 'user@c.us' }
+      ],
+      pluginInstances: [
+        {
+          pluginId: assistantManifest.pluginId,
+          scopeId: 'global',
+          enabled: true,
+          configJson: {
+            enabled: true,
+            acknowledgement: {
+              enabled: true,
+              text: 'Parent ack'
+            }
+          }
+        }
+      ],
+      pluginIdentityConfigs: [
+        {
+          pluginId: assistantManifest.pluginId,
+          identityId: 'identity-1',
+          scopeId: 'group',
+          configJson: {
+            acknowledgement: {
+              text: 'Identity ack'
+            }
+          }
+        }
+      ]
+    });
+    const manager = new PluginManager(db, [assistantManifest]);
+
+    await expect(manager.resolveConfig(assistantManifest.pluginId, 'group', 'user@c.us')).resolves.toMatchObject({
+      config: {
+        enabled: true,
+        acknowledgement: {
+          enabled: true,
+          text: 'Identity ack'
+        }
+      }
     });
   });
 

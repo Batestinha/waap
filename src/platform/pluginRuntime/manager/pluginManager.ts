@@ -858,7 +858,7 @@ export class PluginManager {
       if (!config) {
         continue;
       }
-      Object.assign(merged, config);
+      mergeConfigRecords(merged, config);
       sources.push({ scopeId: inheritedScopeId, config });
     }
 
@@ -879,13 +879,13 @@ export class PluginManager {
         const userWide = identityConfigs.find((config) => config.scopeId === null);
         if (userWide) {
           const config = asConfigRecord(userWide.configJson);
-          Object.assign(merged, config);
+          mergeConfigRecords(merged, config);
           sources.push({ identityId: identity.id, scopeId: null, config });
         }
         const scoped = identityConfigs.find((config) => config.scopeId === scopeId);
         if (scoped) {
           const config = asConfigRecord(scoped.configJson);
-          Object.assign(merged, config);
+          mergeConfigRecords(merged, config);
           sources.push({ identityId: identity.id, scopeId, config });
         }
       }
@@ -1584,7 +1584,7 @@ export class PluginManager {
       byScope.set(scopeId, directConfig);
       const merged: Record<string, unknown> = {};
       for (const inheritedScopeId of scopeIds) {
-        Object.assign(merged, byScope.get(inheritedScopeId) ?? {});
+        mergeConfigRecords(merged, byScope.get(inheritedScopeId) ?? {});
       }
       manifest.configSchema.parse(merged);
       return { ok: true };
@@ -1611,7 +1611,7 @@ export class PluginManager {
       const byScope = new Map(instances.map((instance) => [instance.scopeId, asConfigRecord(instance.configJson)]));
       const merged: Record<string, unknown> = {};
       for (const inheritedScopeId of scopeIds) {
-        Object.assign(merged, byScope.get(inheritedScopeId) ?? {});
+        mergeConfigRecords(merged, byScope.get(inheritedScopeId) ?? {});
       }
 
       const identityConfigs = await this.db.pluginIdentityConfig.findMany({
@@ -1627,9 +1627,9 @@ export class PluginManager {
       });
       const userWide = identityConfigs.find((config) => config.scopeId === null);
       if (userWide) {
-        Object.assign(merged, asConfigRecord(userWide.configJson));
+        mergeConfigRecords(merged, asConfigRecord(userWide.configJson));
       }
-      Object.assign(merged, scopedIdentityConfig);
+      mergeConfigRecords(merged, scopedIdentityConfig);
       manifest.configSchema.parse(merged);
       return { ok: true };
     } catch (error) {
@@ -1748,11 +1748,27 @@ function asConfigRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function mergeConfigRecords(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
+  for (const [key, value] of Object.entries(source)) {
+    if (isPlainRecord(value) && isPlainRecord(target[key])) {
+      mergeConfigRecords(target[key], value);
+    } else {
+      target[key] = cloneConfigValue(value);
+    }
+  }
+  return target;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function cloneConfigValue(value: unknown): unknown {
+  return isPlainRecord(value) || Array.isArray(value) ? structuredClone(value) : value;
+}
+
 function configWithEnablement(defaultConfig: Record<string, unknown>, currentConfig: unknown, enabled: boolean): Record<string, unknown> {
-  const next = {
-    ...defaultConfig,
-    ...asConfigRecord(currentConfig)
-  };
+  const next = mergeConfigRecords(structuredClone(defaultConfig), asConfigRecord(currentConfig));
   if (typeof defaultConfig.enabled === 'boolean') {
     next.enabled = enabled;
   }
