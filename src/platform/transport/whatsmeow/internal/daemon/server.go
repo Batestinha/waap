@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,8 @@ import (
 
 const providerID = "whatsmeow"
 
+var messageLinkPattern = regexp.MustCompile(`\b(?:https?://|www\.)[^\s<>"']+`)
+
 var supportedMethods = []string{
 	"start",
 	"stop",
@@ -35,6 +39,9 @@ var supportedMethods = []string{
 	"sendMedia",
 	"sendDocument",
 	"getCurrentBotWid",
+	"syncChatHistory",
+	"prepareChatHistoryForArchive",
+	"getChatMessages",
 	"getContactAliases",
 	"getKnownGroups",
 	"getCommunityLinkedGroups",
@@ -80,12 +87,19 @@ type Server struct {
 	container *sqlstore.Container
 	client    *whatsmeow.Client
 	started   bool
+	messages  map[string][]journalMessage
+}
+
+type journalMessage struct {
+	message rpc.NormalizedMessage
+	info    types.MessageInfo
 }
 
 func NewServer(config Config) *Server {
 	return &Server{
-		config: config,
-		broker: NewBroker(),
+		config:   config,
+		broker:   NewBroker(),
+		messages: map[string][]journalMessage{},
 	}
 }
 
@@ -101,6 +115,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/send/text", s.handleSendText)
 	mux.HandleFunc("POST /v1/send/media", s.handleSendMedia)
 	mux.HandleFunc("POST /v1/send/document", s.handleSendDocument)
+	mux.HandleFunc("POST /v1/chats/history-sync", s.handleSyncChatHistory)
+	mux.HandleFunc("GET /v1/chats/{jid}/messages", s.handleChatMessages)
 	mux.HandleFunc("GET /v1/groups", s.handleKnownGroups)
 	mux.HandleFunc("GET /v1/communities/{jid}/linked-groups", s.handleCommunityLinkedGroups)
 	mux.HandleFunc("GET /v1/contacts", s.handleKnownContacts)
@@ -282,6 +298,50 @@ func (s *Server) handleSendMedia(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSendDocument(w http.ResponseWriter, r *http.Request) {
 	s.handleSendMediaRequest(w, r, true)
+}
+
+func (s *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
+	chatID := r.PathValue("jid")
+	limit := positiveIntQuery(r, "limit", 50)
+	fromMeFilter, hasFromMeFilter := boolQuery(r, "fromMe")
+	messages, err := s.chatMessages(chatID, limit, fromMeFilter, hasFromMeFilter)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.ChatMessagesResponse{Messages: messages})
+}
+
+func (s *Server) handleSyncChatHistory(w http.ResponseWriter, r *http.Request) {
+	var request rpc.SyncChatHistoryRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	lastKnown, ok, err := s.oldestMessageInfo(request.ChatID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !ok {
+		writeJSON(w, http.StatusOK, rpc.SyncChatHistoryResponse{Requested: false, Started: false})
+		return
+	}
+	count := request.Count
+	if count <= 0 {
+		count = 50
+	}
+	_, err = client.SendPeerMessage(r.Context(), client.BuildHistorySyncRequest(&lastKnown, count))
+	if err != nil {
+		writeJSON(w, http.StatusOK, rpc.SyncChatHistoryResponse{Requested: true, Started: false, Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.SyncChatHistoryResponse{Requested: true, Started: true})
 }
 
 func (s *Server) handleKnownGroups(w http.ResponseWriter, r *http.Request) {
@@ -784,6 +844,7 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.LoggedOut:
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
+		s.storeMessage(event, false)
 		s.publish(rpc.Event{
 			Type:      "message",
 			RawType:   "message",
@@ -791,6 +852,7 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 			MessageID: string(event.Info.ID),
 		})
 	case *events.HistorySync:
+		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
 	default:
 		s.publish(rpc.Event{Type: "raw", RawType: reflect.TypeOf(evt).String()})
@@ -892,6 +954,512 @@ func (s *Server) clientAndChat(w http.ResponseWriter, chatID string) (*whatsmeow
 		return nil, types.EmptyJID, false
 	}
 	return client, chat, true
+}
+
+func (s *Server) storeMessage(event *events.Message, history bool) {
+	normalized := s.normalizeMessage(event, history)
+	if normalized.ID == "" || normalized.ChatID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing := s.messages[normalized.ChatID]
+	for idx, entry := range existing {
+		if entry.message.ID == normalized.ID {
+			existing[idx] = journalMessage{message: normalized, info: event.Info}
+			s.messages[normalized.ChatID] = existing
+			return
+		}
+	}
+	existing = append(existing, journalMessage{message: normalized, info: event.Info})
+	if len(existing) > 2000 {
+		existing = existing[len(existing)-2000:]
+	}
+	s.messages[normalized.ChatID] = existing
+}
+
+func (s *Server) storeHistorySync(event *events.HistorySync) {
+	client, err := s.requireClient()
+	if err != nil || event.Data == nil {
+		return
+	}
+	for _, conversation := range event.Data.GetConversations() {
+		chat, err := parseJID(conversation.GetID())
+		if err != nil {
+			continue
+		}
+		for _, item := range conversation.GetMessages() {
+			webMessage := item.GetMessage()
+			if webMessage == nil {
+				continue
+			}
+			parsed, err := client.ParseWebMessage(chat, webMessage)
+			if err != nil {
+				continue
+			}
+			s.storeMessage(parsed, true)
+		}
+	}
+}
+
+func (s *Server) chatMessages(chatID string, limit int, fromMe bool, hasFromMe bool) ([]rpc.NormalizedMessage, error) {
+	chat, err := parseJID(chatID)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	journal := s.messages[chat.String()]
+	messages := make([]rpc.NormalizedMessage, 0, len(journal))
+	for idx := len(journal) - 1; idx >= 0; idx-- {
+		message := journal[idx].message
+		if hasFromMe && message.FromMe != fromMe {
+			continue
+		}
+		messages = append(messages, message)
+		if limit > 0 && len(messages) >= limit {
+			break
+		}
+	}
+	return messages, nil
+}
+
+func (s *Server) oldestMessageInfo(chatID string) (types.MessageInfo, bool, error) {
+	chat, err := parseJID(chatID)
+	if err != nil {
+		return types.MessageInfo{}, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	journal := s.messages[chat.String()]
+	if len(journal) == 0 {
+		return types.MessageInfo{}, false, nil
+	}
+	oldest := journal[0].info
+	for _, entry := range journal[1:] {
+		if entry.info.Timestamp.Before(oldest.Timestamp) {
+			oldest = entry.info
+		}
+	}
+	return oldest, true, nil
+}
+
+func (s *Server) normalizeMessage(event *events.Message, history bool) rpc.NormalizedMessage {
+	currentBotWid := s.currentBotWid()
+	return normalizeMessage(event, history, currentBotWid)
+}
+
+func normalizeMessage(event *events.Message, history bool, currentBotWid string) rpc.NormalizedMessage {
+	if event == nil {
+		return rpc.NormalizedMessage{}
+	}
+	chatID := event.Info.Chat.String()
+	senderWid := event.Info.Sender.String()
+	if senderWid == "" && event.Info.IsFromMe {
+		senderWid = currentBotWid
+	}
+	body := messageBody(event.Message)
+	messageType := messageType(event)
+	media, mediaMimeType := messageMedia(event.Message)
+	contextInfo := messageContextInfo(event.Message)
+	quotedMsgID := quotedMessageID(contextInfo, chatID, currentBotWid)
+	context := "private"
+	if event.Info.IsGroup || strings.HasSuffix(chatID, "@g.us") {
+		context = "group"
+	}
+	timestamp := event.Info.Timestamp
+	if timestamp.IsZero() {
+		timestamp = time.Now()
+	}
+	displayText := displayTextForMessage(messageType, body, media, mediaMimeType)
+	return rpc.NormalizedMessage{
+		ID:                serializeMessageID(event.Info.IsFromMe, chatID, string(event.Info.ID), senderWid),
+		ChatID:            chatID,
+		AuthorWID:         senderWid,
+		SenderWID:         senderWid,
+		SenderDisplayName: strings.TrimSpace(event.Info.PushName),
+		FromMe:            event.Info.IsFromMe,
+		Timestamp:         timestamp.UTC().Format(time.RFC3339Nano),
+		Type:              messageType,
+		Body:              body,
+		DisplayText:       displayText,
+		HasMedia:          media != nil,
+		Media:             media,
+		Links:             extractMessageLinks(body),
+		IsHistoryMessage:  history,
+		MediaMimeType:     mediaMimeType,
+		QuotedMsgID:       quotedMsgID,
+		MentionedWIDs:     mentionedWIDs(contextInfo),
+		Context:           context,
+	}
+}
+
+func messageBody(message *waE2E.Message) string {
+	if message == nil {
+		return ""
+	}
+	if text := strings.TrimSpace(message.GetConversation()); text != "" {
+		return text
+	}
+	if extended := message.GetExtendedTextMessage(); extended != nil {
+		return strings.TrimSpace(extended.GetText())
+	}
+	if image := message.GetImageMessage(); image != nil {
+		return strings.TrimSpace(image.GetCaption())
+	}
+	if video := message.GetVideoMessage(); video != nil {
+		return strings.TrimSpace(video.GetCaption())
+	}
+	if document := message.GetDocumentMessage(); document != nil {
+		return strings.TrimSpace(document.GetCaption())
+	}
+	if contact := message.GetContactMessage(); contact != nil {
+		return firstNonEmpty(contact.GetDisplayName(), contact.GetVcard())
+	}
+	if contacts := message.GetContactsArrayMessage(); contacts != nil {
+		if text := strings.TrimSpace(contacts.GetDisplayName()); text != "" {
+			return text
+		}
+		names := make([]string, 0, len(contacts.GetContacts()))
+		for _, contact := range contacts.GetContacts() {
+			if name := strings.TrimSpace(contact.GetDisplayName()); name != "" {
+				names = append(names, name)
+			}
+		}
+		return strings.Join(names, ", ")
+	}
+	if location := message.GetLocationMessage(); location != nil {
+		return firstNonEmpty(location.GetName(), location.GetAddress(), location.GetComment(), location.GetURL())
+	}
+	if location := message.GetLiveLocationMessage(); location != nil {
+		return strings.TrimSpace(location.GetCaption())
+	}
+	if reaction := message.GetReactionMessage(); reaction != nil {
+		return strings.TrimSpace(reaction.GetText())
+	}
+	if poll := pollCreation(message); poll != nil {
+		return strings.TrimSpace(poll.GetName())
+	}
+	if event := message.GetEventMessage(); event != nil {
+		return firstNonEmpty(event.GetName(), event.GetDescription())
+	}
+	if response := message.GetButtonsResponseMessage(); response != nil {
+		return firstNonEmpty(response.GetSelectedDisplayText(), response.GetSelectedButtonID())
+	}
+	if response := message.GetListResponseMessage(); response != nil {
+		return firstNonEmpty(response.GetTitle(), response.GetDescription(), response.GetSingleSelectReply().GetSelectedRowID())
+	}
+	if response := message.GetTemplateButtonReplyMessage(); response != nil {
+		return firstNonEmpty(response.GetSelectedDisplayText(), response.GetSelectedID())
+	}
+	return ""
+}
+
+func messageType(event *events.Message) string {
+	if event == nil || event.Message == nil {
+		return "unknown"
+	}
+	message := event.Message
+	switch {
+	case message.GetConversation() != "":
+		return "chat"
+	case message.GetExtendedTextMessage() != nil:
+		return "chat"
+	case message.GetImageMessage() != nil:
+		return "image"
+	case message.GetVideoMessage() != nil:
+		return "video"
+	case message.GetAudioMessage() != nil && message.GetAudioMessage().GetPTT():
+		return "ptt"
+	case message.GetAudioMessage() != nil:
+		return "audio"
+	case message.GetDocumentMessage() != nil:
+		return "document"
+	case message.GetStickerMessage() != nil:
+		return "sticker"
+	case message.GetContactMessage() != nil:
+		return "vcard"
+	case message.GetContactsArrayMessage() != nil:
+		return "multi_vcard"
+	case message.GetLocationMessage() != nil:
+		return "location"
+	case message.GetLiveLocationMessage() != nil:
+		return "location"
+	case message.GetReactionMessage() != nil:
+		return "reaction"
+	case pollCreation(message) != nil:
+		return "poll_creation"
+	case message.GetEventMessage() != nil:
+		return "scheduled_event_creation"
+	case message.GetButtonsResponseMessage() != nil:
+		return "buttons_response"
+	case message.GetListResponseMessage() != nil:
+		return "list_response"
+	case message.GetTemplateButtonReplyMessage() != nil:
+		return "template_button_reply"
+	case message.GetMessageHistoryBundle() != nil:
+		return "message_history_bundle"
+	case message.GetProtocolMessage() != nil:
+		return "protocol"
+	case event.Info.Type != "":
+		return event.Info.Type
+	default:
+		return "unknown"
+	}
+}
+
+func pollCreation(message *waE2E.Message) *waE2E.PollCreationMessage {
+	if message == nil {
+		return nil
+	}
+	for _, candidate := range []*waE2E.PollCreationMessage{
+		message.GetPollCreationMessage(),
+		message.GetPollCreationMessageV2(),
+		message.GetPollCreationMessageV3(),
+		message.GetPollCreationMessageV5(),
+		message.GetPollCreationMessageV6(),
+	} {
+		if candidate != nil {
+			return candidate
+		}
+	}
+	return nil
+}
+
+func messageMedia(message *waE2E.Message) (*rpc.NormalizedMessageMediaMetadata, string) {
+	if message == nil {
+		return nil, ""
+	}
+	if image := message.GetImageMessage(); image != nil {
+		mimeType := image.GetMimetype()
+		return &rpc.NormalizedMessageMediaMetadata{
+			MimeType:  mimeType,
+			SizeBytes: image.GetFileLength(),
+			Width:     image.GetWidth(),
+			Height:    image.GetHeight(),
+		}, mimeType
+	}
+	if video := message.GetVideoMessage(); video != nil {
+		mimeType := video.GetMimetype()
+		return &rpc.NormalizedMessageMediaMetadata{
+			MimeType:        mimeType,
+			SizeBytes:       video.GetFileLength(),
+			Width:           video.GetWidth(),
+			Height:          video.GetHeight(),
+			DurationSeconds: video.GetSeconds(),
+		}, mimeType
+	}
+	if audio := message.GetAudioMessage(); audio != nil {
+		mimeType := audio.GetMimetype()
+		return &rpc.NormalizedMessageMediaMetadata{
+			MimeType:        mimeType,
+			SizeBytes:       audio.GetFileLength(),
+			DurationSeconds: audio.GetSeconds(),
+		}, mimeType
+	}
+	if document := message.GetDocumentMessage(); document != nil {
+		mimeType := document.GetMimetype()
+		return &rpc.NormalizedMessageMediaMetadata{
+			Filename:  firstNonEmpty(document.GetFileName(), document.GetTitle()),
+			MimeType:  mimeType,
+			SizeBytes: document.GetFileLength(),
+			Width:     document.GetThumbnailWidth(),
+			Height:    document.GetThumbnailHeight(),
+		}, mimeType
+	}
+	if bundle := message.GetMessageHistoryBundle(); bundle != nil {
+		mimeType := bundle.GetMimetype()
+		return &rpc.NormalizedMessageMediaMetadata{
+			MimeType: mimeType,
+		}, mimeType
+	}
+	return nil, ""
+}
+
+func messageContextInfo(message *waE2E.Message) *waE2E.ContextInfo {
+	if message == nil {
+		return nil
+	}
+	if extended := message.GetExtendedTextMessage(); extended != nil {
+		return extended.GetContextInfo()
+	}
+	if image := message.GetImageMessage(); image != nil {
+		return image.GetContextInfo()
+	}
+	if video := message.GetVideoMessage(); video != nil {
+		return video.GetContextInfo()
+	}
+	if audio := message.GetAudioMessage(); audio != nil {
+		return audio.GetContextInfo()
+	}
+	if document := message.GetDocumentMessage(); document != nil {
+		return document.GetContextInfo()
+	}
+	if sticker := message.GetStickerMessage(); sticker != nil {
+		return sticker.GetContextInfo()
+	}
+	if contact := message.GetContactMessage(); contact != nil {
+		return contact.GetContextInfo()
+	}
+	if contacts := message.GetContactsArrayMessage(); contacts != nil {
+		return contacts.GetContextInfo()
+	}
+	if location := message.GetLocationMessage(); location != nil {
+		return location.GetContextInfo()
+	}
+	if location := message.GetLiveLocationMessage(); location != nil {
+		return location.GetContextInfo()
+	}
+	if poll := pollCreation(message); poll != nil {
+		return poll.GetContextInfo()
+	}
+	if event := message.GetEventMessage(); event != nil {
+		return event.GetContextInfo()
+	}
+	if response := message.GetButtonsResponseMessage(); response != nil {
+		return response.GetContextInfo()
+	}
+	if response := message.GetListResponseMessage(); response != nil {
+		return response.GetContextInfo()
+	}
+	if response := message.GetTemplateButtonReplyMessage(); response != nil {
+		return response.GetContextInfo()
+	}
+	if bundle := message.GetMessageHistoryBundle(); bundle != nil {
+		return bundle.GetContextInfo()
+	}
+	return nil
+}
+
+func quotedMessageID(contextInfo *waE2E.ContextInfo, chatID string, currentBotWid string) string {
+	if contextInfo == nil || strings.TrimSpace(contextInfo.GetStanzaID()) == "" {
+		return ""
+	}
+	remoteChatID := firstNonEmpty(contextInfo.GetRemoteJID(), chatID)
+	participant := strings.TrimSpace(contextInfo.GetParticipant())
+	fromMe := currentBotWid != "" && participant == currentBotWid
+	return serializeMessageID(fromMe, remoteChatID, contextInfo.GetStanzaID(), participant)
+}
+
+func serializeMessageID(fromMe bool, chatID string, stanzaID string, participantWid string) string {
+	chatID = strings.TrimSpace(chatID)
+	stanzaID = strings.TrimSpace(stanzaID)
+	if chatID == "" || stanzaID == "" {
+		return ""
+	}
+	prefix := "false"
+	if fromMe {
+		prefix = "true"
+	}
+	if strings.HasSuffix(chatID, "@g.us") && strings.TrimSpace(participantWid) != "" {
+		return fmt.Sprintf("%s_%s_%s_%s", prefix, chatID, stanzaID, strings.TrimSpace(participantWid))
+	}
+	return fmt.Sprintf("%s_%s_%s", prefix, chatID, stanzaID)
+}
+
+func mentionedWIDs(contextInfo *waE2E.ContextInfo) []string {
+	if contextInfo == nil {
+		return []string{}
+	}
+	return uniqueNonEmpty(contextInfo.GetMentionedJID())
+}
+
+func extractMessageLinks(body string) []rpc.NormalizedMessageLink {
+	matches := messageLinkPattern.FindAllString(body, -1)
+	links := make([]rpc.NormalizedMessageLink, 0, len(matches))
+	seen := map[string]bool{}
+	for _, raw := range matches {
+		raw = strings.TrimRight(raw, "),.;!?")
+		if raw == "" {
+			continue
+		}
+		candidate := raw
+		if strings.HasPrefix(strings.ToLower(candidate), "www.") {
+			candidate = "https://" + candidate
+		}
+		parsed, err := url.Parse(candidate)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+			continue
+		}
+		normalizedURL := parsed.String()
+		if seen[normalizedURL] {
+			continue
+		}
+		seen[normalizedURL] = true
+		links = append(links, rpc.NormalizedMessageLink{
+			Raw:      raw,
+			URL:      normalizedURL,
+			Hostname: strings.ToLower(parsed.Hostname()),
+		})
+	}
+	return links
+}
+
+func displayTextForMessage(messageType string, body string, media *rpc.NormalizedMessageMediaMetadata, mediaMimeType string) string {
+	body = strings.Join(strings.Fields(body), " ")
+	if messageType == "chat" {
+		return body
+	}
+	parts := []string{"[" + strings.ReplaceAll(messageType, "_", " ") + "]"}
+	if body != "" {
+		parts = append(parts, body)
+	}
+	if media != nil {
+		if media.Filename != "" {
+			parts = append(parts, media.Filename)
+		}
+		if mediaMimeType != "" {
+			parts = append(parts, mediaMimeType)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func positiveIntQuery(r *http.Request, key string, fallback int) int {
+	raw := strings.TrimSpace(r.URL.Query().Get(key))
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 0 {
+		return fallback
+	}
+	return value
+}
+
+func boolQuery(r *http.Request, key string) (bool, bool) {
+	raw := strings.TrimSpace(r.URL.Query().Get(key))
+	if raw == "" {
+		return false, false
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, false
+	}
+	return value, true
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func uniqueNonEmpty(values []string) []string {
+	seen := map[string]bool{}
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		result = append(result, value)
+	}
+	return result
 }
 
 func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request, action whatsmeow.ParticipantChange) {

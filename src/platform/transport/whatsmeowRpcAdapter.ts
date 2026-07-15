@@ -84,6 +84,20 @@ interface RpcEvent {
   message?: string | undefined;
 }
 
+interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp'> {
+  timestamp: string;
+}
+
+interface ChatMessagesResponse {
+  messages: RpcNormalizedMessage[];
+}
+
+interface SyncChatHistoryResponse {
+  requested: boolean;
+  started: boolean;
+  error?: string | undefined;
+}
+
 export class WhatsmeowRpcAdapter implements TransportAdapter {
   private readonly baseUrl: string;
   private readonly command: string;
@@ -172,16 +186,52 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('getPollVotes');
   }
 
-  syncChatHistory(_chatId: string): Promise<boolean> {
-    return this.unsupported('syncChatHistory');
+  async syncChatHistory(chatId: string): Promise<boolean> {
+    const response = await this.requestChatHistorySync(chatId);
+    return response.started;
   }
 
-  prepareChatHistoryForArchive(_chatId: string, _options?: ChatHistoryPreparationOptions): Promise<ChatHistoryPreparationResult> {
-    return this.unsupported('prepareChatHistoryForArchive');
+  async prepareChatHistoryForArchive(chatId: string, options: ChatHistoryPreparationOptions = {}): Promise<ChatHistoryPreparationResult> {
+    let historySync: ChatHistoryPreparationResult['historySync'];
+    if (options.syncHistory !== false) {
+      try {
+        const response = await this.requestChatHistorySync(chatId);
+        historySync = {
+          requested: response.requested,
+          started: response.started,
+          ...(response.error ? { error: response.error } : {})
+        };
+        if (response.started) {
+          await delay(normalizeHistoryPreparationWaitMs(options.syncWaitMs));
+        }
+      } catch (error) {
+        historySync = {
+          requested: true,
+          started: false,
+          error: errorMessage(error)
+        };
+      }
+    }
+    return {
+      chatId,
+      ...(historySync ? { historySync } : {})
+    };
   }
 
-  getChatMessages(_chatId: string, _options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]> {
-    return this.unsupported('getChatMessages');
+  async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
+    const params = new URLSearchParams();
+    if (options.limit !== undefined) {
+      params.set('limit', String(Math.max(0, Math.floor(options.limit))));
+    }
+    if (options.fromMe !== undefined) {
+      params.set('fromMe', String(options.fromMe));
+    }
+    const encodedParams = params.toString();
+    const query = encodedParams ? `?${encodedParams}` : '';
+    const response = await this.request<ChatMessagesResponse>('GET', `/v1/chats/${encodeURIComponent(chatId)}/messages${query}`);
+    return response.messages
+      .map((message) => normalizeRpcMessage(message, chatId))
+      .sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime());
   }
 
   getQuotedMessageChain(_message: NormalizedMessage, _options?: QuotedMessageChainOptions): Promise<NormalizedMessage[]> {
@@ -568,6 +618,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private async postOk(path: string, body: unknown): Promise<void> {
     await this.request<Record<string, unknown>>('POST', path, body);
   }
+
+  private requestChatHistorySync(chatId: string): Promise<SyncChatHistoryResponse> {
+    return this.request<SyncChatHistoryResponse>('POST', '/v1/chats/history-sync', {
+      chatId,
+      count: 50
+    });
+  }
 }
 
 async function readJsonResponse(response: Response): Promise<unknown> {
@@ -602,6 +659,30 @@ function hasSendTextOptionsRequiringContext(options: SendTextOptions): boolean {
     || options.deliveryAckTimeoutMs
     || options.privateDeliveryFallback
   );
+}
+
+function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
+  const chatId = message.chatId || fallbackChatId;
+  return {
+    ...message,
+    chatId,
+    timestamp: new Date(message.timestamp),
+    context: message.context === 'group' || chatId.endsWith('@g.us') ? 'group' : 'private',
+    links: Array.isArray(message.links) ? message.links : [],
+    mentionedWids: Array.isArray(message.mentionedWids) ? message.mentionedWids : [],
+    hasMedia: Boolean(message.hasMedia)
+  };
+}
+
+function normalizeHistoryPreparationWaitMs(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 1500;
+  }
+  return Math.max(0, Math.floor(value));
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function transportFileBuffer(file: TransportFile): Promise<Buffer> {

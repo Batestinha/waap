@@ -184,3 +184,54 @@ type GroupCapabilities struct {
 	CanSetSubject     bool `json:"canSetSubject"`
 	CanSetDescription bool `json:"canSetDescription"`
 }
+
+type NormalizedMessageLink struct {
+	Raw      string `json:"raw"`
+	URL      string `json:"url"`
+	Hostname string `json:"hostname,omitempty"`
+}
+
+type NormalizedMessageMediaMetadata struct {
+	Filename        string `json:"filename,omitempty"`
+	MimeType        string `json:"mimeType,omitempty"`
+	SizeBytes       uint64 `json:"sizeBytes,omitempty"`
+	Width           uint32 `json:"width,omitempty"`
+	Height          uint32 `json:"height,omitempty"`
+	DurationSeconds uint32 `json:"durationSeconds,omitempty"`
+}
+
+type NormalizedMessage struct {
+	ID                string                          `json:"id"`
+	ChatID            string                          `json:"chatId"`
+	AuthorWID         string                          `json:"authorWid"`
+	SenderWID         string                          `json:"senderWid"`
+	SenderDisplayName string                          `json:"senderDisplayName,omitempty"`
+	FromMe            bool                            `json:"fromMe"`
+	Timestamp         string                          `json:"timestamp"`
+	Type              string                          `json:"type"`
+	Body              string                          `json:"body"`
+	DisplayText       string                          `json:"displayText,omitempty"`
+	HasMedia          bool                            `json:"hasMedia"`
+	Media             *NormalizedMessageMediaMetadata `json:"media,omitempty"`
+	Links             []NormalizedMessageLink         `json:"links"`
+	IsHistoryMessage  bool                            `json:"isHistoryMessage,omitempty"`
+	MediaMimeType     string                          `json:"mediaMimeType,omitempty"`
+	QuotedMsgID       string                          `json:"quotedMsgId,omitempty"`
+	MentionedWIDs     []string                        `json:"mentionedWids"`
+	Context           string                          `json:"context"`
+}
+
+type ChatMessagesResponse struct {
+	Messages []NormalizedMessage `json:"messages"`
+}
+
+type SyncChatHistoryRequest struct {
+	ChatID string `json:"chatId"`
+	Count  int    `json:"count,omitempty"`
+}
+
+type SyncChatHistoryResponse struct {
+	Requested bool   `json:"requested"`
+	Started   bool   `json:"started"`
+	Error     string `json:"error,omitempty"`
+}

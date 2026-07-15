@@ -113,10 +113,77 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('reads chat messages through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messages: [
+        {
+          id: 'false_group@g.us_newer_member@lid',
+          chatId: 'group@g.us',
+          authorWid: 'member@lid',
+          senderWid: 'member@lid',
+          fromMe: false,
+          timestamp: '2026-07-15T11:00:00.000Z',
+          type: 'chat',
+          body: 'newer',
+          hasMedia: false,
+          links: [],
+          mentionedWids: [],
+          context: 'group'
+        },
+        {
+          id: 'false_group@g.us_older_member@lid',
+          chatId: 'group@g.us',
+          authorWid: 'member@lid',
+          senderWid: 'member@lid',
+          fromMe: false,
+          timestamp: '2026-07-15T10:00:00.000Z',
+          type: 'chat',
+          body: 'older',
+          hasMedia: false,
+          links: [],
+          mentionedWids: [],
+          context: 'group'
+        }
+      ]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getChatMessages('group@g.us', { limit: 2, fromMe: false })).resolves.toMatchObject([
+      { id: 'false_group@g.us_older_member@lid', timestamp: new Date('2026-07-15T10:00:00.000Z') },
+      { id: 'false_group@g.us_newer_member@lid', timestamp: new Date('2026-07-15T11:00:00.000Z') }
+    ]);
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/chats/group%40g.us/messages?limit=2&fromMe=false', expect.objectContaining({
+      method: 'GET'
+    }));
+  });
+
+  it('prepares chat history through the daemon sync endpoint', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      requested: true,
+      started: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.prepareChatHistoryForArchive('group@g.us', { syncWaitMs: 0 })).resolves.toEqual({
+      chatId: 'group@g.us',
+      historySync: {
+        requested: true,
+        started: true
+      }
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/chats/history-sync', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ chatId: 'group@g.us', count: 50 })
+    }));
+  });
+
   it('does not advertise plain text sends for hybrid routing yet', () => {
     const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'silent', 'hybrid');
 
     expect(provider.capabilities.has('getGroupParticipants')).toBe(true);
+    expect(provider.capabilities.has('getChatMessages')).toBe(true);
     expect(provider.capabilities.has('sendText')).toBe(false);
   });
 });
