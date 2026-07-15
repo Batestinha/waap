@@ -56,6 +56,13 @@ describe('official.nl-assistant', () => {
       respondToMentions: true,
       requireConfirmation: true,
       allowCommandExecution: true,
+      acknowledgement: {
+        enabled: false,
+        text: ''
+      },
+      failure: {
+        text: ''
+      },
       model: {
         provider: 'deterministic',
         reasoningEffort: 'medium'
@@ -120,6 +127,172 @@ describe('official.nl-assistant', () => {
         message: expect.objectContaining({
           mentionedBot: true
         })
+      })
+    }));
+  });
+
+  it('does not send an acknowledgement by default for command requests', async () => {
+    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
+    const harness = assistantHarness({
+      config: { enabled: true },
+      model
+    });
+
+    await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
+      text: 'assistant answer'
+    });
+
+    expect(harness.transport.sentMessages).toHaveLength(0);
+  });
+
+  it('sends configured acknowledgement text for accepted command requests', async () => {
+    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
+    const harness = assistantHarness({
+      config: {
+        enabled: true,
+        acknowledgement: {
+          enabled: true,
+          text: 'Working on that now.'
+        }
+      },
+      model
+    });
+
+    await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
+      text: 'assistant answer'
+    });
+
+    expect(harness.transport.sentMessages).toEqual([
+      expect.objectContaining({
+        chatId: 'group@g.us',
+        kind: 'text',
+        payload: expect.objectContaining({
+          text: 'Working on that now.',
+          options: expect.objectContaining({
+            quotedMessageId: expect.any(String)
+          })
+        })
+      })
+    ]);
+  });
+
+  it('does not send acknowledgement text for quota-blocked requests', async () => {
+    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
+    const harness = assistantHarness({
+      config: {
+        enabled: true,
+        acknowledgement: {
+          enabled: true,
+          text: 'Working on that now.'
+        },
+        model: { provider: 'openai' },
+        quota: {
+          accountDailyLimit: 0
+        }
+      },
+      model,
+      quotaStore: new MemoryAssistantQuotaStore()
+    });
+
+    await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
+      text: expect.stringContaining('Assistant request limit reached.')
+    });
+
+    expect(model.decide).not.toHaveBeenCalled();
+    expect(harness.transport.sentMessages).toHaveLength(0);
+  });
+
+  it('sends configured acknowledgement text for accepted mention requests', async () => {
+    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
+    const runtime = {
+      ...assistantRuntime({
+        enabled: true,
+        acknowledgement: {
+          enabled: true,
+          text: 'Checking that now.'
+        }
+      }),
+      sendAssistantStatusText: vi.fn().mockResolvedValue(undefined)
+    };
+    const hooks = createAssistantHooks(runtime, { model });
+
+    await expect(hooks.onMessage?.(messageEvent({
+      body: '@bot what can you do?',
+      mentionedWids: ['bot@mock']
+    }))).resolves.toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: 'assistant answer'
+    }));
+
+    expect(runtime.sendAssistantStatusText).toHaveBeenCalledWith({
+      chatId: 'group@g.us',
+      text: 'Checking that now.',
+      quotedMessageId: expect.any(String)
+    });
+  });
+
+  it('returns deterministic failure text when a command assistant model fails', async () => {
+    const model = throwingModel('provider unavailable');
+    const harness = assistantHarness({
+      config: { enabled: true },
+      model
+    });
+
+    await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
+      handled: true,
+      text: 'I could not complete that assistant request. Please try again later.',
+      response: {
+        kind: 'text',
+        text: 'I could not complete that assistant request. Please try again later.'
+      },
+      pluginActions: [
+        expect.objectContaining({
+          type: 'audit.record',
+          action: 'assistant.failed',
+          metadataJson: expect.objectContaining({
+            error: 'provider unavailable'
+          })
+        })
+      ]
+    });
+  });
+
+  it('uses configured deterministic failure text for assistant model failures', async () => {
+    const model = throwingModel('provider unavailable');
+    const harness = assistantHarness({
+      config: {
+        enabled: true,
+        failure: {
+          text: 'The assistant is temporarily unavailable.'
+        }
+      },
+      model
+    });
+
+    await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
+      handled: true,
+      text: 'The assistant is temporarily unavailable.'
+    });
+  });
+
+  it('returns deterministic failure text for mention assistant model failures', async () => {
+    const model = throwingModel('provider unavailable');
+    const hooks = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
+
+    const actions = await hooks.onMessage?.(messageEvent({
+      body: '@bot what can you do?',
+      mentionedWids: ['bot@mock']
+    }));
+
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: 'I could not complete that assistant request. Please try again later.'
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.failed',
+      metadataJson: expect.objectContaining({
+        error: 'provider unavailable'
       })
     }));
   });
@@ -1311,6 +1484,7 @@ function assistantHarness(input: {
   const router = new CommandRouter(guard as never, undefined, false, i18n);
   const dataStore = new MemoryPluginDataStore();
   const ephemeralStore = new MemoryPluginEphemeralStore(assistantManifest.pluginId);
+  const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, capabilities());
   let config = { ...(input.config ?? {}) };
   const catalogEnabled: Record<string, boolean> = {
     'official.nl-assistant': true,
@@ -1377,12 +1551,18 @@ function assistantHarness(input: {
     commandInventory: () => router.listCommands(),
     assistantPlatformContext: input.assistantPlatformContext ?? (async () => ({ summaries: [] })),
     ...(input.assistantRunRegistry ? { assistantRunRegistry: input.assistantRunRegistry } : {}),
+    sendAssistantStatusText: async (status) => {
+      await transport.sendText(status.chatId, status.text, {
+        ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
+      });
+    },
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
   }, { model: input.model, quotaStore: input.quotaStore });
 
   return {
     router,
     ephemeralStore,
+    transport,
     get config() {
       return config;
     },
@@ -1408,7 +1588,7 @@ function assistantHarness(input: {
       return router.route({
         message,
         command,
-        transport: new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, capabilities()),
+        transport,
         actor: { wid: actorWid, aliases: [actorWid], fromMe: false },
         ...(options.signal ? { signal: options.signal } : {})
       });
@@ -1556,6 +1736,14 @@ function fakeModel(decision: unknown): AssistantModel {
         };
       }
       return decision;
+    })
+  };
+}
+
+function throwingModel(message: string): AssistantModel {
+  return {
+    decide: vi.fn(async () => {
+      throw new Error(message);
     })
   };
 }

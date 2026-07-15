@@ -152,6 +152,7 @@ export interface PluginCommandContext {
     source: string;
     storeText?: boolean | undefined;
   }): Promise<void>;
+  sendAssistantStatusText?: PluginRuntimeContext['sendAssistantStatusText'] | undefined;
 }
 
 export interface PluginGroupTitleChangeIntent {

@@ -42,6 +42,7 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('respondToMentions', 'Respond to mentions', 'Respond when mentioned in group chat.', 20, { type: 'boolean' }, { widget: 'toggle' }),
   control('requireConfirmation', 'Require confirmation', 'Require explicit confirmation before elevated assistant tools execute.', 30, { type: 'boolean' }, { widget: 'toggle' }),
   control('allowCommandExecution', 'Allow command execution', 'Advertise command execution as an assistant capability for this scope.', 40, { type: 'boolean' }, { widget: 'toggle' }),
+  control('acknowledgement.enabled', 'Send acknowledgement', 'Send a short quoted message when an assistant request is accepted.', 50, { type: 'boolean' }, { widget: 'toggle' }),
   control('model.provider', 'Model provider', 'Assistant model provider: deterministic, OpenAI, Anthropic, Google Gemini, OpenRouter, or Ollama.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {
     widget: 'segmented',
     builderId: 'official.nl-assistant.model-provider-test.v1',
@@ -49,6 +50,10 @@ export const nlAssistantControls: ControlDescriptor[] = [
     builderEndpoints: {
       test: '/api/v1/plugins/official.nl-assistant/model-provider/test'
     }
+  }),
+  control('acknowledgement.text', 'Acknowledgement text', 'Message sent when an assistant request is accepted. Leave blank for the localized default.', 70, { type: 'string', max: 500 }, {
+    widget: 'text',
+    placeholder: 'I received your request and started thinking.'
   }),
   control('model.reasoningEffort', 'Reasoning effort', 'Reasoning effort hint for providers that support it.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),
   control('model.endpoint', 'Endpoint', 'Optional provider endpoint override. Leave empty to use the built-in provider endpoint.', 100, { type: 'string', format: 'url' }, { widget: 'url' }),
@@ -58,5 +63,9 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('quota.accountDailyLimit', 'Account daily limit', 'Daily assistant requests per account.', 140, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
   control('quota.accountMonthlyLimit', 'Account monthly limit', 'Monthly assistant requests per account.', 150, { type: 'number', unit: 'items', min: 0, max: 10000000 }, { widget: 'number' }),
   control('quota.scopeDailyLimit', 'Scope daily limit', 'Daily assistant requests per scope. Empty disables scope cap.', 160, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
-  control('audit.storeQuestionText', 'Store question text', 'Store assistant question text for audit. This has privacy impact.', 170, { type: 'boolean' }, { widget: 'toggle' })
+  control('audit.storeQuestionText', 'Store question text', 'Store assistant question text for audit. This has privacy impact.', 170, { type: 'boolean' }, { widget: 'toggle' }),
+  control('failure.text', 'Failure text', 'Message sent when the assistant provider or runtime call fails. Leave blank for the localized default.', 180, { type: 'string', max: 1000 }, {
+    widget: 'text',
+    placeholder: 'I could not complete that assistant request. Please try again later.'
+  })
 ];

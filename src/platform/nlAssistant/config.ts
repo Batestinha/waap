@@ -15,6 +15,13 @@ export const assistantConfigSchema = z.object({
   respondToMentions: z.boolean().default(true),
   requireConfirmation: z.boolean().default(true),
   allowCommandExecution: z.boolean().default(true),
+  acknowledgement: z.object({
+    enabled: z.boolean().default(false),
+    text: z.string().max(500).default('')
+  }).default({}),
+  failure: z.object({
+    text: z.string().max(1000).default('')
+  }).default({}),
   model: z.object({
     provider: z.enum(ASSISTANT_MODEL_PROVIDERS).default('deterministic'),
     reasoningEffort: z.enum(['minimal', 'low', 'medium', 'high']).default('medium'),

@@ -22,6 +22,8 @@
   "official.nl-assistant.usageQuota": "Utilização: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear",
   "official.nl-assistant.invalidQuotaConfig": "Configuracao de quota do assistente invalida: {reason}",
   "official.nl-assistant.questionTooLong": "A pergunta e demasiado longa. Limite={limit} caracteres.",
+  "official.nl-assistant.acknowledged": "Recebi o teu pedido e comecei a pensar.",
+  "official.nl-assistant.failed": "Nao consegui concluir esse pedido ao assistente. Tenta novamente mais tarde.",
   "official.nl-assistant.cancelled": "Pedido do assistente cancelado.",
   "official.nl-assistant.privateTargetAmbiguous": "Posso ajudar, mas pertences a varios grupos ou comunidades geridos com o assistente ativo.\nComeca a mensagem com o nome exato de um grupo ou comunidade:\n{targets}",
   "official.nl-assistant.approval.confirm": "Confirmar",

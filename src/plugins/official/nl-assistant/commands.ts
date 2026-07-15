@@ -204,6 +204,7 @@ export function registerAssistantCommands(
         ...(context.assistantRunRegistry ? { runRegistry: context.assistantRunRegistry } : {}),
         ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
         ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
+        ...(runtime.sendAssistantStatusText ? { sendStatusText: runtime.sendAssistantStatusText } : {}),
         resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
         translateResolvedLocale: (locale) => context.i18n.translator(locale.locale, locale.languagePackScopes)
       },
@@ -212,12 +213,12 @@ export function registerAssistantCommands(
       now: options.now?.()
     });
 
-	    return {
-	      handled: true,
-	      text: result.text,
-	      response: { kind: 'text', text: result.text, quotedMessageId: ctx.message.id },
-	      pluginActions: result.pluginActions
-	    };
+    return {
+      handled: true,
+      text: result.text,
+      response: { kind: 'text', text: result.text, quotedMessageId: ctx.message.id },
+      pluginActions: result.pluginActions
+    };
   });
 
   router.register('assistant', 'platform', {
@@ -285,6 +286,7 @@ export function registerAssistantCommands(
         ...(context.assistantRunRegistry ? { runRegistry: context.assistantRunRegistry } : {}),
         ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
         ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
+        ...(runtime.sendAssistantStatusText ? { sendStatusText: runtime.sendAssistantStatusText } : {}),
         resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
         translateResolvedLocale: (locale) => context.i18n.translator(locale.locale, locale.languagePackScopes)
       },
@@ -293,12 +295,12 @@ export function registerAssistantCommands(
       now: options.now?.()
     });
 
-	    return {
-	      handled: true,
-	      text: result.text,
-	      response: { kind: 'text', text: result.text, quotedMessageId: ctx.message.id },
-	      pluginActions: result.pluginActions
-	    };
+    return {
+      handled: true,
+      text: result.text,
+      response: { kind: 'text', text: result.text, quotedMessageId: ctx.message.id },
+      pluginActions: result.pluginActions
+    };
   });
 }
 
@@ -420,6 +422,9 @@ function formatAssistantConfig(config: AssistantConfig): string {
     `model.provider=${config.model.provider}`,
     `model.reasoningEffort=${config.model.reasoningEffort}`,
     `model.endpoint=${config.model.endpoint || 'provider default'}`,
+    `acknowledgement.enabled=${config.acknowledgement.enabled}`,
+    `acknowledgement.text=${config.acknowledgement.text || 'localized default'}`,
+    `failure.text=${config.failure.text || 'localized default'}`,
     `maxQuestionLength=${config.maxQuestionLength}`,
     `quota.enabled=${config.quota.enabled}`,
     `quota.mode=${config.quota.mode}`,
@@ -433,6 +438,8 @@ function formatAssistantConfig(config: AssistantConfig): string {
 function configPatch(args: string[], current: AssistantConfig): Record<string, unknown> | undefined {
   const patch: Record<string, unknown> = {};
   let modelPatch: Record<string, unknown> | undefined;
+  let acknowledgementPatch: Record<string, unknown> | undefined;
+  let failurePatch: Record<string, unknown> | undefined;
   let auditPatch: Record<string, unknown> | undefined;
   let quotaConfigPatch: Record<string, unknown> | undefined;
 
@@ -469,6 +476,20 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
         break;
       case 'model.endpoint':
         modelPatch = { ...(modelPatch ?? {}), endpoint: value };
+        break;
+      case 'acknowledgement.enabled': {
+        const parsed = parseBoolean(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        acknowledgementPatch = { ...(acknowledgementPatch ?? {}), enabled: parsed };
+        break;
+      }
+      case 'acknowledgement.text':
+        acknowledgementPatch = { ...(acknowledgementPatch ?? {}), text: value };
+        break;
+      case 'failure.text':
+        failurePatch = { ...(failurePatch ?? {}), text: value };
         break;
       case 'maxQuestionLength': {
         const parsed = Number(value);
@@ -533,6 +554,12 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
 
   if (modelPatch) {
     patch.model = { ...current.model, ...modelPatch };
+  }
+  if (acknowledgementPatch) {
+    patch.acknowledgement = { ...current.acknowledgement, ...acknowledgementPatch };
+  }
+  if (failurePatch) {
+    patch.failure = { ...current.failure, ...failurePatch };
   }
   if (auditPatch) {
     patch.audit = { ...current.audit, ...auditPatch };

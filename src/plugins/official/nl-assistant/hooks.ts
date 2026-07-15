@@ -105,6 +105,7 @@ export function createAssistantHooks(
           ...(context.assistantRunRegistry ? { runRegistry: context.assistantRunRegistry } : {}),
           ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
           ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
+          ...(context.sendAssistantStatusText ? { sendStatusText: context.sendAssistantStatusText } : {}),
           resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
           translateResolvedLocale: (locale) => context.i18n.translator(locale.locale, locale.languagePackScopes)
         },

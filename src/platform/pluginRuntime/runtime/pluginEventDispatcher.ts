@@ -81,6 +81,7 @@ export interface PluginEventDispatcherDeps {
     source: string;
     storeText?: boolean | undefined;
   }) => Promise<void>) | undefined;
+  sendAssistantStatusText?: NonNullable<PluginRuntimeContext['sendAssistantStatusText']> | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
@@ -474,6 +475,7 @@ export class PluginEventDispatcher {
       ...(this.deps.assistantRunRegistry ? { assistantRunRegistry: this.deps.assistantRunRegistry } : {}),
       ...(this.deps.resolveAssistantQuoteThread ? { resolveAssistantQuoteThread: this.deps.resolveAssistantQuoteThread } : {}),
       ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
+      ...(this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
       configFor: async (scopeId: string, actorWid?: string | undefined) =>
         (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
       enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),

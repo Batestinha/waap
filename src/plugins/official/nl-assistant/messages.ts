@@ -24,6 +24,8 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.usageQuota': 'Usage: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear',
   'official.nl-assistant.invalidQuotaConfig': 'Invalid assistant quota config: {reason}',
   'official.nl-assistant.questionTooLong': 'Question is too long. Limit={limit} characters.',
+  'official.nl-assistant.acknowledged': 'I received your request and started thinking.',
+  'official.nl-assistant.failed': 'I could not complete that assistant request. Please try again later.',
   'official.nl-assistant.cancelled': 'Assistant request cancelled.',
   'official.nl-assistant.privateTargetAmbiguous': 'I can help, but you belong to multiple managed groups or communities with the assistant enabled.\nStart your message with one exact group or community name:\n{targets}',
   'official.nl-assistant.approval.confirm': 'Confirm',

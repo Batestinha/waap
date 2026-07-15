@@ -2,6 +2,7 @@ import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type { MessageActor } from '../../../platform/identity/messageActor';
 import {
+  assistantFailureAuditRecord,
   assistantInteractionAuditRecord,
   buildAssistantContext,
   checkAssistantQuota,
@@ -11,6 +12,7 @@ import {
   resolveAssistantModelProviderFromSettings,
   runAssistant,
   StaticAssistantToolRegistry,
+  isAssistantCancellation,
   throwIfAborted,
   type AssistantRunRegistry,
   type AssistantConfig,
@@ -24,6 +26,7 @@ import {
   type AssistantToolContext
 } from '../../../platform/nlAssistant';
 import type { AppConfig } from '../../../platform/config/runtimeConfig';
+import { logger } from '../../../platform/logging/logger';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -73,6 +76,11 @@ export interface AssistantConversationRuntime {
   }) => Promise<void>) | undefined;
   resolveLocale?: ((input: LocaleResolutionContext) => Promise<ResolvedLocale>) | undefined;
   translateResolvedLocale?: ((locale: ResolvedLocale) => TranslateFn) | undefined;
+  sendStatusText?: ((input: {
+    chatId: string;
+    text: string;
+    quotedMessageId?: string | undefined;
+  }) => Promise<void>) | undefined;
 }
 
 export interface AssistantConversationInput {
@@ -116,6 +124,11 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
   const signal = input.signal ?? runHandle?.signal;
   try {
     return await askAssistantWithSignal(input, signal);
+  } catch (error) {
+    if (isAssistantCancellation(error)) {
+      return assistantCancellationResult(input);
+    }
+    return assistantFailureResult(input, error);
   } finally {
     if (runHandle) {
       input.runtime.runRegistry?.finish(runHandle.id);
@@ -235,6 +248,9 @@ async function askAssistantWithSignal(
     };
   }
 
+  await sendAcknowledgement(input, assistantConfig, translate, signal);
+  throwIfAborted(signal);
+
   await input.runtime.rememberQuoteThreadMessage?.({
     scopeId: input.scopeId,
     message: input.message,
@@ -335,4 +351,102 @@ async function resolveAssistantResponseLocale(
     actor: input.actor,
     scopeId: input.scopeId
   }).catch(() => undefined);
+}
+
+async function sendAcknowledgement(
+  input: AssistantConversationInput,
+  config: AssistantConfig,
+  translate: TranslateFn | undefined,
+  signal?: AbortSignal | undefined
+): Promise<void> {
+  if (!config.acknowledgement.enabled || !input.runtime.sendStatusText) {
+    return;
+  }
+  const text = configuredOrLocalizedText(
+    config.acknowledgement.text,
+    translate,
+    'official.nl-assistant.acknowledged',
+    'I received your request and started thinking.'
+  );
+  if (!text) {
+    return;
+  }
+  try {
+    throwIfAborted(signal);
+    await input.runtime.sendStatusText({
+      chatId: input.message.chatId,
+      text,
+      quotedMessageId: input.message.id
+    });
+  } catch (error) {
+    if (isAssistantCancellation(error)) {
+      throw error;
+    }
+    logger.warn({
+      error,
+      pluginId,
+      scopeId: input.scopeId,
+      messageId: input.message.id
+    }, 'Assistant acknowledgement send failed');
+  }
+}
+
+async function assistantCancellationResult(input: AssistantConversationInput): Promise<AssistantConversationResult> {
+  const translate = await resolveAssistantTranslate(input);
+  return {
+    text: configuredOrLocalizedText(
+      '',
+      translate,
+      'official.nl-assistant.cancelled',
+      'Assistant request cancelled.'
+    ) || 'Assistant request cancelled.',
+    pluginActions: []
+  };
+}
+
+async function assistantFailureResult(
+  input: AssistantConversationInput,
+  error: unknown
+): Promise<AssistantConversationResult> {
+  logger.error({
+    error,
+    pluginId,
+    scopeId: input.scopeId,
+    source: input.source,
+    messageId: input.message.id
+  }, 'Assistant request failed');
+  const translate = await resolveAssistantTranslate(input);
+  return {
+    text: configuredOrLocalizedText(
+      input.config.failure.text,
+      translate,
+      'official.nl-assistant.failed',
+      'I could not complete that assistant request. Please try again later.'
+    ) || 'I could not complete that assistant request. Please try again later.',
+    pluginActions: [
+      assistantAuditRecordToPluginAction(assistantFailureAuditRecord({
+        source: input.source,
+        question: input.question,
+        config: input.config,
+        error
+      }))
+    ]
+  };
+}
+
+async function resolveAssistantTranslate(input: AssistantConversationInput): Promise<TranslateFn | undefined> {
+  const locale = await resolveAssistantResponseLocale(input);
+  return locale && input.runtime.translateResolvedLocale
+    ? input.runtime.translateResolvedLocale(locale)
+    : undefined;
+}
+
+function configuredOrLocalizedText(
+  configured: string,
+  translate: TranslateFn | undefined,
+  key: string,
+  fallback: string
+): string {
+  const custom = configured.trim();
+  return custom || translate?.(key, {})?.trim() || fallback;
 }

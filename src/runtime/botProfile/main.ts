@@ -369,6 +369,11 @@ async function main(): Promise<void> {
     assistantRunRegistry,
     resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
     rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
+    sendAssistantStatusText: async (status) => {
+      await transport.sendText(status.chatId, status.text, {
+        ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
+      });
+    },
     ephemeralStoreFactory: pluginEphemeralStores.create,
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     databaseRegistryFactory: databaseRegistryFor,
@@ -714,6 +719,11 @@ async function main(): Promise<void> {
         runRegistry: assistantRunRegistry,
         resolveQuoteThread: resolveAssistantQuoteThreadForRuntime,
         rememberQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
+        sendStatusText: async (status) => {
+          await transport.sendText(status.chatId, status.text, {
+            ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
+          });
+        },
         resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
         translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
       },
@@ -1163,6 +1173,11 @@ async function main(): Promise<void> {
       assistantRunRegistry,
       resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
       rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
+      sendAssistantStatusText: async (status) => {
+        await transport.sendText(status.chatId, status.text, {
+          ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
+        });
+      },
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
         const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
         await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });

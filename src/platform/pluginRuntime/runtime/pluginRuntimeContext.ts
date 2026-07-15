@@ -194,6 +194,11 @@ export interface PluginRuntimeContext {
     source: string;
     storeText?: boolean | undefined;
   }): Promise<void>;
+  sendAssistantStatusText?(input: {
+    chatId: string;
+    text: string;
+    quotedMessageId?: string | undefined;
+  }): Promise<void>;
 }
 
 export interface DoasPollPublishInput {
