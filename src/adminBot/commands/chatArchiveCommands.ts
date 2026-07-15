@@ -71,10 +71,10 @@ export function registerChatArchiveCommands(router: CommandRouter, services: Cha
 async function archiveChats(ctx: CommandContext, services: ChatArchiveCommandServices) {
   const policy = await services.runtimeConfig.chatArchivePolicy(services.config);
   const chats = await readableChats(ctx, services, policy);
-  const lines = chats.slice(0, 30).map((chat) => chatLine(chat));
+  const lines = chats.slice(0, 30).map((chat) => chatLine(chat, ctx));
   const text = lines.length > 0
-    ? `Archived chats you can read:\n${lines.join('\n')}`
-    : 'No archived chats are available to you.';
+    ? `${ctx.t('core.archive.chats.header')}\n${lines.join('\n')}`
+    : ctx.t('core.archive.chats.empty');
   return privateArchiveResponse(ctx, text);
 }
 
@@ -82,7 +82,7 @@ async function archiveSearch(ctx: CommandContext, services: ChatArchiveCommandSe
   const parsed = parseArchiveArgs(ctx.command.args);
   const query = parsed.rest.join(' ').trim();
   if (!query) {
-    return { handled: true, text: 'Usage: /archive search [--chat chatName] query' };
+    return { handled: true, text: ctx.t('core.archive.search.usage') };
   }
 
   try {
@@ -94,13 +94,13 @@ async function archiveSearch(ctx: CommandContext, services: ChatArchiveCommandSe
     const results = await services.archive.search({
       query,
       ...(chat ? { chatIds: [chat.chatId] } : readable.kind === 'some' ? { chatIds: readable.chatIds } : {}),
-      ...(parsed.flags.since ? { since: parseDate(parsed.flags.since, 'since') } : {}),
-      ...(parsed.flags.until ? { until: parseDate(parsed.flags.until, 'until') } : {}),
+      ...(parsed.flags.since ? { since: parseDate(parsed.flags.since, 'since', ctx) } : {}),
+      ...(parsed.flags.until ? { until: parseDate(parsed.flags.until, 'until', ctx) } : {}),
       limit: 5
     });
     const text = results.length > 0
       ? results.map((result, index) => `${index + 1}. ${result.chatDisplayName || result.chatId} ${result.timestamp.toISOString()} ${formatChatArchiveAuthor(result)}: ${snippet(result.bodyText)}`).join('\n')
-      : 'No archived messages matched that search.';
+      : ctx.t('core.archive.search.noMatches');
     return privateArchiveResponse(ctx, text);
   } catch (error) {
     return privateArchiveResponse(ctx, archiveCommandError(error));
@@ -112,21 +112,24 @@ async function archiveExport(ctx: CommandContext, services: ChatArchiveCommandSe
     const parsed = parseArchiveArgs(ctx.command.args);
     const policy = await services.runtimeConfig.chatArchivePolicy(services.config);
     const chat = await resolveReadableChat(parsed.flags.chat, ctx, services, policy);
-    const format = parseFormat(parsed.flags.format);
+    const format = parseFormat(parsed.flags.format, ctx);
     const document = await services.exporter.exportChat({
       actorWid: actorWid(ctx),
       chatId: chat.chatId,
       policy,
       format,
-      ...(parsed.flags.since ? { since: parseDate(parsed.flags.since, 'since') } : {}),
-      ...(parsed.flags.until ? { until: parseDate(parsed.flags.until, 'until') } : {})
+      ...(parsed.flags.since ? { since: parseDate(parsed.flags.since, 'since', ctx) } : {}),
+      ...(parsed.flags.until ? { until: parseDate(parsed.flags.until, 'until', ctx) } : {})
     });
     await ctx.transport.sendDocument(privateChatId(ctx), {
       filename: document.filename,
       mimeType: document.mimeType,
       buffer: document.buffer
     });
-    return privateArchiveResponse(ctx, `Sent ${document.filename} (${document.messageCount} archived messages).`);
+    return privateArchiveResponse(ctx, ctx.t('core.archive.export.sent', {
+      filename: document.filename,
+      count: document.messageCount
+    }));
   } catch (error) {
     return privateArchiveResponse(ctx, archiveCommandError(error));
   }
@@ -139,19 +142,19 @@ async function historyFetch(ctx: CommandContext, services: ChatArchiveCommandSer
     const policy = await services.runtimeConfig.chatArchivePolicy(services.config);
     const target = await resolveHistoryFetchTarget(selector || undefined, ctx, services);
     if (target.enrollmentStatus && target.enrollmentStatus !== 'ENROLLED') {
-      throw new Error('History fetch can only run for enrolled managed groups.');
+      throw new Error(ctx.t('core.archive.history.enrolledOnly'));
     }
     if (!(await services.access.canReadChat(actorWid(ctx), target.chatId, policy))) {
-      throw new Error('You are not allowed to fetch history for that archived group.');
+      throw new Error(ctx.t('core.archive.history.notAllowed'));
     }
 
-    const fetchPolicy = historyFetchReplayPolicy(policy, target);
+    const fetchPolicy = historyFetchReplayPolicy(policy, target, ctx);
     const result = await services.archive.replayChatHistoryIfEligible(ctx.transport, target.chatId, fetchPolicy, {
-      ...(parsed.flags.limit ? { limit: parsePositiveInt(parsed.flags.limit, 'limit') } : {}),
-      ...(parsed.flags.since ? { since: parseDate(parsed.flags.since, 'since') } : {}),
-      ...(parsed.flags.until ? { until: parseDate(parsed.flags.until, 'until') } : {})
+      ...(parsed.flags.limit ? { limit: parsePositiveInt(parsed.flags.limit, 'limit', ctx) } : {}),
+      ...(parsed.flags.since ? { since: parseDate(parsed.flags.since, 'since', ctx) } : {}),
+      ...(parsed.flags.until ? { until: parseDate(parsed.flags.until, 'until', ctx) } : {})
     });
-    return privateArchiveResponse(ctx, historyFetchSummary(target, result));
+    return privateArchiveResponse(ctx, historyFetchSummary(target, result, ctx));
   } catch (error) {
     return privateArchiveResponse(ctx, archiveCommandError(error));
   }
@@ -181,7 +184,7 @@ async function resolveReadableChat(
     return chats[0]!;
   }
   if (!selector) {
-    throw new Error('Choose a chat with --chat. Use /archive chats to list available archived chats.');
+    throw new Error(ctx.t('core.archive.error.chooseChat'));
   }
   const normalized = selector.trim().toLowerCase();
   const matches = chats.filter((chat) => chatMatchNames(chat).some((name) => name.toLowerCase() === normalized));
@@ -193,8 +196,8 @@ async function resolveReadableChat(
     return partialMatches[0]!;
   }
   throw new Error(matches.length + partialMatches.length > 1
-    ? 'More than one archived chat matched. Use the exact chat id from /archive chats.'
-    : 'No readable archived chat matched that name. Use /archive chats to list available archived chats.');
+    ? ctx.t('core.archive.error.multipleChats')
+    : ctx.t('core.archive.error.noReadableChat'));
 }
 
 async function resolveHistoryFetchTarget(
@@ -205,10 +208,10 @@ async function resolveHistoryFetchTarget(
   if (!selector && ctx.message.context === 'group') {
     const current = await services.archive.resolveGroupContext(ctx.message.chatId);
     if (current) return current;
-    throw new Error('This group is not known to the archive registry.');
+    throw new Error(ctx.t('core.archive.error.unknownCurrentGroup'));
   }
   if (!selector) {
-    throw new Error('Usage: /history fetch [groupId-or-display-name]');
+    throw new Error(ctx.t('core.archive.history.usageFetch'));
   }
   const exactGroup = await services.archive.resolveGroupContext(selector);
   if (exactGroup) {
@@ -225,11 +228,15 @@ async function resolveHistoryFetchTarget(
     return partialMatches[0]!;
   }
   throw new Error(exactMatches.length + partialMatches.length > 1
-    ? 'More than one group matched. Use the exact group id.'
-    : 'No known group matched that name.');
+    ? ctx.t('core.archive.history.multipleGroups')
+    : ctx.t('core.archive.history.noGroup'));
 }
 
-function historyFetchReplayPolicy(policy: ChatArchivePolicy, target: ChatArchiveGroupContext): ChatArchivePolicy {
+function historyFetchReplayPolicy(
+  policy: ChatArchivePolicy,
+  target: ChatArchiveGroupContext,
+  ctx: CommandContext
+): ChatArchivePolicy {
   if (policy.historyFetchAllArchivedGroups === true) {
     return {
       ...policy,
@@ -238,7 +245,7 @@ function historyFetchReplayPolicy(policy: ChatArchivePolicy, target: ChatArchive
   }
   const enabledScopeIds = target.scopeIds.filter((scopeId) => policy.scopePolicies?.[scopeId]?.historyFetchEnabled === true);
   if (enabledScopeIds.length === 0) {
-    throw new Error('History fetch is disabled for that group. Enable the global history-fetch toggle or enable it for one of the group scopes.');
+    throw new Error(ctx.t('core.archive.history.disabled'));
   }
   return {
     ...policy,
@@ -276,16 +283,16 @@ function parseArchiveArgs(args: string[]): { flags: Record<string, string>; rest
   return { flags, rest };
 }
 
-function parseFormat(value: string | undefined): ChatArchiveExportFormat {
+function parseFormat(value: string | undefined, ctx: CommandContext): ChatArchiveExportFormat {
   if (!value) return 'pdf';
   if (value === 'html' || value === 'txt' || value === 'json' || value === 'pdf') return value;
-  throw new Error('Format must be pdf, html, txt, or json.');
+  throw new Error(ctx.t('core.archive.error.invalidFormat'));
 }
 
-function parseDate(value: string, label: string): Date {
+function parseDate(value: string, label: string, ctx: CommandContext): Date {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
-    throw new Error(`Invalid ${label} date: ${value}`);
+    throw new Error(ctx.t('core.archive.error.invalidDate', { label, value }));
   }
   if (label === 'until' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return new Date(date.getTime() + 24 * 60 * 60 * 1000);
@@ -304,16 +311,24 @@ function privateChatId(ctx: CommandContext): string {
 async function privateArchiveResponse(ctx: CommandContext, text: string) {
   if (ctx.message.context === 'group') {
     await ctx.transport.sendText(privateChatId(ctx), text);
-    return { handled: true, text: 'I sent the archive response privately.' };
+    return { handled: true, text: ctx.t('core.archive.privateResponseSent') };
   }
   return { handled: true, text };
 }
 
-function chatLine(chat: ChatArchiveChatSummary): string {
+function chatLine(chat: ChatArchiveChatSummary, ctx: CommandContext): string {
   const label = chat.chatDisplayName || chat.groupDisplayName || chat.chatId;
-  const community = chat.communityDisplayName ? ` community=${chat.communityDisplayName}` : '';
-  const retired = chat.retired ? ' retired' : '';
-  return `${label} (${chat.chatId}) messages=${chat.archivedMessageCount}${community}${retired}`;
+  const community = chat.communityDisplayName
+    ? ctx.t('core.archive.chats.communitySuffix', { community: chat.communityDisplayName })
+    : '';
+  const retired = chat.retired ? ctx.t('core.archive.chats.retiredSuffix') : '';
+  return ctx.t('core.archive.chats.line', {
+    label,
+    chatId: chat.chatId,
+    count: chat.archivedMessageCount,
+    community,
+    retired
+  });
 }
 
 function chatMatchNames(chat: ChatArchiveChatSummary): string[] {
@@ -326,16 +341,30 @@ function historyFetchMatchNames(group: ChatArchiveGroupContext): string[] {
     .filter((value): value is string => Boolean(value));
 }
 
-function historyFetchSummary(target: ChatArchiveGroupContext, result: ChatArchiveReplayResult): string {
+function historyFetchSummary(
+  target: ChatArchiveGroupContext,
+  result: ChatArchiveReplayResult,
+  ctx: CommandContext
+): string {
   const label = target.displayName || target.chatId;
   const skippedReasons = Object.entries(result.skippedReasons)
     .filter(([, count]) => Number(count) > 0)
     .map(([reason, count]) => `${reason}=${count}`)
     .join(', ');
-  const skipped = skippedReasons ? ` skippedReasons=${skippedReasons}` : '';
+  const skipped = skippedReasons ? ctx.t('core.archive.history.skippedReasons', { reasons: skippedReasons }) : '';
   const preparationErrors = result.historyPreparation?.historyBundles?.errors?.filter(Boolean) ?? [];
-  const preparation = preparationErrors.length > 0 ? ` preparationErrors=${preparationErrors.join('; ')}` : '';
-  return `History fetch for ${label}: fetched=${result.fetched} considered=${result.considered} archived=${result.archived} skipped=${result.skipped}.${skipped}${preparation}`;
+  const preparation = preparationErrors.length > 0
+    ? ctx.t('core.archive.history.preparationErrors', { errors: preparationErrors.join('; ') })
+    : '';
+  return ctx.t('core.archive.history.summary', {
+    label,
+    fetched: result.fetched,
+    considered: result.considered,
+    archived: result.archived,
+    skipped: result.skipped,
+    skippedReasons: skipped,
+    preparationErrors: preparation
+  });
 }
 
 function snippet(value: string): string {
@@ -346,10 +375,10 @@ function archiveCommandError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function parsePositiveInt(value: string, label: string): number {
+function parsePositiveInt(value: string, label: string, ctx: CommandContext): number {
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed <= 0) {
-    throw new Error(`${label} must be a positive integer.`);
+    throw new Error(ctx.t('core.archive.error.positiveInteger', { label }));
   }
   return parsed;
 }

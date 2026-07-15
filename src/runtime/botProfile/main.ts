@@ -1035,7 +1035,7 @@ async function main(): Promise<void> {
       }
     }
 
-    const scopeId = cancelledRuns[0]?.scopeId;
+    const scopeId = cancelledRuns[0]?.scopeId ?? cancelledFlows.find((flow) => flow.scopeId)?.scopeId ?? scopeIds[0];
     const locale = await i18n.resolveLocale({
       message,
       actor,
