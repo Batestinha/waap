@@ -549,12 +549,25 @@ describe('Piwigo gallery scoped contract', () => {
     }]);
   });
 
-  it('ignores album messages without downloadable media for media dump hints', async () => {
+  it('enqueues a delayed document hint for album wrappers without downloadable media', async () => {
     const hooks = createPiwigoMessageHooks();
 
     const actions = await hooks.onMessage?.(piwigoMediaEvent('album-message-1', 'album', { hasMedia: false }));
 
-    expect(actions).toBeUndefined();
+    expect(actions).toEqual([{
+      type: 'plugin.enqueueJob',
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      jobName: PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB,
+      scopeId: 'scope-1',
+      runAt: new Date('2026-07-06T12:01:05.000Z'),
+      payload: {
+        chatId: 'group@g.us',
+        messageId: 'album-message-1',
+        actorWid: '118000720031768@lid',
+        actorAliases: ['118000720031768@lid', '351928338869@c.us']
+      },
+      dedupeKey: `${PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB}:scope-1:group@g.us:album-message-1`
+    }]);
   });
 
   it('ignores bot-sent media dumps defensively', async () => {
