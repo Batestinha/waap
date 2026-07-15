@@ -4,6 +4,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { normalizePairingPhoneNumber } from './clientFactory';
+import {
+  formatPrivateDeliveryFallbackText,
+  normalizePrivateDeliveryFallback
+} from './privateDeliveryFallback';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import type {
   AddParticipantsWithHistoryOptions,
@@ -23,9 +27,12 @@ import type {
   KnownContact,
   KnownGroup,
   NormalizedMessage,
+  OutboundAddressMode,
+  OutboundSendAttempt,
   OutboundSendResult,
   PollContentValidation,
   PollVoteUpdate,
+  PrivateDeliveryFallback,
   QuotedMessageChainOptions,
   ScheduledEventInput,
   SendDocumentOptions,
@@ -37,6 +44,11 @@ import type {
   TransportFile,
   TransportPrivateProbeHealthReport
 } from './transportTypes';
+import {
+  quotedMessageIdFromQuotePolicy,
+  quotePolicyFromQuotedMessageId
+} from './transportTypes';
+import { splitTransportText } from './textChunking';
 
 interface WhatsmeowRpcAdapterOptions {
   baseUrl?: string | undefined;
@@ -97,6 +109,30 @@ interface SyncChatHistoryResponse {
   requested: boolean;
   started: boolean;
   error?: string | undefined;
+}
+
+interface RpcSendContext {
+  quotedMessageId?: string | undefined;
+  quoteRequired?: boolean | undefined;
+  mentionedWids?: string[] | undefined;
+}
+
+interface WhatsmeowMediaSendOptions extends SendMediaOptions {
+  forceDocument?: boolean | undefined;
+}
+
+interface PrivateOutboundCandidate {
+  addressMode: OutboundAddressMode;
+  chatId: string;
+}
+
+interface SendWithPrivateDeliveryFallbackInput {
+  operation: string;
+  requestedChatId: string;
+  options?: SendTextOptions | undefined;
+  send(targetChatId: string, options: SendTextOptions | undefined): Promise<OutboundSendResult>;
+  fallbackSend(fallback: PrivateDeliveryFallback, options: SendTextOptions | undefined): Promise<OutboundSendResult>;
+  fallbackNotice?(fallback: PrivateDeliveryFallback, options: SendTextOptions | undefined): Promise<OutboundSendResult>;
 }
 
 export class WhatsmeowRpcAdapter implements TransportAdapter {
@@ -165,10 +201,28 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
-    if (options && hasSendTextOptionsRequiringContext(options)) {
-      return this.unsupported('sendText with quote, mention, fallback, or remote-verification options');
+    let result: OutboundSendResult | undefined;
+    for (const chunk of splitTransportText(text)) {
+      result = await this.sendWithPrivateDeliveryFallback({
+        operation: 'sendText',
+        requestedChatId: chatId,
+        options,
+        send: (targetChatId, sendOptions) => this.sendTextOnce(targetChatId, chunk, sendOptions),
+        fallbackSend: (fallback, sendOptions) => this.sendTextOnce(
+          fallback.chatId,
+          formatPrivateDeliveryFallbackText(chunk, fallback.mentionedWids),
+          {
+            ...sendOptions,
+            mentionedWids: fallback.mentionedWids,
+            quotePolicy: fallback.quotePolicy,
+            quotedMessageId: fallback.quotedMessageId,
+            waitForServerAck: sendOptions?.waitForServerAck ?? true,
+            privateDeliveryFallback: undefined
+          }
+        )
+      });
     }
-    return this.request<OutboundSendResult>('POST', '/v1/send/text', { chatId, text });
+    return result ?? {};
   }
 
   sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
@@ -249,29 +303,68 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
-    if (options && hasSendTextOptionsRequiringContext(options)) {
-      return this.unsupported('sendMedia with quote, mention, fallback, or remote-verification options');
-    }
-    return this.request<OutboundSendResult>('POST', '/v1/send/media', {
-      chatId,
-      filename: file.filename,
-      mimeType: file.mimeType,
-      dataBase64: (await transportFileBuffer(file)).toString('base64'),
-      caption: options?.caption
+    const dataBase64 = (await transportFileBuffer(file)).toString('base64');
+    return this.sendWithPrivateDeliveryFallback({
+      operation: 'sendMedia',
+      requestedChatId: chatId,
+      options,
+      send: (targetChatId, sendOptions) => this.sendMediaOnce('/v1/send/media', targetChatId, file, dataBase64, sendOptions),
+      ...(!options?.caption ? { fallbackNotice: (fallback, sendOptions) => this.sendTextOnce(
+        fallback.chatId,
+        formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
+        {
+          ...sendOptions,
+          mentionedWids: fallback.mentionedWids,
+          quotePolicy: fallback.quotePolicy,
+          quotedMessageId: fallback.quotedMessageId,
+          waitForServerAck: sendOptions?.waitForServerAck ?? true,
+          privateDeliveryFallback: undefined
+        }
+      ) } : {}),
+      fallbackSend: (fallback, sendOptions) => this.sendMediaOnce('/v1/send/media', fallback.chatId, file, dataBase64, {
+        ...sendOptions,
+        caption: options?.caption ? formatPrivateDeliveryFallbackText(options.caption, fallback.mentionedWids) : undefined,
+        mentionedWids: fallback.mentionedWids,
+        quotePolicy: fallback.quotePolicy,
+        quotedMessageId: fallback.quotedMessageId,
+        waitForServerAck: sendOptions?.waitForServerAck ?? true,
+        privateDeliveryFallback: undefined
+      })
     });
   }
 
   async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
-    if (options && hasSendTextOptionsRequiringContext(options)) {
-      return this.unsupported('sendDocument with quote, mention, fallback, or remote-verification options');
-    }
-    return this.request<OutboundSendResult>('POST', '/v1/send/document', {
-      chatId,
-      filename: file.filename,
-      mimeType: file.mimeType,
-      dataBase64: (await transportFileBuffer(file)).toString('base64'),
-      caption: options?.caption,
-      forceDocument: true
+    const dataBase64 = (await transportFileBuffer(file)).toString('base64');
+    return this.sendWithPrivateDeliveryFallback({
+      operation: 'sendDocument',
+      requestedChatId: chatId,
+      options,
+      send: (targetChatId, sendOptions) => this.sendMediaOnce('/v1/send/document', targetChatId, file, dataBase64, {
+        ...sendOptions,
+        forceDocument: true
+      }),
+      ...(!options?.caption ? { fallbackNotice: (fallback, sendOptions) => this.sendTextOnce(
+        fallback.chatId,
+        formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
+        {
+          ...sendOptions,
+          mentionedWids: fallback.mentionedWids,
+          quotePolicy: fallback.quotePolicy,
+          quotedMessageId: fallback.quotedMessageId,
+          waitForServerAck: sendOptions?.waitForServerAck ?? true,
+          privateDeliveryFallback: undefined
+        }
+      ) } : {}),
+      fallbackSend: (fallback, sendOptions) => this.sendMediaOnce('/v1/send/document', fallback.chatId, file, dataBase64, {
+        ...sendOptions,
+        caption: options?.caption ? formatPrivateDeliveryFallbackText(options.caption, fallback.mentionedWids) : undefined,
+        mentionedWids: fallback.mentionedWids,
+        quotePolicy: fallback.quotePolicy,
+        quotedMessageId: fallback.quotedMessageId,
+        waitForServerAck: sendOptions?.waitForServerAck ?? true,
+        privateDeliveryFallback: undefined,
+        forceDocument: true
+      })
     });
   }
 
@@ -456,6 +549,135 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   sendScheduledEvent(_chatId: string, _event: ScheduledEventInput): Promise<OutboundSendResult | null> {
     return this.unsupported('sendScheduledEvent');
+  }
+
+  private sendTextOnce(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
+    return this.request<OutboundSendResult>('POST', '/v1/send/text', {
+      chatId,
+      text,
+      ...rpcSendContext(options)
+    });
+  }
+
+  private sendMediaOnce(
+    path: '/v1/send/media' | '/v1/send/document',
+    chatId: string,
+    file: TransportFile,
+    dataBase64: string,
+    options?: WhatsmeowMediaSendOptions
+  ): Promise<OutboundSendResult> {
+    return this.request<OutboundSendResult>('POST', path, {
+      chatId,
+      filename: file.filename,
+      mimeType: file.mimeType,
+      dataBase64,
+      caption: options?.caption,
+      forceDocument: options?.forceDocument,
+      ...rpcSendContext(options)
+    });
+  }
+
+  private async sendWithPrivateDeliveryFallback(input: SendWithPrivateDeliveryFallbackInput): Promise<OutboundSendResult> {
+    try {
+      return await this.sendWithPrivateAddressing(input.operation, input.requestedChatId, input.options, input.send);
+    } catch (error) {
+      const fallback = normalizePrivateDeliveryFallback(input.options?.privateDeliveryFallback);
+      if (!fallback || !isPrivateWid(input.requestedChatId)) {
+        throw error;
+      }
+      const fallbackOptions = fallbackVerifyOptions(input.options);
+      if (input.fallbackNotice) {
+        await this.sendWithPrivateAddressing(`${input.operation}.fallbackNotice`, fallback.chatId, fallbackOptions, (targetChatId, sendOptions) =>
+          input.fallbackNotice?.({ ...fallback, chatId: targetChatId }, sendOptions) ?? Promise.resolve({})
+        );
+      }
+      const fallbackResult = await this.sendWithPrivateAddressing(input.operation, fallback.chatId, fallbackOptions, (targetChatId, sendOptions) =>
+        input.fallbackSend({ ...fallback, chatId: targetChatId }, sendOptions)
+      );
+      return {
+        ...fallbackResult,
+        privateDeliveryFallback: {
+          ...fallback,
+          reason: errorMessage(error)
+        }
+      };
+    }
+  }
+
+  private async sendWithPrivateAddressing(
+    operation: string,
+    requestedChatId: string,
+    options: SendTextOptions | undefined,
+    send: (targetChatId: string, options: SendTextOptions | undefined) => Promise<OutboundSendResult>
+  ): Promise<OutboundSendResult> {
+    const candidates = await this.privateOutboundCandidates(requestedChatId, options);
+    const attempts: OutboundSendAttempt[] = [];
+    let lastError: unknown;
+
+    for (const candidate of candidates) {
+      let result: OutboundSendResult | undefined;
+      try {
+        result = await send(candidate.chatId, options);
+        const verified = verifyOutboundSendResult(operation, candidate.chatId, result, options);
+        attempts.push({
+          ...outboundAttemptFieldsFromResult(verified),
+          addressMode: candidate.addressMode,
+          chatId: candidate.chatId
+        });
+        return withPrivateSendMetadata(verified, candidate, attempts, requestedChatId);
+      } catch (error) {
+        lastError = error;
+        attempts.push({
+          addressMode: candidate.addressMode,
+          chatId: candidate.chatId,
+          ...outboundAttemptFieldsFromResult(result),
+          error: errorMessage(error)
+        });
+      }
+    }
+
+    throw new Error(privateDeliveryFailureMessage(operation, requestedChatId, attempts, lastError));
+  }
+
+  private async privateOutboundCandidates(
+    requestedChatId: string,
+    options?: SendTextOptions | undefined
+  ): Promise<PrivateOutboundCandidate[]> {
+    if (!isPrivateWid(requestedChatId)) {
+      return [{ addressMode: 'direct', chatId: requestedChatId }];
+    }
+
+    const resolvedAliases = await this.getContactAliases(requestedChatId).catch(() => [requestedChatId]);
+    const aliases = Array.isArray(resolvedAliases) ? resolvedAliases : [requestedChatId];
+    const phoneWid = aliases.find(isPhoneWid);
+    const lidWid = aliases.find(isLidWid);
+    const candidates: PrivateOutboundCandidate[] = [];
+    if (phoneWid) {
+      candidates.push({ addressMode: 'pn', chatId: phoneWid });
+    }
+    if (lidWid) {
+      candidates.push({ addressMode: 'lid', chatId: lidWid });
+    }
+    for (const alias of aliases) {
+      if (!isPrivateWid(alias) || alias === phoneWid || alias === lidWid) {
+        continue;
+      }
+      candidates.push({ addressMode: 'direct', chatId: alias });
+    }
+    if (candidates.length === 0) {
+      candidates.push({ addressMode: addressModeForWid(requestedChatId), chatId: requestedChatId });
+    }
+
+    const ordered = uniqueCandidates(candidates);
+    const requiredRemoteChatId = options?.requiredRemoteChatId;
+    if (!requiredRemoteChatId) {
+      return ordered;
+    }
+    const matching = ordered.filter((candidate) => candidate.chatId === requiredRemoteChatId);
+    if (matching.length > 0) {
+      return matching;
+    }
+    return [{ addressMode: addressModeForWid(requiredRemoteChatId), chatId: requiredRemoteChatId }];
   }
 
   private async ensureDaemon(): Promise<void> {
@@ -663,18 +885,6 @@ function listenAddressFromBaseUrl(baseUrl: string): string {
   return `${parsed.hostname}:${port}`;
 }
 
-function hasSendTextOptionsRequiringContext(options: SendTextOptions): boolean {
-  return !!(
-    options.quotePolicy
-    || options.quotedMessageId
-    || (options.mentionedWids && options.mentionedWids.length > 0)
-    || options.requiredRemoteChatId
-    || options.waitForServerAck
-    || options.deliveryAckTimeoutMs
-    || options.privateDeliveryFallback
-  );
-}
-
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
   const chatId = message.chatId || fallbackChatId;
   return {
@@ -693,6 +903,131 @@ function normalizeHistoryPreparationWaitMs(value: number | undefined): number {
     return 1500;
   }
   return Math.max(0, Math.floor(value));
+}
+
+function rpcSendContext(options?: SendTextOptions | undefined): RpcSendContext {
+  const policy = options?.quotePolicy ?? quotePolicyFromQuotedMessageId(options?.quotedMessageId);
+  const quotedMessageId = quotedMessageIdFromQuotePolicy(policy);
+  return {
+    ...(quotedMessageId ? { quotedMessageId } : {}),
+    ...(policy?.mode === 'required' ? { quoteRequired: true } : {}),
+    ...(options?.mentionedWids?.length ? { mentionedWids: uniqueStrings(options.mentionedWids) } : {})
+  };
+}
+
+function fallbackVerifyOptions(options?: SendTextOptions | undefined): SendTextOptions {
+  return {
+    waitForServerAck: options?.waitForServerAck ?? true,
+    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {})
+  };
+}
+
+function verifyOutboundSendResult(
+  operation: string,
+  requestedChatId: string,
+  result: OutboundSendResult,
+  options?: SendTextOptions | undefined
+): OutboundSendResult {
+  const requiredRemoteChatId = options?.requiredRemoteChatId;
+  if (requiredRemoteChatId) {
+    if (!result.messageId) {
+      throw new Error(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
+    }
+    if (!result.remoteChatId) {
+      throw new Error(`${operation} could not verify the WhatsApp remote for ${result.messageId}; expected ${requiredRemoteChatId}.`);
+    }
+    if (result.remoteChatId !== requiredRemoteChatId) {
+      throw new Error(`${operation} returned remote ${result.remoteChatId} for ${requestedChatId}; expected ${requiredRemoteChatId}.`);
+    }
+  }
+  return options?.waitForServerAck
+    ? { ...result, ack: result.ack ?? 1 }
+    : result;
+}
+
+function withPrivateSendMetadata(
+  result: OutboundSendResult,
+  candidate: PrivateOutboundCandidate,
+  attempts: OutboundSendAttempt[],
+  requestedChatId: string
+): OutboundSendResult {
+  if (!isPrivateWid(requestedChatId)) {
+    return result;
+  }
+  return {
+    ...result,
+    addressMode: candidate.addressMode,
+    deliveryChatId: candidate.chatId,
+    attempts: [...attempts]
+  };
+}
+
+function outboundAttemptFieldsFromResult(result: OutboundSendResult | undefined): Partial<OutboundSendAttempt> {
+  return {
+    ...(result?.messageId ? { messageId: result.messageId } : {}),
+    ...(result?.remoteChatId ? { remoteChatId: result.remoteChatId } : {}),
+    ...(result?.ack !== undefined ? { ack: result.ack } : {})
+  };
+}
+
+function privateDeliveryFailureMessage(
+  operation: string,
+  requestedChatId: string,
+  attempts: OutboundSendAttempt[],
+  lastError: unknown
+): string {
+  if (attempts.length === 0) {
+    return errorMessage(lastError);
+  }
+  const details = attempts
+    .map((attempt) => {
+      const id = attempt.messageId ? ` message=${attempt.messageId}` : '';
+      const remote = attempt.remoteChatId ? ` remote=${attempt.remoteChatId}` : '';
+      const ack = attempt.ack !== undefined ? ` ack=${attempt.ack}` : '';
+      const error = attempt.error ? ` error=${attempt.error}` : '';
+      return `${attempt.addressMode}:${attempt.chatId}${id}${remote}${ack}${error}`;
+    })
+    .join('; ');
+  return `${operation} failed for ${requestedChatId}; attempts: ${details}`;
+}
+
+function uniqueCandidates(candidates: PrivateOutboundCandidate[]): PrivateOutboundCandidate[] {
+  const seen = new Set<string>();
+  const unique: PrivateOutboundCandidate[] = [];
+  for (const candidate of candidates) {
+    if (!candidate.chatId || seen.has(candidate.chatId)) {
+      continue;
+    }
+    seen.add(candidate.chatId);
+    unique.push(candidate);
+  }
+  return unique;
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function addressModeForWid(wid: string): OutboundAddressMode {
+  if (isPhoneWid(wid)) {
+    return 'pn';
+  }
+  if (isLidWid(wid)) {
+    return 'lid';
+  }
+  return 'direct';
+}
+
+function isPrivateWid(wid: string): boolean {
+  return isPhoneWid(wid) || isLidWid(wid);
+}
+
+function isPhoneWid(wid: string): boolean {
+  return wid.endsWith('@c.us');
+}
+
+function isLidWid(wid: string): boolean {
+  return wid.endsWith('@lid');
 }
 
 function errorMessage(error: unknown): string {

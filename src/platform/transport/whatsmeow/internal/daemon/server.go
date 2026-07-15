@@ -284,7 +284,19 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	response, err := client.SendMessage(r.Context(), chat, &waE2E.Message{Conversation: proto.String(request.Text)})
+	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, request.MentionedWIDs)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	message := &waE2E.Message{Conversation: proto.String(request.Text)}
+	if contextInfo != nil {
+		message = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+			Text:        proto.String(request.Text),
+			ContextInfo: contextInfo,
+		}}
+	}
+	response, err := client.SendMessage(r.Context(), chat, message)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1083,6 +1095,34 @@ func parseSerializedMessageID(raw string) (parsedSerializedMessageID, error) {
 	}, nil
 }
 
+func sendContextInfo(quotedMessageID string, quoteRequired bool, mentionedWIDs []string) (*waE2E.ContextInfo, error) {
+	mentions := uniqueNonEmpty(mentionedWIDs)
+	quotedMessageID = strings.TrimSpace(quotedMessageID)
+	if quotedMessageID == "" && len(mentions) == 0 {
+		return nil, nil
+	}
+	contextInfo := &waE2E.ContextInfo{}
+	if len(mentions) > 0 {
+		contextInfo.MentionedJID = mentions
+	}
+	if quotedMessageID == "" {
+		return contextInfo, nil
+	}
+	quoted, err := parseSerializedMessageID(quotedMessageID)
+	if err != nil {
+		if quoteRequired {
+			return nil, err
+		}
+		return contextInfo, nil
+	}
+	contextInfo.StanzaID = proto.String(quoted.stanzaID)
+	contextInfo.RemoteJID = proto.String(quoted.chat.String())
+	if !quoted.sender.IsEmpty() {
+		contextInfo.Participant = proto.String(quoted.sender.String())
+	}
+	return contextInfo, nil
+}
+
 func (s *Server) storeMessage(event *events.Message, history bool) (rpc.NormalizedMessage, bool) {
 	normalized := s.normalizeMessage(event, history)
 	if normalized.ID == "" || normalized.ChatID == "" {
@@ -1722,7 +1762,12 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid media data: %v", err))
 		return
 	}
-	message, err := buildMediaMessage(r.Context(), client, request, data, forceDocument || request.ForceDocument)
+	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, request.MentionedWIDs)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	message, err := buildMediaMessage(r.Context(), client, request, data, forceDocument || request.ForceDocument, contextInfo)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1735,7 +1780,7 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
 }
 
-func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rpc.SendMediaRequest, data []byte, forceDocument bool) (*waE2E.Message, error) {
+func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rpc.SendMediaRequest, data []byte, forceDocument bool, contextInfo *waE2E.ContextInfo) (*waE2E.Message, error) {
 	if !forceDocument && strings.HasPrefix(request.MimeType, "image/") {
 		upload, err := client.Upload(ctx, data, whatsmeow.MediaImage)
 		if err != nil {
@@ -1745,6 +1790,7 @@ func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rp
 			URL:           proto.String(upload.URL),
 			Mimetype:      proto.String(request.MimeType),
 			Caption:       optionalString(request.Caption),
+			ContextInfo:   contextInfo,
 			FileSHA256:    upload.FileSHA256,
 			FileLength:    proto.Uint64(upload.FileLength),
 			MediaKey:      upload.MediaKey,
@@ -1761,6 +1807,7 @@ func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rp
 			URL:           proto.String(upload.URL),
 			Mimetype:      proto.String(request.MimeType),
 			Caption:       optionalString(request.Caption),
+			ContextInfo:   contextInfo,
 			FileSHA256:    upload.FileSHA256,
 			FileLength:    proto.Uint64(upload.FileLength),
 			MediaKey:      upload.MediaKey,
@@ -1778,6 +1825,7 @@ func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rp
 		Title:         optionalString(request.Filename),
 		FileName:      optionalString(request.Filename),
 		Caption:       optionalString(request.Caption),
+		ContextInfo:   contextInfo,
 		FileSHA256:    upload.FileSHA256,
 		FileLength:    proto.Uint64(upload.FileLength),
 		MediaKey:      upload.MediaKey,

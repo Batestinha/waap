@@ -40,14 +40,33 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it('refuses text sends that need unmigrated quote context', async () => {
-    const fetchImpl = vi.fn<typeof fetch>();
+  it('sends text with quote and mention context through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'true_group@g.us_reply_bot@lid',
+      remoteChatId: 'group@g.us',
+      addressMode: 'direct'
+    }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.sendText('user@c.us', 'hello', {
-      quotePolicy: requiredQuotePolicy('quoted-msg')
-    })).rejects.toThrow(/quote/);
-    expect(fetchImpl).not.toHaveBeenCalled();
+    await expect(adapter.sendText('group@g.us', 'hello', {
+      quotePolicy: requiredQuotePolicy('false_group@g.us_quoted_member@lid'),
+      mentionedWids: ['member@lid'],
+      waitForServerAck: true
+    })).resolves.toMatchObject({
+      messageId: 'true_group@g.us_reply_bot@lid',
+      ack: 1
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/text', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: 'group@g.us',
+        text: 'hello',
+        quotedMessageId: 'false_group@g.us_quoted_member@lid',
+        quoteRequired: true,
+        mentionedWids: ['member@lid']
+      })
+    }));
   });
 
   it('sends numbered polls through the daemon RPC API', async () => {
@@ -259,14 +278,16 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it('does not advertise plain text sends for hybrid routing yet', () => {
+  it('advertises contextual sends for hybrid routing', () => {
     const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'silent', 'hybrid');
 
     expect(provider.capabilities.has('getGroupParticipants')).toBe(true);
     expect(provider.capabilities.has('getChatMessages')).toBe(true);
+    expect(provider.capabilities.has('sendText')).toBe(true);
     expect(provider.capabilities.has('sendPoll')).toBe(true);
+    expect(provider.capabilities.has('sendMedia')).toBe(true);
+    expect(provider.capabilities.has('sendDocument')).toBe(true);
     expect(provider.capabilities.has('deleteMessage')).toBe(true);
-    expect(provider.capabilities.has('sendText')).toBe(false);
   });
 });
 

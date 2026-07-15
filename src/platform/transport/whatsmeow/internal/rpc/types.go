@@ -45,8 +45,11 @@ type ErrorResponse struct {
 }
 
 type SendTextRequest struct {
-	ChatID string `json:"chatId"`
-	Text   string `json:"text"`
+	ChatID          string   `json:"chatId"`
+	Text            string   `json:"text"`
+	QuotedMessageID string   `json:"quotedMessageId,omitempty"`
+	QuoteRequired   bool     `json:"quoteRequired,omitempty"`
+	MentionedWIDs   []string `json:"mentionedWids,omitempty"`
 }
 
 type SendPollRequest struct {
@@ -57,12 +60,15 @@ type SendPollRequest struct {
 }
 
 type SendMediaRequest struct {
-	ChatID        string `json:"chatId"`
-	Filename      string `json:"filename"`
-	MimeType      string `json:"mimeType"`
-	DataBase64    string `json:"dataBase64"`
-	Caption       string `json:"caption,omitempty"`
-	ForceDocument bool   `json:"forceDocument,omitempty"`
+	ChatID          string   `json:"chatId"`
+	Filename        string   `json:"filename"`
+	MimeType        string   `json:"mimeType"`
+	DataBase64      string   `json:"dataBase64"`
+	Caption         string   `json:"caption,omitempty"`
+	ForceDocument   bool     `json:"forceDocument,omitempty"`
+	QuotedMessageID string   `json:"quotedMessageId,omitempty"`
+	QuoteRequired   bool     `json:"quoteRequired,omitempty"`
+	MentionedWIDs   []string `json:"mentionedWids,omitempty"`
 }
 
 type ChatRequest struct {

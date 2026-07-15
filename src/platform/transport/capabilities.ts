@@ -146,8 +146,11 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'start',
   'stop',
+  'sendText',
   'sendPoll',
   'validatePollContent',
+  'sendMedia',
+  'sendDocument',
   'deleteMessage',
   'syncChatHistory',
   'prepareChatHistoryForArchive',
