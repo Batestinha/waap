@@ -11,6 +11,10 @@ const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
 });
 
+const transportProviderParamsSchema = envFileParamsSchema.extend({
+  providerId: z.enum(['whatsmeow'])
+});
+
 const sessionIdParamsSchema = z.object({
   sessionId: z.string().min(1)
 });
@@ -25,6 +29,11 @@ const accountRouteParamsSchema = accountIdParamsSchema.extend({
 
 const profileActionBodySchema = z.object({
   settings: z.unknown().optional()
+});
+
+const transportPairingCodeBodySchema = z.object({
+  phoneNumber: z.string().trim().optional(),
+  showNotification: z.boolean().optional()
 });
 
 const runtimeContextBindingIdsSchema = z.object({
@@ -611,6 +620,15 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
       server.get('/api/v1/profiles/:envFile/whatsapp-connection', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
         return deps.profiles.whatsappConnectionStatus(decodeURIComponent(envFile));
+      });
+      server.post('/api/v1/profiles/:envFile/transport/:providerId/pairing-code', async (request) => {
+        const { envFile, providerId } = transportProviderParamsSchema.parse(request.params);
+        const profile = await deps.profiles.profileState(decodeURIComponent(envFile));
+        return deps.operations.executeOperatorConsoleAction('whatsapp.transport.pairing.request', {
+          ...transportPairingCodeBodySchema.parse(request.body ?? {}),
+          providerId,
+          runtimeBindingId: profile.runtimeBindingId
+        });
       });
     }
   };

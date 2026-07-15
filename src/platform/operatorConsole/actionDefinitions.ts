@@ -289,6 +289,16 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented'
   }),
   action({
+    id: 'whatsapp.transport.pairing.request',
+    title: 'Request transport pairing code',
+    description: 'Request a pairing code for a specific WhatsApp transport provider.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'cache',
+    runtime: 'bot',
+    status: 'implemented'
+  }),
+  action({
     id: 'account.setKnownType',
     title: 'Set known account type',
     description: 'Replace an identity known-type source for operator-managed access.',

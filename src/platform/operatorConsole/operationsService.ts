@@ -1174,7 +1174,9 @@ export class OperatorConsoleOperationsService {
       throw httpError(409, `Operator-console action ${actionId} requires confirm=true.`);
     }
 
-    const runtimeBody = actionId === 'chatArchive.replayNow' ? runtimeBridgeActionBody(body) : body ?? {};
+    const runtimeBody = actionId === 'chatArchive.replayNow' || actionId === 'whatsapp.transport.pairing.request'
+      ? runtimeBridgeActionBody(body)
+      : body ?? {};
     const result = action.runtime === 'bot'
       ? await this.executeRuntimeBridgeActionForBinding(actionId, runtimeBody, (await this.resolveRuntimeContext(envelope)).runtimeBindingId)
       : await this.executeImplementedOperatorConsoleAction(actionId, body ?? {});

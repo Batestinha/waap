@@ -464,7 +464,13 @@ export interface TransportAdapter {
   start(handlers: TransportEventHandlers): Promise<void>;
   stop(): Promise<void>;
   getTransportStatus?(): Promise<TransportStatusSnapshot>;
-  requestPairingCode?(phoneNumber?: string, showNotification?: boolean, intervalMs?: number): Promise<void>;
+  requestPairingCode?(phoneNumber?: string, showNotification?: boolean, intervalMs?: number): Promise<string | void>;
+  requestProviderPairingCode?(
+    providerId: TransportProviderRuntimeId,
+    phoneNumber?: string,
+    showNotification?: boolean,
+    intervalMs?: number
+  ): Promise<string | void>;
   unpair?(): Promise<void>;
   sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult>;
   sendPoll(

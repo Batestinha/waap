@@ -1282,14 +1282,27 @@ function SessionRuntimeControls(props: {
           </Button>
         </Space>
         <AsyncBoundary state={connectionState}>
-          {(connection) => <RuntimeTransportStatus connection={connection} />}
+          {(connection) => (
+            <RuntimeTransportStatus
+              profile={props.profile}
+              connection={connection}
+              onPairingRequested={() => {
+                connectionState.reload();
+                props.onChanged();
+              }}
+            />
+          )}
         </AsyncBoundary>
       </Space>
     </Card>
   );
 }
 
-function RuntimeTransportStatus(props: { connection: WhatsappConnectionState }): ReactElement {
+function RuntimeTransportStatus(props: {
+  profile: BotProfileState;
+  connection: WhatsappConnectionState;
+  onPairingRequested: () => void;
+}): ReactElement {
   const status = props.connection.runtimeStatus;
   if (!status) {
     return (
@@ -1301,7 +1314,18 @@ function RuntimeTransportStatus(props: { connection: WhatsappConnectionState }):
       />
     );
   }
-  return <TransportStatusSnapshotView status={status.transport} whatsappReady={status.whatsappReady} runtime={status.runtime} />;
+  const whatsmeow = status.transport.components.find((component) => component.providerId === 'whatsmeow');
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      <TransportStatusSnapshotView status={status.transport} whatsappReady={status.whatsappReady} runtime={status.runtime} />
+      {whatsmeow && !whatsmeow.ready ? (
+        <WhatsmeowPairingCodeControl
+          envFile={props.profile.envFile}
+          onPairingRequested={props.onPairingRequested}
+        />
+      ) : null}
+    </Space>
+  );
 }
 
 function TransportStatusSnapshotView(props: {
@@ -1360,6 +1384,50 @@ function transportProviderLabel(providerId: string): string {
     return 'whatsmeow';
   }
   return 'Mock';
+}
+
+function WhatsmeowPairingCodeControl(props: {
+  envFile: string;
+  onPairingRequested: () => void;
+}): ReactElement {
+  const { message } = App.useApp();
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [pairingCode, setPairingCode] = useState('');
+  const requestPairingCode = async () => {
+    try {
+      const result = await api<{ result?: { code?: string | undefined } }>(
+        `/api/v1/profiles/${encodeURIComponent(props.envFile)}/transport/whatsmeow/pairing-code`,
+        {
+          method: 'POST',
+          bodyJson: { phoneNumber }
+        }
+      );
+      const code = result.result?.code ?? '';
+      setPairingCode(code);
+      message.success('Whatsmeow pairing code requested.');
+      props.onPairingRequested();
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+  };
+  return (
+    <Space direction="vertical" size="small" className="full-width">
+      <Typography.Text strong>Whatsmeow pairing code</Typography.Text>
+      <div className="pairing-code-request-row">
+        <Input
+          value={phoneNumber}
+          onChange={(event) => setPhoneNumber(event.target.value)}
+          placeholder="Phone number with country code"
+        />
+        <Button type="primary" icon={<RefreshCw size={15} />} onClick={() => void requestPairingCode()} disabled={!phoneNumber.trim()}>
+          Request code
+        </Button>
+      </div>
+      <Descriptions bordered size="small" column={1}>
+        <Descriptions.Item label="Pairing code">{pairingCode || 'Unset'}</Descriptions.Item>
+      </Descriptions>
+    </Space>
+  );
 }
 
 function SharedProfileSettingsFields(): ReactElement {

@@ -124,6 +124,19 @@ class TransportRouterCore {
     };
   }
 
+  async requestProviderPairingCode(
+    providerId: TransportProviderRuntimeId,
+    phoneNumber?: string,
+    showNotification?: boolean,
+    intervalMs?: number
+  ): Promise<string | void> {
+    const provider = this.providers.find((entry) => entry.id === providerId);
+    if (!provider || typeof provider.adapter.requestPairingCode !== 'function') {
+      throw new TransportCapabilityError('requestPairingCode', this.providers.map((entry) => entry.id));
+    }
+    return provider.adapter.requestPairingCode(phoneNumber, showNotification, intervalMs);
+  }
+
   async invoke(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {
     if (methodName === 'start') {
       return this.start(args[0] as TransportEventHandlers);

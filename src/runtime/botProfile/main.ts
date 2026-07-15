@@ -1646,6 +1646,12 @@ const runtimeActionSchemas = {
     until: z.string().trim().datetime().optional(),
     fromMe: z.boolean().optional()
   }).strict(),
+  transportPairingCode: z.object({
+    providerId: z.enum(['whatsmeow']),
+    phoneNumber: z.string().trim().optional(),
+    showNotification: z.boolean().optional(),
+    intervalMs: z.number().int().positive().optional()
+  }).strict(),
   officialEventsAdopt: z.object({
     scopeId: z.string().trim().min(1),
     mode: z.enum(['poll', 'group']),
@@ -1977,6 +1983,23 @@ function createRuntimeAdminActions(input: {
           }
           await input.transport.requestPairingCode();
           return { requested: true };
+        case 'whatsapp.transport.pairing.request': {
+          const parsed = runtimeActionSchemas.transportPairingCode.parse(body);
+          if (!input.transport.requestProviderPairingCode) {
+            throw httpError(501, 'Current transport does not support provider-specific pairing-code requests.');
+          }
+          const code = await input.transport.requestProviderPairingCode(
+            parsed.providerId,
+            parsed.phoneNumber,
+            parsed.showNotification,
+            parsed.intervalMs
+          );
+          return {
+            requested: true,
+            providerId: parsed.providerId,
+            ...(typeof code === 'string' && code ? { code } : {})
+          };
+        }
         case 'whatsapp.session.unpair': {
           if (!input.transport.unpair) {
             throw httpError(501, 'Current transport does not support WhatsApp unpair.');

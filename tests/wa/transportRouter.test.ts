@@ -53,6 +53,31 @@ describe('createTransportRouter', () => {
     expect(transport.requestPairingCode).toBeUndefined();
   });
 
+  it('routes provider-specific pairing code requests to the selected provider', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const webFallback = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'requestPairingCode']),
+        eventMode: 'silent'
+      },
+      {
+        id: 'web',
+        adapter: webFallback,
+        capabilities: transportCapabilitySet(['start', 'stop', 'requestPairingCode']),
+        eventMode: 'full'
+      }
+    ], { mode: 'hybrid' });
+
+    const code = await transport.requestProviderPairingCode?.('whatsmeow', '+351 999 000 111');
+
+    expect(code).toBe('PAIR1234');
+    expect(primary.calls).toEqual(['requestPairingCode:+351 999 000 111']);
+    expect(webFallback.calls).toEqual([]);
+  });
+
   it('throws a capability error for unsupported required methods', async () => {
     const primary = new RecordingTransport('primary@mock');
     const transport = createTransportRouter([
@@ -188,6 +213,11 @@ class RecordingTransport extends MockTransportAdapter {
       throw this.options.sendTextError;
     }
     return super.sendText(chatId, text, options);
+  }
+
+  async requestPairingCode(phoneNumber?: string): Promise<string> {
+    this.calls.push(`requestPairingCode:${phoneNumber ?? ''}`);
+    return 'PAIR1234';
   }
 
   override async getTransportStatus(): Promise<TransportStatusSnapshot> {

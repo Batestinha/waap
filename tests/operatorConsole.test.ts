@@ -883,6 +883,46 @@ describe('operator console', () => {
     expect(profiles.whatsappConnectionStatus).toHaveBeenCalledWith('.env.bot-a');
   });
 
+  it('requests whatsmeow pairing codes through the selected profile runtime bridge', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const profiles = {
+      profileState: vi.fn(async (envFile: string) => ({
+        envFile,
+        runtimeBindingId: 'binding-a'
+      }))
+    };
+    const operations = {
+      executeOperatorConsoleAction: vi.fn(async (actionId: string, body: unknown) => ({ ok: true, actionId, body }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      profiles: profiles as never,
+      operations: operations as never
+    });
+
+    const headers = await authenticatedHeaders(server);
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/profiles/.env.bot-a/transport/whatsmeow/pairing-code',
+      headers,
+      payload: { phoneNumber: '+351 999 000 111' }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(operations.executeOperatorConsoleAction).toHaveBeenCalledWith('whatsapp.transport.pairing.request', {
+      providerId: 'whatsmeow',
+      phoneNumber: '+351 999 000 111',
+      runtimeBindingId: 'binding-a'
+    });
+  });
+
   it('serves chat archive HTML view inline and downloads as attachments', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -986,6 +1026,8 @@ describe('operator console', () => {
     expect(app).toContain('Bot Container');
     expect(app).toContain('Hybrid fallback active');
     expect(app).toContain('Transport mode');
+    expect(app).toContain('Whatsmeow pairing code');
+    expect(app).toContain('/transport/whatsmeow/pairing-code');
     expect(app).toContain('Start bot');
     expect(app).toContain("/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/${action}");
     expect(app).toContain("void requestRuntimeAction('start')");

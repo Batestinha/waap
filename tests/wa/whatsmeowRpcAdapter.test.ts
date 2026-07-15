@@ -73,6 +73,21 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.sendText('user@c.us', 'hello')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
   });
 
+  it('returns pairing codes from the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ code: 'ABCD1234' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.requestPairingCode('+351 999 000 111', true)).resolves.toBe('ABCD1234');
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/pairing-code', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        phoneNumber: '351999000111',
+        showNotification: true
+      })
+    }));
+  });
+
   it('sends text with quote and mention context through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'true_group@g.us_reply_bot@lid',
