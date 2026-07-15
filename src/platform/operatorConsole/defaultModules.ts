@@ -12,7 +12,7 @@ const envFileParamsSchema = z.object({
 });
 
 const transportProviderParamsSchema = envFileParamsSchema.extend({
-  providerId: z.enum(['whatsmeow'])
+  providerId: z.enum(['web', 'whatsmeow'])
 });
 
 const sessionIdParamsSchema = z.object({

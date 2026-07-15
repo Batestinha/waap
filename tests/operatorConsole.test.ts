@@ -883,7 +883,7 @@ describe('operator console', () => {
     expect(profiles.whatsappConnectionStatus).toHaveBeenCalledWith('.env.bot-a');
   });
 
-  it('requests whatsmeow pairing codes through the selected profile runtime bridge', async () => {
+  it('requests transport pairing codes through the selected profile runtime bridge', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -907,18 +907,32 @@ describe('operator console', () => {
     });
 
     const headers = await authenticatedHeaders(server);
-    const response = await server.inject({
-      method: 'POST',
-      url: '/api/v1/profiles/.env.bot-a/transport/whatsmeow/pairing-code',
-      headers,
-      payload: { phoneNumber: '+351 999 000 111' }
-    });
+    const [whatsmeowResponse, webResponse] = await Promise.all([
+      server.inject({
+        method: 'POST',
+        url: '/api/v1/profiles/.env.bot-a/transport/whatsmeow/pairing-code',
+        headers,
+        payload: { phoneNumber: '+351 999 000 111' }
+      }),
+      server.inject({
+        method: 'POST',
+        url: '/api/v1/profiles/.env.bot-a/transport/web/pairing-code',
+        headers,
+        payload: { phoneNumber: '+351 999 000 222' }
+      })
+    ]);
     await server.close();
 
-    expect(response.statusCode).toBe(200);
+    expect(whatsmeowResponse.statusCode).toBe(200);
+    expect(webResponse.statusCode).toBe(200);
     expect(operations.executeOperatorConsoleAction).toHaveBeenCalledWith('whatsapp.transport.pairing.request', {
       providerId: 'whatsmeow',
       phoneNumber: '+351 999 000 111',
+      runtimeBindingId: 'binding-a'
+    });
+    expect(operations.executeOperatorConsoleAction).toHaveBeenCalledWith('whatsapp.transport.pairing.request', {
+      providerId: 'web',
+      phoneNumber: '+351 999 000 222',
       runtimeBindingId: 'binding-a'
     });
   });
@@ -1024,10 +1038,14 @@ describe('operator console', () => {
     expect(app).not.toContain("path ?? '/api/v1/health'");
     expect(app).toContain('Bot Presets');
     expect(app).toContain('Bot Container');
+    expect(app).toContain('SelectedProfileLinkPanel');
     expect(app).toContain('Hybrid fallback active');
     expect(app).toContain('Transport mode');
-    expect(app).toContain('Whatsmeow pairing code');
-    expect(app).toContain('/transport/whatsmeow/pairing-code');
+    expect(app).toContain('Runtime QR Code');
+    expect(app).toContain('providerSupportsPairingCode');
+    expect(app).toContain('PairingCodeRequestPanel');
+    expect(app).toContain('/transport/${encodeURIComponent(provider.providerId)}/pairing-code');
+    expect(app).not.toContain("label: 'Bot Settings'");
     expect(app).toContain('Start bot');
     expect(app).toContain("/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/${action}");
     expect(app).toContain("void requestRuntimeAction('start')");

@@ -1647,7 +1647,7 @@ const runtimeActionSchemas = {
     fromMe: z.boolean().optional()
   }).strict(),
   transportPairingCode: z.object({
-    providerId: z.enum(['whatsmeow']),
+    providerId: z.enum(['web', 'whatsmeow']),
     phoneNumber: z.string().trim().optional(),
     showNotification: z.boolean().optional(),
     intervalMs: z.number().int().positive().optional()
