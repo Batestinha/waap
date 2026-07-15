@@ -147,7 +147,13 @@ describe('official.nl-assistant', () => {
   });
 
   it('sends configured acknowledgement text for accepted command requests', async () => {
-    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
+    const order: string[] = [];
+    const model: AssistantModel = {
+      decide: vi.fn(async () => {
+        order.push('model');
+        return { kind: 'final', text: 'assistant answer' };
+      })
+    };
     const harness = assistantHarness({
       config: {
         enabled: true,
@@ -156,7 +162,8 @@ describe('official.nl-assistant', () => {
           text: 'Working on that now.'
         }
       },
-      model
+      model,
+      onAssistantStatusText: () => order.push('ack')
     });
 
     await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
@@ -175,6 +182,7 @@ describe('official.nl-assistant', () => {
         })
       })
     ]);
+    expect(order).toEqual(['ack', 'model']);
   });
 
   it('does not send acknowledgement text for quota-blocked requests', async () => {
@@ -1476,6 +1484,7 @@ function assistantHarness(input: {
   executeAssistantToolPluginActions?: ReturnType<typeof vi.fn> | undefined;
   assistantPlatformContext?: (() => Promise<{ summaries: string[] }>) | undefined;
   assistantRunRegistry?: AssistantRunRegistry | undefined;
+  onAssistantStatusText?: (() => void) | undefined;
 } = {}) {
   const guard = {
     authorize: vi.fn().mockResolvedValue({
@@ -1559,6 +1568,7 @@ function assistantHarness(input: {
     assistantPlatformContext: input.assistantPlatformContext ?? (async () => ({ summaries: [] })),
     ...(input.assistantRunRegistry ? { assistantRunRegistry: input.assistantRunRegistry } : {}),
     sendAssistantStatusText: async (status) => {
+      input.onAssistantStatusText?.();
       await transport.sendText(status.chatId, status.text, {
         ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
       });

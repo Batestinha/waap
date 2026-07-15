@@ -254,9 +254,6 @@ async function askAssistantWithSignal(
     };
   }
 
-  await sendAcknowledgement(input, assistantConfig, translate, signal);
-  throwIfAborted(signal);
-
   await input.runtime.rememberQuoteThreadMessage?.({
     scopeId: input.scopeId,
     message: input.message,
@@ -301,6 +298,7 @@ async function askAssistantWithSignal(
     model,
     ...(signal ? { signal } : {}),
     cancelledText: translate?.('official.nl-assistant.cancelled', {}) ?? 'Assistant request cancelled.',
+    beforeFirstModelTurn: () => sendAcknowledgement(input, assistantConfig, translate, signal),
     executeTool: async (call) => {
       const executed = await executeAssistantToolCall({
         call,

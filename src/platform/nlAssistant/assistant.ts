@@ -54,6 +54,7 @@ export interface AssistantRunInput {
   maxSteps?: number | undefined;
   signal?: AbortSignal | undefined;
   cancelledText?: string | undefined;
+  beforeFirstModelTurn?: (() => Promise<void>) | undefined;
 }
 
 export interface AssistantRunResult {
@@ -66,10 +67,16 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
   const model = input.model ?? createAssistantModel(input.config);
   const history: AssistantTurnHistoryEntry[] = [];
   const maxSteps = input.maxSteps ?? MAX_ASSISTANT_STEPS;
+  let beforeFirstModelTurnCalled = false;
 
   try {
     for (let step = 0; step < maxSteps; step += 1) {
       throwIfAborted(input.signal);
+      if (!beforeFirstModelTurnCalled) {
+        beforeFirstModelTurnCalled = true;
+        await input.beforeFirstModelTurn?.();
+        throwIfAborted(input.signal);
+      }
       const turn = parseAssistantModelTurn(await model.decide({
         question: input.question,
         context: input.context,
