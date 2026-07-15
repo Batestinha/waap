@@ -40,6 +40,7 @@ var supportedMethods = []string{
 	"sendMedia",
 	"sendDocument",
 	"deleteMessage",
+	"downloadMedia",
 	"getCurrentBotWid",
 	"syncChatHistory",
 	"prepareChatHistoryForArchive",
@@ -95,6 +96,7 @@ type Server struct {
 type journalMessage struct {
 	message rpc.NormalizedMessage
 	info    types.MessageInfo
+	raw     *waE2E.Message
 }
 
 func NewServer(config Config) *Server {
@@ -119,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/send/media", s.handleSendMedia)
 	mux.HandleFunc("POST /v1/send/document", s.handleSendDocument)
 	mux.HandleFunc("POST /v1/messages/delete", s.handleDeleteMessage)
+	mux.HandleFunc("GET /v1/messages/{messageId}/media", s.handleDownloadMedia)
 	mux.HandleFunc("POST /v1/chats/history-sync", s.handleSyncChatHistory)
 	mux.HandleFunc("GET /v1/chats/{jid}/messages", s.handleChatMessages)
 	mux.HandleFunc("GET /v1/groups", s.handleKnownGroups)
@@ -377,6 +380,46 @@ func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDownloadMedia(w http.ResponseWriter, r *http.Request) {
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	entry, ok, err := s.journalMessageByID(r.PathValue("messageId"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !ok || entry.raw == nil || !entry.message.HasMedia {
+		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
+		return
+	}
+	data, err := client.DownloadAny(r.Context(), entry.raw)
+	if err != nil {
+		if errors.Is(err, whatsmeow.ErrNothingDownloadableFound) {
+			writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	mimeType := entry.message.MediaMimeType
+	filename := ""
+	if entry.message.Media != nil {
+		if mimeType == "" {
+			mimeType = entry.message.Media.MimeType
+		}
+		filename = entry.message.Media.Filename
+	}
+	writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{
+		Found:      true,
+		Filename:   filename,
+		MimeType:   mimeType,
+		DataBase64: base64.StdEncoding.EncodeToString(data),
+	})
 }
 
 func (s *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
@@ -1133,12 +1176,12 @@ func (s *Server) storeMessage(event *events.Message, history bool) (rpc.Normaliz
 	existing := s.messages[normalized.ChatID]
 	for idx, entry := range existing {
 		if entry.message.ID == normalized.ID {
-			existing[idx] = journalMessage{message: normalized, info: event.Info}
+			existing[idx] = journalMessage{message: normalized, info: event.Info, raw: event.Message}
 			s.messages[normalized.ChatID] = existing
 			return normalized, true
 		}
 	}
-	existing = append(existing, journalMessage{message: normalized, info: event.Info})
+	existing = append(existing, journalMessage{message: normalized, info: event.Info, raw: event.Message})
 	if len(existing) > 2000 {
 		existing = existing[len(existing)-2000:]
 	}
@@ -1190,6 +1233,21 @@ func (s *Server) chatMessages(chatID string, limit int, fromMe bool, hasFromMe b
 		}
 	}
 	return messages, nil
+}
+
+func (s *Server) journalMessageByID(messageID string) (journalMessage, bool, error) {
+	parsed, err := parseSerializedMessageID(messageID)
+	if err != nil {
+		return journalMessage{}, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.messages[parsed.chat.String()] {
+		if entry.message.ID == strings.TrimSpace(messageID) {
+			return entry, true, nil
+		}
+	}
+	return journalMessage{}, false, nil
 }
 
 func (s *Server) oldestMessageInfo(chatID string) (types.MessageInfo, bool, error) {

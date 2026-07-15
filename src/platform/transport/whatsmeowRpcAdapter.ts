@@ -111,6 +111,13 @@ interface SyncChatHistoryResponse {
   error?: string | undefined;
 }
 
+interface DownloadedMediaResponse {
+  found: boolean;
+  filename?: string | undefined;
+  mimeType?: string | undefined;
+  dataBase64?: string | undefined;
+}
+
 interface RpcSendContext {
   quotedMessageId?: string | undefined;
   quoteRequired?: boolean | undefined;
@@ -298,8 +305,26 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       .sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime());
   }
 
-  getQuotedMessageChain(_message: NormalizedMessage, _options?: QuotedMessageChainOptions): Promise<NormalizedMessage[]> {
-    return this.unsupported('getQuotedMessageChain');
+  async getQuotedMessageChain(message: NormalizedMessage, options: QuotedMessageChainOptions = {}): Promise<NormalizedMessage[]> {
+    const maxDepth = Math.max(0, Math.floor(options.maxDepth ?? 6));
+    if (!message.quotedMsgId || maxDepth === 0) {
+      return [];
+    }
+    let messages = await this.getChatMessages(message.chatId, {
+      limit: options.fetchLimit ?? 80
+    });
+    let chain = quotedMessageChainFromMessages(message, messages, maxDepth);
+    if (chain.length === 0 && options.syncIfMissing) {
+      await this.syncChatHistory(message.chatId).catch((error) => {
+        logger.debug({ error, chatId: message.chatId }, 'Unable to sync chat history before whatsmeow quoted chain fallback');
+        return false;
+      });
+      messages = await this.getChatMessages(message.chatId, {
+        limit: options.fetchLimit ?? 80
+      });
+      chain = quotedMessageChainFromMessages(message, messages, maxDepth);
+    }
+    return chain;
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
@@ -368,8 +393,16 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     });
   }
 
-  downloadMedia(_messageId: string): Promise<DownloadedMedia | null> {
-    return this.unsupported('downloadMedia');
+  async downloadMedia(messageId: string): Promise<DownloadedMedia | null> {
+    const response = await this.request<DownloadedMediaResponse>('GET', `/v1/messages/${encodeURIComponent(messageId)}/media`);
+    if (!response.found || !response.dataBase64 || !response.mimeType) {
+      return null;
+    }
+    return {
+      ...(response.filename ? { filename: response.filename } : {}),
+      mimeType: response.mimeType,
+      buffer: Buffer.from(response.dataBase64, 'base64')
+    };
   }
 
   async deleteMessage(messageId: string): Promise<void> {
@@ -896,6 +929,33 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
     mentionedWids: Array.isArray(message.mentionedWids) ? message.mentionedWids : [],
     hasMedia: Boolean(message.hasMedia)
   };
+}
+
+function quotedMessageChainFromMessages(
+  message: NormalizedMessage,
+  messages: NormalizedMessage[],
+  maxDepth: number
+): NormalizedMessage[] {
+  const byId = new Map<string, NormalizedMessage>();
+  for (const candidate of messages) {
+    byId.set(candidate.id, candidate);
+  }
+  const chain: NormalizedMessage[] = [];
+  const seen = new Set<string>([message.id]);
+  let nextId: string | undefined = message.quotedMsgId;
+  for (let depth = 0; nextId && depth < maxDepth; depth += 1) {
+    if (seen.has(nextId)) {
+      break;
+    }
+    seen.add(nextId);
+    const quoted = byId.get(nextId);
+    if (!quoted || quoted.chatId !== message.chatId) {
+      break;
+    }
+    chain.push(quoted);
+    nextId = quoted.quotedMsgId;
+  }
+  return chain.reverse();
 }
 
 function normalizeHistoryPreparationWaitMs(value: number | undefined): number {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../src/platform/config/runtimeConfig';
 import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
-import { MockTransportAdapter, requiredQuotePolicy } from '../../src/platform/transport/transportTypes';
+import { MockTransportAdapter, requiredQuotePolicy, type NormalizedMessage } from '../../src/platform/transport/transportTypes';
 import { WhatsmeowRpcAdapter } from '../../src/platform/transport/whatsmeowRpcAdapter';
 
 describe('WhatsmeowRpcAdapter', () => {
@@ -224,6 +224,67 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('builds quoted message chains from daemon chat messages', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messages: [
+        rpcMessage({
+          id: 'false_group@g.us_parent_member@lid',
+          body: 'parent',
+          timestamp: '2026-07-15T09:00:00.000Z'
+        }),
+        rpcMessage({
+          id: 'false_group@g.us_quoted_member@lid',
+          body: 'quoted',
+          quotedMsgId: 'false_group@g.us_parent_member@lid',
+          timestamp: '2026-07-15T10:00:00.000Z'
+        })
+      ]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const message = normalizedMessage({
+      id: 'false_group@g.us_reply_member@lid',
+      body: 'reply',
+      quotedMsgId: 'false_group@g.us_quoted_member@lid',
+      timestamp: new Date('2026-07-15T11:00:00.000Z')
+    });
+
+    await expect(adapter.getQuotedMessageChain(message)).resolves.toMatchObject([
+      { id: 'false_group@g.us_parent_member@lid', body: 'parent' },
+      { id: 'false_group@g.us_quoted_member@lid', body: 'quoted' }
+    ]);
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/chats/group%40g.us/messages?limit=80', expect.objectContaining({
+      method: 'GET'
+    }));
+  });
+
+  it('downloads media through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      found: true,
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      dataBase64: Buffer.from('media-bytes').toString('base64')
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.downloadMedia('false_group@g.us_msg-1_member@lid')).resolves.toEqual({
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from('media-bytes')
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/messages/false_group%40g.us_msg-1_member%40lid/media', expect.objectContaining({
+      method: 'GET'
+    }));
+  });
+
+  it('returns null when daemon media is unavailable', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ found: false }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.downloadMedia('false_group@g.us_missing_member@lid')).resolves.toBeNull();
+  });
+
   it('prepares chat history through the daemon sync endpoint', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       requested: true,
@@ -287,6 +348,8 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(provider.capabilities.has('sendPoll')).toBe(true);
     expect(provider.capabilities.has('sendMedia')).toBe(true);
     expect(provider.capabilities.has('sendDocument')).toBe(true);
+    expect(provider.capabilities.has('downloadMedia')).toBe(true);
+    expect(provider.capabilities.has('getQuotedMessageChain')).toBe(true);
     expect(provider.capabilities.has('deleteMessage')).toBe(true);
   });
 });
@@ -296,6 +359,45 @@ function jsonResponse(body: unknown): Response {
     status: 200,
     headers: { 'content-type': 'application/json' }
   });
+}
+
+function rpcMessage(overrides: Omit<Partial<NormalizedMessage>, 'timestamp'> & { timestamp?: string | Date }): Record<string, unknown> {
+  const message = normalizedMessage({
+    ...overrides,
+    timestamp: normalizeTestTimestamp(overrides.timestamp)
+  });
+  return {
+    ...message,
+    timestamp: message.timestamp.toISOString()
+  };
+}
+
+function normalizedMessage(overrides: Partial<NormalizedMessage>): NormalizedMessage {
+  return {
+    id: 'false_group@g.us_msg_member@lid',
+    chatId: 'group@g.us',
+    authorWid: 'member@lid',
+    senderWid: 'member@lid',
+    fromMe: false,
+    timestamp: new Date('2026-07-15T12:00:00.000Z'),
+    type: 'chat',
+    body: 'message',
+    hasMedia: false,
+    links: [],
+    mentionedWids: [],
+    context: 'group',
+    ...overrides
+  };
+}
+
+function normalizeTestTimestamp(value: string | Date | undefined): Date {
+  if (value instanceof Date) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    return new Date(value);
+  }
+  return new Date('2026-07-15T12:00:00.000Z');
 }
 
 function config(): AppConfig {

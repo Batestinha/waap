@@ -79,6 +79,13 @@ type DeleteMessageRequest struct {
 	MessageID string `json:"messageId"`
 }
 
+type DownloadedMediaResponse struct {
+	Found      bool   `json:"found"`
+	Filename   string `json:"filename,omitempty"`
+	MimeType   string `json:"mimeType,omitempty"`
+	DataBase64 string `json:"dataBase64,omitempty"`
+}
+
 type ChatParticipantRequest struct {
 	ChatID         string `json:"chatId"`
 	ParticipantWID string `json:"participantWid"`
