@@ -32,7 +32,12 @@ import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '
 import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from '../../../platform/pluginRuntime/runtime/pluginMediaStore';
 import type { PluginRuntimeCatalog, PluginPermissionExplanation } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
-import type { GroupCapabilities, NormalizedMessage } from '../../../platform/transport/transportTypes';
+import {
+  requiredQuotePolicy,
+  type GroupCapabilities,
+  type NormalizedMessage,
+  type QuotePolicy
+} from '../../../platform/transport/transportTypes';
 import type { LocaleResolutionContext, ResolvedLocale, TranslateFn } from '../../../platform/i18n';
 import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginActions } from './auditAdapter';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
@@ -79,6 +84,7 @@ export interface AssistantConversationRuntime {
   sendStatusText?: ((input: {
     chatId: string;
     text: string;
+    quotePolicy?: QuotePolicy | undefined;
     quotedMessageId?: string | undefined;
   }) => Promise<void>) | undefined;
 }
@@ -376,6 +382,9 @@ async function sendAcknowledgement(
     await input.runtime.sendStatusText({
       chatId: input.message.chatId,
       text,
+      ...(input.message.context === 'group' ? {
+        quotePolicy: requiredQuotePolicy(input.message.id, input.message.chatId, 'assistant-acknowledgement')
+      } : {}),
       quotedMessageId: input.message.id
     });
   } catch (error) {

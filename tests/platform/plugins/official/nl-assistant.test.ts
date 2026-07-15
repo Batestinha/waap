@@ -228,7 +228,13 @@ describe('official.nl-assistant', () => {
     expect(runtime.sendAssistantStatusText).toHaveBeenCalledWith({
       chatId: 'group@g.us',
       text: 'Checking that now.',
-      quotedMessageId: expect.any(String)
+      quotePolicy: {
+        mode: 'required',
+        messageId: 'msg-1',
+        sourceChatId: 'group@g.us',
+        reason: 'assistant-acknowledgement'
+      },
+      quotedMessageId: 'msg-1'
     });
   });
 

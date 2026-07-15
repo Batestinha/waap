@@ -20,7 +20,8 @@ import type {
   GroupParticipant,
   NormalizedMessage,
   OutboundSendResult,
-  PollVoteUpdate
+  PollVoteUpdate,
+  QuotePolicy
 } from '../../transport/transportTypes';
 import type { PluginManifest } from '../manifest';
 import type { PluginDataStore } from '../manager/pluginDataStore';
@@ -172,6 +173,7 @@ export interface PluginRuntimeContext {
     groupId?: string | undefined;
     groupWid?: string | undefined;
     managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+    sourceMessage?: NormalizedMessage | undefined;
     actions: PluginAction[];
     signal?: AbortSignal | undefined;
   }): Promise<void>;
@@ -197,6 +199,7 @@ export interface PluginRuntimeContext {
   sendAssistantStatusText?(input: {
     chatId: string;
     text: string;
+    quotePolicy?: QuotePolicy | undefined;
     quotedMessageId?: string | undefined;
   }): Promise<void>;
 }

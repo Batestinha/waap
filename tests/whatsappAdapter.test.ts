@@ -1483,7 +1483,8 @@ describe('WhatsappWebJsAdapter', () => {
         content: '@351962326736 Catch up here.',
         options: {
           mentions: ['351962326736@c.us'],
-          quotedMessageId: 'quoted-message-1'
+          quotedMessageId: 'quoted-message-1',
+          ignoreQuoteErrors: true
         }
       }
     ]);
@@ -1640,6 +1641,7 @@ describe('WhatsappWebJsAdapter', () => {
       content: firstParagraph,
       options: {
         quotedMessageId: 'source-message',
+        ignoreQuoteErrors: true,
         mentions: ['123@c.us']
       }
     });
@@ -1647,10 +1649,11 @@ describe('WhatsappWebJsAdapter', () => {
       chatId: 'group@g.us',
       content: 'Second chunk',
       options: {
+        quotedMessageId: 'source-message',
+        ignoreQuoteErrors: true,
         mentions: ['123@c.us']
       }
     });
-    expect(fake.client.sentMessages[1]?.options).not.toHaveProperty('quotedMessageId');
   });
 
   it('uses cached WhatsApp messages for quoted text replies', async () => {
@@ -1683,9 +1686,35 @@ describe('WhatsappWebJsAdapter', () => {
     });
 
     expect(quoted.reply).toHaveBeenCalledWith('answer', 'group@g.us', {
+      ignoreQuoteErrors: true,
       mentions: ['user@c.us']
     });
     expect(fake.client.sentMessages).toHaveLength(0);
+  });
+
+  it('fails closed for required quoted text replies', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await adapter.sendText('group@g.us', 'answer', {
+      quotePolicy: {
+        mode: 'required',
+        messageId: 'source-message',
+        sourceChatId: 'group@g.us',
+        reason: 'test'
+      },
+      quotedMessageId: 'source-message'
+    });
+
+    expect(fake.client.sentMessages[0]).toMatchObject({
+      chatId: 'group@g.us',
+      content: 'answer',
+      options: {
+        quotedMessageId: 'source-message',
+        ignoreQuoteErrors: false
+      }
+    });
   });
 
   it('evicts old raw messages from the media lookup cache', async () => {

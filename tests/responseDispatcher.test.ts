@@ -66,7 +66,12 @@ describe('dispatchCommandResponse', () => {
     });
 
     expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
-      payload: { kind: 'text', text: 'Queued quote', quotedMessageId: 'quoted-1' }
+      payload: {
+        kind: 'text',
+        text: 'Queued quote',
+        quotePolicy: { mode: 'optional', messageId: 'quoted-1', reason: 'explicit-command-response' },
+        quotedMessageId: 'quoted-1'
+      }
     }));
 
     await dispatchCommandResponse({
@@ -81,7 +86,10 @@ describe('dispatchCommandResponse', () => {
       kind: 'text',
       payload: {
         text: 'Direct quote',
-        options: { quotedMessageId: 'quoted-2' }
+        options: {
+          quotePolicy: { mode: 'optional', messageId: 'quoted-2', reason: 'explicit-command-response' },
+          quotedMessageId: 'quoted-2'
+        }
       }
     });
   });
@@ -106,7 +114,17 @@ describe('dispatchCommandResponse', () => {
 
     expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
       chatId: 'group@g.us',
-      payload: { kind: 'text', text: 'Queued group reply', quotedMessageId: 'message-1' }
+      payload: {
+        kind: 'text',
+        text: 'Queued group reply',
+        quotePolicy: {
+          mode: 'required',
+          messageId: 'message-1',
+          sourceChatId: 'group@g.us',
+          reason: 'same-group-command-response'
+        },
+        quotedMessageId: 'message-1'
+      }
     }));
 
     await dispatchCommandResponse({
@@ -121,7 +139,15 @@ describe('dispatchCommandResponse', () => {
       kind: 'text',
       payload: {
         text: 'Direct group reply',
-        options: { quotedMessageId: 'message-1' }
+        options: {
+          quotePolicy: {
+            mode: 'required',
+            messageId: 'message-1',
+            sourceChatId: 'group@g.us',
+            reason: 'same-group-command-response'
+          },
+          quotedMessageId: 'message-1'
+        }
       }
     });
   });
@@ -182,6 +208,12 @@ describe('dispatchCommandResponse', () => {
         privateDeliveryFallback: {
           chatId: 'group@g.us',
           mentionedWids: ['351928338869@c.us'],
+          quotePolicy: {
+            mode: 'required',
+            messageId: 'message-1',
+            sourceChatId: 'group@g.us',
+            reason: 'group-private-delivery-fallback'
+          },
           quotedMessageId: 'message-1'
         }
       }

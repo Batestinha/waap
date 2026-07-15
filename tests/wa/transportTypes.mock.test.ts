@@ -107,7 +107,10 @@ describe('MockTransportAdapter plugin runtime support', () => {
       {
         chatId: 'group@g.us',
         kind: 'text',
-        payload: { text: 'Second chunk' }
+        payload: {
+          text: 'Second chunk',
+          options: { quotedMessageId: 'source-message' }
+        }
       }
     ]);
   });

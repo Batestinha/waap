@@ -40,7 +40,18 @@ describe('OutboxService', () => {
 
   it('preserves quoted message ids for queued text payloads', async () => {
     const row = outboxRow({
-      payloadJson: { kind: 'text', text: 'hello', quotedMessageId: 'quoted-1' }
+      chatId: 'group@g.us',
+      payloadJson: {
+        kind: 'text',
+        text: 'hello',
+        quotePolicy: {
+          mode: 'required',
+          messageId: 'quoted-1',
+          sourceChatId: 'group@g.us',
+          reason: 'same-group-command-response'
+        },
+        quotedMessageId: 'quoted-1'
+      }
     });
     const db = {
       outboxMessage: {
@@ -55,6 +66,12 @@ describe('OutboxService', () => {
     await expect(service.sendPending(transport)).resolves.toBe(1);
 
     expect(transport.sendText).toHaveBeenCalledWith(row.chatId, 'hello', {
+      quotePolicy: {
+        mode: 'required',
+        messageId: 'quoted-1',
+        sourceChatId: 'group@g.us',
+        reason: 'same-group-command-response'
+      },
       quotedMessageId: 'quoted-1'
     });
   });

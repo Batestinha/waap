@@ -16,7 +16,7 @@ import { isAssistantCancellation, throwIfAborted } from '../../../platform/nlAss
 import type { PluginCommandExecutionResult } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
-import type { NormalizedMessage } from '../../../platform/transport/transportTypes';
+import { requiredQuotePolicy, type NormalizedMessage, type SendTextOptions } from '../../../platform/transport/transportTypes';
 
 export const ASSISTANT_TOOL_APPROVAL_PURPOSE = 'official.nl-assistant.tool.confirm';
 
@@ -220,7 +220,8 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
     if (lock.selectedOptions.some((option) => option.id === 'cancel')) {
       await activeTransport.sendText(
         pending.chatId,
-        translate(toolContext, 'official.nl-assistant.approval.cancelled', {}, 'Assistant tool execution cancelled.')
+        translate(toolContext, 'official.nl-assistant.approval.cancelled', {}, 'Assistant tool execution cancelled.'),
+        assistantToolPendingQuoteOptions(pending)
       );
       return true;
     }
@@ -232,7 +233,8 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
           'official.nl-assistant.approval.wrongRequester',
           {},
           'Assistant tool execution was not confirmed by the original requester.'
-        )
+        ),
+        assistantToolPendingQuoteOptions(pending)
       );
       return true;
     }
@@ -284,7 +286,7 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
       pluginActions.push(...executed.pluginActions);
     }
 
-    await activeTransport.sendText(pending.chatId, approvalExecutionSummary(toolContext, results));
+    await activeTransport.sendText(pending.chatId, approvalExecutionSummary(toolContext, results), assistantToolPendingQuoteOptions(pending));
     for (const action of pluginActions) {
       if (action.type === 'audit.record') {
         await toolContext.ephemeralStore.set(
@@ -500,6 +502,19 @@ function translate(
   fallback: string
 ): string {
   return context.translate?.(key, params) ?? fallback;
+}
+
+function assistantToolPendingQuoteOptions(pending: PendingAssistantToolExecution): SendTextOptions | undefined {
+  if (!pending.message.id) {
+    return undefined;
+  }
+  if (pending.message.context === 'group' && pending.chatId === pending.message.chatId) {
+    return {
+      quotePolicy: requiredQuotePolicy(pending.message.id, pending.message.chatId, 'assistant-tool-status'),
+      quotedMessageId: pending.message.id
+    };
+  }
+  return { quotedMessageId: pending.message.id };
 }
 
 function pendingKey(id: string): string {

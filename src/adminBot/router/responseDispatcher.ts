@@ -1,5 +1,12 @@
 import type { ConversationMode, ResolvedCommandMetadata } from './commandMetadata';
-import type { NormalizedMessage, PrivateDeliveryFallback, TransportAdapter } from '../../platform/transport/transportTypes';
+import {
+  optionalQuotePolicy,
+  requiredQuotePolicy,
+  type NormalizedMessage,
+  type PrivateDeliveryFallback,
+  type QuotePolicy,
+  type TransportAdapter
+} from '../../platform/transport/transportTypes';
 import type { OutboxService } from '../../platform/outbox/outboxService';
 import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
 import { UserLabelService, type UserFacingText } from '../../platform/identity/userLabel';
@@ -40,7 +47,8 @@ export async function dispatchCommandResponse(input: {
 
   const chatId = response.chatId ?? resolveConversationChatId(input.message, input.metadata.conversation, input.actor);
   const text = await new UserLabelService().render(response.text, input.transport);
-  const quotedMessageId = response.quotedMessageId ?? defaultGroupResponseQuote(input.message, chatId);
+  const quotePolicy = commandResponseQuotePolicy(input.message, chatId, response.quotedMessageId);
+  const quotedMessageId = quotePolicy?.mode !== 'none' ? quotePolicy?.messageId : undefined;
   const privateDeliveryFallback = buildPrivateDeliveryFallback({
     targetChatId: chatId,
     fallbackChatId: input.privateDeliveryFallbackChatId,
@@ -54,6 +62,7 @@ export async function dispatchCommandResponse(input: {
       payload: {
         kind: 'text',
         text,
+        ...(quotePolicy ? { quotePolicy } : {}),
         ...(quotedMessageId ? { quotedMessageId } : {}),
         ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
       }
@@ -65,6 +74,7 @@ export async function dispatchCommandResponse(input: {
   }
 
   await input.transport.sendText(chatId, text, {
+    ...(quotePolicy ? { quotePolicy } : {}),
     ...(quotedMessageId ? { quotedMessageId } : {}),
     ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
   });
@@ -111,13 +121,23 @@ function buildPrivateDeliveryFallback(input: {
     ? {
         chatId: fallbackChatId,
         mentionedWids,
-        ...(input.message.context === 'group' ? { quotedMessageId: input.message.id } : {})
+        ...(input.message.context === 'group' ? {
+          quotePolicy: requiredQuotePolicy(input.message.id, input.message.chatId, 'group-private-delivery-fallback'),
+          quotedMessageId: input.message.id
+        } : {})
       }
     : undefined;
 }
 
-function defaultGroupResponseQuote(message: NormalizedMessage, chatId: string): string | undefined {
-  return message.context === 'group' && chatId === message.chatId ? message.id : undefined;
+function commandResponseQuotePolicy(
+  message: NormalizedMessage,
+  chatId: string,
+  quotedMessageId?: string | undefined
+): QuotePolicy | undefined {
+  if (message.context === 'group' && chatId === message.chatId) {
+    return requiredQuotePolicy(quotedMessageId ?? message.id, message.chatId, 'same-group-command-response');
+  }
+  return quotedMessageId ? optionalQuotePolicy(quotedMessageId, undefined, 'explicit-command-response') : undefined;
 }
 
 function preferredMentionWids(actor: MessageActor | undefined, message: NormalizedMessage): string[] {

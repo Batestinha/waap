@@ -8,6 +8,7 @@ export interface TextDocumentGroupFallbackShape {
   chatId: string;
   text?: string | undefined;
   file: TransportFile;
+  quotedMessageId?: string | undefined;
 }
 
 export function textDocumentGroupFallbackKey(input: TextDocumentGroupFallbackShape): string {
@@ -16,6 +17,7 @@ export function textDocumentGroupFallbackKey(input: TextDocumentGroupFallbackSha
     text: input.text?.trim() ?? '',
     filename: input.file.filename,
     mimeType: input.file.mimeType,
+    ...(input.quotedMessageId ? { quotedMessageId: input.quotedMessageId } : {}),
     ...(input.file.path ? { path: input.file.path } : {})
   });
 }

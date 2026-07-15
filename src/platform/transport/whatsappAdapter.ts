@@ -9,6 +9,10 @@ import { qrCodeMatrix } from './qrCodeMatrix';
 import { recordTransportRawError } from './rawErrorLog';
 import { splitTransportText } from './textChunking';
 import {
+  quotedMessageIdFromQuotePolicy,
+  quotePolicyFromLegacyQuotedMessageId
+} from './transportTypes';
+import {
   formatPrivateDeliveryFallbackText,
   normalizePrivateDeliveryFallback
 } from './privateDeliveryFallback';
@@ -54,6 +58,7 @@ import type {
   PollContentValidation,
   PollVoteUpdate,
   PrivateDeliveryFallback,
+  QuotePolicy,
   QuotedMessageChainOptions,
   ScheduledEventInput,
   SendDocumentOptions,
@@ -412,11 +417,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
     let result: OutboundSendResult | undefined;
     const chunks = splitTransportText(text);
-    for (const [index, chunk] of chunks.entries()) {
-      result = await this.sendTextChunk(chatId, chunk, {
-        ...(options ?? {}),
-        ...(index === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : { quotedMessageId: undefined })
-      });
+    for (const chunk of chunks) {
+      result = await this.sendTextChunk(chatId, chunk, options);
     }
     return result ?? {};
   }
@@ -427,7 +429,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       requestedChatId: chatId,
       content: text,
       sendOptions: {
-        ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+        ...quoteSendOptions(options),
         ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
       },
       verifyOptions: options,
@@ -463,12 +465,12 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       if (noticeText) {
         await this.sendMessageWithPrivateAddressing(`${input.operation}.fallbackNotice`, fallback.chatId, noticeText, {
           ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {}),
-          ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {})
+          ...quoteSendOptions(fallback)
         }, fallbackVerifyOptions);
       }
       const fallbackResult = await this.sendMessageWithPrivateAddressing(input.operation, fallback.chatId, input.fallbackContent(fallback), {
         ...input.fallbackSendOptions(fallback),
-        ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {})
+        ...quoteSendOptions(fallback)
       }, fallbackVerifyOptions);
       return {
         ...fallbackResult,
@@ -608,7 +610,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         media,
         ...(options?.caption ? { caption: options.caption } : {}),
         sendMediaAsDocument: true,
-        quotedMessageId: options?.quotedMessageId,
+        ...quoteSendOptions(options),
         ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
       },
       verifyOptions: options,
@@ -632,7 +634,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       sendOptions: {
         media,
         ...(options?.caption ? { caption: options.caption } : {}),
-        ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+        ...quoteSendOptions(options),
         ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {})
       },
       verifyOptions: options,
@@ -2483,6 +2485,18 @@ function clientSendMessageArgs(content: string, sendOptions: Record<string, unkn
     return { content: media, options };
   }
   return { content, options };
+}
+
+function quoteSendOptions(input?: { quotePolicy?: QuotePolicy | undefined; quotedMessageId?: string | undefined } | undefined): Record<string, unknown> {
+  const policy = input?.quotePolicy ?? quotePolicyFromLegacyQuotedMessageId(input?.quotedMessageId);
+  const quotedMessageId = quotedMessageIdFromQuotePolicy(policy);
+  if (!quotedMessageId) {
+    return {};
+  }
+  return {
+    quotedMessageId,
+    ignoreQuoteErrors: policy?.mode === 'required' ? false : true
+  };
 }
 
 function privatePageSendOptions(

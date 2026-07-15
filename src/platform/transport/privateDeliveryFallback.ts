@@ -1,4 +1,9 @@
-import type { PrivateDeliveryFallback } from './transportTypes';
+import {
+  optionalQuotePolicy,
+  requiredQuotePolicy,
+  type PrivateDeliveryFallback,
+  type QuotePolicy
+} from './transportTypes';
 
 export function normalizePrivateDeliveryFallback(
   fallback: PrivateDeliveryFallback | undefined
@@ -13,6 +18,7 @@ export function normalizePrivateDeliveryFallback(
   return {
     chatId: fallback.chatId.trim(),
     mentionedWids,
+    ...(normalizeQuotePolicy(fallback.quotePolicy) ? { quotePolicy: normalizeQuotePolicy(fallback.quotePolicy) } : {}),
     ...(fallback.quotedMessageId?.trim() ? { quotedMessageId: fallback.quotedMessageId.trim() } : {})
   };
 }
@@ -27,4 +33,20 @@ export function formatPrivateDeliveryFallbackText(text: string, mentionedWids: s
 
 function normalizeMentionWids(mentionedWids: string[]): string[] {
   return [...new Set(mentionedWids.map((wid) => wid.trim()).filter(Boolean))];
+}
+
+function normalizeQuotePolicy(policy: QuotePolicy | undefined): QuotePolicy | undefined {
+  if (!policy) {
+    return undefined;
+  }
+  if (policy.mode === 'none') {
+    return policy.reason.trim() ? { mode: 'none', reason: policy.reason.trim() } : undefined;
+  }
+  const messageId = policy.messageId.trim();
+  if (!messageId) {
+    return undefined;
+  }
+  return policy.mode === 'required'
+    ? requiredQuotePolicy(messageId, policy.sourceChatId?.trim(), policy.reason?.trim())
+    : optionalQuotePolicy(messageId, policy.sourceChatId?.trim(), policy.reason?.trim());
 }

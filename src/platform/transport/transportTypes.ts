@@ -15,6 +15,7 @@ export interface OutboundSendAttempt {
 export interface PrivateDeliveryFallback {
   chatId: string;
   mentionedWids: string[];
+  quotePolicy?: QuotePolicy | undefined;
   quotedMessageId?: string | undefined;
 }
 
@@ -33,6 +34,7 @@ export interface OutboundSendResult {
 }
 
 export interface SendTextOptions {
+  quotePolicy?: QuotePolicy | undefined;
   quotedMessageId?: string | undefined;
   mentionedWids?: string[] | undefined;
   requiredRemoteChatId?: string | undefined;
@@ -48,6 +50,68 @@ export interface SendMediaOptions extends SendTextOptions {
 
 export interface SendDocumentOptions extends SendTextOptions {
   caption?: string | undefined;
+}
+
+export type QuotePolicy =
+  | {
+      mode: 'required';
+      messageId: string;
+      sourceChatId?: string | undefined;
+      reason?: string | undefined;
+    }
+  | {
+      mode: 'optional';
+      messageId: string;
+      sourceChatId?: string | undefined;
+      reason?: string | undefined;
+    }
+  | {
+      mode: 'none';
+      reason: string;
+    };
+
+export function requiredQuotePolicy(
+  messageId: string,
+  sourceChatId?: string | undefined,
+  reason?: string | undefined
+): QuotePolicy {
+  return {
+    mode: 'required',
+    messageId,
+    ...(sourceChatId ? { sourceChatId } : {}),
+    ...(reason ? { reason } : {})
+  };
+}
+
+export function optionalQuotePolicy(
+  messageId: string,
+  sourceChatId?: string | undefined,
+  reason?: string | undefined
+): QuotePolicy {
+  return {
+    mode: 'optional',
+    messageId,
+    ...(sourceChatId ? { sourceChatId } : {}),
+    ...(reason ? { reason } : {})
+  };
+}
+
+export function quotedMessageIdFromQuotePolicy(policy?: QuotePolicy | undefined): string | undefined {
+  return policy && policy.mode !== 'none' ? policy.messageId : undefined;
+}
+
+export function quotePolicyFromLegacyQuotedMessageId(
+  quotedMessageId?: string | undefined,
+  mode: 'optional' | 'required' = 'optional',
+  sourceChatId?: string | undefined,
+  reason?: string | undefined
+): QuotePolicy | undefined {
+  if (!quotedMessageId) {
+    return undefined;
+  }
+  return mode === 'required'
+    ? requiredQuotePolicy(quotedMessageId, sourceChatId, reason)
+    : optionalQuotePolicy(quotedMessageId, sourceChatId, reason);
 }
 
 export interface ChatMessageFetchOptions {
@@ -486,8 +550,8 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
     let messageId: string | undefined;
-    for (const [index, chunk] of splitTransportText(text).entries()) {
-      const chunkOptions = mockSendTextOptions(options, index);
+    for (const chunk of splitTransportText(text)) {
+      const chunkOptions = mockSendTextOptions(options);
       this.sent.push({
         chatId,
         kind: 'text',
@@ -895,9 +959,10 @@ function fitsCharacterLimit(value: string, maxCharacters: number | undefined): b
   return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
 }
 
-function mockSendTextOptions(options: SendTextOptions | undefined, chunkIndex: number): SendTextOptions | undefined {
+function mockSendTextOptions(options: SendTextOptions | undefined): SendTextOptions | undefined {
   const chunkOptions: SendTextOptions = {
-    ...(chunkIndex === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+    ...(options?.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
+    ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
     ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
     ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {}),
     ...(options?.waitForServerAck ? { waitForServerAck: options.waitForServerAck } : {}),
@@ -909,6 +974,7 @@ function mockSendTextOptions(options: SendTextOptions | undefined, chunkIndex: n
 
 function cleanSendOptions(options: SendDocumentOptions | undefined): SendDocumentOptions | undefined {
   const clean: SendDocumentOptions = {
+    ...(options?.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
     ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
     ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
     ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {}),

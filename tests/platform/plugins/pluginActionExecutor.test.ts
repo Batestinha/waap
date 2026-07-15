@@ -131,7 +131,12 @@ describe('PluginActionExecutor', () => {
         context: 'group'
       },
       actions: [
-        { type: 'message.sendText', chatId: 'group@g.us', text: 'Group report' },
+        {
+          type: 'message.sendText',
+          chatId: 'group@g.us',
+          text: 'Group report',
+          quotePolicy: { mode: 'none', reason: 'plugin-requested-unquoted-send' }
+        },
         {
           type: 'message.sendText',
           chatId: 'user@c.us',
@@ -150,7 +155,15 @@ describe('PluginActionExecutor', () => {
         chatId: 'group@g.us',
         payload: {
           text: 'Group report',
-          options: { quotedMessageId: 'command-message-1' }
+          options: {
+            quotePolicy: {
+              mode: 'required',
+              messageId: 'command-message-1',
+              sourceChatId: 'group@g.us',
+              reason: 'same-group-plugin-action'
+            },
+            quotedMessageId: 'command-message-1'
+          }
         }
       },
       {
@@ -162,6 +175,12 @@ describe('PluginActionExecutor', () => {
             privateDeliveryFallback: {
               chatId: 'group@g.us',
               mentionedWids: ['user@c.us'],
+              quotePolicy: {
+                mode: 'required',
+                messageId: 'command-message-1',
+                sourceChatId: 'group@g.us',
+                reason: 'same-group-plugin-fallback'
+              },
               quotedMessageId: 'command-message-1'
             }
           }

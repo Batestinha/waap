@@ -9,7 +9,14 @@ import type { PermissionManager } from '../governance/permissions/permissionMana
 import type { FlowEngine, FlowSessionSnapshot } from '../../adminBot/flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
 import type { CommandContext, CommandResult, CommandRouter } from '../../adminBot/router/commandRouter';
-import type { CreatedGroup, GroupCapabilities, GroupParticipant, NormalizedMessage, OutboundSendResult, PollVoteUpdate } from '../transport/transportTypes';
+import type {
+  CreatedGroup,
+  GroupCapabilities,
+  GroupParticipant,
+  NormalizedMessage,
+  OutboundSendResult,
+  PollVoteUpdate
+} from '../transport/transportTypes';
 import type { PluginManifest } from './manifest';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
@@ -130,6 +137,7 @@ export interface PluginCommandContext {
     groupId?: string | undefined;
     groupWid?: string | undefined;
     managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+    sourceMessage?: NormalizedMessage | undefined;
     actions: PluginAction[];
     signal?: AbortSignal | undefined;
   }): Promise<void>;

@@ -389,6 +389,7 @@ async function main(): Promise<void> {
     rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
     sendAssistantStatusText: async (status) => {
       await transport.sendText(status.chatId, status.text, {
+        ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
         ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
       });
     },
@@ -739,6 +740,7 @@ async function main(): Promise<void> {
         rememberQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
         sendStatusText: async (status) => {
           await transport.sendText(status.chatId, status.text, {
+            ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
             ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
           });
         },
@@ -1166,6 +1168,7 @@ async function main(): Promise<void> {
         groupId?: string | undefined;
         groupWid?: string | undefined;
         managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+        sourceMessage?: NormalizedMessage | undefined;
         actions: PluginAction[];
         signal?: AbortSignal | undefined;
       }) => {
@@ -1181,6 +1184,7 @@ async function main(): Promise<void> {
           ...(input.groupId ? { groupId: input.groupId } : {}),
           ...(input.groupWid ? { groupWid: input.groupWid } : {}),
           ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+          ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
           actions: input.actions,
           ...(input.signal ? { signal: input.signal } : {})
         });
@@ -1193,6 +1197,7 @@ async function main(): Promise<void> {
       rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
       sendAssistantStatusText: async (status) => {
         await transport.sendText(status.chatId, status.text, {
+          ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
           ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
         });
       },

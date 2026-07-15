@@ -2,11 +2,17 @@ import { OutboxStatus, Prisma, type OutboxMessage, type PrismaClient } from '@pr
 import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
-import type { PrivateDeliveryFallback, ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
+import type { PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
 import { resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
 
 export type OutboxPayload =
-  | { kind: 'text'; text: string; quotedMessageId?: string | undefined; privateDeliveryFallback?: PrivateDeliveryFallback | undefined }
+  | {
+      kind: 'text';
+      text: string;
+      quotePolicy?: QuotePolicy | undefined;
+      quotedMessageId?: string | undefined;
+      privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
+    }
   | { kind: 'poll'; question: string; options: string[]; allowMultipleAnswers?: boolean | undefined }
   | { kind: 'scheduled-event'; event: SerializedScheduledEvent };
 
@@ -91,6 +97,7 @@ export class OutboxService {
         const payload = readOutboxPayload(row);
         if (payload.kind === 'text') {
           await transport.sendText(row.chatId, payload.text, {
+            ...(payload.quotePolicy ? { quotePolicy: payload.quotePolicy } : {}),
             ...(payload.quotedMessageId ? { quotedMessageId: payload.quotedMessageId } : {}),
             ...(payload.privateDeliveryFallback ? { privateDeliveryFallback: payload.privateDeliveryFallback } : {})
           });

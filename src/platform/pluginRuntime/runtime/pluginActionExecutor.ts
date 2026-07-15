@@ -4,7 +4,15 @@ import type { AuditLogger } from '../../audit/auditLog';
 import type { BotJobQueue } from '../../jobs/queue';
 import { enqueueJob, enqueuePluginJob } from '../../jobs/queue';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
-import type { GroupCapabilities, NormalizedMessage, OutboundSendResult, TransportAdapter } from '../../transport/transportTypes';
+import {
+  requiredQuotePolicy,
+  type GroupCapabilities,
+  type NormalizedMessage,
+  type OutboundSendResult,
+  type PrivateDeliveryFallback,
+  type QuotePolicy,
+  type TransportAdapter
+} from '../../transport/transportTypes';
 import { decommissionManagedGroup, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
@@ -74,6 +82,8 @@ interface TextAndDocumentGroupFallbackBucket {
   chatId: string;
   text?: string | undefined;
   file: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>['file'];
+  quotePolicy?: QuotePolicy | undefined;
+  quotedMessageId?: string | undefined;
   mentionedWids: string[];
   items: PendingTextAndDocumentGroupFallback[];
 }
@@ -170,19 +180,25 @@ export class PluginActionExecutor {
     }
 
     let quotedAction = action;
-    if (!quotedAction.quotedMessageId && quotedAction.chatId === source.chatId) {
-      quotedAction = { ...quotedAction, quotedMessageId: source.id };
+    if (quotedAction.chatId === source.chatId) {
+      const quotePolicy = requiredActionQuotePolicy(quotedAction.quotePolicy, quotedAction.quotedMessageId, source);
+      quotedAction = {
+        ...quotedAction,
+        quotePolicy,
+        quotedMessageId: quotePolicy.messageId
+      };
     }
     if (
       quotedAction.privateDeliveryFallback &&
-      !quotedAction.privateDeliveryFallback.quotedMessageId &&
       quotedAction.privateDeliveryFallback.chatId === source.chatId
     ) {
+      const fallbackQuotePolicy = requiredFallbackQuotePolicy(quotedAction.privateDeliveryFallback, source);
       quotedAction = {
         ...quotedAction,
         privateDeliveryFallback: {
           ...quotedAction.privateDeliveryFallback,
-          quotedMessageId: source.id
+          quotePolicy: fallbackQuotePolicy,
+          quotedMessageId: fallbackQuotePolicy.messageId
         }
       };
     }
@@ -409,6 +425,7 @@ export class PluginActionExecutor {
             payload: {
               kind: 'text',
               text: action.text,
+              ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
               ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
               ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
             }
@@ -416,6 +433,7 @@ export class PluginActionExecutor {
           await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
           await this.deps.transport.sendText(action.chatId, action.text, {
+            ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
             ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
             ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
             ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
@@ -455,6 +473,7 @@ export class PluginActionExecutor {
         return {};
       case 'message.sendDocument':
         await this.deps.transport.sendDocument(action.chatId, action.file, {
+          ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
           ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
@@ -463,6 +482,7 @@ export class PluginActionExecutor {
       case 'message.sendMedia':
         await this.deps.transport.sendMedia(action.chatId, action.file, {
           ...(action.caption ? { caption: action.caption } : {}),
+          ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
           ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
@@ -683,6 +703,7 @@ export class PluginActionExecutor {
   ): Promise<TextAndDocumentSendResult> {
     const caption = action.text?.trim() ? action.text : undefined;
     const documentSent = await this.deps.transport.sendDocument(action.chatId, action.file, {
+      ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
       ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
       waitForServerAck: true,
       ...(caption ? { caption } : {}),
@@ -714,6 +735,8 @@ export class PluginActionExecutor {
         const documentSent = await this.deps.transport.sendDocument(bucket.chatId, bucket.file, {
           waitForServerAck: true,
           ...(caption ? { caption } : {}),
+          ...(bucket.quotePolicy ? { quotePolicy: bucket.quotePolicy } : {}),
+          ...(bucket.quotedMessageId ? { quotedMessageId: bucket.quotedMessageId } : {}),
           mentionedWids: bucket.mentionedWids
         });
         const sent: TextAndDocumentSendResult = {
@@ -763,10 +786,14 @@ export class PluginActionExecutor {
       if (!fallback) {
         continue;
       }
+      const quotedMessageId = fallback.quotePolicy?.mode !== 'none'
+        ? fallback.quotePolicy?.messageId
+        : fallback.quotedMessageId;
       const key = textDocumentGroupFallbackKey({
         chatId: fallback.chatId,
         text: item.action.text,
-        file: item.action.file
+        file: item.action.file,
+        ...(quotedMessageId ? { quotedMessageId } : {})
       });
       const existing = buckets.get(key);
       if (existing) {
@@ -782,6 +809,8 @@ export class PluginActionExecutor {
         chatId: fallback.chatId,
         text: item.action.text,
         file: item.action.file,
+        ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
+        ...(quotedMessageId ? { quotedMessageId } : {}),
         mentionedWids: normalizeGroupFallbackMentionWids(fallback.mentionedWids),
         items: [item]
       });
@@ -913,6 +942,7 @@ export class PluginActionExecutor {
       type: action.type,
       chatId: action.chatId,
       ...(action.type === 'message.sendMedia' && action.caption ? { caption: action.caption } : {}),
+      ...('quotePolicy' in action && action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
       ...('quotedMessageId' in action && action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
       ...('text' in action && action.text ? { hasText: true } : {}),
       ...('requiredRemoteChatId' in action && action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
@@ -933,4 +963,25 @@ export class PluginActionExecutor {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function requiredActionQuotePolicy(
+  policy: QuotePolicy | undefined,
+  quotedMessageId: string | undefined,
+  source: NormalizedMessage
+): Extract<QuotePolicy, { mode: 'required' }> {
+  const messageId = policy?.mode !== 'none' && policy?.messageId
+    ? policy.messageId
+    : quotedMessageId ?? source.id;
+  return requiredQuotePolicy(messageId, source.chatId, 'same-group-plugin-action') as Extract<QuotePolicy, { mode: 'required' }>;
+}
+
+function requiredFallbackQuotePolicy(
+  fallback: PrivateDeliveryFallback,
+  source: NormalizedMessage
+): Extract<QuotePolicy, { mode: 'required' }> {
+  const messageId = fallback.quotePolicy?.mode !== 'none' && fallback.quotePolicy?.messageId
+    ? fallback.quotePolicy.messageId
+    : fallback.quotedMessageId ?? source.id;
+  return requiredQuotePolicy(messageId, source.chatId, 'same-group-plugin-fallback') as Extract<QuotePolicy, { mode: 'required' }>;
 }

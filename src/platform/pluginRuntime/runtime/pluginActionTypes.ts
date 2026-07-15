@@ -1,4 +1,4 @@
-import type { GroupHistoryMessageCount, PrivateDeliveryFallback, ScheduledEventInput, TransportFile } from '../../transport/transportTypes';
+import type { GroupHistoryMessageCount, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportFile } from '../../transport/transportTypes';
 
 export interface PluginActionAuditRecord {
   action: string;
@@ -13,6 +13,7 @@ export type PluginAction =
       type: 'message.sendText';
       chatId: string;
       text: string;
+      quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
       privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
@@ -33,6 +34,7 @@ export type PluginAction =
       type: 'message.sendDocument';
       chatId: string;
       file: TransportFile;
+      quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
       privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
@@ -42,6 +44,7 @@ export type PluginAction =
       chatId: string;
       file: TransportFile;
       caption?: string | undefined;
+      quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       waitUntilMsgSent?: boolean | undefined;
       requiredRemoteChatId?: string | undefined;
@@ -52,6 +55,7 @@ export type PluginAction =
       chatId: string;
       text?: string | undefined;
       file: TransportFile;
+      quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
       privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;

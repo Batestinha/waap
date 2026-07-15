@@ -54,6 +54,7 @@ export function registerAssistantCommands(
               ...(pending.groupId ? { groupId: pending.groupId } : {}),
               ...(pending.groupWid ? { groupWid: pending.groupWid } : {}),
               ...(pending.managementMode ? { managementMode: pending.managementMode } : {}),
+              sourceMessage: pending.message,
               actions,
               ...(signal ? { signal } : {})
             })
