@@ -50,6 +50,12 @@ describe('runtime env loading', () => {
     expect(config.APP_BASE_URL).toBe('http://localhost:3210');
   });
 
+  it('defaults live WhatsApp transport selection to hybrid', () => {
+    const config = loadConfig(baseEnv());
+
+    expect(config.WA_TRANSPORT_MODE).toBe('hybrid');
+  });
+
   it('keeps chat archive retention defaults out of runtime env overrides', () => {
     const dir = makeTempDir();
     writeFileSync(

@@ -1,10 +1,10 @@
 # WhatsApp Bot Platform
 
-A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a built-in admin/control bot, a bot-profile runtime, durable platform services, an operator console, and optional first-party plugins for managed-group behavior. It uses `whatsapp-web.js` behind a transport adapter, Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for HTTP surfaces, Zod for validation, Pino logging, and Vitest tests.
+A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a built-in admin/control bot, a bot-profile runtime, durable platform services, an operator console, and optional first-party plugins for managed-group behavior. The default live transport is hybrid: whatsmeow handles stable WhatsApp operations, while `whatsapp-web.js` remains isolated behind the transport adapter for Web-only feature coverage. The platform uses Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for HTTP surfaces, Zod for validation, Pino logging, and Vitest tests.
 
 ## Disclaimer
 
-`whatsapp-web.js` is unofficial WhatsApp Web automation. Using it may violate WhatsApp platform rules and can result in rate limits, account limitations, or loss of access. This project intentionally does not implement ban evasion, anti-detection behavior, spam, or mass unsolicited messaging. Access inventory can read the WhatsApp session's current contact list for bot-admin inspection and onboarding authorization. Use a dedicated WhatsApp session and understand the risk before enabling the real WhatsApp runtime.
+whatsmeow and `whatsapp-web.js` are unofficial WhatsApp clients. Using either may violate WhatsApp platform rules and can result in rate limits, account limitations, or loss of access. This project intentionally does not implement ban evasion, anti-detection behavior, spam, or mass unsolicited messaging. Access inventory can read the WhatsApp session's current contact list for bot-admin inspection and onboarding authorization. Use a dedicated WhatsApp session and understand the risk before enabling the real WhatsApp runtime.
 
 ## Architecture
 
@@ -19,7 +19,7 @@ Bot Profile Runtime
   -> Database
 ```
 
-Business logic lives outside the WhatsApp adapter. Platform services and plugins depend on contracts such as `TransportAdapter`, not on `whatsapp-web.js`, so another chat transport can replace it later.
+Business logic lives outside the WhatsApp adapters. Platform services and plugins depend on contracts such as `TransportAdapter`, not on whatsmeow or `whatsapp-web.js`, so stable operations can move between transports without changing plugin or platform domains.
 
 The repository has a deliberate split:
 
@@ -46,7 +46,7 @@ docker compose up operator-console
 
 Docker is the required runtime boundary for the bot, operator console, and standalone worker. Normal `docker compose up operator-console`, `npm run operator-console`, and `npm run worker` runs are image-backed. Implementation work should use `npm run dev`, `npm run dev:console`, or `npm run dev:worker`, which opt into `docker-compose.dev.yml` for source bind mounts and watch commands. The dev operator-console frontend is served at `http://localhost:5173` and proxies API calls to the backend on `3100`.
 
-The app image installs Debian Chromium for `whatsapp-web.js` and persists WhatsApp auth, media, plugins, logs, temp files, and backups in named Docker volumes. Rebuild the image after dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes.
+The app image includes the whatsmeow daemon and Debian Chromium for Web-backed feature coverage. It persists WhatsApp auth, media, plugins, logs, temp files, and backups in named Docker volumes. Rebuild the image after dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes.
 
 Run validation and one-off app commands inside the image:
 
@@ -72,7 +72,7 @@ docker compose run --rm bot npm run config:import-env
 
 Required bootstrap values are documented in `.env.docker.example`; Docker Compose also provides local defaults for Postgres, Redis, ports, and development-only placeholder secrets. The default Compose project owns Postgres, Redis, and the persistent auth/media/log volumes; named WhatsApp runtime bindings use the shared Docker network aliases `wabp-postgres` and `wabp-redis` plus `WABP_SHARED_VOLUME_PREFIX` so they update the same operator-console database and see the same WhatsApp auth storage. If host tools need direct DB/Redis access, opt in with `docker-compose.host-ports.yml` and unique `POSTGRES_HOST_PORT` / `REDIS_HOST_PORT` values. Normal mutable config is DB-backed through `BotProfileConfig`, `RuntimeSetting`, `BotSetting`, plugin scope config, and domain tables.
 
-Mock transport is the default. Enable the real WhatsApp runtime from the operator console's WhatsApp Accounts page, then start linking for a linked-device session. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting one code at a time. Enter the displayed code from the dedicated WhatsApp session's linked-devices screen. QR linking is also available from the same linking panel. The first successful real WhatsApp ready event creates or reuses a durable `WhatsAppAccount` for the account WID and attaches the `WhatsAppSession` linked-device session to it; mock transport startup does not claim a durable WhatsApp account. A session that is already bound to a non-mock WID still refuses to silently switch to a different WID.
+Mock runtime is still used until `ENABLE_WHATSAPP_RUNTIME=true`. When the real runtime is enabled, `WA_TRANSPORT_MODE=hybrid` is the default: stable sends, group metadata/admin operations, media downloads, deletes, quoted-chain reads, and archive history reads go through whatsmeow; Web remains available for features that whatsmeow cannot yet replace, such as history-bundle delivery and group member tags. Enable the real WhatsApp runtime from the operator console's WhatsApp Accounts page, then start linking for a linked-device session. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting one code at a time. Enter the displayed code from the dedicated WhatsApp session's linked-devices screen. QR linking is also available from the same linking panel. The first successful real WhatsApp ready event creates or reuses a durable `WhatsAppAccount` for the account WID and attaches the `WhatsAppSession` linked-device session to it; mock transport startup does not claim a durable WhatsApp account. A session that is already bound to a non-mock WID still refuses to silently switch to a different WID.
 
 `WhatsAppAccount` is the durable WhatsApp WID. `WhatsAppSession` is one linked-device auth session and LocalAuth path. `BotProfile` is reusable bot behavior/config. `RuntimeBinding` attaches one session to one profile and env/runtime. Multiple sessions may link to the same `WhatsAppAccount` so different bot presets can run on the same WhatsApp account. Account routes in the operator console map default traffic, chat IDs, or command prefixes to bot presets/scopes; account-level archive and processing receipts dedupe messages across linked devices, and runtime leases elect one active processor per account/preset workflow with standby takeover after the lease expires. Each `.env.*` file selects `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `BOT_PROFILE_ID`. See `docs/profile-isolation.md` for the account, session, profile, Compose, and shared-DB boundaries.
 

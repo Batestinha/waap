@@ -9,7 +9,7 @@ Docker Compose is the required runtime for long-running platform services:
 - `migrate`: one-shot Prisma migration helper.
 - `worker`: optional separate job worker for deployments that do not want jobs embedded in the bot process.
 
-The image installs Debian Chromium and points `whatsapp-web.js` at it through `PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium`. Puppeteer browser download remains disabled by `.npmrc`. Host runtime scripts are Docker Compose wrappers; use the Compose services below.
+The image installs the whatsmeow daemon and Debian Chromium. Hybrid transport uses whatsmeow for stable operations and keeps Chromium-backed `whatsapp-web.js` available for feature gaps. Puppeteer browser download remains disabled by `.npmrc`. Host runtime scripts are Docker Compose wrappers; use the Compose services below.
 
 ## Quick Start
 
@@ -59,7 +59,7 @@ For shared or managed infrastructure outside the default Compose project, set `C
 
 For private tailnet access without installing Tailscale on the host, open the operator console locally and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. Public calendar subscriptions are exposed by the separate `tailscale-calendar-funnel` sidecar and default `wa-bot-calendar` hostname, keeping Funnel ingress DNS away from the private console hostname. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The `tailscale-state` and `tailscale-calendar-state` Docker volumes preserve those sidecar identities across restarts.
 
-The mock transport is the default for dry local platform testing. To link a real WhatsApp session, enable the real runtime from the operator console WhatsApp Connection page, then use Start pairing on that page. The console displays the current one-time pairing code or QR code and avoids repeated pairing-code requests that WhatsApp may rate-limit.
+The mock runtime is the default for dry local platform testing. When `ENABLE_WHATSAPP_RUNTIME=true`, `WA_TRANSPORT_MODE=hybrid` is the default live transport. To link a real WhatsApp session, enable the real runtime from the operator console WhatsApp Connection page, then use Start pairing on that page. The console displays the current one-time pairing code or QR code and avoids repeated pairing-code requests that WhatsApp may rate-limit.
 
 ## Persistent Volumes
 
@@ -77,7 +77,7 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 - `tailscale-calendar-state`: public calendar Funnel Tailscale identity.
 - `backups`: local backup output.
 
-Do not delete `whatsapp-auth` unless you intend to relink the WhatsApp device. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
+Do not delete `whatsapp-auth` unless you intend to relink the WhatsApp device. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
 
 ## Commands
 

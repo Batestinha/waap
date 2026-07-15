@@ -51,6 +51,24 @@ describe('operator console control catalog coverage', () => {
     }
   });
 
+  it('advertises hybrid as the default WhatsApp transport mode', () => {
+    const control = builtinControls.find((entry) =>
+      entry.storage.kind === 'bot-profile-config' && entry.storage.key === 'WA_TRANSPORT_MODE'
+    );
+
+    expect(control).toMatchObject({
+      defaultValue: 'hybrid',
+      schema: {
+        type: 'enum',
+        enum: expect.arrayContaining([
+          expect.objectContaining({ value: 'hybrid' }),
+          expect.objectContaining({ value: 'whatsmeow' }),
+          expect.objectContaining({ value: 'web' })
+        ])
+      }
+    });
+  });
+
   it('requires safety metadata for dangerous, mutable, sensitive, numeric, and enum controls', () => {
     for (const control of [...builtinControls, ...OFFICIAL_PLUGIN_CONTROLS]) {
       if (control.dangerous) expect(control.confirmation?.required, control.id).toBe(true);

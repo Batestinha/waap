@@ -57,7 +57,7 @@ export const appConfigSchema = z.object({
   WA_PAIRING_PHONE_NUMBER: z.string().optional().default(''),
   WA_PAIRING_CODE_SHOW_NOTIFICATION: booleanValue(true),
   WA_PAIRING_CODE_INTERVAL_MS: z.coerce.number().int().positive().default(180000),
-  WA_TRANSPORT_MODE: z.enum(['web', 'whatsmeow', 'hybrid']).default('web'),
+  WA_TRANSPORT_MODE: z.enum(['web', 'whatsmeow', 'hybrid']).default('hybrid'),
   WA_WHATSMEOW_DAEMON_URL: z.string().url().default('http://127.0.0.1:32145'),
   WA_WHATSMEOW_DAEMON_COMMAND: z.string().min(1).default('/usr/local/bin/wabp-whatsmeow-daemon'),
   WA_WHATSMEOW_STORE_DSN: z.string().optional().default(''),
