@@ -1036,8 +1036,20 @@ func sanitizeStoreDSN(raw string) string {
 	}
 	query := parsed.Query()
 	query.Del("schema")
+	if query.Get("sslmode") == "" && shouldDisablePostgresSSLByDefault(parsed.Hostname()) {
+		query.Set("sslmode", "disable")
+	}
 	parsed.RawQuery = query.Encode()
 	return parsed.String()
+}
+
+func shouldDisablePostgresSSLByDefault(hostname string) bool {
+	switch strings.ToLower(hostname) {
+	case "localhost", "127.0.0.1", "::1", "postgres", "wabp-postgres":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Server) requireClient() (*whatsmeow.Client, error) {
