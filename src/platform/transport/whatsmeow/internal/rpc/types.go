@@ -1,0 +1,108 @@
+package rpc
+
+type CapabilityResponse struct {
+	ProviderID string   `json:"providerId"`
+	Methods    []string `json:"methods"`
+}
+
+type HealthResponse struct {
+	ProviderID string `json:"providerId"`
+	Ready      bool   `json:"ready"`
+	Connected  bool   `json:"connected"`
+	UserJID    string `json:"userJid,omitempty"`
+	LID        string `json:"lid,omitempty"`
+}
+
+type Event struct {
+	Type      string `json:"type"`
+	At        string `json:"at"`
+	QR        string `json:"qr,omitempty"`
+	Code      string `json:"code,omitempty"`
+	BotWid    string `json:"botWid,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Message   string `json:"message,omitempty"`
+	RawType   string `json:"rawType,omitempty"`
+	ChatID    string `json:"chatId,omitempty"`
+	MessageID string `json:"messageId,omitempty"`
+}
+
+type StartRequest struct {
+	EmitQR bool `json:"emitQr"`
+}
+
+type PairingCodeRequest struct {
+	PhoneNumber      string `json:"phoneNumber"`
+	ShowNotification bool   `json:"showNotification"`
+}
+
+type PairingCodeResponse struct {
+	Code string `json:"code"`
+}
+
+type ErrorResponse struct {
+	Message string `json:"message"`
+}
+
+type SendTextRequest struct {
+	ChatID string `json:"chatId"`
+	Text   string `json:"text"`
+}
+
+type OutboundSendResponse struct {
+	MessageID    string `json:"messageId,omitempty"`
+	RemoteChatID string `json:"remoteChatId,omitempty"`
+	AddressMode  string `json:"addressMode,omitempty"`
+}
+
+type KnownGroup struct {
+	ChatID      string `json:"chatId"`
+	DisplayName string `json:"displayName"`
+}
+
+type CommunityLinkedGroup struct {
+	ChatID              string `json:"chatId"`
+	DisplayName         string `json:"displayName"`
+	ParticipantCount    int    `json:"participantCount,omitempty"`
+	IsCommunityAnnounce bool   `json:"isCommunityAnnounce,omitempty"`
+	IsDefaultSubgroup   bool   `json:"isDefaultSubgroup,omitempty"`
+	IsGeneralSubgroup   bool   `json:"isGeneralSubgroup,omitempty"`
+}
+
+type KnownContact struct {
+	WID         string `json:"wid"`
+	DisplayName string `json:"displayName,omitempty"`
+}
+
+type GroupParticipant struct {
+	WID          string `json:"wid"`
+	DisplayName  string `json:"displayName,omitempty"`
+	IsAdmin      bool   `json:"isAdmin"`
+	IsSuperAdmin bool   `json:"isSuperAdmin"`
+}
+
+type GroupMetadataSnapshot struct {
+	ChatID              string         `json:"chatId"`
+	DisplayName         string         `json:"displayName,omitempty"`
+	LinkedParent        string         `json:"linkedParent,omitempty"`
+	IsCommunity         bool           `json:"isCommunity,omitempty"`
+	IsCommunityAnnounce bool           `json:"isCommunityAnnounce,omitempty"`
+	MetadataKeys        []string       `json:"metadataKeys"`
+	Source              string         `json:"source"`
+	Raw                 map[string]any `json:"raw,omitempty"`
+}
+
+type GroupCapabilities struct {
+	BotIsMember       bool `json:"botIsMember"`
+	BotIsAdmin        bool `json:"botIsAdmin"`
+	BotIsSuperAdmin   bool `json:"botIsSuperAdmin"`
+	CanSend           bool `json:"canSend"`
+	CanChangeInfo     bool `json:"canChangeInfo"`
+	CanAddMembers     bool `json:"canAddMembers"`
+	CanRemoveMembers  bool `json:"canRemoveMembers"`
+	CanPromoteDemote  bool `json:"canPromoteDemote"`
+	CanDeleteMessages bool `json:"canDeleteMessages"`
+	CanApproveMembers bool `json:"canApproveMembers"`
+	CanManageInvite   bool `json:"canManageInvite"`
+	CanSetSubject     bool `json:"canSetSubject"`
+	CanSetDescription bool `json:"canSetDescription"`
+}

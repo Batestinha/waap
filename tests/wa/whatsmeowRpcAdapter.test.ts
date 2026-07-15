@@ -1,0 +1,119 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { AppConfig } from '../../src/platform/config/runtimeConfig';
+import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
+import { MockTransportAdapter, requiredQuotePolicy } from '../../src/platform/transport/transportTypes';
+import { WhatsmeowRpcAdapter } from '../../src/platform/transport/whatsmeowRpcAdapter';
+
+describe('WhatsmeowRpcAdapter', () => {
+  it('reads known groups from the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse([
+      { chatId: 'group@g.us', displayName: 'Group Name' }
+    ]));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getKnownGroups()).resolves.toEqual([
+      { chatId: 'group@g.us', displayName: 'Group Name' }
+    ]);
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups', expect.objectContaining({
+      method: 'GET'
+    }));
+  });
+
+  it('sends plain text through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'msg-1',
+      remoteChatId: 'user@c.us',
+      addressMode: 'pn'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendText('user@c.us', 'hello')).resolves.toMatchObject({
+      messageId: 'msg-1',
+      remoteChatId: 'user@c.us',
+      addressMode: 'pn'
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/text', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ chatId: 'user@c.us', text: 'hello' })
+    }));
+  });
+
+  it('refuses text sends that need unmigrated quote context', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendText('user@c.us', 'hello', {
+      quotePolicy: requiredQuotePolicy('quoted-msg')
+    })).rejects.toThrow(/quote/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('does not advertise plain text sends for hybrid routing yet', () => {
+    const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'silent', 'hybrid');
+
+    expect(provider.capabilities.has('getGroupParticipants')).toBe(true);
+    expect(provider.capabilities.has('sendText')).toBe(false);
+  });
+});
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'content-type': 'application/json' }
+  });
+}
+
+function config(): AppConfig {
+  return {
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
+    REDIS_URL: 'redis://localhost:6379',
+    WHATSAPP_SESSION_ID: 'test-account',
+    RUNTIME_BINDING_ID: 'test-binding',
+    BOT_PROFILE_ID: 'test-bot',
+    WA_AUTH_STRATEGY: 'local',
+    WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth',
+    WA_LINK_METHOD: 'pairing_code',
+    WA_PAIRING_PHONE_NUMBER: '',
+    WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
+    WA_PAIRING_CODE_INTERVAL_MS: 180000,
+    WA_TRANSPORT_MODE: 'web',
+    WA_WHATSMEOW_DAEMON_URL: 'http://127.0.0.1:32145',
+    WA_WHATSMEOW_DAEMON_COMMAND: '/usr/local/bin/wabp-whatsmeow-daemon',
+    WA_WHATSMEOW_STORE_DSN: '',
+    WA_TRANSPORT_RAW_ERROR_LOG: 'off',
+    WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000,
+    WA_REMOTE_AUTH_STORE_MODULE: '',
+    WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: 300000,
+    ENABLE_WHATSAPP_RUNTIME: false,
+    APP_HOST: '127.0.0.1',
+    APP_PORT: 3000,
+    APP_BASE_URL: 'http://localhost:3000',
+    PIWIGO_GALLERY_DEFAULT_BASE_URL: '',
+    PIWIGO_GALLERY_DEFAULT_BOT_SECRET: '',
+    PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: '',
+    PIWIGO_GALLERY_ACCOUNT_PROFILE_URL: '',
+    BOT_INTERNAL_ADMIN_TOKEN: '',
+    BOT_INTERNAL_ADMIN_TOKEN_FILE: '',
+    SECRET_PROVIDER: 'local',
+    SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
+    VAULT_ADDR: '',
+    VAULT_TOKEN: '',
+    VAULT_TRANSIT_KEY: 'wa-bot',
+    MEDIA_STORAGE_DIR: '/app/data/media-storage',
+    PLUGIN_INSTALL_DIR: '/app/data/plugin-installations',
+    PLUGIN_DATABASE_DIR: '/app/data/plugin-databases',
+    PLUGIN_OFFICIAL_REGISTRY_URL: 'file:///app/src/plugins/official-catalog/index.json',
+    PLUGIN_DISABLE_OFFICIAL_REGISTRY: false,
+    PLUGIN_REGISTRY_INDEX_PATHS: [],
+    PLUGIN_ALLOW_SIDELOAD: false,
+    PLUGIN_ALLOW_LOCAL_DEV: false,
+    PLUGIN_ALLOW_UNVERIFIED_LOAD: false,
+    PLUGIN_MAX_PACKAGE_BYTES: 52428800,
+    PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: '[]',
+    CHAT_ARCHIVE_RETENTION_DAYS: 90,
+    LOG_LEVEL: 'silent'
+  };
+}

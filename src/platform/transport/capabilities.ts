@@ -89,6 +89,44 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'sendScheduledEvent'
 ] as const satisfies readonly TransportMethodName[];
 
+export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES = [
+  'start',
+  'stop',
+  'requestPairingCode',
+  'unpair',
+  'getCurrentBotWid'
+] as const satisfies readonly TransportMethodName[];
+
+export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
+  'start',
+  'stop',
+  'requestPairingCode',
+  'unpair',
+  'sendText',
+  'getCurrentBotWid',
+  'getContactAliases',
+  'getKnownGroups',
+  'getCommunityLinkedGroups',
+  'getKnownContacts',
+  'isKnownContact',
+  'getGroupMetadataSnapshot',
+  'getGroupParticipants',
+  'getGroupCapabilities'
+] as const satisfies readonly TransportMethodName[];
+
+export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
+  'start',
+  'stop',
+  'getContactAliases',
+  'getKnownGroups',
+  'getCommunityLinkedGroups',
+  'getKnownContacts',
+  'isKnownContact',
+  'getGroupMetadataSnapshot',
+  'getGroupParticipants',
+  'getGroupCapabilities'
+] as const satisfies readonly TransportMethodName[];
+
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'start',
   'stop',
@@ -142,6 +180,9 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
 export const TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(TRANSPORT_METHOD_NAMES);
 export const OPTIONAL_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(OPTIONAL_TRANSPORT_METHOD_NAMES);
 export const WEB_FEATURE_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WEB_FEATURE_TRANSPORT_METHOD_NAMES);
+export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES);
+export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES);
+export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES);
 
 export function transportCapabilitySet(methods: readonly TransportMethodName[]): ReadonlySet<TransportMethodName> {

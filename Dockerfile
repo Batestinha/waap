@@ -1,3 +1,13 @@
+FROM golang:1.26-bookworm AS whatsmeow-daemon
+
+WORKDIR /src
+
+COPY src/platform/transport/whatsmeow/go.mod src/platform/transport/whatsmeow/go.sum ./
+RUN go mod download
+
+COPY src/platform/transport/whatsmeow ./
+RUN CGO_ENABLED=0 go build -o /out/wabp-whatsmeow-daemon ./cmd/wabp-whatsmeow-daemon
+
 FROM node:22-bookworm-slim AS app
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
@@ -37,6 +47,7 @@ COPY language-packs ./language-packs
 COPY scripts ./scripts
 COPY src ./src
 COPY tests ./tests
+COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon
 
 RUN npm run prisma:generate \
   && npm run build \

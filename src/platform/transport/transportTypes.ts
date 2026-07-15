@@ -308,7 +308,7 @@ export interface GroupMetadataSnapshot {
   isCommunity?: boolean | undefined;
   isCommunityAnnounce?: boolean | undefined;
   metadataKeys: string[];
-  source: 'chat.groupMetadata' | 'pupPage.WWebJS.getChatModel' | 'pupPage.groupMetadataCollection' | 'not-found';
+  source: 'chat.groupMetadata' | 'pupPage.WWebJS.getChatModel' | 'pupPage.groupMetadataCollection' | 'whatsmeow.GetGroupInfo' | 'not-found';
   raw?: JsonValue | undefined;
 }
 

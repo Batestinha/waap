@@ -1,0 +1,563 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { AppConfig } from '../config/runtimeConfig';
+import { logger } from '../logging/logger';
+import { normalizePairingPhoneNumber } from './clientFactory';
+import { qrCodeMatrix } from './qrCodeMatrix';
+import type {
+  AddParticipantsWithHistoryOptions,
+  AddParticipantsWithHistoryResult,
+  ChatMessageFetchOptions,
+  ChatHistoryPreparationOptions,
+  ChatHistoryPreparationResult,
+  CommunityLinkedGroup,
+  CreateCommunityOptions,
+  CreatedCommunity,
+  CreatedGroup,
+  CreateGroupOptions,
+  DownloadedMedia,
+  GroupCapabilities,
+  GroupMetadataSnapshot,
+  GroupParticipant,
+  KnownContact,
+  KnownGroup,
+  NormalizedMessage,
+  OutboundSendResult,
+  PollContentValidation,
+  PollVoteUpdate,
+  QuotedMessageChainOptions,
+  ScheduledEventInput,
+  SendDocumentOptions,
+  SendMediaOptions,
+  SendPollConfig,
+  SendTextOptions,
+  TransportAdapter,
+  TransportEventHandlers,
+  TransportFile,
+  TransportPrivateProbeHealthReport
+} from './transportTypes';
+
+interface WhatsmeowRpcAdapterOptions {
+  baseUrl?: string | undefined;
+  command?: string | undefined;
+  spawnDaemon?: boolean | undefined;
+  fetchImpl?: typeof fetch | undefined;
+}
+
+interface HealthResponse {
+  providerId: string;
+  ready: boolean;
+  connected: boolean;
+  userJid?: string | undefined;
+  lid?: string | undefined;
+}
+
+interface PairingCodeResponse {
+  code: string;
+}
+
+interface KnownContactResponse {
+  wid: string;
+  displayName?: string | undefined;
+}
+
+interface IsKnownContactResponse {
+  known: boolean;
+}
+
+interface RpcErrorResponse {
+  message?: string | undefined;
+}
+
+interface RpcEvent {
+  type: string;
+  at: string;
+  qr?: string | undefined;
+  code?: string | undefined;
+  botWid?: string | undefined;
+  reason?: string | undefined;
+  message?: string | undefined;
+}
+
+export class WhatsmeowRpcAdapter implements TransportAdapter {
+  private readonly baseUrl: string;
+  private readonly command: string;
+  private readonly spawnDaemon: boolean;
+  private readonly fetchImpl: typeof fetch;
+  private daemonProcess: ChildProcessWithoutNullStreams | undefined;
+  private eventAbortController: AbortController | undefined;
+  private handlers: TransportEventHandlers = {};
+  private emittedReadyWid: string | undefined;
+  private emittedPairingCode: string | undefined;
+
+  constructor(
+    private readonly config: AppConfig,
+    options: WhatsmeowRpcAdapterOptions = {}
+  ) {
+    this.baseUrl = trimTrailingSlash(options.baseUrl ?? config.WA_WHATSMEOW_DAEMON_URL);
+    this.command = options.command ?? config.WA_WHATSMEOW_DAEMON_COMMAND;
+    this.spawnDaemon = options.spawnDaemon ?? true;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  async start(handlers: TransportEventHandlers): Promise<void> {
+    this.handlers = handlers;
+    await this.ensureDaemon();
+    this.startEventStream();
+    const health = await this.request<HealthResponse>('POST', '/v1/start', { emitQr: true });
+    if (health.ready && health.userJid) {
+      await this.emitReady(health.userJid);
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.eventAbortController?.abort();
+    this.eventAbortController = undefined;
+    try {
+      await this.request<HealthResponse>('POST', '/v1/stop');
+    } catch (error) {
+      logger.warn({ error }, 'Whatsmeow daemon stop request failed');
+    }
+    if (this.daemonProcess) {
+      this.daemonProcess.kill('SIGTERM');
+      this.daemonProcess = undefined;
+    }
+  }
+
+  async requestPairingCode(phoneNumber?: string, showNotification?: boolean): Promise<void> {
+    const code = await this.request<PairingCodeResponse>('POST', '/v1/pairing-code', {
+      phoneNumber: normalizePairingPhoneNumber(phoneNumber || this.config.WA_PAIRING_PHONE_NUMBER),
+      showNotification: showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION
+    });
+    await this.emitPairingCode(code.code);
+  }
+
+  async unpair(): Promise<void> {
+    await this.request<HealthResponse>('POST', '/v1/unpair');
+  }
+
+  async getCurrentBotWid(): Promise<string> {
+    const health = await this.request<HealthResponse>('GET', '/v1/health');
+    if (!health.userJid) {
+      throw new Error('Whatsmeow daemon is not paired yet.');
+    }
+    return health.userJid;
+  }
+
+  async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
+    if (options && hasSendTextOptionsRequiringContext(options)) {
+      return this.unsupported('sendText with quote, mention, fallback, or remote-verification options');
+    }
+    return this.request<OutboundSendResult>('POST', '/v1/send/text', { chatId, text });
+  }
+
+  sendPoll(_chatId: string, _question: string, _options: string[], _config?: SendPollConfig): Promise<OutboundSendResult> {
+    return this.unsupported('sendPoll');
+  }
+
+  validatePollContent(_question: string, _options: string[]): Promise<PollContentValidation> {
+    return this.unsupported('validatePollContent');
+  }
+
+  getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
+    return this.unsupported('getPrivateProbeStatuses');
+  }
+
+  getPollVotes(_pollWaMsgId: string): Promise<PollVoteUpdate[]> {
+    return this.unsupported('getPollVotes');
+  }
+
+  syncChatHistory(_chatId: string): Promise<boolean> {
+    return this.unsupported('syncChatHistory');
+  }
+
+  prepareChatHistoryForArchive(_chatId: string, _options?: ChatHistoryPreparationOptions): Promise<ChatHistoryPreparationResult> {
+    return this.unsupported('prepareChatHistoryForArchive');
+  }
+
+  getChatMessages(_chatId: string, _options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]> {
+    return this.unsupported('getChatMessages');
+  }
+
+  getQuotedMessageChain(_message: NormalizedMessage, _options?: QuotedMessageChainOptions): Promise<NormalizedMessage[]> {
+    return this.unsupported('getQuotedMessageChain');
+  }
+
+  sendMedia(_chatId: string, _file: TransportFile, _options?: SendMediaOptions): Promise<OutboundSendResult> {
+    return this.unsupported('sendMedia');
+  }
+
+  sendDocument(_chatId: string, _file: TransportFile, _options?: SendDocumentOptions): Promise<OutboundSendResult> {
+    return this.unsupported('sendDocument');
+  }
+
+  downloadMedia(_messageId: string): Promise<DownloadedMedia | null> {
+    return this.unsupported('downloadMedia');
+  }
+
+  deleteMessage(_messageId: string): Promise<void> {
+    return this.unsupported('deleteMessage');
+  }
+
+  pinMessage(_messageId: string, _durationSeconds: number): Promise<void> {
+    return this.unsupported('pinMessage');
+  }
+
+  unpinMessage(_messageId: string): Promise<void> {
+    return this.unsupported('unpinMessage');
+  }
+
+  getContactAliases(wid: string): Promise<string[]> {
+    return this.request<string[]>('GET', `/v1/contact-aliases?wid=${encodeURIComponent(wid)}`);
+  }
+
+  getKnownGroups(): Promise<KnownGroup[]> {
+    return this.request<KnownGroup[]>('GET', '/v1/groups');
+  }
+
+  getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
+    return this.request<CommunityLinkedGroup[]>('GET', `/v1/communities/${encodeURIComponent(parentCommunityJid)}/linked-groups`);
+  }
+
+  async getKnownContacts(): Promise<KnownContact[]> {
+    const contacts = await this.request<KnownContactResponse[]>('GET', '/v1/contacts');
+    return contacts.map((contact) => ({
+      wid: contact.wid,
+      ...(contact.displayName ? { displayName: contact.displayName } : {})
+    }));
+  }
+
+  async isKnownContact(wid: string): Promise<boolean> {
+    const response = await this.request<IsKnownContactResponse>('GET', `/v1/is-known-contact?wid=${encodeURIComponent(wid)}`);
+    return response.known;
+  }
+
+  createGroup(_title: string, _participantWids: string[], _options?: CreateGroupOptions): Promise<CreatedGroup> {
+    return this.unsupported('createGroup');
+  }
+
+  createCommunity(_title: string, _options?: CreateCommunityOptions): Promise<CreatedCommunity> {
+    return this.unsupported('createCommunity');
+  }
+
+  getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
+    return this.request<GroupMetadataSnapshot>('GET', `/v1/groups/${encodeURIComponent(chatId)}/metadata`);
+  }
+
+  getGroupParticipants(chatId: string): Promise<GroupParticipant[]> {
+    return this.request<GroupParticipant[]>('GET', `/v1/groups/${encodeURIComponent(chatId)}/participants`);
+  }
+
+  getGroupCapabilities(chatId: string): Promise<GroupCapabilities> {
+    return this.request<GroupCapabilities>('GET', `/v1/groups/${encodeURIComponent(chatId)}/capabilities`);
+  }
+
+  canSendGroupHistoryBundle(_chatId: string): Promise<boolean> {
+    return this.unsupported('canSendGroupHistoryBundle');
+  }
+
+  addParticipant(_chatId: string, _participantWid: string): Promise<void> {
+    return this.unsupported('addParticipant');
+  }
+
+  addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
+    return this.unsupported('addParticipantsWithHistory');
+  }
+
+  removeParticipant(_chatId: string, _participantWid: string): Promise<void> {
+    return this.unsupported('removeParticipant');
+  }
+
+  promoteParticipant(_chatId: string, _participantWid: string): Promise<void> {
+    return this.unsupported('promoteParticipant');
+  }
+
+  demoteParticipant(_chatId: string, _participantWid: string): Promise<void> {
+    return this.unsupported('demoteParticipant');
+  }
+
+  setGroupMemberTag(_chatId: string, _tag: string): Promise<void> {
+    return this.unsupported('setGroupMemberTag');
+  }
+
+  approveMembershipRequest(_chatId: string, _participantWid: string): Promise<void> {
+    return this.unsupported('approveMembershipRequest');
+  }
+
+  rejectMembershipRequest(_chatId: string, _participantWid: string): Promise<void> {
+    return this.unsupported('rejectMembershipRequest');
+  }
+
+  setGroupMessagesAdminsOnly(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setGroupMessagesAdminsOnly');
+  }
+
+  setGroupInfoAdminsOnly(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setGroupInfoAdminsOnly');
+  }
+
+  setGroupAddMembersAdminsOnly(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setGroupAddMembersAdminsOnly');
+  }
+
+  setGroupMembershipApprovalMode(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setGroupMembershipApprovalMode');
+  }
+
+  setGroupDisappearingMessages(_chatId: string, _durationSeconds: number): Promise<void> {
+    return this.unsupported('setGroupDisappearingMessages');
+  }
+
+  setGroupReportToAdminMode(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setGroupReportToAdminMode');
+  }
+
+  setCommunityGroupAddEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setCommunityGroupAddEveryoneAllowed');
+  }
+
+  setGroupSubject(_chatId: string, _subject: string): Promise<void> {
+    return this.unsupported('setGroupSubject');
+  }
+
+  setGroupDescription(_chatId: string, _description: string): Promise<void> {
+    return this.unsupported('setGroupDescription');
+  }
+
+  setGroupPicture(_chatId: string, _file: TransportFile): Promise<void> {
+    return this.unsupported('setGroupPicture');
+  }
+
+  deleteGroupPicture(_chatId: string): Promise<void> {
+    return this.unsupported('deleteGroupPicture');
+  }
+
+  getGroupInviteCode(_chatId: string): Promise<string | null> {
+    return this.unsupported('getGroupInviteCode');
+  }
+
+  revokeGroupInvite(_chatId: string): Promise<string | null> {
+    return this.unsupported('revokeGroupInvite');
+  }
+
+  linkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
+    return this.unsupported('linkCommunityGroup');
+  }
+
+  unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
+    return this.unsupported('unlinkCommunityGroup');
+  }
+
+  leaveGroup(_chatId: string): Promise<void> {
+    return this.unsupported('leaveGroup');
+  }
+
+  deleteChat(_chatId: string): Promise<boolean> {
+    return this.unsupported('deleteChat');
+  }
+
+  sendScheduledEvent(_chatId: string, _event: ScheduledEventInput): Promise<OutboundSendResult | null> {
+    return this.unsupported('sendScheduledEvent');
+  }
+
+  private async ensureDaemon(): Promise<void> {
+    if (await this.isDaemonHealthy()) {
+      return;
+    }
+    if (!this.spawnDaemon) {
+      throw new Error(`Whatsmeow daemon is not reachable at ${this.baseUrl}.`);
+    }
+    this.daemonProcess = spawn(this.command, [], {
+      env: {
+        ...process.env,
+        DATABASE_URL: this.config.DATABASE_URL,
+        WABP_WHATSMEOW_ADDR: listenAddressFromBaseUrl(this.baseUrl),
+        WABP_WHATSMEOW_STORE_DSN: this.config.WA_WHATSMEOW_STORE_DSN || this.config.DATABASE_URL
+      },
+      stdio: 'pipe'
+    });
+    this.daemonProcess.stdout.on('data', (chunk) => {
+      logger.info({ message: chunk.toString('utf8').trim() }, 'Whatsmeow daemon stdout');
+    });
+    this.daemonProcess.stderr.on('data', (chunk) => {
+      logger.warn({ message: chunk.toString('utf8').trim() }, 'Whatsmeow daemon stderr');
+    });
+    this.daemonProcess.once('exit', (code, signal) => {
+      logger.warn({ code, signal }, 'Whatsmeow daemon exited');
+      this.daemonProcess = undefined;
+    });
+    await this.waitForDaemon();
+  }
+
+  private async isDaemonHealthy(): Promise<boolean> {
+    try {
+      const health = await this.request<HealthResponse>('GET', '/v1/health', undefined, 500);
+      return health.providerId === 'whatsmeow';
+    } catch {
+      return false;
+    }
+  }
+
+  private async waitForDaemon(): Promise<void> {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if (await this.isDaemonHealthy()) {
+        return;
+      }
+      await delay(100);
+    }
+    throw new Error(`Whatsmeow daemon did not become ready at ${this.baseUrl}.`);
+  }
+
+  private startEventStream(): void {
+    this.eventAbortController?.abort();
+    const controller = new AbortController();
+    this.eventAbortController = controller;
+    void this.consumeEventStream(controller).catch((error) => {
+      if (!controller.signal.aborted) {
+        logger.warn({ error }, 'Whatsmeow daemon event stream failed');
+      }
+    });
+  }
+
+  private async consumeEventStream(controller: AbortController): Promise<void> {
+    const response = await this.fetchImpl(`${this.baseUrl}/v1/events`, {
+      method: 'GET',
+      signal: controller.signal
+    });
+    if (!response.ok || !response.body) {
+      throw new Error(`Whatsmeow event stream failed with HTTP ${response.status}.`);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (!controller.signal.aborted) {
+      const result = await reader.read();
+      if (result.done) {
+        return;
+      }
+      buffer += decoder.decode(result.value, { stream: true });
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop() ?? '';
+      for (const chunk of chunks) {
+        await this.handleSseChunk(chunk);
+      }
+    }
+  }
+
+  private async handleSseChunk(chunk: string): Promise<void> {
+    const data = chunk
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice('data:'.length).trimStart())
+      .join('\n');
+    if (!data) {
+      return;
+    }
+    await this.handleEvent(JSON.parse(data) as RpcEvent);
+  }
+
+  private async handleEvent(event: RpcEvent): Promise<void> {
+    if (event.type === 'qr' && event.qr) {
+      await this.handlers.onQrCode?.({
+        value: event.qr,
+        receivedAt: event.at,
+        matrix: qrCodeMatrix(event.qr)
+      });
+      return;
+    }
+    if (event.type === 'pairing_code' && event.code) {
+      await this.emitPairingCode(event.code);
+      return;
+    }
+    if (event.type === 'ready' && event.botWid) {
+      await this.emitReady(event.botWid);
+      return;
+    }
+    if (event.type === 'disconnected') {
+      await this.handlers.onDisconnected?.(event.reason || event.message || 'disconnected');
+    }
+  }
+
+  private async emitReady(botWid: string): Promise<void> {
+    if (!botWid || this.emittedReadyWid === botWid) {
+      return;
+    }
+    this.emittedReadyWid = botWid;
+    await this.handlers.onReady?.(botWid);
+  }
+
+  private async emitPairingCode(code: string): Promise<void> {
+    if (!code || this.emittedPairingCode === code) {
+      return;
+    }
+    this.emittedPairingCode = code;
+    await this.handlers.onPairingCode?.(code);
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 30000): Promise<T> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const init: RequestInit = {
+        method,
+        signal: controller.signal
+      };
+      if (body !== undefined) {
+        init.headers = { 'content-type': 'application/json' };
+        init.body = JSON.stringify(body);
+      }
+      const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        ...init
+      });
+      const parsed = await readJsonResponse(response);
+      if (!response.ok) {
+        const message = isRpcErrorResponse(parsed) && parsed.message
+          ? parsed.message
+          : `Whatsmeow daemon request ${method} ${path} failed with HTTP ${response.status}.`;
+        throw new Error(message);
+      }
+      return parsed as T;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private unsupported(method: string): Promise<never> {
+    return Promise.reject(new Error(`Whatsmeow RPC transport does not support ${method} yet.`));
+  }
+}
+
+async function readJsonResponse(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) {
+    return {};
+  }
+  return JSON.parse(text) as unknown;
+}
+
+function isRpcErrorResponse(value: unknown): value is RpcErrorResponse {
+  return !!value && typeof value === 'object' && 'message' in value;
+}
+
+function trimTrailingSlash(value: string): string {
+  return value.replace(/\/+$/, '');
+}
+
+function listenAddressFromBaseUrl(baseUrl: string): string {
+  const parsed = new URL(baseUrl);
+  const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+  return `${parsed.hostname}:${port}`;
+}
+
+function hasSendTextOptionsRequiringContext(options: SendTextOptions): boolean {
+  return !!(
+    options.quotePolicy
+    || options.quotedMessageId
+    || (options.mentionedWids && options.mentionedWids.length > 0)
+    || options.requiredRemoteChatId
+    || options.waitForServerAck
+    || options.deliveryAckTimeoutMs
+    || options.privateDeliveryFallback
+  );
+}

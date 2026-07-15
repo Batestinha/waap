@@ -1,0 +1,688 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	_ "github.com/lib/pq"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
+
+	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
+)
+
+const providerID = "whatsmeow"
+
+var supportedMethods = []string{
+	"start",
+	"stop",
+	"requestPairingCode",
+	"unpair",
+	"sendText",
+	"getCurrentBotWid",
+	"getContactAliases",
+	"getKnownGroups",
+	"getCommunityLinkedGroups",
+	"getKnownContacts",
+	"isKnownContact",
+	"getGroupMetadataSnapshot",
+	"getGroupParticipants",
+	"getGroupCapabilities",
+}
+
+type Config struct {
+	Addr         string
+	StoreDialect string
+	StoreDSN     string
+}
+
+type Server struct {
+	config Config
+	broker *Broker
+
+	mu        sync.Mutex
+	container *sqlstore.Container
+	client    *whatsmeow.Client
+	started   bool
+}
+
+func NewServer(config Config) *Server {
+	return &Server{
+		config: config,
+		broker: NewBroker(),
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/health", s.handleHealth)
+	mux.HandleFunc("GET /v1/capabilities", s.handleCapabilities)
+	mux.HandleFunc("GET /v1/events", s.handleEvents)
+	mux.HandleFunc("POST /v1/start", s.handleStart)
+	mux.HandleFunc("POST /v1/stop", s.handleStop)
+	mux.HandleFunc("POST /v1/pairing-code", s.handlePairingCode)
+	mux.HandleFunc("POST /v1/unpair", s.handleUnpair)
+	mux.HandleFunc("POST /v1/send/text", s.handleSendText)
+	mux.HandleFunc("GET /v1/groups", s.handleKnownGroups)
+	mux.HandleFunc("GET /v1/communities/{jid}/linked-groups", s.handleCommunityLinkedGroups)
+	mux.HandleFunc("GET /v1/contacts", s.handleKnownContacts)
+	mux.HandleFunc("GET /v1/contact-aliases", s.handleContactAliases)
+	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
+	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
+	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
+	mux.HandleFunc("GET /v1/groups/{jid}/capabilities", s.handleGroupCapabilities)
+	return mux
+}
+
+func (s *Server) Close() {
+	s.mu.Lock()
+	client := s.client
+	container := s.container
+	s.client = nil
+	s.container = nil
+	s.started = false
+	s.mu.Unlock()
+	if client != nil {
+		client.Disconnect()
+	}
+	if container != nil {
+		_ = container.Close()
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	response := rpc.HealthResponse{
+		ProviderID: providerID,
+		Ready:      s.started && s.client != nil && s.client.IsLoggedIn(),
+		Connected:  s.client != nil && s.client.IsConnected(),
+	}
+	if s.client != nil && s.client.Store != nil {
+		if s.client.Store.ID != nil {
+			response.UserJID = s.client.Store.ID.String()
+		}
+		if !s.client.Store.LID.IsEmpty() {
+			response.LID = s.client.Store.LID.String()
+		}
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, rpc.CapabilityResponse{
+		ProviderID: providerID,
+		Methods:    supportedMethods,
+	})
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming is not supported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	id, ch := s.broker.Subscribe()
+	defer s.broker.Unsubscribe(id)
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case event, ok := <-ch:
+			if !ok {
+				return
+			}
+			payload, err := json.Marshal(event)
+			if err != nil {
+				continue
+			}
+			_, _ = fmt.Fprintf(w, "event: %s\n", event.Type)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
+	var request rpc.StartRequest
+	if err := decodeOptionalJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Start(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.health())
+}
+
+func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
+	s.Stop()
+	writeJSON(w, http.StatusOK, s.health())
+}
+
+func (s *Server) handlePairingCode(w http.ResponseWriter, r *http.Request) {
+	var request rpc.PairingCodeRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	code, err := s.RequestPairingCode(r.Context(), request.PhoneNumber, request.ShowNotification)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.publish(rpc.Event{Type: "pairing_code", Code: code})
+	writeJSON(w, http.StatusOK, rpc.PairingCodeResponse{Code: code})
+}
+
+func (s *Server) handleUnpair(w http.ResponseWriter, r *http.Request) {
+	if err := s.Unpair(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.health())
+}
+
+func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
+	var request rpc.SendTextRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	chat, err := parseJID(request.ChatID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	response, err := client.SendMessage(r.Context(), chat, &waE2E.Message{Conversation: proto.String(request.Text)})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.OutboundSendResponse{
+		MessageID:    string(response.ID),
+		RemoteChatID: chat.String(),
+		AddressMode:  addressMode(chat),
+	})
+}
+
+func (s *Server) handleKnownGroups(w http.ResponseWriter, r *http.Request) {
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	groups, err := client.GetJoinedGroups(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response := make([]rpc.KnownGroup, 0, len(groups))
+	for _, group := range groups {
+		response = append(response, rpc.KnownGroup{
+			ChatID:      group.JID.String(),
+			DisplayName: group.Name,
+		})
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleCommunityLinkedGroups(w http.ResponseWriter, r *http.Request) {
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	community, err := parseJID(r.PathValue("jid"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	groups, err := client.GetSubGroups(r.Context(), community)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response := make([]rpc.CommunityLinkedGroup, 0, len(groups))
+	for _, group := range groups {
+		response = append(response, rpc.CommunityLinkedGroup{
+			ChatID:              group.JID.String(),
+			DisplayName:         group.Name,
+			IsDefaultSubgroup:   group.IsDefaultSubGroup,
+			IsGeneralSubgroup:   group.IsDefaultSubGroup,
+			IsCommunityAnnounce: group.IsDefaultSubGroup,
+		})
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleKnownContacts(w http.ResponseWriter, r *http.Request) {
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	contacts, err := client.Store.Contacts.GetAllContacts(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response := make([]rpc.KnownContact, 0, len(contacts))
+	for jid, contact := range contacts {
+		response = append(response, rpc.KnownContact{
+			WID:         jid.String(),
+			DisplayName: contactDisplayName(contact),
+		})
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleContactAliases(w http.ResponseWriter, r *http.Request) {
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	wid, err := parseJID(r.URL.Query().Get("wid"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	aliases := []string{wid.String()}
+	if wid.Server == types.DefaultUserServer {
+		if lid, err := client.Store.LIDs.GetLIDForPN(r.Context(), wid); err == nil && !lid.IsEmpty() {
+			aliases = append(aliases, lid.String())
+		}
+	} else if wid.Server == types.HiddenUserServer {
+		if pn, err := client.Store.LIDs.GetPNForLID(r.Context(), wid); err == nil && !pn.IsEmpty() {
+			aliases = append(aliases, pn.String())
+		}
+	}
+	writeJSON(w, http.StatusOK, aliases)
+}
+
+func (s *Server) handleIsKnownContact(w http.ResponseWriter, r *http.Request) {
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	wid, err := parseJID(r.URL.Query().Get("wid"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	contact, err := client.Store.Contacts.GetContact(r.Context(), wid)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"known": contact.Found})
+}
+
+func (s *Server) handleGroupMetadata(w http.ResponseWriter, r *http.Request) {
+	info, ok := s.groupInfoResponse(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, groupMetadataSnapshot(info))
+}
+
+func (s *Server) handleGroupParticipants(w http.ResponseWriter, r *http.Request) {
+	info, ok := s.groupInfoResponse(w, r)
+	if !ok {
+		return
+	}
+	participants := make([]rpc.GroupParticipant, 0, len(info.Participants))
+	for _, participant := range info.Participants {
+		participants = append(participants, rpc.GroupParticipant{
+			WID:          participant.JID.String(),
+			DisplayName:  participant.DisplayName,
+			IsAdmin:      participant.IsAdmin,
+			IsSuperAdmin: participant.IsSuperAdmin,
+		})
+	}
+	writeJSON(w, http.StatusOK, participants)
+}
+
+func (s *Server) handleGroupCapabilities(w http.ResponseWriter, r *http.Request) {
+	info, ok := s.groupInfoResponse(w, r)
+	if !ok {
+		return
+	}
+	botWid := s.currentBotWid()
+	var bot *types.GroupParticipant
+	for idx := range info.Participants {
+		participant := &info.Participants[idx]
+		if participant.JID.String() == botWid || participant.PhoneNumber.String() == botWid || participant.LID.String() == botWid {
+			bot = participant
+			break
+		}
+	}
+	botIsAdmin := bot != nil && (bot.IsAdmin || bot.IsSuperAdmin)
+	capabilities := rpc.GroupCapabilities{
+		BotIsMember:       bot != nil,
+		BotIsAdmin:        botIsAdmin,
+		BotIsSuperAdmin:   bot != nil && bot.IsSuperAdmin,
+		CanSend:           bot != nil && (!info.IsAnnounce || botIsAdmin),
+		CanChangeInfo:     botIsAdmin,
+		CanAddMembers:     botIsAdmin || info.MemberAddMode == types.GroupMemberAddModeAllMember,
+		CanRemoveMembers:  botIsAdmin,
+		CanPromoteDemote:  botIsAdmin,
+		CanDeleteMessages: botIsAdmin,
+		CanApproveMembers: botIsAdmin,
+		CanManageInvite:   botIsAdmin,
+		CanSetSubject:     botIsAdmin,
+		CanSetDescription: botIsAdmin,
+	}
+	writeJSON(w, http.StatusOK, capabilities)
+}
+
+func (s *Server) Start(ctx context.Context) error {
+	s.mu.Lock()
+	if s.started && s.client != nil {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.config.StoreDSN == "" {
+		s.mu.Unlock()
+		return errors.New("WABP_WHATSMEOW_STORE_DSN or DATABASE_URL is required")
+	}
+	s.mu.Unlock()
+
+	container, err := sqlstore.New(ctx, s.config.StoreDialect, sanitizeStoreDSN(s.config.StoreDSN), nil)
+	if err != nil {
+		return fmt.Errorf("open whatsmeow store: %w", err)
+	}
+	device, err := container.GetFirstDevice(ctx)
+	if err != nil {
+		_ = container.Close()
+		return fmt.Errorf("load whatsmeow device: %w", err)
+	}
+	client := whatsmeow.NewClient(device, nil)
+	client.AddEventHandler(s.handleWhatsmeowEvent)
+	if err := client.Connect(); err != nil {
+		_ = container.Close()
+		return fmt.Errorf("connect whatsmeow client: %w", err)
+	}
+	s.mu.Lock()
+	s.container = container
+	s.client = client
+	s.started = true
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Server) Stop() {
+	s.mu.Lock()
+	client := s.client
+	s.started = false
+	s.mu.Unlock()
+	if client != nil {
+		client.Disconnect()
+	}
+	s.publish(rpc.Event{Type: "disconnected", Reason: "stopped"})
+}
+
+func (s *Server) RequestPairingCode(ctx context.Context, phoneNumber string, showNotification bool) (string, error) {
+	s.mu.Lock()
+	client := s.client
+	s.mu.Unlock()
+	if client == nil {
+		return "", errors.New("whatsmeow client is not started")
+	}
+	return client.PairPhone(ctx, phoneNumber, showNotification, whatsmeow.PairClientChrome, "Chrome (Linux)")
+}
+
+func (s *Server) Unpair(ctx context.Context) error {
+	s.mu.Lock()
+	client := s.client
+	s.mu.Unlock()
+	if client == nil {
+		return errors.New("whatsmeow client is not started")
+	}
+	if err := client.Logout(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.started = false
+	s.mu.Unlock()
+	s.publish(rpc.Event{Type: "unpaired"})
+	return nil
+}
+
+func (s *Server) health() rpc.HealthResponse {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	response := rpc.HealthResponse{
+		ProviderID: providerID,
+		Ready:      s.started && s.client != nil && s.client.IsLoggedIn(),
+		Connected:  s.client != nil && s.client.IsConnected(),
+	}
+	if s.client != nil && s.client.Store != nil {
+		if s.client.Store.ID != nil {
+			response.UserJID = s.client.Store.ID.String()
+		}
+		if !s.client.Store.LID.IsEmpty() {
+			response.LID = s.client.Store.LID.String()
+		}
+	}
+	return response
+}
+
+func (s *Server) handleWhatsmeowEvent(evt any) {
+	switch event := evt.(type) {
+	case *events.QR:
+		for _, code := range event.Codes {
+			s.publish(rpc.Event{Type: "qr", QR: code})
+		}
+	case *events.PairSuccess:
+		s.publish(rpc.Event{Type: "pair_success", BotWid: event.ID.String()})
+	case *events.Connected:
+		s.publish(rpc.Event{Type: "ready", BotWid: s.currentBotWid()})
+	case *events.Disconnected:
+		s.publish(rpc.Event{Type: "disconnected", Reason: "websocket disconnected"})
+	case *events.LoggedOut:
+		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
+	case *events.Message:
+		s.publish(rpc.Event{
+			Type:      "message",
+			RawType:   "message",
+			ChatID:    event.Info.Chat.String(),
+			MessageID: string(event.Info.ID),
+		})
+	case *events.HistorySync:
+		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
+	default:
+		s.publish(rpc.Event{Type: "raw", RawType: reflect.TypeOf(evt).String()})
+	}
+}
+
+func (s *Server) currentBotWid() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil || s.client.Store == nil || s.client.Store.ID == nil {
+		return ""
+	}
+	return s.client.Store.ID.String()
+}
+
+func (s *Server) publish(event rpc.Event) {
+	event.At = time.Now().UTC().Format(time.RFC3339Nano)
+	s.broker.Publish(event)
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, rpc.ErrorResponse{Message: message})
+}
+
+func decodeOptionalJSON(r *http.Request, out any) error {
+	if r.Body == nil || r.ContentLength == 0 {
+		return nil
+	}
+	return decodeRequiredJSON(r, out)
+}
+
+func decodeRequiredJSON(r *http.Request, out any) error {
+	defer r.Body.Close()
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil {
+		return fmt.Errorf("invalid JSON body: %w", err)
+	}
+	return nil
+}
+
+func sanitizeStoreDSN(raw string) string {
+	if !strings.HasPrefix(raw, "postgres://") && !strings.HasPrefix(raw, "postgresql://") {
+		return raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	query := parsed.Query()
+	query.Del("schema")
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
+}
+
+func (s *Server) requireClient() (*whatsmeow.Client, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil {
+		return nil, errors.New("whatsmeow client is not started")
+	}
+	return s.client, nil
+}
+
+func (s *Server) groupInfoResponse(w http.ResponseWriter, r *http.Request) (*types.GroupInfo, bool) {
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return nil, false
+	}
+	jid, err := parseJID(r.PathValue("jid"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return nil, false
+	}
+	info, err := client.GetGroupInfo(r.Context(), jid)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return nil, false
+	}
+	return info, true
+}
+
+func parseJID(raw string) (types.JID, error) {
+	if strings.TrimSpace(raw) == "" {
+		return types.EmptyJID, errors.New("jid is required")
+	}
+	jid, err := types.ParseJID(raw)
+	if err != nil {
+		return types.EmptyJID, fmt.Errorf("invalid jid %q: %w", raw, err)
+	}
+	return jid, nil
+}
+
+func contactDisplayName(contact types.ContactInfo) string {
+	for _, value := range []string{
+		contact.FullName,
+		contact.FirstName,
+		contact.PushName,
+		contact.BusinessName,
+		contact.RedactedPhone,
+	} {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func addressMode(jid types.JID) string {
+	if jid.Server == types.HiddenUserServer {
+		return "lid"
+	}
+	if jid.Server == types.DefaultUserServer {
+		return "pn"
+	}
+	return "direct"
+}
+
+func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
+	metadataKeys := []string{
+		"jid",
+		"name",
+		"participants",
+		"addressingMode",
+		"isAnnounce",
+		"isLocked",
+		"isParent",
+		"linkedParent",
+		"memberAddMode",
+		"membershipApprovalMode",
+	}
+	raw := map[string]any{
+		"jid":                  info.JID.String(),
+		"name":                 info.Name,
+		"participantCount":     len(info.Participants),
+		"addressingMode":       string(info.AddressingMode),
+		"isAnnounce":           info.IsAnnounce,
+		"isLocked":             info.IsLocked,
+		"isParent":             info.IsParent,
+		"isDefaultSubGroup":    info.IsDefaultSubGroup,
+		"memberAddMode":        string(info.MemberAddMode),
+		"joinApprovalRequired": info.IsJoinApprovalRequired,
+		"disappearingTimer":    info.DisappearingTimer,
+		"participantVersionID": info.ParticipantVersionID,
+		"announceVersionID":    info.AnnounceVersionID,
+		"creatorCountryCode":   info.CreatorCountryCode,
+		"defaultApprovalMode":  info.DefaultMembershipApprovalMode,
+	}
+	linkedParent := ""
+	if !info.LinkedParentJID.IsEmpty() {
+		linkedParent = info.LinkedParentJID.String()
+		raw["linkedParent"] = linkedParent
+	}
+	return rpc.GroupMetadataSnapshot{
+		ChatID:              info.JID.String(),
+		DisplayName:         info.Name,
+		LinkedParent:        linkedParent,
+		IsCommunity:         info.IsParent,
+		IsCommunityAnnounce: info.IsDefaultSubGroup && info.IsAnnounce,
+		MetadataKeys:        metadataKeys,
+		Source:              "whatsmeow.GetGroupInfo",
+		Raw:                 raw,
+	}
+}
