@@ -406,6 +406,59 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('queues outbox-backed group text when live capability lookup fails', async () => {
+    class CapabilityErrorTransport extends MockTransportAdapter {
+      override async getGroupCapabilities(): Promise<GroupCapabilities> {
+        throw new Error('capability unavailable');
+      }
+    }
+    const transport = new CapabilityErrorTransport();
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit, queue, outbox });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'assistant answer' }
+    });
+
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      payload: {
+        kind: 'text',
+        text: 'assistant answer'
+      }
+    }));
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+    expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.failed' }));
+  });
+
+  it('audits direct group send capability lookup failures without failing the hook', async () => {
+    class CapabilityErrorTransport extends MockTransportAdapter {
+      override async getGroupCapabilities(): Promise<GroupCapabilities> {
+        throw new Error('capability unavailable');
+      }
+    }
+    const transport = new CapabilityErrorTransport();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await expect(executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'assistant answer' }
+    })).resolves.toBeUndefined();
+
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'capability unavailable' }
+    }));
+  });
+
   it('queues poll and scheduled event sends through the outbox when available', async () => {
     const queue = { add: vi.fn().mockResolvedValue(undefined) };
     const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };

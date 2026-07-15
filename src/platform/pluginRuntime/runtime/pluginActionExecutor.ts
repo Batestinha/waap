@@ -132,16 +132,16 @@ export class PluginActionExecutor {
       }
     }
 
-    if (this.isGroupMessageSend(quotedInput.action)) {
-      const capabilityCheck = await this.checkMessageSendCapabilities(quotedInput.action.chatId);
-      throwIfAborted(input.signal);
-      if (!capabilityCheck.ok) {
-        await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
-        return;
-      }
-    }
-
     try {
+      if (this.isGroupMessageSend(quotedInput.action) && !this.isOutboxBackedMessageSend(quotedInput.action)) {
+        const capabilityCheck = await this.checkMessageSendCapabilities(quotedInput.action.chatId);
+        throwIfAborted(input.signal);
+        if (!capabilityCheck.ok) {
+          await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
+          return;
+        }
+      }
+
       throwIfAborted(input.signal);
       const resolvedInput = await this.withResolvedPrivateRecipient(quotedInput);
       throwIfAborted(input.signal);
@@ -856,6 +856,16 @@ export class PluginActionExecutor {
       action.type === 'message.sendMedia' ||
       action.type === 'message.sendTextAndDocument'
     ) && action.chatId.endsWith('@g.us');
+  }
+
+  private isOutboxBackedMessageSend(action: PluginAction): boolean {
+    if (!this.deps.outbox) {
+      return false;
+    }
+    if (action.type === 'message.sendText') {
+      return !action.requiredRemoteChatId;
+    }
+    return action.type === 'message.sendPoll' || action.type === 'message.sendScheduledEvent';
   }
 
   private async audit(
