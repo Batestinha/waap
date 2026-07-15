@@ -40,6 +40,25 @@ var supportedMethods = []string{
 	"getGroupMetadataSnapshot",
 	"getGroupParticipants",
 	"getGroupCapabilities",
+	"addParticipant",
+	"removeParticipant",
+	"promoteParticipant",
+	"demoteParticipant",
+	"approveMembershipRequest",
+	"rejectMembershipRequest",
+	"setGroupMessagesAdminsOnly",
+	"setGroupInfoAdminsOnly",
+	"setGroupAddMembersAdminsOnly",
+	"setGroupMembershipApprovalMode",
+	"setGroupDisappearingMessages",
+	"setGroupSubject",
+	"setGroupDescription",
+	"deleteGroupPicture",
+	"getGroupInviteCode",
+	"revokeGroupInvite",
+	"linkCommunityGroup",
+	"unlinkCommunityGroup",
+	"leaveGroup",
 }
 
 type Config struct {
@@ -83,6 +102,25 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
 	mux.HandleFunc("GET /v1/groups/{jid}/capabilities", s.handleGroupCapabilities)
+	mux.HandleFunc("POST /v1/groups/participants/add", s.handleAddParticipant)
+	mux.HandleFunc("POST /v1/groups/participants/remove", s.handleRemoveParticipant)
+	mux.HandleFunc("POST /v1/groups/participants/promote", s.handlePromoteParticipant)
+	mux.HandleFunc("POST /v1/groups/participants/demote", s.handleDemoteParticipant)
+	mux.HandleFunc("POST /v1/groups/membership/approve", s.handleApproveMembership)
+	mux.HandleFunc("POST /v1/groups/membership/reject", s.handleRejectMembership)
+	mux.HandleFunc("POST /v1/groups/messages-admins-only", s.handleSetGroupMessagesAdminsOnly)
+	mux.HandleFunc("POST /v1/groups/info-admins-only", s.handleSetGroupInfoAdminsOnly)
+	mux.HandleFunc("POST /v1/groups/add-members-admins-only", s.handleSetGroupAddMembersAdminsOnly)
+	mux.HandleFunc("POST /v1/groups/membership-approval", s.handleSetGroupMembershipApprovalMode)
+	mux.HandleFunc("POST /v1/groups/disappearing-messages", s.handleSetGroupDisappearingMessages)
+	mux.HandleFunc("POST /v1/groups/subject", s.handleSetGroupSubject)
+	mux.HandleFunc("POST /v1/groups/description", s.handleSetGroupDescription)
+	mux.HandleFunc("POST /v1/groups/delete-picture", s.handleDeleteGroupPicture)
+	mux.HandleFunc("POST /v1/groups/invite-code", s.handleGetGroupInviteCode)
+	mux.HandleFunc("POST /v1/groups/revoke-invite", s.handleRevokeGroupInvite)
+	mux.HandleFunc("POST /v1/communities/link-group", s.handleLinkCommunityGroup)
+	mux.HandleFunc("POST /v1/communities/unlink-group", s.handleUnlinkCommunityGroup)
+	mux.HandleFunc("POST /v1/groups/leave", s.handleLeaveGroup)
 	return mux
 }
 
@@ -401,6 +439,159 @@ func (s *Server) handleGroupCapabilities(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, capabilities)
 }
 
+func (s *Server) handleAddParticipant(w http.ResponseWriter, r *http.Request) {
+	s.handleParticipantChange(w, r, whatsmeow.ParticipantChangeAdd)
+}
+
+func (s *Server) handleRemoveParticipant(w http.ResponseWriter, r *http.Request) {
+	s.handleParticipantChange(w, r, whatsmeow.ParticipantChangeRemove)
+}
+
+func (s *Server) handlePromoteParticipant(w http.ResponseWriter, r *http.Request) {
+	s.handleParticipantChange(w, r, whatsmeow.ParticipantChangePromote)
+}
+
+func (s *Server) handleDemoteParticipant(w http.ResponseWriter, r *http.Request) {
+	s.handleParticipantChange(w, r, whatsmeow.ParticipantChangeDemote)
+}
+
+func (s *Server) handleApproveMembership(w http.ResponseWriter, r *http.Request) {
+	s.handleMembershipChange(w, r, whatsmeow.ParticipantChangeApprove)
+}
+
+func (s *Server) handleRejectMembership(w http.ResponseWriter, r *http.Request) {
+	s.handleMembershipChange(w, r, whatsmeow.ParticipantChangeReject)
+}
+
+func (s *Server) handleSetGroupMessagesAdminsOnly(w http.ResponseWriter, r *http.Request) {
+	s.handleGroupBoolean(w, r, func(ctx context.Context, client *whatsmeow.Client, chat types.JID, enabled bool) error {
+		return client.SetGroupAnnounce(ctx, chat, enabled)
+	})
+}
+
+func (s *Server) handleSetGroupInfoAdminsOnly(w http.ResponseWriter, r *http.Request) {
+	s.handleGroupBoolean(w, r, func(ctx context.Context, client *whatsmeow.Client, chat types.JID, enabled bool) error {
+		return client.SetGroupLocked(ctx, chat, enabled)
+	})
+}
+
+func (s *Server) handleSetGroupAddMembersAdminsOnly(w http.ResponseWriter, r *http.Request) {
+	s.handleGroupBoolean(w, r, func(ctx context.Context, client *whatsmeow.Client, chat types.JID, enabled bool) error {
+		mode := types.GroupMemberAddModeAllMember
+		if enabled {
+			mode = types.GroupMemberAddModeAdmin
+		}
+		return client.SetGroupMemberAddMode(ctx, chat, mode)
+	})
+}
+
+func (s *Server) handleSetGroupMembershipApprovalMode(w http.ResponseWriter, r *http.Request) {
+	s.handleGroupBoolean(w, r, func(ctx context.Context, client *whatsmeow.Client, chat types.JID, enabled bool) error {
+		return client.SetGroupJoinApprovalMode(ctx, chat, enabled)
+	})
+}
+
+func (s *Server) handleSetGroupDisappearingMessages(w http.ResponseWriter, r *http.Request) {
+	var request rpc.ChatDurationRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	if err := client.SetDisappearingTimer(r.Context(), chat, time.Duration(request.DurationSeconds)*time.Second, time.Now()); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleSetGroupSubject(w http.ResponseWriter, r *http.Request) {
+	var request rpc.ChatTextRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	if err := client.SetGroupName(r.Context(), chat, request.Text); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleSetGroupDescription(w http.ResponseWriter, r *http.Request) {
+	var request rpc.ChatTextRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	if err := client.SetGroupDescription(r.Context(), chat, request.Text); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDeleteGroupPicture(w http.ResponseWriter, r *http.Request) {
+	var request rpc.ChatRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	if _, err := client.SetGroupPhoto(r.Context(), chat, nil); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleGetGroupInviteCode(w http.ResponseWriter, r *http.Request) {
+	s.handleInviteCode(w, r, false)
+}
+
+func (s *Server) handleRevokeGroupInvite(w http.ResponseWriter, r *http.Request) {
+	s.handleInviteCode(w, r, true)
+}
+
+func (s *Server) handleLinkCommunityGroup(w http.ResponseWriter, r *http.Request) {
+	s.handleCommunityLink(w, r, true)
+}
+
+func (s *Server) handleUnlinkCommunityGroup(w http.ResponseWriter, r *http.Request) {
+	s.handleCommunityLink(w, r, false)
+}
+
+func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
+	var request rpc.ChatRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	if err := client.LeaveGroup(r.Context(), chat); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) Start(ctx context.Context) error {
 	s.mu.Lock()
 	if s.started && s.client != nil {
@@ -604,6 +795,137 @@ func (s *Server) groupInfoResponse(w http.ResponseWriter, r *http.Request) (*typ
 	return info, true
 }
 
+func (s *Server) clientAndChat(w http.ResponseWriter, chatID string) (*whatsmeow.Client, types.JID, bool) {
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return nil, types.EmptyJID, false
+	}
+	chat, err := parseJID(chatID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return nil, types.EmptyJID, false
+	}
+	return client, chat, true
+}
+
+func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request, action whatsmeow.ParticipantChange) {
+	var request rpc.ChatParticipantRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	participant, err := parseJID(request.ParticipantWID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err := client.UpdateGroupParticipants(r.Context(), chat, []types.JID{participant}, action); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleMembershipChange(w http.ResponseWriter, r *http.Request, action whatsmeow.ParticipantRequestChange) {
+	var request rpc.ChatParticipantRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	participant, err := parseJID(request.ParticipantWID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err := client.UpdateGroupRequestParticipants(r.Context(), chat, []types.JID{participant}, action); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleGroupBoolean(
+	w http.ResponseWriter,
+	r *http.Request,
+	fn func(context.Context, *whatsmeow.Client, types.JID, bool) error,
+) {
+	var request rpc.ChatBooleanRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	if err := fn(r.Context(), client, chat, request.Enabled); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleInviteCode(w http.ResponseWriter, r *http.Request, reset bool) {
+	var request rpc.ChatRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	link, err := client.GetGroupInviteLink(r.Context(), chat, reset)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	code := inviteCodeFromLink(link)
+	writeJSON(w, http.StatusOK, rpc.InviteCodeResponse{Code: &code})
+}
+
+func (s *Server) handleCommunityLink(w http.ResponseWriter, r *http.Request, link bool) {
+	var request rpc.CommunityLinkRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	child, err := parseJID(request.ChildGroupJID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	parent, err := parseJID(request.ParentCommunityJID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if link {
+		err = client.LinkGroup(r.Context(), parent, child)
+	} else {
+		err = client.UnlinkGroup(r.Context(), parent, child)
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func parseJID(raw string) (types.JID, error) {
 	if strings.TrimSpace(raw) == "" {
 		return types.EmptyJID, errors.New("jid is required")
@@ -613,6 +935,13 @@ func parseJID(raw string) (types.JID, error) {
 		return types.EmptyJID, fmt.Errorf("invalid jid %q: %w", raw, err)
 	}
 	return jid, nil
+}
+
+func inviteCodeFromLink(link string) string {
+	if strings.Contains(link, "/") {
+		return strings.TrimSpace(link[strings.LastIndex(link, "/")+1:])
+	}
+	return strings.TrimSpace(link)
 }
 
 func contactDisplayName(contact types.ContactInfo) string {

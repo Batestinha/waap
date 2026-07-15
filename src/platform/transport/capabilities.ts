@@ -111,7 +111,26 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'isKnownContact',
   'getGroupMetadataSnapshot',
   'getGroupParticipants',
-  'getGroupCapabilities'
+  'getGroupCapabilities',
+  'addParticipant',
+  'removeParticipant',
+  'promoteParticipant',
+  'demoteParticipant',
+  'approveMembershipRequest',
+  'rejectMembershipRequest',
+  'setGroupMessagesAdminsOnly',
+  'setGroupInfoAdminsOnly',
+  'setGroupAddMembersAdminsOnly',
+  'setGroupMembershipApprovalMode',
+  'setGroupDisappearingMessages',
+  'setGroupSubject',
+  'setGroupDescription',
+  'deleteGroupPicture',
+  'getGroupInviteCode',
+  'revokeGroupInvite',
+  'linkCommunityGroup',
+  'unlinkCommunityGroup',
+  'leaveGroup'
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
@@ -124,7 +143,26 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'isKnownContact',
   'getGroupMetadataSnapshot',
   'getGroupParticipants',
-  'getGroupCapabilities'
+  'getGroupCapabilities',
+  'addParticipant',
+  'removeParticipant',
+  'promoteParticipant',
+  'demoteParticipant',
+  'approveMembershipRequest',
+  'rejectMembershipRequest',
+  'setGroupMessagesAdminsOnly',
+  'setGroupInfoAdminsOnly',
+  'setGroupAddMembersAdminsOnly',
+  'setGroupMembershipApprovalMode',
+  'setGroupDisappearingMessages',
+  'setGroupSubject',
+  'setGroupDescription',
+  'deleteGroupPicture',
+  'getGroupInviteCode',
+  'revokeGroupInvite',
+  'linkCommunityGroup',
+  'unlinkCommunityGroup',
+  'leaveGroup'
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [

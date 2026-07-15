@@ -65,6 +65,10 @@ interface IsKnownContactResponse {
   known: boolean;
 }
 
+interface InviteCodeResponse {
+  code: string | null;
+}
+
 interface RpcErrorResponse {
   message?: string | undefined;
 }
@@ -256,56 +260,56 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('canSendGroupHistoryBundle');
   }
 
-  addParticipant(_chatId: string, _participantWid: string): Promise<void> {
-    return this.unsupported('addParticipant');
+  async addParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk('/v1/groups/participants/add', { chatId, participantWid });
   }
 
   addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
     return this.unsupported('addParticipantsWithHistory');
   }
 
-  removeParticipant(_chatId: string, _participantWid: string): Promise<void> {
-    return this.unsupported('removeParticipant');
+  async removeParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk('/v1/groups/participants/remove', { chatId, participantWid });
   }
 
-  promoteParticipant(_chatId: string, _participantWid: string): Promise<void> {
-    return this.unsupported('promoteParticipant');
+  async promoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk('/v1/groups/participants/promote', { chatId, participantWid });
   }
 
-  demoteParticipant(_chatId: string, _participantWid: string): Promise<void> {
-    return this.unsupported('demoteParticipant');
+  async demoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk('/v1/groups/participants/demote', { chatId, participantWid });
   }
 
   setGroupMemberTag(_chatId: string, _tag: string): Promise<void> {
     return this.unsupported('setGroupMemberTag');
   }
 
-  approveMembershipRequest(_chatId: string, _participantWid: string): Promise<void> {
-    return this.unsupported('approveMembershipRequest');
+  async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk('/v1/groups/membership/approve', { chatId, participantWid });
   }
 
-  rejectMembershipRequest(_chatId: string, _participantWid: string): Promise<void> {
-    return this.unsupported('rejectMembershipRequest');
+  async rejectMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk('/v1/groups/membership/reject', { chatId, participantWid });
   }
 
-  setGroupMessagesAdminsOnly(_chatId: string, _enabled: boolean): Promise<void> {
-    return this.unsupported('setGroupMessagesAdminsOnly');
+  async setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/messages-admins-only', { chatId, enabled });
   }
 
-  setGroupInfoAdminsOnly(_chatId: string, _enabled: boolean): Promise<void> {
-    return this.unsupported('setGroupInfoAdminsOnly');
+  async setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/info-admins-only', { chatId, enabled });
   }
 
-  setGroupAddMembersAdminsOnly(_chatId: string, _enabled: boolean): Promise<void> {
-    return this.unsupported('setGroupAddMembersAdminsOnly');
+  async setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/add-members-admins-only', { chatId, enabled });
   }
 
-  setGroupMembershipApprovalMode(_chatId: string, _enabled: boolean): Promise<void> {
-    return this.unsupported('setGroupMembershipApprovalMode');
+  async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/membership-approval', { chatId, enabled });
   }
 
-  setGroupDisappearingMessages(_chatId: string, _durationSeconds: number): Promise<void> {
-    return this.unsupported('setGroupDisappearingMessages');
+  async setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void> {
+    await this.postOk('/v1/groups/disappearing-messages', { chatId, durationSeconds });
   }
 
   setGroupReportToAdminMode(_chatId: string, _enabled: boolean): Promise<void> {
@@ -316,40 +320,42 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('setCommunityGroupAddEveryoneAllowed');
   }
 
-  setGroupSubject(_chatId: string, _subject: string): Promise<void> {
-    return this.unsupported('setGroupSubject');
+  async setGroupSubject(chatId: string, subject: string): Promise<void> {
+    await this.postOk('/v1/groups/subject', { chatId, text: subject });
   }
 
-  setGroupDescription(_chatId: string, _description: string): Promise<void> {
-    return this.unsupported('setGroupDescription');
+  async setGroupDescription(chatId: string, description: string): Promise<void> {
+    await this.postOk('/v1/groups/description', { chatId, text: description });
   }
 
   setGroupPicture(_chatId: string, _file: TransportFile): Promise<void> {
     return this.unsupported('setGroupPicture');
   }
 
-  deleteGroupPicture(_chatId: string): Promise<void> {
-    return this.unsupported('deleteGroupPicture');
+  async deleteGroupPicture(chatId: string): Promise<void> {
+    await this.postOk('/v1/groups/delete-picture', { chatId });
   }
 
-  getGroupInviteCode(_chatId: string): Promise<string | null> {
-    return this.unsupported('getGroupInviteCode');
+  async getGroupInviteCode(chatId: string): Promise<string | null> {
+    const response = await this.request<InviteCodeResponse>('POST', '/v1/groups/invite-code', { chatId });
+    return response.code;
   }
 
-  revokeGroupInvite(_chatId: string): Promise<string | null> {
-    return this.unsupported('revokeGroupInvite');
+  async revokeGroupInvite(chatId: string): Promise<string | null> {
+    const response = await this.request<InviteCodeResponse>('POST', '/v1/groups/revoke-invite', { chatId });
+    return response.code;
   }
 
-  linkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
-    return this.unsupported('linkCommunityGroup');
+  async linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    await this.postOk('/v1/communities/link-group', { childGroupJid, parentCommunityJid });
   }
 
-  unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
-    return this.unsupported('unlinkCommunityGroup');
+  async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    await this.postOk('/v1/communities/unlink-group', { childGroupJid, parentCommunityJid });
   }
 
-  leaveGroup(_chatId: string): Promise<void> {
-    return this.unsupported('leaveGroup');
+  async leaveGroup(chatId: string): Promise<void> {
+    await this.postOk('/v1/groups/leave', { chatId });
   }
 
   deleteChat(_chatId: string): Promise<boolean> {
@@ -525,6 +531,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   private unsupported(method: string): Promise<never> {
     return Promise.reject(new Error(`Whatsmeow RPC transport does not support ${method} yet.`));
+  }
+
+  private async postOk(path: string, body: unknown): Promise<void> {
+    await this.request<Record<string, unknown>>('POST', path, body);
   }
 }
 

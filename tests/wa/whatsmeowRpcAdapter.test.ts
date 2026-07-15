@@ -50,6 +50,18 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it('routes direct group admin mutations through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.promoteParticipant('group@g.us', 'member@lid')).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups/participants/promote', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ chatId: 'group@g.us', participantWid: 'member@lid' })
+    }));
+  });
+
   it('does not advertise plain text sends for hybrid routing yet', () => {
     const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'silent', 'hybrid');
 

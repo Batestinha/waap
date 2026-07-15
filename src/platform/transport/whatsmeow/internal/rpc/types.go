@@ -48,10 +48,43 @@ type SendTextRequest struct {
 	Text   string `json:"text"`
 }
 
+type ChatRequest struct {
+	ChatID string `json:"chatId"`
+}
+
+type ChatParticipantRequest struct {
+	ChatID         string `json:"chatId"`
+	ParticipantWID string `json:"participantWid"`
+}
+
+type ChatBooleanRequest struct {
+	ChatID  string `json:"chatId"`
+	Enabled bool   `json:"enabled"`
+}
+
+type ChatDurationRequest struct {
+	ChatID          string `json:"chatId"`
+	DurationSeconds int    `json:"durationSeconds"`
+}
+
+type ChatTextRequest struct {
+	ChatID string `json:"chatId"`
+	Text   string `json:"text"`
+}
+
+type CommunityLinkRequest struct {
+	ChildGroupJID      string `json:"childGroupJid"`
+	ParentCommunityJID string `json:"parentCommunityJid"`
+}
+
 type OutboundSendResponse struct {
 	MessageID    string `json:"messageId,omitempty"`
 	RemoteChatID string `json:"remoteChatId,omitempty"`
 	AddressMode  string `json:"addressMode,omitempty"`
+}
+
+type InviteCodeResponse struct {
+	Code *string `json:"code"`
 }
 
 type KnownGroup struct {
