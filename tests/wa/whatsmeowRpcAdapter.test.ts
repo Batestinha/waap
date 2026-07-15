@@ -50,6 +50,41 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it('sends numbered polls through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'true_group@g.us_poll_bot@lid',
+      remoteChatId: 'group@g.us',
+      addressMode: 'direct'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendPoll('group@g.us', 'Pick one', ['Alpha', '2) Beta'], {
+      allowMultipleAnswers: true
+    })).resolves.toMatchObject({ messageId: 'true_group@g.us_poll_bot@lid' });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/poll', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: 'group@g.us',
+        question: 'Pick one',
+        options: ['1) Alpha', '2) Beta'],
+        allowMultipleAnswers: true
+      })
+    }));
+  });
+
+  it('validates poll content without Web private probes', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.validatePollContent('Question', ['A'])).resolves.toEqual({
+      titleFits: true,
+      optionsFit: true,
+      limits: {}
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('routes direct group admin mutations through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -59,6 +94,18 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups/participants/promote', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({ chatId: 'group@g.us', participantWid: 'member@lid' })
+    }));
+  });
+
+  it('deletes messages through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.deleteMessage('false_group@g.us_msg-1_member@lid')).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/messages/delete', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ messageId: 'false_group@g.us_msg-1_member@lid' })
     }));
   });
 
@@ -179,11 +226,46 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('emits normalized daemon message events to handlers', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onMessage = vi.fn();
+
+    (adapter as unknown as { handlers: { onMessage: typeof onMessage } }).handlers = { onMessage };
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'message',
+      at: '2026-07-15T12:00:00.000Z',
+      normalizedMessage: {
+        id: 'false_group@g.us_msg-1_member@lid',
+        chatId: 'group@g.us',
+        authorWid: 'member@lid',
+        senderWid: 'member@lid',
+        fromMe: false,
+        timestamp: '2026-07-15T12:00:00.000Z',
+        type: 'chat',
+        body: 'hello',
+        hasMedia: false,
+        links: [],
+        mentionedWids: [],
+        context: 'group'
+      }
+    });
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'false_group@g.us_msg-1_member@lid',
+      timestamp: new Date('2026-07-15T12:00:00.000Z')
+    }));
+  });
+
   it('does not advertise plain text sends for hybrid routing yet', () => {
     const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'silent', 'hybrid');
 
     expect(provider.capabilities.has('getGroupParticipants')).toBe(true);
     expect(provider.capabilities.has('getChatMessages')).toBe(true);
+    expect(provider.capabilities.has('sendPoll')).toBe(true);
+    expect(provider.capabilities.has('deleteMessage')).toBe(true);
     expect(provider.capabilities.has('sendText')).toBe(false);
   });
 });

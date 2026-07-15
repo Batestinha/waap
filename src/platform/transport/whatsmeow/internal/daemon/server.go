@@ -36,8 +36,10 @@ var supportedMethods = []string{
 	"requestPairingCode",
 	"unpair",
 	"sendText",
+	"sendPoll",
 	"sendMedia",
 	"sendDocument",
+	"deleteMessage",
 	"getCurrentBotWid",
 	"syncChatHistory",
 	"prepareChatHistoryForArchive",
@@ -113,8 +115,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/pairing-code", s.handlePairingCode)
 	mux.HandleFunc("POST /v1/unpair", s.handleUnpair)
 	mux.HandleFunc("POST /v1/send/text", s.handleSendText)
+	mux.HandleFunc("POST /v1/send/poll", s.handleSendPoll)
 	mux.HandleFunc("POST /v1/send/media", s.handleSendMedia)
 	mux.HandleFunc("POST /v1/send/document", s.handleSendDocument)
+	mux.HandleFunc("POST /v1/messages/delete", s.handleDeleteMessage)
 	mux.HandleFunc("POST /v1/chats/history-sync", s.handleSyncChatHistory)
 	mux.HandleFunc("GET /v1/chats/{jid}/messages", s.handleChatMessages)
 	mux.HandleFunc("GET /v1/groups", s.handleKnownGroups)
@@ -285,11 +289,39 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, rpc.OutboundSendResponse{
-		MessageID:    string(response.ID),
-		RemoteChatID: chat.String(),
-		AddressMode:  addressMode(chat),
-	})
+	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
+}
+
+func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
+	var request rpc.SendPollRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	question := strings.TrimSpace(request.Question)
+	options := uniqueNonEmpty(request.Options)
+	if question == "" {
+		writeError(w, http.StatusBadRequest, "poll question is required")
+		return
+	}
+	if len(options) == 0 {
+		writeError(w, http.StatusBadRequest, "poll options are required")
+		return
+	}
+	selectableOptions := 1
+	if request.AllowMultipleAnswers {
+		selectableOptions = 0
+	}
+	response, err := client.SendMessage(r.Context(), chat, client.BuildPollCreation(question, options, selectableOptions))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
 }
 
 func (s *Server) handleSendMedia(w http.ResponseWriter, r *http.Request) {
@@ -298,6 +330,41 @@ func (s *Server) handleSendMedia(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSendDocument(w http.ResponseWriter, r *http.Request) {
 	s.handleSendMediaRequest(w, r, true)
+}
+
+func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
+	var request rpc.DeleteMessageRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	messageID, err := parseSerializedMessageID(request.MessageID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	sender := types.EmptyJID
+	if !messageID.fromMe {
+		if messageID.sender.IsEmpty() {
+			if messageID.chat.Server == types.GroupServer {
+				writeError(w, http.StatusBadRequest, "serialized group message id must include the sender participant")
+				return
+			}
+			sender = messageID.chat
+		} else {
+			sender = messageID.sender
+		}
+	}
+	if _, err := client.SendMessage(r.Context(), messageID.chat, client.BuildRevoke(messageID.chat, sender, types.MessageID(messageID.stanzaID))); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
@@ -844,12 +911,16 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.LoggedOut:
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
-		s.storeMessage(event, false)
+		normalized, ok := s.storeMessage(event, false)
+		if !ok {
+			return
+		}
 		s.publish(rpc.Event{
-			Type:      "message",
-			RawType:   "message",
-			ChatID:    event.Info.Chat.String(),
-			MessageID: string(event.Info.ID),
+			Type:              "message",
+			RawType:           "message",
+			ChatID:            normalized.ChatID,
+			MessageID:         normalized.ID,
+			NormalizedMessage: &normalized,
 		})
 	case *events.HistorySync:
 		s.storeHistorySync(event)
@@ -956,10 +1027,66 @@ func (s *Server) clientAndChat(w http.ResponseWriter, chatID string) (*whatsmeow
 	return client, chat, true
 }
 
-func (s *Server) storeMessage(event *events.Message, history bool) {
+func (s *Server) outboundSendResponse(chat types.JID, response whatsmeow.SendResponse) rpc.OutboundSendResponse {
+	senderWid := response.Sender.String()
+	if senderWid == "" {
+		senderWid = s.currentBotWid()
+	}
+	return rpc.OutboundSendResponse{
+		MessageID:    serializeMessageID(true, chat.String(), string(response.ID), senderWid),
+		RemoteChatID: chat.String(),
+		AddressMode:  addressMode(chat),
+	}
+}
+
+type parsedSerializedMessageID struct {
+	fromMe   bool
+	chat     types.JID
+	stanzaID string
+	sender   types.JID
+}
+
+func parseSerializedMessageID(raw string) (parsedSerializedMessageID, error) {
+	parts := strings.Split(strings.TrimSpace(raw), "_")
+	if len(parts) < 3 {
+		return parsedSerializedMessageID{}, fmt.Errorf("message id must be serialized as fromMe_chatId_stanzaId[_participantWid]: %q", raw)
+	}
+	var fromMe bool
+	switch parts[0] {
+	case "true":
+		fromMe = true
+	case "false":
+		fromMe = false
+	default:
+		return parsedSerializedMessageID{}, fmt.Errorf("message id has invalid fromMe prefix: %q", raw)
+	}
+	chat, err := parseJID(parts[1])
+	if err != nil {
+		return parsedSerializedMessageID{}, err
+	}
+	stanzaID := strings.TrimSpace(parts[2])
+	if stanzaID == "" {
+		return parsedSerializedMessageID{}, fmt.Errorf("message id has empty stanza id: %q", raw)
+	}
+	sender := types.EmptyJID
+	if len(parts) > 3 && strings.TrimSpace(parts[3]) != "" {
+		sender, err = parseJID(parts[3])
+		if err != nil {
+			return parsedSerializedMessageID{}, err
+		}
+	}
+	return parsedSerializedMessageID{
+		fromMe:   fromMe,
+		chat:     chat,
+		stanzaID: stanzaID,
+		sender:   sender,
+	}, nil
+}
+
+func (s *Server) storeMessage(event *events.Message, history bool) (rpc.NormalizedMessage, bool) {
 	normalized := s.normalizeMessage(event, history)
 	if normalized.ID == "" || normalized.ChatID == "" {
-		return
+		return rpc.NormalizedMessage{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -968,7 +1095,7 @@ func (s *Server) storeMessage(event *events.Message, history bool) {
 		if entry.message.ID == normalized.ID {
 			existing[idx] = journalMessage{message: normalized, info: event.Info}
 			s.messages[normalized.ChatID] = existing
-			return
+			return normalized, true
 		}
 	}
 	existing = append(existing, journalMessage{message: normalized, info: event.Info})
@@ -976,6 +1103,7 @@ func (s *Server) storeMessage(event *events.Message, history bool) {
 		existing = existing[len(existing)-2000:]
 	}
 	s.messages[normalized.ChatID] = existing
+	return normalized, true
 }
 
 func (s *Server) storeHistorySync(event *events.HistorySync) {
@@ -1604,11 +1732,7 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, rpc.OutboundSendResponse{
-		MessageID:    string(response.ID),
-		RemoteChatID: chat.String(),
-		AddressMode:  addressMode(chat),
-	})
+	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
 }
 
 func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rpc.SendMediaRequest, data []byte, forceDocument bool) (*waE2E.Message, error) {

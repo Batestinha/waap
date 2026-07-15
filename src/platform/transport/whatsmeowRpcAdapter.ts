@@ -82,6 +82,7 @@ interface RpcEvent {
   botWid?: string | undefined;
   reason?: string | undefined;
   message?: string | undefined;
+  normalizedMessage?: RpcNormalizedMessage | undefined;
 }
 
 interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp'> {
@@ -170,12 +171,21 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.request<OutboundSendResult>('POST', '/v1/send/text', { chatId, text });
   }
 
-  sendPoll(_chatId: string, _question: string, _options: string[], _config?: SendPollConfig): Promise<OutboundSendResult> {
-    return this.unsupported('sendPoll');
+  sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
+    return this.request<OutboundSendResult>('POST', '/v1/send/poll', {
+      chatId,
+      question,
+      options: numberPollOptions(options),
+      allowMultipleAnswers: Boolean(config?.allowMultipleAnswers)
+    });
   }
 
-  validatePollContent(_question: string, _options: string[]): Promise<PollContentValidation> {
-    return this.unsupported('validatePollContent');
+  async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
+    return {
+      titleFits: fitsCharacterLimit(question, undefined),
+      optionsFit: options.every((option) => fitsCharacterLimit(option, undefined)),
+      limits: {}
+    };
   }
 
   getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
@@ -269,8 +279,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('downloadMedia');
   }
 
-  deleteMessage(_messageId: string): Promise<void> {
-    return this.unsupported('deleteMessage');
+  async deleteMessage(messageId: string): Promise<void> {
+    await this.postOk('/v1/messages/delete', { messageId });
   }
 
   pinMessage(_messageId: string, _durationSeconds: number): Promise<void> {
@@ -562,6 +572,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       await this.emitReady(event.botWid);
       return;
     }
+    if (event.type === 'message' && event.normalizedMessage) {
+      await this.handlers.onMessage?.(normalizeRpcMessage(event.normalizedMessage, event.normalizedMessage.chatId));
+      return;
+    }
     if (event.type === 'disconnected') {
       await this.handlers.onDisconnected?.(event.reason || event.message || 'disconnected');
     }
@@ -683,6 +697,17 @@ function normalizeHistoryPreparationWaitMs(value: number | undefined): number {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
+  return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
+}
+
+function numberPollOptions(options: string[]): string[] {
+  return options.map((option, index) => {
+    const trimmed = option.trim();
+    return /^\d+[).:-]\s+/.test(trimmed) ? trimmed : `${index + 1}) ${trimmed}`;
+  });
 }
 
 async function transportFileBuffer(file: TransportFile): Promise<Buffer> {

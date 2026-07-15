@@ -14,16 +14,17 @@ type HealthResponse struct {
 }
 
 type Event struct {
-	Type      string `json:"type"`
-	At        string `json:"at"`
-	QR        string `json:"qr,omitempty"`
-	Code      string `json:"code,omitempty"`
-	BotWid    string `json:"botWid,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Message   string `json:"message,omitempty"`
-	RawType   string `json:"rawType,omitempty"`
-	ChatID    string `json:"chatId,omitempty"`
-	MessageID string `json:"messageId,omitempty"`
+	Type              string             `json:"type"`
+	At                string             `json:"at"`
+	QR                string             `json:"qr,omitempty"`
+	Code              string             `json:"code,omitempty"`
+	BotWid            string             `json:"botWid,omitempty"`
+	Reason            string             `json:"reason,omitempty"`
+	Message           string             `json:"message,omitempty"`
+	RawType           string             `json:"rawType,omitempty"`
+	ChatID            string             `json:"chatId,omitempty"`
+	MessageID         string             `json:"messageId,omitempty"`
+	NormalizedMessage *NormalizedMessage `json:"normalizedMessage,omitempty"`
 }
 
 type StartRequest struct {
@@ -48,6 +49,13 @@ type SendTextRequest struct {
 	Text   string `json:"text"`
 }
 
+type SendPollRequest struct {
+	ChatID               string   `json:"chatId"`
+	Question             string   `json:"question"`
+	Options              []string `json:"options"`
+	AllowMultipleAnswers bool     `json:"allowMultipleAnswers,omitempty"`
+}
+
 type SendMediaRequest struct {
 	ChatID        string `json:"chatId"`
 	Filename      string `json:"filename"`
@@ -59,6 +67,10 @@ type SendMediaRequest struct {
 
 type ChatRequest struct {
 	ChatID string `json:"chatId"`
+}
+
+type DeleteMessageRequest struct {
+	MessageID string `json:"messageId"`
 }
 
 type ChatParticipantRequest struct {
