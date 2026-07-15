@@ -35,6 +35,7 @@
   "official.piwigo-gallery.noPeople": "O Piwigo não devolveu pessoas selecionáveis.",
   "official.piwigo-gallery.uploadAlreadyActive": "Já tens um carregamento de galeria ativo aqui. Usa /upload ou /cancel primeiro.",
   "official.piwigo-gallery.uploadStartedGroup": "Enviei aqui as perguntas de configuração. Responde-lhes para começar a recolher documentos.",
+  "official.piwigo-gallery.uploadStartFailed": "Não consegui iniciar a configuração do carregamento da galeria. Tenta novamente daqui a pouco.",
   "official.piwigo-gallery.flow.where": "Onde foste?",
   "official.piwigo-gallery.flow.when": "Quando foi? Usa dd-mm-aaaa.",
   "official.piwigo-gallery.flow.with": "Quem esteve presente? Responde com um ou mais números.",
