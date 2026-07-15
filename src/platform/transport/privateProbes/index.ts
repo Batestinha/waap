@@ -12,6 +12,7 @@ export type PrivateProbeId =
   | 'session.webVersion.read'
   | 'session.pairingCode.request'
   | 'poll.limits.detect'
+  | 'message.quote.inspect'
   | 'message.private.send'
   | 'chat.historySync.request'
   | 'metadata.chatModel.read'
@@ -85,6 +86,12 @@ export interface PrivateProbeHistoryBundleCheckResult {
   enabled: boolean;
 }
 
+export interface PrivateProbeQuoteInspectResult {
+  found: boolean;
+  canReply: boolean;
+  messageId?: string | undefined;
+}
+
 export interface SerializedPrivateProbeError {
   name?: string | undefined;
   message?: string | undefined;
@@ -132,6 +139,12 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'read-only',
     modules: ['Store', 'WWebJS'],
     fallback: 'Static platform defaults and server-side validation.'
+  },
+  {
+    id: 'message.quote.inspect',
+    risk: 'read-only',
+    modules: ['WAWebCollections', 'WAWebMsgReply'],
+    fallback: 'Required quoted sends fail closed when WhatsApp Web cannot verify quote replyability.'
   },
   {
     id: 'message.private.send',
@@ -449,6 +462,13 @@ export async function runPrivateProbeInPage(
         return ((globalThis as Record<string, any>).Store || (globalThis as Record<string, any>).WWebJS)
           ? { status: 'available' }
           : { status: 'degraded', detail: 'Poll limit roots are unavailable; static validation will be used.' };
+      case 'message.quote.inspect':
+        if (!getRequire()) {
+          return { status: 'unsupported', detail: 'WhatsApp runtime module loader is unavailable.' };
+        }
+        return requireOptional('WAWebCollections')?.Msg
+          ? { status: 'available' }
+          : { status: 'unsupported', detail: 'Missing module: WAWebCollections.Msg.' };
       case 'message.private.send': {
         const runtime = globalThis as Record<string, any>;
         if (
@@ -584,6 +604,8 @@ export async function runPrivateProbeInPage(
         return requestPairingCode(input);
       case 'poll.limits.detect':
         return detectPollLimits();
+      case 'message.quote.inspect':
+        return inspectQuotedMessage(input);
       case 'message.private.send':
         return sendPrivateMessage(input);
       case 'chat.historySync.request':
@@ -1624,15 +1646,13 @@ export async function runPrivateProbeInPage(
 
     let quotedMsgOptions: Record<string, any> = {};
     if (options.quotedMessageId) {
-      let quotedMessage = requireModule('WAWebCollections').Msg.get(options.quotedMessageId);
-      if (!quotedMessage) {
-        quotedMessage = (await requireModule('WAWebCollections').Msg.getMessagesById([options.quotedMessageId]))?.messages?.[0];
-      }
+      const quotedMessage = await resolveQuotedMessage(options.quotedMessageId);
       if (quotedMessage) {
-        const replyUtils = requireModule('WAWebMsgReply');
-        const canReply = replyUtils ? replyUtils.canReplyMsg(quotedMessage.unsafe()) : quotedMessage.canReply();
+        const canReply = canReplyToMessage(quotedMessage);
         if (canReply) {
           quotedMsgOptions = quotedMessage.msgContextInfo(chat);
+        } else if (!options.ignoreQuoteErrors) {
+          throw new Error(`Quoted message cannot be used as a reply context: ${options.quotedMessageId}`);
         }
       } else if (!options.ignoreQuoteErrors) {
         throw new Error('Could not get the quoted message.');
@@ -1702,6 +1722,43 @@ export async function runPrivateProbeInPage(
     }
     const msg = requireModule('WAWebCollections').Msg.get(newMsgKey._serialized);
     return msg ? wwebjs.getMessageModel(msg) : undefined;
+  }
+
+  async function inspectQuotedMessage(input: unknown): Promise<PrivateProbeQuoteInspectResult> {
+    const record = isRecord(input) ? input : {};
+    const quotedMessageId = String(record.quotedMessageId ?? '').trim();
+    if (!quotedMessageId) {
+      throw new Error('message.quote.inspect requires quotedMessageId.');
+    }
+    const quotedMessage = await resolveQuotedMessage(quotedMessageId);
+    if (!quotedMessage) {
+      return { found: false, canReply: false };
+    }
+    const serialized = typeof quotedMessage.id?._serialized === 'string'
+      ? quotedMessage.id._serialized
+      : undefined;
+    return {
+      found: true,
+      canReply: canReplyToMessage(quotedMessage),
+      ...(serialized ? { messageId: serialized } : {})
+    };
+  }
+
+  async function resolveQuotedMessage(quotedMessageId: string): Promise<any | undefined> {
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    let quotedMessage = requireModule('WAWebCollections')?.Msg?.get?.(quotedMessageId);
+    if (!quotedMessage) {
+      quotedMessage = (await requireModule('WAWebCollections')?.Msg?.getMessagesById?.([quotedMessageId]))?.messages?.[0];
+    }
+    return quotedMessage;
+  }
+
+  function canReplyToMessage(message: any): boolean {
+    const replyUtils = requireOptional('WAWebMsgReply');
+    return Boolean(replyUtils ? replyUtils.canReplyMsg(message.unsafe()) : message.canReply?.());
   }
 
   async function setGroupProperty(input: unknown): Promise<boolean> {

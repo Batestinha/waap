@@ -26,6 +26,7 @@ import {
   type PrivateProbeHistoryBundleCheckResult,
   type PrivateProbeHistoryBundleResult,
   type PrivateProbeId,
+  type PrivateProbeQuoteInspectResult,
   type PrivateProbeState
 } from './privateProbes';
 import type {
@@ -1510,20 +1511,47 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     sendOptions: Record<string, unknown>,
     verifyOptions?: SendTextOptions | undefined
   ): Promise<any> {
+    const preparedSendOptions = await this.prepareSendOptionsForCandidate(candidate.chatId, sendOptions);
     if (candidate.usePrivatePageSend) {
-      return this.sendPrivatePageMessage(candidate.chatId, content, sendOptions, verifyOptions);
+      return this.sendPrivatePageMessage(candidate.chatId, content, preparedSendOptions, verifyOptions);
     }
 
     const client = this.requireClient();
-    const args = clientSendMessageArgs(content, sendOptions);
-    const quotedMessageId = stringValue(sendOptions.quotedMessageId);
-    const replyTarget = quotedMessageId ? this.cachedReplyTarget(quotedMessageId) : undefined;
+    const args = clientSendMessageArgs(content, preparedSendOptions);
+    const quotedMessageId = stringValue(preparedSendOptions.quotedMessageId);
+    const replyTarget = quotedMessageId && preparedSendOptions.ignoreQuoteErrors !== false
+      ? this.cachedReplyTarget(quotedMessageId)
+      : undefined;
     if (replyTarget) {
       const replyOptions = { ...args.options };
       delete replyOptions.quotedMessageId;
       return replyTarget.reply(args.content, candidate.chatId, replyOptions);
     }
     return client.sendMessage(candidate.chatId, args.content, args.options);
+  }
+
+  private async prepareSendOptionsForCandidate(
+    chatId: string,
+    sendOptions: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const quotedMessageId = stringValue(sendOptions.quotedMessageId);
+    if (!quotedMessageId || sendOptions.ignoreQuoteErrors !== false) {
+      return sendOptions;
+    }
+
+    const inspected = await this.executePrivateProbe<PrivateProbeQuoteInspectResult>('message.quote.inspect', {
+      chatId,
+      quotedMessageId
+    });
+    if (!inspected.found) {
+      throw new Error(`Required quoted message is unavailable for reply context: ${quotedMessageId}`);
+    }
+    if (!inspected.canReply) {
+      throw new Error(`Required quoted message cannot be used as a WhatsApp reply context: ${quotedMessageId}`);
+    }
+    return inspected.messageId && inspected.messageId !== quotedMessageId
+      ? { ...sendOptions, quotedMessageId: inspected.messageId }
+      : sendOptions;
   }
 
   private cachedReplyTarget(messageId: string): { reply(content: unknown, chatId?: string, options?: Record<string, unknown>): Promise<any> } | undefined {

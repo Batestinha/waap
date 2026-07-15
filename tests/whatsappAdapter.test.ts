@@ -32,7 +32,7 @@ describe('WhatsappWebJsAdapter', () => {
     }));
 
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'self-message-1',
+      id: 'true_owner@c.us_self-message-1',
       chatId: 'owner@c.us',
       senderWid: 'owner@c.us',
       fromMe: true,
@@ -358,7 +358,7 @@ describe('WhatsappWebJsAdapter', () => {
     }));
 
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'self-message-1',
+      id: 'true_owner@c.us_self-message-1',
       chatId: 'owner@c.us',
       senderWid: 'owner@c.us',
       fromMe: true,
@@ -399,7 +399,7 @@ describe('WhatsappWebJsAdapter', () => {
     }));
 
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'incoming-message-1',
+      id: 'false_user@c.us_incoming-message-1',
       chatId: 'user@c.us',
       senderWid: 'user@c.us',
       fromMe: false,
@@ -1659,11 +1659,13 @@ describe('WhatsappWebJsAdapter', () => {
   it('uses cached WhatsApp messages for quoted text replies', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const quotedMessageId = 'false_group@g.us_source-message_user@c.us';
     const quoted = {
       ...rawMessage({
         id: 'source-message',
         from: 'group@g.us',
         to: 'owner@c.us',
+        author: 'user@c.us',
         fromMe: false,
         body: 'question'
       }),
@@ -1681,7 +1683,7 @@ describe('WhatsappWebJsAdapter', () => {
     await adapter.start({});
     await fake.client.emit('message', quoted);
     await adapter.sendText('group@g.us', 'answer', {
-      quotedMessageId: 'source-message',
+      quotedMessageId,
       mentionedWids: ['user@c.us']
     });
 
@@ -1717,6 +1719,29 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
+  it('rejects required quoted text replies when WhatsApp cannot build reply context', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.quoteInspectResults.set('source-message', {
+      found: true,
+      canReply: false,
+      messageId: 'source-message'
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await expect(adapter.sendText('group@g.us', 'answer', {
+      quotePolicy: {
+        mode: 'required',
+        messageId: 'source-message',
+        sourceChatId: 'group@g.us',
+        reason: 'test'
+      },
+      quotedMessageId: 'source-message'
+    })).rejects.toThrow('Required quoted message cannot be used as a WhatsApp reply context: source-message');
+
+    expect(fake.client.sentMessages).toHaveLength(0);
+  });
+
   it('evicts old raw messages from the media lookup cache', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig, { messageCacheLimit: 2 });
@@ -1726,8 +1751,8 @@ describe('WhatsappWebJsAdapter', () => {
     await fake.client.emit('message', rawMediaMessage('message-2'));
     await fake.client.emit('message', rawMediaMessage('message-3'));
 
-    await expect(adapter.downloadMedia('message-1')).resolves.toBeNull();
-    await expect(adapter.downloadMedia('message-2')).resolves.toMatchObject({
+    await expect(adapter.downloadMedia('false_user@c.us_message-1')).resolves.toBeNull();
+    await expect(adapter.downloadMedia('false_user@c.us_message-2')).resolves.toMatchObject({
       filename: 'message-2.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('message-2')
@@ -1744,8 +1769,9 @@ describe('WhatsappWebJsAdapter', () => {
     await fake.client.emit('message', {
       ...rawMessage({
         id: 'message-1',
-        from: 'user@c.us',
-        to: 'group@g.us',
+        from: 'group@g.us',
+        to: 'owner@c.us',
+        author: 'user@c.us',
         fromMe: false,
         body: 'pin me'
       }),
@@ -1753,8 +1779,8 @@ describe('WhatsappWebJsAdapter', () => {
       unpin
     });
 
-    await expect(adapter.pinMessage('message-1', 604800)).resolves.toBeUndefined();
-    await expect(adapter.unpinMessage('message-1')).resolves.toBeUndefined();
+    await expect(adapter.pinMessage('false_group@g.us_message-1_user@c.us', 604800)).resolves.toBeUndefined();
+    await expect(adapter.unpinMessage('false_group@g.us_message-1_user@c.us')).resolves.toBeUndefined();
     expect(pin).toHaveBeenCalledWith(604800);
     expect(unpin).toHaveBeenCalledWith();
   });
@@ -1807,6 +1833,7 @@ class FakeWhatsappClient {
   syncHistoryResult = false;
   sendMessageIds: string[] = [];
   sendMessageAcks: number[] = [];
+  quoteInspectResults = new Map<string, { found: boolean; canReply: boolean; messageId?: string | undefined }>();
   contactLidAndPhone = new Map<string, { lid?: string; pn?: string }>();
   privatePageSendErrors = new Map<string, Error>();
   createGroupError: Error | undefined;
@@ -1835,6 +1862,21 @@ class FakeWhatsappClient {
             value: await this.sendPrivatePageMessage(input.targetChatId, input.content ?? '', input.options ?? {})
           } as T;
         }
+      }
+      if (request?.probeId === 'message.quote.inspect') {
+        if (request.mode === 'detect') {
+          return { ok: true, value: { status: 'available' } } as T;
+        }
+        const input = request.input as { quotedMessageId?: string } | undefined;
+        const quotedMessageId = input?.quotedMessageId ?? '';
+        return {
+          ok: true,
+          value: this.quoteInspectResults.get(quotedMessageId) ?? {
+            found: true,
+            canReply: true,
+            messageId: quotedMessageId
+          }
+        } as T;
       }
       return pageFunction(...args);
     }
@@ -1999,13 +2041,22 @@ function rawMessage(input: {
   id: string;
   from: string;
   to: string;
+  author?: string | undefined;
   fromMe: boolean;
   body: string;
 }) {
+  const chatId = input.fromMe ? input.to : input.from;
+  const author = input.author ?? (input.fromMe ? undefined : input.from);
   return {
-    id: { _serialized: input.id },
+    id: {
+      id: input.id,
+      fromMe: input.fromMe,
+      remote: { _serialized: chatId },
+      ...(chatId.endsWith('@g.us') && author ? { participant: { _serialized: author } } : {})
+    },
     from: input.from,
     to: input.to,
+    ...(input.author ? { author: input.author } : {}),
     fromMe: input.fromMe,
     timestamp: 1781059700,
     type: 'chat',

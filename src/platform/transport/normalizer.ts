@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import type { ChatContext, JsonValue, NormalizedMessage, NormalizedMessageLink, NormalizedMessageMediaMetadata } from './transportTypes';
 
 type RawMessageLike = {
-  id?: { _serialized?: string; id?: string };
+  id?: {
+    _serialized?: string;
+    id?: string;
+    fromMe?: boolean;
+    remote?: unknown;
+    participant?: unknown;
+  };
   from?: string;
   to?: string;
   author?: string;
@@ -34,6 +40,12 @@ type RawMessageLike = {
   _data?: {
     quotedStanzaID?: string;
     quotedMsgId?: string;
+    quotedParticipant?: unknown;
+    quotedRemoteJid?: unknown;
+    quotedChatId?: unknown;
+    quotedAuthor?: unknown;
+    quotedSender?: unknown;
+    quotedFromMe?: boolean;
     notifyName?: string;
     isForwarded?: boolean;
     forwardingScore?: number;
@@ -87,7 +99,12 @@ export function normalizeWhatsAppMessage(
 ): NormalizedMessage {
   const chatId = raw.fromMe ? raw.to ?? raw.from ?? '' : raw.from ?? raw.to ?? '';
   const authorWid = raw.author ?? (raw.fromMe ? options.currentBotWid ?? raw.from ?? raw.to : raw.from) ?? '';
-  const id = raw.id?._serialized ?? raw.id?.id ?? `${chatId}:${raw.timestamp ?? Date.now()}`;
+  const id = normalizeMessageKey({
+    raw,
+    chatId,
+    authorWid,
+    fallback: `${chatId}:${raw.timestamp ?? Date.now()}`
+  });
   const timestampSeconds = raw.timestamp ?? Math.floor(Date.now() / 1000);
   const body = raw.body ?? '';
   const isForwarded = raw.isForwarded ?? raw._data?.isForwarded ?? forwardedFromScore(raw.forwardingScore ?? raw._data?.forwardingScore);
@@ -97,6 +114,7 @@ export function normalizeWhatsAppMessage(
   const history = messageHistoryMetadata(raw);
   const payload = messagePayload(raw, type, body, media, history);
   const displayText = displayTextForMessage(type, body, payload, media);
+  const quotedMsgId = normalizeQuotedMessageKey(raw, chatId, options.currentBotWid);
 
   return {
     id,
@@ -119,7 +137,7 @@ export function normalizeWhatsAppMessage(
     ...(history.historyBundleSenderWid ? { historyBundleSenderWid: history.historyBundleSenderWid } : {}),
     ...(history.isEditedAfterReceivedAsHistory !== undefined ? { isEditedAfterReceivedAsHistory: history.isEditedAfterReceivedAsHistory } : {}),
     ...(mediaMimeType ? { mediaMimeType } : {}),
-    quotedMsgId: raw._data?.quotedStanzaID ?? raw._data?.quotedMsgId,
+    ...(quotedMsgId ? { quotedMsgId } : {}),
     mentionedWids: normalizeMentionedWids(raw.mentionedIds),
     context: inferChatContext(chatId),
     raw
@@ -193,6 +211,100 @@ function jidString(value: unknown): string | undefined {
   const user = stringValue(object.user) ?? id;
   const server = stringValue(object.server);
   return user && server ? `${user}@${server}` : undefined;
+}
+
+function normalizeMessageKey(input: {
+  raw: RawMessageLike;
+  chatId: string;
+  authorWid: string;
+  fallback: string;
+}): string {
+  const existing = stringValue(input.raw.id?._serialized);
+  if (isSerializedMessageKey(existing)) {
+    return existing;
+  }
+
+  const stanzaId = stringValue(input.raw.id?.id) ?? existing;
+  if (!stanzaId) {
+    return input.fallback;
+  }
+
+  const remoteChatId = jidString(input.raw.id?.remote) ?? input.chatId;
+  const fromMe = input.raw.id?.fromMe ?? Boolean(input.raw.fromMe);
+  const participantWid = jidString(input.raw.id?.participant) ?? input.authorWid;
+  return serializeMessageKey({
+    fromMe,
+    remoteChatId,
+    stanzaId,
+    ...(participantWid ? { participantWid } : {})
+  }) ?? stanzaId;
+}
+
+function normalizeQuotedMessageKey(
+  raw: RawMessageLike,
+  chatId: string,
+  currentBotWid: string | undefined
+): string | undefined {
+  const existing = serializedMessageId(raw._data?.parentMsgKey) ??
+    raw._data?.quotedMsgId ??
+    raw._data?.quotedStanzaID;
+  if (!existing) {
+    return undefined;
+  }
+  if (isSerializedMessageKey(existing)) {
+    return existing;
+  }
+
+  const quotedParticipant = firstJid([
+    raw._data?.quotedParticipant,
+    raw._data?.quotedAuthor,
+    raw._data?.quotedSender
+  ]);
+  const quotedRemoteChatId = firstJid([
+    raw._data?.quotedRemoteJid,
+    raw._data?.quotedChatId
+  ]) ?? chatId;
+  const quotedFromMe = raw._data?.quotedFromMe ?? (
+    Boolean(currentBotWid && quotedParticipant === currentBotWid)
+  );
+  return serializeMessageKey({
+    fromMe: quotedFromMe,
+    remoteChatId: quotedRemoteChatId,
+    stanzaId: existing,
+    ...(quotedParticipant ? { participantWid: quotedParticipant } : {})
+  }) ?? existing;
+}
+
+function serializeMessageKey(input: {
+  fromMe: boolean;
+  remoteChatId: string;
+  stanzaId: string;
+  participantWid?: string | undefined;
+}): string | undefined {
+  if (!input.remoteChatId || !input.stanzaId) {
+    return undefined;
+  }
+  const direction = input.fromMe ? 'true' : 'false';
+  if (inferChatContext(input.remoteChatId) === 'group') {
+    return input.participantWid
+      ? `${direction}_${input.remoteChatId}_${input.stanzaId}_${input.participantWid}`
+      : undefined;
+  }
+  return `${direction}_${input.remoteChatId}_${input.stanzaId}`;
+}
+
+function isSerializedMessageKey(value: string | undefined): value is string {
+  return Boolean(value && /^(?:true|false)_[^_]+_[^_]+(?:_.+)?$/.test(value));
+}
+
+function firstJid(values: unknown[]): string | undefined {
+  for (const value of values) {
+    const wid = jidString(value);
+    if (wid) {
+      return wid;
+    }
+  }
+  return undefined;
 }
 
 function serializedMessageId(value: unknown): string | undefined {

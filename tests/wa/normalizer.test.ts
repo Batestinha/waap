@@ -15,7 +15,7 @@ describe('normalizeWhatsAppMessage', () => {
     });
 
     expect(message).toMatchObject({
-      id: 'msg-1',
+      id: 'false_group@g.us_msg-1_user@c.us',
       chatId: 'group@g.us',
       authorWid: 'user@c.us',
       senderWid: 'user@c.us',
@@ -25,6 +25,27 @@ describe('normalizeWhatsAppMessage', () => {
       mentionedWids: ['other@c.us'],
       links: []
     });
+  });
+
+  it('synthesizes serialized group message ids from WhatsApp key parts', () => {
+    const message = normalizeWhatsAppMessage({
+      id: {
+        id: 'ACD8DD3DC36FEBC7D5D989D260083F40',
+        fromMe: false,
+        remote: { _serialized: '120363425587996803@g.us' },
+        participant: { _serialized: '118000720031768@lid' }
+      },
+      from: '120363425587996803@g.us',
+      author: '118000720031768@lid',
+      body: '@219606660714619 tudo ok?',
+      _data: {
+        quotedStanzaID: '3EB0CA2AFE00A035A3411F',
+        quotedParticipant: { _serialized: '219606660714619@lid' }
+      }
+    });
+
+    expect(message.id).toBe('false_120363425587996803@g.us_ACD8DD3DC36FEBC7D5D989D260083F40_118000720031768@lid');
+    expect(message.quotedMsgId).toBe('false_120363425587996803@g.us_3EB0CA2AFE00A035A3411F_219606660714619@lid');
   });
 
   it('normalizes object-shaped mentioned IDs from fetched history', () => {
