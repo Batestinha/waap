@@ -400,7 +400,7 @@ describe('official.doas', () => {
       question: 'Climbing?',
       options: ['Yes', 'No'],
       sourcePluginId: 'official.community-events'
-    })).resolves.toEqual({ messageId: 'mock-poll-1' });
+    })).resolves.toEqual({ messageId: 'true_group@g.us_mock-poll-1_bot@mock' });
 
     expect(transport.sentMessages).toContainEqual({
       chatId: 'group@g.us',

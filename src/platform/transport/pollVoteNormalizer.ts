@@ -1,12 +1,14 @@
+import { jidString, normalizeWhatsAppMessageId } from './messageIds';
 import type { PollVoteUpdate } from './transportTypes';
 
 export function normalizePollVote(vote: any): PollVoteUpdate | null {
+  const pollChatId = jidString(vote?.parentMessage?.id?.remote) ??
+    (typeof vote?.parentMessage?.from === 'string' ? vote.parentMessage.from : undefined);
   const pollWaMsgId =
-    stringFromWidLike(vote?.parentMessage?.id) ??
-    stringFromWidLike(vote?.parentMsgKey) ??
-    stringFromWidLike(vote?.pollCreationMessageKey) ??
-    stringFromWidLike(vote?.pollUpdateParentKey);
-  const pollChatId = typeof vote?.parentMessage?.from === 'string' ? vote.parentMessage.from : undefined;
+    normalizePollMessageId(vote?.parentMessage?.id, vote, pollChatId) ??
+    normalizePollMessageId(vote?.parentMsgKey, vote, pollChatId) ??
+    normalizePollMessageId(vote?.pollCreationMessageKey, vote, pollChatId) ??
+    normalizePollMessageId(vote?.pollUpdateParentKey, vote, pollChatId);
   const voterWid =
     stringFromWidLike(vote?.voter) ??
     stringFromWidLike(vote?.sender) ??
@@ -38,6 +40,15 @@ export function normalizePollVote(vote: any): PollVoteUpdate | null {
     selectedOptionNumbers,
     interactedAt: timestampToDate(vote?.interractedAtTs ?? vote?.timestamp)
   };
+}
+
+function normalizePollMessageId(value: any, vote: any, pollChatId: string | undefined): string | undefined {
+  return normalizeWhatsAppMessageId({
+    id: value,
+    fromMe: typeof vote?.parentMessage?.fromMe === 'boolean' ? vote.parentMessage.fromMe : undefined,
+    remoteChatId: pollChatId,
+    participantWid: jidString(vote?.parentMessage?.author)
+  });
 }
 
 function stringFromWidLike(value: any): string | undefined {

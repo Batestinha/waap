@@ -3,6 +3,7 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './chromiumProfileLock';
 import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFactory';
+import { normalizeWhatsAppMessageId } from './messageIds';
 import { normalizeWhatsAppMessage } from './normalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
 import { qrCodeMatrix } from './qrCodeMatrix';
@@ -10,7 +11,7 @@ import { recordTransportRawError } from './rawErrorLog';
 import { splitTransportText } from './textChunking';
 import {
   quotedMessageIdFromQuotePolicy,
-  quotePolicyFromLegacyQuotedMessageId
+  quotePolicyFromQuotedMessageId
 } from './transportTypes';
 import {
   formatPrivateDeliveryFallbackText,
@@ -236,7 +237,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     });
 
     client.on('message_ack', (message: any, ack: number) => {
-      this.rememberAck(message?.id?._serialized ?? message?.id?.id, ack);
+      this.rememberAck(rawMessageId(message), ack);
     });
 
     client.on('vote_update', (vote: any) => {
@@ -2516,7 +2517,7 @@ function clientSendMessageArgs(content: string, sendOptions: Record<string, unkn
 }
 
 function quoteSendOptions(input?: { quotePolicy?: QuotePolicy | undefined; quotedMessageId?: string | undefined } | undefined): Record<string, unknown> {
-  const policy = input?.quotePolicy ?? quotePolicyFromLegacyQuotedMessageId(input?.quotedMessageId);
+  const policy = input?.quotePolicy ?? quotePolicyFromQuotedMessageId(input?.quotedMessageId);
   const quotedMessageId = quotedMessageIdFromQuotePolicy(policy);
   if (!quotedMessageId) {
     return {};
@@ -2612,7 +2613,7 @@ function numberPollOptions(options: string[]): string[] {
 }
 
 function outboundSendResultFromMessage(sent: any): OutboundSendResult {
-  const messageId = stringValue(sent?.id?._serialized) || stringValue(sent?.id?.id);
+  const messageId = rawMessageId(sent);
   const remoteChatId = widString(sent?.id?.remote) ?? remoteChatIdFromSerializedMessageId(messageId);
   const ack = normalizeAck(sent?.ack);
   return {
@@ -2620,6 +2621,19 @@ function outboundSendResultFromMessage(sent: any): OutboundSendResult {
     ...(remoteChatId ? { remoteChatId } : {}),
     ...(ack !== undefined ? { ack } : {})
   };
+}
+
+function rawMessageId(message: any): string | undefined {
+  const remoteChatId = widString(message?.id?.remote) ??
+    widString(message?.to) ??
+    widString(message?.from) ??
+    remoteChatIdFromSerializedMessageId(stringValue(message?.id?._serialized));
+  return normalizeWhatsAppMessageId({
+    id: message?.id,
+    fromMe: typeof message?.id?.fromMe === 'boolean' ? message.id.fromMe : message?.fromMe,
+    remoteChatId,
+    participantWid: widString(message?.id?.participant) ?? widString(message?.author)
+  });
 }
 
 function outboundAttemptFieldsFromResult(result: OutboundSendResult): Partial<OutboundSendAttempt> {

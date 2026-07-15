@@ -1,4 +1,5 @@
 import { splitTransportText } from './textChunking';
+import { serializeWhatsAppMessageKey } from './messageIds';
 
 export type ChatContext = 'private' | 'group';
 export type OutboundAddressMode = 'pn' | 'lid' | 'direct';
@@ -100,7 +101,7 @@ export function quotedMessageIdFromQuotePolicy(policy?: QuotePolicy | undefined)
   return policy && policy.mode !== 'none' ? policy.messageId : undefined;
 }
 
-export function quotePolicyFromLegacyQuotedMessageId(
+export function quotePolicyFromQuotedMessageId(
   quotedMessageId?: string | undefined,
   mode: 'optional' | 'required' = 'optional',
   sourceChatId?: string | undefined,
@@ -560,14 +561,14 @@ export class MockTransportAdapter implements TransportAdapter {
           ...(chunkOptions ? { options: chunkOptions } : {})
         }
       });
-      messageId = `mock-text-${this.sent.length}`;
+      messageId = mockOutboundMessageId(chatId, `mock-text-${this.sent.length}`, this.botWid);
     }
     return messageId ? { messageId, ...(options?.waitForServerAck ? { ack: 1 } : {}) } : {};
   }
 
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
     this.sent.push({ chatId, kind: 'poll', payload: { question, options, config } });
-    return { messageId: `mock-poll-${this.sent.length}` };
+    return { messageId: mockOutboundMessageId(chatId, `mock-poll-${this.sent.length}`, this.botWid) };
   }
 
   async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
@@ -695,7 +696,7 @@ export class MockTransportAdapter implements TransportAdapter {
       }
     });
     return {
-      messageId: `mock-document-${this.sent.length}`,
+      messageId: mockOutboundMessageId(chatId, `mock-document-${this.sent.length}`, this.botWid),
       ...(options?.waitForServerAck ? { ack: 1 } : {})
     };
   }
@@ -703,7 +704,7 @@ export class MockTransportAdapter implements TransportAdapter {
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
     this.sent.push({ chatId, kind: 'media', payload: { filename: file.filename, mimeType: file.mimeType, options } });
     return {
-      messageId: `mock-media-${this.sent.length}`,
+      messageId: mockOutboundMessageId(chatId, `mock-media-${this.sent.length}`, this.botWid),
       ...(options?.waitForServerAck ? { ack: 1 } : {})
     };
   }
@@ -951,8 +952,17 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {
     this.sent.push({ chatId, kind: 'scheduledEvent', payload: event });
-    return { messageId: `mock-event-${this.sent.length}` };
+    return { messageId: mockOutboundMessageId(chatId, `mock-event-${this.sent.length}`, this.botWid) };
   }
+}
+
+function mockOutboundMessageId(chatId: string, stanzaId: string, botWid: string): string {
+  return serializeWhatsAppMessageKey({
+    fromMe: true,
+    remoteChatId: chatId,
+    stanzaId,
+    ...(chatId.endsWith('@g.us') ? { participantWid: botWid } : {})
+  }) ?? stanzaId;
 }
 
 function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {

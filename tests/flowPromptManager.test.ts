@@ -24,7 +24,11 @@ describe('FlowPromptManager', () => {
       maxOptionsPerPoll: 5
     }, transport);
 
-    expect(prompt.messageIds).toEqual(['mock-poll-1', 'mock-poll-2', 'mock-poll-3']);
+    expect(prompt.messageIds).toEqual([
+      mockMessageId('owner@c.us', 'mock-poll-1'),
+      mockMessageId('owner@c.us', 'mock-poll-2'),
+      mockMessageId('owner@c.us', 'mock-poll-3')
+    ]);
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
@@ -124,8 +128,9 @@ describe('FlowPromptManager', () => {
       maxOptionsPerPoll: 5
     }, transport);
 
+    const quotedMessageId = mockMessageId('351920121402@c.us', 'mock-poll-1');
     const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId: 'mock-poll-1',
+      quotedMessageId,
       voterWid: '351920121402@c.us',
       body: '2, 7 and 12',
       transport
@@ -153,7 +158,7 @@ describe('FlowPromptManager', () => {
       kind: 'text',
       payload: {
         text: 'Diogo Batista (351920121402@c.us) locked choice: Option 2, Option 7, Option 12.',
-        options: { quotedMessageId: 'mock-poll-1' }
+        options: { quotedMessageId }
       }
     });
   });
@@ -174,8 +179,9 @@ describe('FlowPromptManager', () => {
         : key
     }, transport);
 
+    const quotedMessageId = mockMessageId('owner@c.us', 'mock-poll-1');
     const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId: 'mock-poll-1',
+      quotedMessageId,
       voterWid: 'owner@c.us',
       body: '2',
       transport
@@ -190,7 +196,7 @@ describe('FlowPromptManager', () => {
       kind: 'text',
       payload: {
         text: 'owner@c.us bloqueou a escolha: Option 2.',
-        options: { quotedMessageId: 'mock-poll-1' }
+        options: { quotedMessageId }
       }
     });
   });
@@ -211,7 +217,10 @@ describe('FlowPromptManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
-    expect(prompt.messageIds).toEqual(['mock-text-1', 'mock-poll-2']);
+    expect(prompt.messageIds).toEqual([
+      mockMessageId('owner@c.us', 'mock-text-1'),
+      mockMessageId('owner@c.us', 'mock-poll-2')
+    ]);
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
@@ -248,7 +257,9 @@ describe('FlowPromptManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
-    expect(prompt.messageIds).toEqual(['mock-text-1', 'mock-text-2']);
+    const questionMessageId = mockMessageId('owner@c.us', 'mock-text-1');
+    const entriesMessageId = mockMessageId('owner@c.us', 'mock-text-2');
+    expect(prompt.messageIds).toEqual([questionMessageId, entriesMessageId]);
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
@@ -264,18 +275,18 @@ describe('FlowPromptManager', () => {
     expect(fixture.messages).toMatchObject([
       {
         chatId: 'owner@c.us',
-        pollWaMsgId: 'mock-text-1',
+        pollWaMsgId: questionMessageId,
         messageKind: 'text'
       },
       {
         chatId: 'owner@c.us',
-        pollWaMsgId: 'mock-text-2',
+        pollWaMsgId: entriesMessageId,
         messageKind: 'text'
       }
     ]);
 
     const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId: 'mock-text-2',
+      quotedMessageId: entriesMessageId,
       voterWid: 'owner@c.us',
       body: '2',
       transport
@@ -292,7 +303,7 @@ describe('FlowPromptManager', () => {
       chatId: 'owner@c.us',
       kind: 'text',
       payload: {
-        options: { quotedMessageId: 'mock-text-1' }
+        options: { quotedMessageId: questionMessageId }
       }
     });
   });
@@ -317,7 +328,7 @@ describe('FlowPromptManager', () => {
     }, transport);
 
     const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId: 'mock-text-1',
+      quotedMessageId: mockMessageId('owner@c.us', 'mock-text-1'),
       voterWid: 'owner@c.us',
       body: '2',
       transport
@@ -345,7 +356,7 @@ describe('FlowPromptManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
-    expect(prompt.messageIds).toEqual(['mock-poll-1']);
+    expect(prompt.messageIds).toEqual([mockMessageId('owner@c.us', 'mock-poll-1')]);
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
@@ -371,7 +382,9 @@ describe('FlowPromptManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
-    expect(prompt.messageIds).toEqual(['mock-text-1', 'mock-text-2']);
+    const questionMessageId = mockMessageId('group@g.us', 'mock-text-1');
+    const entriesMessageId = mockMessageId('group@g.us', 'mock-text-2');
+    expect(prompt.messageIds).toEqual([questionMessageId, entriesMessageId]);
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'group@g.us',
@@ -387,12 +400,12 @@ describe('FlowPromptManager', () => {
     expect(fixture.messages).toMatchObject([
       {
         chatId: 'group@g.us',
-        pollWaMsgId: 'mock-text-1',
+        pollWaMsgId: questionMessageId,
         messageKind: 'text'
       },
       {
         chatId: 'group@g.us',
-        pollWaMsgId: 'mock-text-2',
+        pollWaMsgId: entriesMessageId,
         messageKind: 'text'
       }
     ]);
@@ -445,7 +458,7 @@ describe('FlowPromptManager', () => {
     }, transport);
 
     const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId: 'mock-poll-1',
+      quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1'),
       voterWid: 'owner-device@lid',
       body: '1',
       fromMe: true,
@@ -477,7 +490,7 @@ describe('FlowPromptManager', () => {
     }, transport);
 
     const result = await fixture.manager.observeVote({
-      ...pollVote('mock-poll-1', 'owner-device@lid', '2) Option 2', 2),
+      ...pollVote(mockMessageId('owner@c.us', 'mock-poll-1'), 'owner-device@lid', '2) Option 2', 2),
       fromMe: true
     }, transport);
 
@@ -508,7 +521,7 @@ describe('FlowPromptManager', () => {
     }, transport);
 
     const result = await fixture.manager.observeVote(
-      pollVote('mock-poll-1', 'owner-device@lid', '1) Option 1', 1),
+      pollVote(mockMessageId('owner@c.us', 'mock-poll-1'), 'owner-device@lid', '1) Option 1', 1),
       transport
     );
 
@@ -536,7 +549,7 @@ describe('FlowPromptManager', () => {
     }, transport);
 
     const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId: 'mock-poll-1',
+      quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1'),
       voterWid: 'owner@c.us',
       body: '1 / 2',
       transport
@@ -767,4 +780,10 @@ function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, opt
     selectedOptionNames: [optionName],
     selectedOptionNumbers: [optionNumber]
   };
+}
+
+function mockMessageId(chatId: string, stanzaId: string, botWid = 'bot@mock'): string {
+  return chatId.endsWith('@g.us')
+    ? `true_${chatId}_${stanzaId}_${botWid}`
+    : `true_${chatId}_${stanzaId}`;
 }

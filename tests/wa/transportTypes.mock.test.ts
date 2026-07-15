@@ -92,8 +92,8 @@ describe('MockTransportAdapter plugin runtime support', () => {
     const firstParagraph = 'A'.repeat(TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT - 10);
 
     await expect(transport.sendText('group@g.us', `${firstParagraph}\n\nSecond chunk`, {
-      quotedMessageId: 'source-message'
-    })).resolves.toEqual({ messageId: 'mock-text-2' });
+      quotedMessageId: 'false_group@g.us_source-message_user@c.us'
+    })).resolves.toEqual({ messageId: 'true_group@g.us_mock-text-2_bot@mock' });
 
     expect(transport.sentMessages).toMatchObject([
       {
@@ -101,7 +101,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
         kind: 'text',
         payload: {
           text: firstParagraph,
-          options: { quotedMessageId: 'source-message' }
+          options: { quotedMessageId: 'false_group@g.us_source-message_user@c.us' }
         }
       },
       {
@@ -109,7 +109,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
         kind: 'text',
         payload: {
           text: 'Second chunk',
-          options: { quotedMessageId: 'source-message' }
+          options: { quotedMessageId: 'false_group@g.us_source-message_user@c.us' }
         }
       }
     ]);

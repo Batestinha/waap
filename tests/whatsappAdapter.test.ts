@@ -1594,7 +1594,7 @@ describe('WhatsappWebJsAdapter', () => {
     }, {
       caption: 'New album Praia added to topomare.de by Diogo',
       waitUntilMsgSent: true
-    })).resolves.toEqual({ messageId: 'sent-message-1' });
+    })).resolves.toEqual({ messageId: 'true_group@g.us_sent-message-1', remoteChatId: 'group@g.us' });
 
     expect(fake.client.sentMessages).toHaveLength(1);
     expect(fake.client.sentMessages[0]).toMatchObject({
@@ -1629,8 +1629,9 @@ describe('WhatsappWebJsAdapter', () => {
     const firstParagraph = 'A'.repeat(TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT - 10);
 
     await adapter.start({});
+    const quotedMessageId = 'false_group@g.us_source-message_user@c.us';
     await adapter.sendText('group@g.us', `${firstParagraph}\n\nSecond chunk`, {
-      quotedMessageId: 'source-message',
+      quotedMessageId,
       mentionedWids: ['123@c.us']
     });
 
@@ -1640,7 +1641,7 @@ describe('WhatsappWebJsAdapter', () => {
       chatId: 'group@g.us',
       content: firstParagraph,
       options: {
-        quotedMessageId: 'source-message',
+        quotedMessageId,
         ignoreQuoteErrors: true,
         mentions: ['123@c.us']
       }
@@ -1649,7 +1650,7 @@ describe('WhatsappWebJsAdapter', () => {
       chatId: 'group@g.us',
       content: 'Second chunk',
       options: {
-        quotedMessageId: 'source-message',
+        quotedMessageId,
         ignoreQuoteErrors: true,
         mentions: ['123@c.us']
       }
@@ -1697,23 +1698,24 @@ describe('WhatsappWebJsAdapter', () => {
   it('fails closed for required quoted text replies', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const quotedMessageId = 'false_group@g.us_source-message_user@c.us';
 
     await adapter.start({});
     await adapter.sendText('group@g.us', 'answer', {
       quotePolicy: {
         mode: 'required',
-        messageId: 'source-message',
+        messageId: quotedMessageId,
         sourceChatId: 'group@g.us',
         reason: 'test'
       },
-      quotedMessageId: 'source-message'
+      quotedMessageId
     });
 
     expect(fake.client.sentMessages[0]).toMatchObject({
       chatId: 'group@g.us',
       content: 'answer',
       options: {
-        quotedMessageId: 'source-message',
+        quotedMessageId,
         ignoreQuoteErrors: false
       }
     });
@@ -1721,10 +1723,11 @@ describe('WhatsappWebJsAdapter', () => {
 
   it('rejects required quoted text replies when WhatsApp cannot build reply context', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.quoteInspectResults.set('source-message', {
+    const quotedMessageId = 'false_group@g.us_source-message_user@c.us';
+    fake.client.quoteInspectResults.set(quotedMessageId, {
       found: true,
       canReply: false,
-      messageId: 'source-message'
+      messageId: quotedMessageId
     });
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
@@ -1732,12 +1735,12 @@ describe('WhatsappWebJsAdapter', () => {
     await expect(adapter.sendText('group@g.us', 'answer', {
       quotePolicy: {
         mode: 'required',
-        messageId: 'source-message',
+        messageId: quotedMessageId,
         sourceChatId: 'group@g.us',
         reason: 'test'
       },
-      quotedMessageId: 'source-message'
-    })).rejects.toThrow('Required quoted message cannot be used as a WhatsApp reply context: source-message');
+      quotedMessageId
+    })).rejects.toThrow(`Required quoted message cannot be used as a WhatsApp reply context: ${quotedMessageId}`);
 
     expect(fake.client.sentMessages).toHaveLength(0);
   });
@@ -1934,7 +1937,7 @@ class FakeWhatsappClient {
       content,
       ...(options ? { options } : {})
     });
-    const serialized = this.sendMessageIds.shift() ?? 'sent-message-1';
+    const serialized = this.sendMessageIds.shift() ?? `true_${chatId}_sent-message-1`;
     const ack = this.sendMessageAcks.shift();
     return {
       id: {
