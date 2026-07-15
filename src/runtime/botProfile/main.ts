@@ -5,9 +5,8 @@ import { loadConfigWithDbOverrides, RuntimeConfigService } from '../../platform/
 import { logger } from '../../platform/logging/logger';
 import { createServer, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
 import { OutboxService } from '../../platform/outbox/outboxService';
-import { WhatsappWebJsAdapter } from '../../platform/transport/whatsappAdapter';
+import { createRuntimeTransport } from '../../platform/transport/factory';
 import {
-  MockTransportAdapter,
   type NormalizedMessage,
   type NormalizedParticipantChangeEvent,
   type OutboundSendResult,
@@ -131,9 +130,10 @@ type RuntimePluginCancellationRegistration = PluginCancellationRegistration & {
 async function main(): Promise<void> {
   assertContainerRuntime('Bot instance runtime', 'docker compose up bot operator-console');
   const config = await loadConfigWithDbOverrides();
-  const transport: TransportAdapter = config.ENABLE_WHATSAPP_RUNTIME
-    ? new WhatsappWebJsAdapter(config)
-    : new MockTransportAdapter('bot@mock', [{ chatId: 'dev-group@g.us', displayName: 'Dev Group' }]);
+  const transport: TransportAdapter = createRuntimeTransport(config, {
+    mockBotWid: 'bot@mock',
+    mockGroups: [{ chatId: 'dev-group@g.us', displayName: 'Dev Group' }]
+  });
 
   const pluginMediaStore = new LocalPluginMediaStore({
     rootDir: config.MEDIA_STORAGE_DIR,

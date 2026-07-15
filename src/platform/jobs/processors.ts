@@ -1,8 +1,8 @@
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../config/configModel';
 import { logger } from '../logging/logger';
 import { OutboxService } from '../outbox/outboxService';
-import { MockTransportAdapter, type TransportAdapter } from '../transport/transportTypes';
-import { WhatsappWebJsAdapter } from '../transport/whatsappAdapter';
+import { createRuntimeTransport } from '../transport/factory';
+import type { TransportAdapter } from '../transport/transportTypes';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../governance/owners/ownerManager';
 import { PermissionManager } from '../governance/permissions/permissionManager';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
@@ -38,9 +38,7 @@ import { publishDoasPoll } from '../../plugins/official/doas/service';
 async function main(): Promise<void> {
   assertContainerRuntime('Standalone worker', 'docker compose --profile worker up worker');
   const config = await loadConfigWithDbOverrides();
-  const transport: TransportAdapter = config.ENABLE_WHATSAPP_RUNTIME
-    ? new WhatsappWebJsAdapter(config)
-    : new MockTransportAdapter('bot@mock');
+  const transport: TransportAdapter = createRuntimeTransport(config, { mockBotWid: 'bot@mock' });
 
   const ownerManager = new OwnerManager(config);
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);

@@ -1,6 +1,6 @@
 import { loadRuntimeEnv } from '../../platform/config/env';
 import { parseAppConfigInput } from '../../platform/config/runtimeConfig';
-import { WhatsappWebJsAdapter } from '../../platform/transport/whatsappAdapter';
+import { createRuntimeTransport } from '../../platform/transport/factory';
 import type { TransportAdapter, TransportQrCode } from '../../platform/transport/transportTypes';
 
 type ParentMessage = {
@@ -57,7 +57,7 @@ async function main(): Promise<void> {
     WA_LINK_METHOD: 'qr',
     WA_PAIRING_CODE_INTERVAL_MS: process.env.WA_PAIRING_CODE_INTERVAL_MS || '180000'
   });
-  transport = new WhatsappWebJsAdapter(config);
+  transport = createRuntimeTransport(config);
   send({ type: 'started' });
   await transport.start({
     onQrCode: (qr) => {
