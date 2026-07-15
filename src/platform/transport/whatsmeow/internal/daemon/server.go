@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +32,8 @@ var supportedMethods = []string{
 	"requestPairingCode",
 	"unpair",
 	"sendText",
+	"sendMedia",
+	"sendDocument",
 	"getCurrentBotWid",
 	"getContactAliases",
 	"getKnownGroups",
@@ -96,6 +99,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/pairing-code", s.handlePairingCode)
 	mux.HandleFunc("POST /v1/unpair", s.handleUnpair)
 	mux.HandleFunc("POST /v1/send/text", s.handleSendText)
+	mux.HandleFunc("POST /v1/send/media", s.handleSendMedia)
+	mux.HandleFunc("POST /v1/send/document", s.handleSendDocument)
 	mux.HandleFunc("GET /v1/groups", s.handleKnownGroups)
 	mux.HandleFunc("GET /v1/communities/{jid}/linked-groups", s.handleCommunityLinkedGroups)
 	mux.HandleFunc("GET /v1/contacts", s.handleKnownContacts)
@@ -269,6 +274,14 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		RemoteChatID: chat.String(),
 		AddressMode:  addressMode(chat),
 	})
+}
+
+func (s *Server) handleSendMedia(w http.ResponseWriter, r *http.Request) {
+	s.handleSendMediaRequest(w, r, false)
+}
+
+func (s *Server) handleSendDocument(w http.ResponseWriter, r *http.Request) {
+	s.handleSendMediaRequest(w, r, true)
 }
 
 func (s *Server) handleKnownGroups(w http.ResponseWriter, r *http.Request) {
@@ -998,6 +1011,89 @@ func (s *Server) handleCommunityLink(w http.ResponseWriter, r *http.Request, lin
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, forceDocument bool) {
+	var request rpc.SendMediaRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	data, err := base64.StdEncoding.DecodeString(request.DataBase64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid media data: %v", err))
+		return
+	}
+	message, err := buildMediaMessage(r.Context(), client, request, data, forceDocument || request.ForceDocument)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response, err := client.SendMessage(r.Context(), chat, message)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.OutboundSendResponse{
+		MessageID:    string(response.ID),
+		RemoteChatID: chat.String(),
+		AddressMode:  addressMode(chat),
+	})
+}
+
+func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rpc.SendMediaRequest, data []byte, forceDocument bool) (*waE2E.Message, error) {
+	if !forceDocument && strings.HasPrefix(request.MimeType, "image/") {
+		upload, err := client.Upload(ctx, data, whatsmeow.MediaImage)
+		if err != nil {
+			return nil, err
+		}
+		return &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+			URL:           proto.String(upload.URL),
+			Mimetype:      proto.String(request.MimeType),
+			Caption:       optionalString(request.Caption),
+			FileSHA256:    upload.FileSHA256,
+			FileLength:    proto.Uint64(upload.FileLength),
+			MediaKey:      upload.MediaKey,
+			FileEncSHA256: upload.FileEncSHA256,
+			DirectPath:    proto.String(upload.DirectPath),
+		}}, nil
+	}
+	if !forceDocument && strings.HasPrefix(request.MimeType, "video/") {
+		upload, err := client.Upload(ctx, data, whatsmeow.MediaVideo)
+		if err != nil {
+			return nil, err
+		}
+		return &waE2E.Message{VideoMessage: &waE2E.VideoMessage{
+			URL:           proto.String(upload.URL),
+			Mimetype:      proto.String(request.MimeType),
+			Caption:       optionalString(request.Caption),
+			FileSHA256:    upload.FileSHA256,
+			FileLength:    proto.Uint64(upload.FileLength),
+			MediaKey:      upload.MediaKey,
+			FileEncSHA256: upload.FileEncSHA256,
+			DirectPath:    proto.String(upload.DirectPath),
+		}}, nil
+	}
+	upload, err := client.Upload(ctx, data, whatsmeow.MediaDocument)
+	if err != nil {
+		return nil, err
+	}
+	return &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{
+		URL:           proto.String(upload.URL),
+		Mimetype:      proto.String(request.MimeType),
+		Title:         optionalString(request.Filename),
+		FileName:      optionalString(request.Filename),
+		Caption:       optionalString(request.Caption),
+		FileSHA256:    upload.FileSHA256,
+		FileLength:    proto.Uint64(upload.FileLength),
+		MediaKey:      upload.MediaKey,
+		FileEncSHA256: upload.FileEncSHA256,
+		DirectPath:    proto.String(upload.DirectPath),
+	}}, nil
+}
+
 func createGroupRequestFromRPC(request rpc.CreateGroupRequest) (whatsmeow.ReqCreateGroup, error) {
 	participants := make([]types.JID, 0, len(request.ParticipantWIDs))
 	for _, raw := range request.ParticipantWIDs {
@@ -1097,6 +1193,13 @@ func addressMode(jid types.JID) string {
 		return "pn"
 	}
 	return "direct"
+}
+
+func optionalString(value string) *string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return proto.String(value)
 }
 
 func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {

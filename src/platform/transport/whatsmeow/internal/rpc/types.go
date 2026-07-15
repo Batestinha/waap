@@ -48,6 +48,15 @@ type SendTextRequest struct {
 	Text   string `json:"text"`
 }
 
+type SendMediaRequest struct {
+	ChatID        string `json:"chatId"`
+	Filename      string `json:"filename"`
+	MimeType      string `json:"mimeType"`
+	DataBase64    string `json:"dataBase64"`
+	Caption       string `json:"caption,omitempty"`
+	ForceDocument bool   `json:"forceDocument,omitempty"`
+}
+
 type ChatRequest struct {
 	ChatID string `json:"chatId"`
 }

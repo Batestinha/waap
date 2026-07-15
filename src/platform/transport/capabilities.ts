@@ -103,6 +103,8 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'requestPairingCode',
   'unpair',
   'sendText',
+  'sendMedia',
+  'sendDocument',
   'getCurrentBotWid',
   'getContactAliases',
   'getKnownGroups',

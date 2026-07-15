@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
@@ -187,12 +188,31 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('getQuotedMessageChain');
   }
 
-  sendMedia(_chatId: string, _file: TransportFile, _options?: SendMediaOptions): Promise<OutboundSendResult> {
-    return this.unsupported('sendMedia');
+  async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
+    if (options && hasSendTextOptionsRequiringContext(options)) {
+      return this.unsupported('sendMedia with quote, mention, fallback, or remote-verification options');
+    }
+    return this.request<OutboundSendResult>('POST', '/v1/send/media', {
+      chatId,
+      filename: file.filename,
+      mimeType: file.mimeType,
+      dataBase64: (await transportFileBuffer(file)).toString('base64'),
+      caption: options?.caption
+    });
   }
 
-  sendDocument(_chatId: string, _file: TransportFile, _options?: SendDocumentOptions): Promise<OutboundSendResult> {
-    return this.unsupported('sendDocument');
+  async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
+    if (options && hasSendTextOptionsRequiringContext(options)) {
+      return this.unsupported('sendDocument with quote, mention, fallback, or remote-verification options');
+    }
+    return this.request<OutboundSendResult>('POST', '/v1/send/document', {
+      chatId,
+      filename: file.filename,
+      mimeType: file.mimeType,
+      dataBase64: (await transportFileBuffer(file)).toString('base64'),
+      caption: options?.caption,
+      forceDocument: true
+    });
   }
 
   downloadMedia(_messageId: string): Promise<DownloadedMedia | null> {
@@ -582,4 +602,14 @@ function hasSendTextOptionsRequiringContext(options: SendTextOptions): boolean {
     || options.deliveryAckTimeoutMs
     || options.privateDeliveryFallback
   );
+}
+
+async function transportFileBuffer(file: TransportFile): Promise<Buffer> {
+  if (file.buffer) {
+    return file.buffer;
+  }
+  if (file.path) {
+    return readFile(file.path);
+  }
+  throw new Error(`Transport file ${file.filename} does not include a buffer or path.`);
 }

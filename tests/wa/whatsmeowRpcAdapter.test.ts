@@ -86,6 +86,33 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('sends documents with base64 file data through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'doc-1',
+      remoteChatId: 'group@g.us',
+      addressMode: 'direct'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendDocument('group@g.us', {
+      filename: 'report.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('report')
+    }, { caption: 'latest' })).resolves.toMatchObject({ messageId: 'doc-1' });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/document', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: 'group@g.us',
+        filename: 'report.txt',
+        mimeType: 'text/plain',
+        dataBase64: Buffer.from('report').toString('base64'),
+        caption: 'latest',
+        forceDocument: true
+      })
+    }));
+  });
+
   it('does not advertise plain text sends for hybrid routing yet', () => {
     const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'silent', 'hybrid');
 
