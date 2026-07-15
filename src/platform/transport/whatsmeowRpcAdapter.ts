@@ -236,12 +236,24 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return response.known;
   }
 
-  createGroup(_title: string, _participantWids: string[], _options?: CreateGroupOptions): Promise<CreatedGroup> {
-    return this.unsupported('createGroup');
+  createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup> {
+    return this.request<CreatedGroup>('POST', '/v1/groups/create', {
+      title,
+      participantWids,
+      parentGroupId: options?.parentGroupId,
+      messageTimer: options?.messageTimer,
+      memberAddMode: options?.memberAddMode,
+      membershipApprovalMode: options?.membershipApprovalMode,
+      isRestrict: options?.isRestrict,
+      isAnnounce: options?.isAnnounce
+    });
   }
 
-  createCommunity(_title: string, _options?: CreateCommunityOptions): Promise<CreatedCommunity> {
-    return this.unsupported('createCommunity');
+  createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {
+    return this.request<CreatedCommunity>('POST', '/v1/communities/create', {
+      title,
+      description: options?.description
+    });
   }
 
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {

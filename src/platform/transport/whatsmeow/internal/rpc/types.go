@@ -77,10 +77,46 @@ type CommunityLinkRequest struct {
 	ParentCommunityJID string `json:"parentCommunityJid"`
 }
 
+type CreateGroupRequest struct {
+	Title           string   `json:"title"`
+	ParticipantWIDs []string `json:"participantWids"`
+	ParentGroupID   string   `json:"parentGroupId,omitempty"`
+	MessageTimer    int      `json:"messageTimer,omitempty"`
+	MemberAddMode   *bool    `json:"memberAddMode,omitempty"`
+	ApprovalMode    *bool    `json:"membershipApprovalMode,omitempty"`
+	IsRestrict      *bool    `json:"isRestrict,omitempty"`
+	IsAnnounce      *bool    `json:"isAnnounce,omitempty"`
+}
+
+type CreateCommunityRequest struct {
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
 type OutboundSendResponse struct {
 	MessageID    string `json:"messageId,omitempty"`
 	RemoteChatID string `json:"remoteChatId,omitempty"`
 	AddressMode  string `json:"addressMode,omitempty"`
+}
+
+type CreatedGroupParticipantResult struct {
+	StatusCode     int    `json:"statusCode,omitempty"`
+	Message        string `json:"message,omitempty"`
+	IsGroupCreator bool   `json:"isGroupCreator"`
+	IsInviteV4Sent bool   `json:"isInviteV4Sent"`
+}
+
+type CreatedGroup struct {
+	ChatID       string                                   `json:"chatId"`
+	Title        string                                   `json:"title"`
+	Participants map[string]CreatedGroupParticipantResult `json:"participants"`
+}
+
+type CreatedCommunity struct {
+	ChatID                  string `json:"chatId"`
+	Title                   string `json:"title"`
+	Description             string `json:"description,omitempty"`
+	AnnouncementGroupChatID string `json:"announcementGroupChatId,omitempty"`
 }
 
 type InviteCodeResponse struct {

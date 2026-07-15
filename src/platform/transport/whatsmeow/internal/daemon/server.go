@@ -40,6 +40,8 @@ var supportedMethods = []string{
 	"getGroupMetadataSnapshot",
 	"getGroupParticipants",
 	"getGroupCapabilities",
+	"createGroup",
+	"createCommunity",
 	"addParticipant",
 	"removeParticipant",
 	"promoteParticipant",
@@ -102,6 +104,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
 	mux.HandleFunc("GET /v1/groups/{jid}/capabilities", s.handleGroupCapabilities)
+	mux.HandleFunc("POST /v1/groups/create", s.handleCreateGroup)
+	mux.HandleFunc("POST /v1/communities/create", s.handleCreateCommunity)
 	mux.HandleFunc("POST /v1/groups/participants/add", s.handleAddParticipant)
 	mux.HandleFunc("POST /v1/groups/participants/remove", s.handleRemoveParticipant)
 	mux.HandleFunc("POST /v1/groups/participants/promote", s.handlePromoteParticipant)
@@ -437,6 +441,74 @@ func (s *Server) handleGroupCapabilities(w http.ResponseWriter, r *http.Request)
 		CanSetDescription: botIsAdmin,
 	}
 	writeJSON(w, http.StatusOK, capabilities)
+}
+
+func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
+	var request rpc.CreateGroupRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	req, err := createGroupRequestFromRPC(request)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	info, err := client.CreateGroup(r.Context(), req)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if request.MemberAddMode != nil {
+		mode := types.GroupMemberAddModeAllMember
+		if *request.MemberAddMode {
+			mode = types.GroupMemberAddModeAdmin
+		}
+		if err := client.SetGroupMemberAddMode(r.Context(), info.JID, mode); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, createdGroupFromInfo(info, request.ParticipantWIDs))
+}
+
+func (s *Server) handleCreateCommunity(w http.ResponseWriter, r *http.Request) {
+	var request rpc.CreateCommunityRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	info, err := client.CreateGroup(r.Context(), whatsmeow.ReqCreateGroup{
+		Name: request.Title,
+		GroupParent: types.GroupParent{
+			IsParent: true,
+		},
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if strings.TrimSpace(request.Description) != "" {
+		if err := client.SetGroupDescription(r.Context(), info.JID, request.Description); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, rpc.CreatedCommunity{
+		ChatID:      info.JID.String(),
+		Title:       info.Name,
+		Description: request.Description,
+	})
 }
 
 func (s *Server) handleAddParticipant(w http.ResponseWriter, r *http.Request) {
@@ -924,6 +996,64 @@ func (s *Server) handleCommunityLink(w http.ResponseWriter, r *http.Request, lin
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func createGroupRequestFromRPC(request rpc.CreateGroupRequest) (whatsmeow.ReqCreateGroup, error) {
+	participants := make([]types.JID, 0, len(request.ParticipantWIDs))
+	for _, raw := range request.ParticipantWIDs {
+		participant, err := parseJID(raw)
+		if err != nil {
+			return whatsmeow.ReqCreateGroup{}, err
+		}
+		participants = append(participants, participant)
+	}
+	req := whatsmeow.ReqCreateGroup{
+		Name:         request.Title,
+		Participants: participants,
+	}
+	if request.ParentGroupID != "" {
+		parent, err := parseJID(request.ParentGroupID)
+		if err != nil {
+			return whatsmeow.ReqCreateGroup{}, err
+		}
+		req.GroupLinkedParent = types.GroupLinkedParent{LinkedParentJID: parent}
+	}
+	if request.MessageTimer > 0 {
+		req.GroupEphemeral = types.GroupEphemeral{
+			IsEphemeral:       true,
+			DisappearingTimer: uint32(request.MessageTimer),
+		}
+	}
+	if request.IsRestrict != nil {
+		req.GroupLocked = types.GroupLocked{IsLocked: *request.IsRestrict}
+	}
+	if request.IsAnnounce != nil {
+		req.GroupAnnounce = types.GroupAnnounce{IsAnnounce: *request.IsAnnounce}
+	}
+	if request.ApprovalMode != nil {
+		req.GroupMembershipApprovalMode = types.GroupMembershipApprovalMode{IsJoinApprovalRequired: *request.ApprovalMode}
+	}
+	return req, nil
+}
+
+func createdGroupFromInfo(info *types.GroupInfo, requestedParticipants []string) rpc.CreatedGroup {
+	participants := map[string]rpc.CreatedGroupParticipantResult{}
+	for _, wid := range requestedParticipants {
+		participants[wid] = rpc.CreatedGroupParticipantResult{}
+	}
+	for _, participant := range info.Participants {
+		if participant.Error == 0 {
+			continue
+		}
+		participants[participant.JID.String()] = rpc.CreatedGroupParticipantResult{
+			StatusCode: participant.Error,
+		}
+	}
+	return rpc.CreatedGroup{
+		ChatID:       info.JID.String(),
+		Title:        info.Name,
+		Participants: participants,
+	}
 }
 
 func parseJID(raw string) (types.JID, error) {

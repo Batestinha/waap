@@ -62,6 +62,30 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('creates child groups through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      chatId: 'child@g.us',
+      title: 'Child',
+      participants: {}
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.createGroup('Child', ['member@lid'], {
+      parentGroupId: 'community@g.us',
+      memberAddMode: true
+    })).resolves.toMatchObject({ chatId: 'child@g.us' });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups/create', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Child',
+        participantWids: ['member@lid'],
+        parentGroupId: 'community@g.us',
+        memberAddMode: true
+      })
+    }));
+  });
+
   it('does not advertise plain text sends for hybrid routing yet', () => {
     const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'silent', 'hybrid');
 
