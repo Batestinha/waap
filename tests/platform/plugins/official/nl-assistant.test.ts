@@ -14,6 +14,7 @@ import { askAssistant } from '../../../../src/plugins/official/nl-assistant/serv
 import { createAssistantHooks } from '../../../../src/plugins/official/nl-assistant/hooks';
 import {
   AnthropicAssistantModel,
+  ASSISTANT_RESPONSE_DISPATCHED_FIELD,
   ASSISTANT_FINAL_TEXT_MAX_CHARACTERS,
   ASSISTANT_MODEL_PROVIDERS,
   DEFAULT_OPENAI_ASSISTANT_MODEL,
@@ -28,6 +29,7 @@ import {
   createAssistantModelWithApiKey,
   parseAssistantConfig,
   resolveAssistantQuoteThread,
+  runAssistant,
   type AssistantTool,
   type AssistantModel
 } from '../../../../src/platform/nlAssistant';
@@ -186,16 +188,61 @@ describe('official.nl-assistant', () => {
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
       action: 'assistant.interaction',
-      metadataJson: expect.objectContaining({ decisionKind: 'final' })
+      metadataJson: expect.objectContaining({ decisionKind: 'tool_response_dispatched' })
     }));
-    expect(actions).toContainEqual(expect.objectContaining({
-      type: 'message.sendText',
-      text: expect.stringContaining('/event')
-    }));
+    expect(actions).not.toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
     expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
       body: '/event',
       dispatchResponse: true
     }));
+  });
+
+  it('stops without a model summary after any tool reports a dispatched response', async () => {
+    const model: AssistantModel = {
+      decide: vi.fn(async (input) => {
+        if ((input.history.at(-1)?.results ?? []).length > 0) {
+          return { kind: 'final', text: 'duplicate tool summary' };
+        }
+        return {
+          kind: 'tool_calls',
+          calls: [{
+            id: 'call-1',
+            name: 'vendor.responds',
+            input: {}
+          }]
+        };
+      })
+    };
+    const executeTool = vi.fn().mockResolvedValue({
+      id: 'call-1',
+      name: 'vendor.responds',
+      status: 'ok',
+      content: {
+        [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: true,
+        text: 'already sent'
+      }
+    });
+
+    const result = await runAssistant({
+      question: 'do the thing',
+      context: assistantContextForModel(),
+      config: parseAssistantConfig({ enabled: true }),
+      tools: [{
+        name: 'vendor.responds',
+        description: 'Test tool that sends its own chat response.',
+        inputSchema: { type: 'object', additionalProperties: false },
+        outputSchema: { type: 'object', additionalProperties: true },
+        mutation: 'durable',
+        dangerous: false,
+        approval: 'never'
+      }],
+      model,
+      executeTool
+    });
+
+    expect(result).toMatchObject({ kind: 'tool_response_dispatched', text: '' });
+    expect(executeTool).toHaveBeenCalledTimes(1);
+    expect(model.decide).toHaveBeenCalledTimes(1);
   });
 
   it('does not send an acknowledgement by default for private direct requests', async () => {
@@ -980,9 +1027,12 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('suggest a safe moderation setup');
 
-    expect(result).toMatchObject({ reply: true });
-    expect(result.text).toContain('commandBody');
-    expect(result.text).toContain('/event');
+    expect(result).toMatchObject({ reply: false, text: '' });
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.interaction',
+      metadataJson: expect.objectContaining({ decisionKind: 'tool_response_dispatched' })
+    }));
     expect(promptChoice).not.toHaveBeenCalled();
     expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
       body: '/event',
@@ -1044,6 +1094,7 @@ describe('official.nl-assistant', () => {
     const executeCommand = vi.fn().mockResolvedValue({
       commandBody: '/assistant status',
       handled: true,
+      responseText: 'assistant status ok',
       metadata: { plane: 'group_operation', invocation: 'group_only', conversation: 'same_chat', mutation: 'none' }
     });
     const harness = assistantHarness({
@@ -1062,8 +1113,7 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('check status');
 
-    expect(result).toMatchObject({ reply: true });
-    expect(result.text).toContain('commandBody');
+    expect(result).toMatchObject({ reply: false, text: '' });
     expect(promptChoice).not.toHaveBeenCalled();
     expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
       body: '/assistant status',
@@ -1289,6 +1339,7 @@ describe('official.nl-assistant', () => {
     const executeCommand = vi.fn().mockResolvedValue({
       commandBody: '/assistant status',
       handled: true,
+      responseText: 'assistant status ok',
       metadata: { plane: 'group_operation', invocation: 'group_only', conversation: 'same_chat', mutation: 'none' }
     });
     const harness = assistantHarness({
@@ -1306,7 +1357,7 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('check status');
 
-    expect(result.text).toContain('commandBody');
+    expect(result).toMatchObject({ reply: false, text: '' });
     expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
       body: '/assistant status',
       dispatchResponse: true

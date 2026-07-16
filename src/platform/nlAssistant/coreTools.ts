@@ -2,7 +2,12 @@ import { z } from 'zod';
 import { parseCommand } from '../../adminBot/router/commandParser';
 import { normalizeCommandUsage } from './context';
 import type { AssistantTool, AssistantToolContext } from './tools';
-import { emptyJsonSchema, emptyObjectSchema, jsonSchemaForZodObject } from './tools';
+import {
+  ASSISTANT_RESPONSE_DISPATCHED_FIELD,
+  emptyJsonSchema,
+  emptyObjectSchema,
+  jsonSchemaForZodObject
+} from './tools';
 import { throwIfAborted } from './cancellation';
 
 const queryInputSchema = z.object({
@@ -20,7 +25,8 @@ const linesOutputSchema = z.object({
 const commandExecuteOutputSchema = z.object({
   commandBody: z.string(),
   handled: z.boolean(),
-  responseText: z.string().optional()
+  responseText: z.string().optional(),
+  [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: z.boolean().optional()
 }).strict();
 
 export function createCoreAssistantTools(): AssistantTool[] {
@@ -266,7 +272,8 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
       outputSchema: jsonSchemaForZodObject({
         commandBody: { type: 'string' },
         handled: { type: 'boolean' },
-        responseText: { type: 'string' }
+        responseText: { type: 'string' },
+        [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: { type: 'boolean' }
       }, ['commandBody', 'handled']),
       mutation: 'durable',
       dangerous: true,
@@ -312,7 +319,10 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
         content: {
           commandBody: result.commandBody,
           handled: result.handled,
-          ...(result.responseText ? { responseText: result.responseText } : {})
+          ...(result.responseText ? {
+            responseText: result.responseText,
+            [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: true
+          } : {})
         }
       };
     }

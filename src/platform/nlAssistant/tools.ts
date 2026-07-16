@@ -16,6 +16,7 @@ import type { AssistantContext, AssistantPlane } from './context';
 
 export type AssistantToolMutation = 'none' | 'cache' | 'durable';
 export type AssistantToolApprovalPolicy = 'never' | 'on-mutation' | 'always';
+export const ASSISTANT_RESPONSE_DISPATCHED_FIELD = 'assistantResponseDispatched';
 
 export interface AssistantToolDescriptor {
   name: string;

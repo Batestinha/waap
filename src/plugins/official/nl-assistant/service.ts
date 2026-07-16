@@ -15,6 +15,7 @@ import {
   isAssistantCancellation,
   throwIfAborted,
   type AssistantRunRegistry,
+  type AssistantRunResult,
   type AssistantConfig,
   type AssistantChatSurface,
   type AssistantModel,
@@ -340,7 +341,7 @@ async function askAssistantWithSignal(
   });
   return {
     text: result.text,
-    reply: result.kind !== 'pending_approval',
+    reply: assistantResultShouldReply(result),
     pluginActions: [
       ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
       assistantAuditRecordToPluginAction(assistantInteractionAuditRecord({
@@ -356,6 +357,10 @@ async function askAssistantWithSignal(
       ...toolPluginActions
     ]
   };
+}
+
+function assistantResultShouldReply(result: AssistantRunResult): boolean {
+  return result.kind !== 'pending_approval' && result.kind !== 'tool_response_dispatched';
 }
 
 function actorWids(actor: MessageActor): string[] {

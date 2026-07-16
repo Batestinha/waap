@@ -7,6 +7,7 @@ import type {
   AssistantToolDescriptor,
   AssistantToolResult
 } from './tools';
+import { ASSISTANT_RESPONSE_DISPATCHED_FIELD } from './tools';
 import { isAssistantCancellation, throwIfAborted } from './cancellation';
 import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
 
@@ -58,7 +59,7 @@ export interface AssistantRunInput {
 }
 
 export interface AssistantRunResult {
-  kind: 'final' | 'clarify' | 'refusal' | 'pending_approval' | 'stopped' | 'cancelled';
+  kind: 'final' | 'clarify' | 'refusal' | 'pending_approval' | 'tool_response_dispatched' | 'stopped' | 'cancelled';
   text: string;
   history: AssistantTurnHistoryEntry[];
 }
@@ -118,6 +119,13 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
           history
         };
       }
+      if (results.some(toolResultDispatchedAssistantResponse)) {
+        return {
+          kind: 'tool_response_dispatched',
+          text: '',
+          history
+        };
+      }
     }
   } catch (error) {
     if (isAssistantCancellation(error)) {
@@ -161,4 +169,10 @@ export function parseAssistantModelTurn(input: unknown): AssistantModelTurn {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function toolResultDispatchedAssistantResponse(result: AssistantToolResult): boolean {
+  return result.status === 'ok'
+    && isRecord(result.content)
+    && result.content[ASSISTANT_RESPONSE_DISPATCHED_FIELD] === true;
 }
