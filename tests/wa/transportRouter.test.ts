@@ -178,7 +178,7 @@ describe('createTransportRouter', () => {
       fallbackActive: false,
       components: [
         { providerId: 'whatsmeow', role: 'primary', ready: false, connected: true },
-        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'disconnected' }
+        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'idle' }
       ]
     });
   });
@@ -223,7 +223,7 @@ describe('createTransportRouter', () => {
       fallbackActive: false,
       components: [
         { providerId: 'whatsmeow', role: 'primary', ready: true, connected: true },
-        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'disconnected' }
+        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'idle' }
       ]
     });
 
@@ -240,6 +240,110 @@ describe('createTransportRouter', () => {
         { providerId: 'web', role: 'feature', ready: true, connected: true }
       ]
     });
+  });
+
+  it('stops a lazy Web feature provider after the configured idle timeout and restarts it on demand', async () => {
+    vi.useFakeTimers();
+    const primary = new RecordingTransport('primary@mock', {
+      statusProviderId: 'whatsmeow',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const webFeatures = new RecordingTransport('web@mock', {
+      statusProviderId: 'web',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: 1000 });
+
+    try {
+      await transport.start({});
+      await transport.setGroupMemberTag('chat@g.us', 'speaker');
+      expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
+
+      await vi.advanceTimersByTimeAsync(999);
+      expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker', 'stop']);
+      await expect(transport.getTransportStatus?.()).resolves.toMatchObject({
+        components: [
+          { providerId: 'whatsmeow', ready: true, connected: true },
+          { providerId: 'web', ready: false, connected: false, state: 'idle' }
+        ]
+      });
+
+      await transport.setGroupMemberTag('chat@g.us', 'speaker-again');
+      expect(webFeatures.calls).toEqual([
+        'start',
+        'setGroupMemberTag:chat@g.us:speaker',
+        'stop',
+        'start',
+        'setGroupMemberTag:chat@g.us:speaker-again'
+      ]);
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('reschedules lazy Web feature provider idle teardown after repeated use', async () => {
+    vi.useFakeTimers();
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: 1000 });
+
+    try {
+      await transport.start({});
+      await transport.setGroupMemberTag('chat@g.us', 'first');
+      await vi.advanceTimersByTimeAsync(750);
+      await transport.setGroupMemberTag('chat@g.us', 'second');
+      await vi.advanceTimersByTimeAsync(999);
+      expect(webFeatures.calls).toEqual([
+        'start',
+        'setGroupMemberTag:chat@g.us:first',
+        'setGroupMemberTag:chat@g.us:second'
+      ]);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(webFeatures.calls).toEqual([
+        'start',
+        'setGroupMemberTag:chat@g.us:first',
+        'setGroupMemberTag:chat@g.us:second',
+        'stop'
+      ]);
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
   });
 
   it('does not promote a Web feature provider when the whatsmeow event owner is not ready', async () => {
@@ -280,7 +384,7 @@ describe('createTransportRouter', () => {
       fallbackActive: false,
       components: [
         { providerId: 'whatsmeow', role: 'primary', ready: false, connected: true },
-        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'disconnected' }
+        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'idle' }
       ]
     });
   });
@@ -306,6 +410,11 @@ class RecordingTransport extends MockTransportAdapter {
   override async start(...args: Parameters<MockTransportAdapter['start']>): ReturnType<MockTransportAdapter['start']> {
     this.calls.push('start');
     return super.start(...args);
+  }
+
+  override async stop(): ReturnType<MockTransportAdapter['stop']> {
+    this.calls.push('stop');
+    return super.stop();
   }
 
   override async sendText(chatId: string, text: string, options?: SendTextOptions) {

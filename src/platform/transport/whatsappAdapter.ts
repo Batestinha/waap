@@ -80,6 +80,7 @@ type WhatsappClientLike = {
   destroy(): Promise<void>;
   logout?(): Promise<void>;
   on(event: string, listener: (...args: any[]) => void): void;
+  removeAllListeners?(): void;
   requestPairingCode?(phoneNumber: string, showNotification?: boolean, intervalMs?: number): Promise<string>;
   sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
   createGroup?(title: string, participants?: string[], options?: CreateGroupOptions): Promise<any>;
@@ -389,22 +390,31 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   private async destroyFailedClientBeforeRetry(): Promise<void> {
+    const client = this.client;
+    this.client = undefined;
     try {
-      await this.client?.destroy();
+      await client?.destroy();
     } catch (error) {
       this.recordRawError('client.destroyFailedBeforeRetry', error, undefined, 'debug');
       logger.debug({ error }, 'Unable to destroy failed WhatsApp client before retry');
     } finally {
-      this.client = undefined;
+      client?.removeAllListeners?.();
+      this.resetClientRuntimeState({ clearHandlers: false });
+      this.releaseClientRuntimeMemory('client.destroyFailedBeforeRetry');
     }
   }
 
   async stop(): Promise<void> {
-    this.stopReadyFallbackPoll();
     this.rejectAckWaiters(new Error('WhatsApp transport stopped before message delivery was acknowledged.'));
-    await this.client?.destroy();
+    const client = this.client;
     this.client = undefined;
-    this.readyDelivered = false;
+    try {
+      await client?.destroy();
+    } finally {
+      client?.removeAllListeners?.();
+      this.resetClientRuntimeState({ clearHandlers: true });
+      this.releaseClientRuntimeMemory('client.stop');
+    }
   }
 
   async getTransportStatus(): Promise<TransportStatusSnapshot> {
@@ -434,9 +444,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
     this.stopReadyFallbackPoll();
     this.rejectAckWaiters(new Error('WhatsApp transport unpaired before message delivery was acknowledged.'));
-    await client.logout();
-    this.client = undefined;
-    this.readyDelivered = false;
+    try {
+      await client.logout();
+    } finally {
+      this.client = undefined;
+      client.removeAllListeners?.();
+      this.resetClientRuntimeState({ clearHandlers: true });
+      this.releaseClientRuntimeMemory('client.unpair');
+    }
   }
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
@@ -1762,6 +1777,34 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       }
     }
     this.ackWaiters.clear();
+  }
+
+  private resetClientRuntimeState(options: { clearHandlers: boolean }): void {
+    this.stopReadyFallbackPoll();
+    this.messageCache.clear();
+    this.deliveredMessageIds.clear();
+    this.pollCharacterLimits = undefined;
+    this.pairingCodeRequest = undefined;
+    this.readyDelivered = false;
+    this.readyDeliveryInFlight = undefined;
+    this.readyFallbackEventListenersAttached = false;
+    this.recentAcks.clear();
+    if (options.clearHandlers) {
+      this.handlers = {};
+    }
+  }
+
+  private releaseClientRuntimeMemory(reason: string): void {
+    const gc = (globalThis as typeof globalThis & { gc?: () => void }).gc;
+    if (typeof gc !== 'function') {
+      return;
+    }
+    try {
+      gc();
+      gc();
+    } catch (error) {
+      logger.debug({ error, reason }, 'Unable to request JavaScript garbage collection after WhatsApp Web client teardown');
+    }
   }
 
   private async deleteMisdeliveredMessage(

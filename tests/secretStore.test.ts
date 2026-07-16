@@ -61,6 +61,7 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     WA_WHATSMEOW_DAEMON_URL: 'http://127.0.0.1:32145',
     WA_WHATSMEOW_DAEMON_COMMAND: '/usr/local/bin/wabp-whatsmeow-daemon',
     WA_WHATSMEOW_STORE_DSN: '',
+    WA_WEB_FEATURE_IDLE_TIMEOUT_MS: 300000,
     WA_TRANSPORT_RAW_ERROR_LOG: 'off',
     WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000,
     WA_REMOTE_AUTH_STORE_MODULE: '',

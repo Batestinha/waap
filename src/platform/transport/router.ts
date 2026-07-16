@@ -14,6 +14,7 @@ import {
   type TransportProviderId
 } from './capabilities';
 import { isTransportProviderUnavailableError } from './transportErrors';
+import { logger } from '../logging/logger';
 
 export type TransportProviderEventMode = 'full' | 'silent';
 
@@ -26,6 +27,7 @@ export interface TransportProviderBinding {
 
 export interface TransportRouterOptions {
   mode?: TransportRuntimeMode | undefined;
+  lazyProviderIdleTimeoutMs?: number | undefined;
 }
 
 export class TransportCapabilityError extends Error {
@@ -63,8 +65,12 @@ export function createTransportRouter(providers: readonly TransportProviderBindi
 class TransportRouterCore {
   private readonly providers: readonly TransportProviderBinding[];
   private readonly mode: TransportRuntimeMode;
+  private readonly lazyProviderIdleTimeoutMs: number;
   private startedProviders: TransportProviderBinding[] = [];
   private readonly startingProviders = new Map<TransportProviderBinding, Promise<void>>();
+  private readonly stoppingProviders = new Map<TransportProviderBinding, Promise<void>>();
+  private readonly activeProviderInvocations = new Map<TransportProviderBinding, number>();
+  private readonly lazyProviderIdleTimers = new Map<TransportProviderBinding, ReturnType<typeof setTimeout>>();
 
   constructor(providers: readonly TransportProviderBinding[], options: TransportRouterOptions) {
     if (providers.length === 0) {
@@ -72,6 +78,7 @@ class TransportRouterCore {
     }
     this.providers = providers;
     this.mode = options.mode ?? inferTransportRuntimeMode(providers);
+    this.lazyProviderIdleTimeoutMs = Math.max(0, options.lazyProviderIdleTimeoutMs ?? 0);
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -95,6 +102,10 @@ class TransportRouterCore {
   }
 
   async stop(): Promise<void> {
+    this.clearAllLazyProviderIdleTimers();
+    if (this.stoppingProviders.size > 0) {
+      await Promise.all([...this.stoppingProviders.values()]);
+    }
     const providers = this.startedProviders.length > 0
       ? [...this.startedProviders].reverse()
       : [...this.providers].reverse();
@@ -135,7 +146,8 @@ class TransportRouterCore {
     if (!provider || typeof provider.adapter.requestPairingCode !== 'function') {
       throw new TransportCapabilityError('requestPairingCode', this.providers.map((entry) => entry.id));
     }
-    return provider.adapter.requestPairingCode(phoneNumber, showNotification, intervalMs);
+    const index = this.providers.indexOf(provider);
+    return this.invokeProviderMethod(provider, index, 'requestPairingCode', [phoneNumber, showNotification, intervalMs]);
   }
 
   async invoke(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {
@@ -157,10 +169,7 @@ class TransportRouterCore {
       }
       try {
         const index = this.providers.indexOf(provider);
-        if (this.shouldStartLazily(provider, index)) {
-          await this.ensureProviderStarted(provider);
-        }
-        return await Reflect.apply(method, provider.adapter, args);
+        return await this.invokeProviderMethod(provider, index, methodName, args);
       } catch (error) {
         if (!isTransportProviderUnavailableError(error)) {
           throw error;
@@ -205,8 +214,8 @@ class TransportRouterCore {
         role,
         ready: false,
         connected: false,
-        state: 'disconnected',
-        message: `${provider.id} feature provider starts on demand.`
+        state: 'idle',
+        message: `${provider.id} feature provider is idle and starts on demand.`
       };
     }
     try {
@@ -254,6 +263,7 @@ class TransportRouterCore {
 
   private async stopStartedProviders(providers: readonly TransportProviderBinding[]): Promise<void> {
     for (const provider of providers) {
+      this.clearLazyProviderIdleTimer(provider);
       if (!provider.capabilities.has('stop')) {
         continue;
       }
@@ -276,6 +286,17 @@ class TransportRouterCore {
   }
 
   private async ensureProviderStarted(provider: TransportProviderBinding): Promise<void> {
+    const stopping = this.stoppingProviders.get(provider);
+    if (stopping) {
+      try {
+        await stopping;
+      } catch (error) {
+        if (this.startedProviders.includes(provider)) {
+          return;
+        }
+        throw error;
+      }
+    }
     if (!provider.capabilities.has('start') || this.startedProviders.includes(provider)) {
       return;
     }
@@ -293,6 +314,100 @@ class TransportRouterCore {
       }
     } finally {
       this.startingProviders.delete(provider);
+    }
+  }
+
+  private async invokeProviderMethod<T>(
+    provider: TransportProviderBinding,
+    index: number,
+    methodName: TransportMethodName,
+    args: readonly unknown[]
+  ): Promise<T> {
+    const method = provider.adapter[methodName];
+    if (typeof method !== 'function') {
+      throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
+    }
+    const lazy = this.shouldStartLazily(provider, index);
+    if (lazy) {
+      this.clearLazyProviderIdleTimer(provider);
+      await this.ensureProviderStarted(provider);
+      this.noteProviderInvocationStarted(provider);
+    }
+    try {
+      return await Reflect.apply(method, provider.adapter, args) as T;
+    } finally {
+      if (lazy) {
+        this.noteProviderInvocationFinished(provider);
+      }
+    }
+  }
+
+  private noteProviderInvocationStarted(provider: TransportProviderBinding): void {
+    this.activeProviderInvocations.set(provider, (this.activeProviderInvocations.get(provider) ?? 0) + 1);
+  }
+
+  private noteProviderInvocationFinished(provider: TransportProviderBinding): void {
+    const current = this.activeProviderInvocations.get(provider) ?? 0;
+    if (current <= 1) {
+      this.activeProviderInvocations.delete(provider);
+    } else {
+      this.activeProviderInvocations.set(provider, current - 1);
+    }
+    this.scheduleLazyProviderIdleStop(provider);
+  }
+
+  private scheduleLazyProviderIdleStop(provider: TransportProviderBinding): void {
+    this.clearLazyProviderIdleTimer(provider);
+    if (this.lazyProviderIdleTimeoutMs <= 0 || !this.startedProviders.includes(provider)) {
+      return;
+    }
+    if ((this.activeProviderInvocations.get(provider) ?? 0) > 0) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void this.stopIdleProvider(provider).catch((error) => {
+        logger.warn({ error, providerId: provider.id }, 'Unable to stop idle WhatsApp transport provider');
+      });
+    }, this.lazyProviderIdleTimeoutMs);
+    if (typeof timer === 'object' && typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    this.lazyProviderIdleTimers.set(provider, timer);
+  }
+
+  private async stopIdleProvider(provider: TransportProviderBinding): Promise<void> {
+    this.clearLazyProviderIdleTimer(provider);
+    if ((this.activeProviderInvocations.get(provider) ?? 0) > 0 || !this.startedProviders.includes(provider)) {
+      this.scheduleLazyProviderIdleStop(provider);
+      return;
+    }
+    this.startedProviders = this.startedProviders.filter((entry) => entry !== provider);
+    const stopping = provider.adapter.stop();
+    this.stoppingProviders.set(provider, stopping);
+    try {
+      await stopping;
+    } catch (error) {
+      if (!this.startedProviders.includes(provider)) {
+        this.startedProviders = [...this.startedProviders, provider];
+      }
+      throw error;
+    } finally {
+      this.stoppingProviders.delete(provider);
+    }
+  }
+
+  private clearLazyProviderIdleTimer(provider: TransportProviderBinding): void {
+    const timer = this.lazyProviderIdleTimers.get(provider);
+    if (!timer) {
+      return;
+    }
+    clearTimeout(timer);
+    this.lazyProviderIdleTimers.delete(provider);
+  }
+
+  private clearAllLazyProviderIdleTimers(): void {
+    for (const provider of this.providers) {
+      this.clearLazyProviderIdleTimer(provider);
     }
   }
 }

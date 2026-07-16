@@ -26,7 +26,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     return createTransportRouter([
       createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'full', 'hybrid'),
       createWebFeatureTransportProvider(new WhatsappWebJsAdapter(config))
-    ], { mode: 'hybrid' });
+    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS });
   }
   return createTransportRouter([
     createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'full', 'daemon')

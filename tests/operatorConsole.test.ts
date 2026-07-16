@@ -3429,8 +3429,8 @@ function hybridFeatureTransportStatus() {
         role: 'feature' as const,
         ready: false,
         connected: false,
-        state: 'disconnected' as const,
-        message: 'web feature provider starts on demand.'
+        state: 'idle' as const,
+        message: 'web feature provider is idle and starts on demand.'
       }
     ]
   };

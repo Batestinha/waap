@@ -54,6 +54,16 @@ describe('runtime env loading', () => {
     const config = loadConfig(baseEnv());
 
     expect(config.WA_TRANSPORT_MODE).toBe('hybrid');
+    expect(config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS).toBe(300000);
+  });
+
+  it('loads the WhatsApp Web feature idle timeout from env', () => {
+    const config = loadConfig({
+      ...baseEnv(),
+      WA_WEB_FEATURE_IDLE_TIMEOUT_MS: '60000'
+    });
+
+    expect(config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS).toBe(60000);
   });
 
   it('keeps chat archive retention defaults out of runtime env overrides', () => {

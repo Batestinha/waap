@@ -1366,14 +1366,17 @@ function TransportStatusSnapshotView(props: {
 
 function TransportProviderStatusRow(props: { component: TransportProviderStatus }): ReactElement {
   const component = props.component;
+  const connectionLabel = component.state === 'idle'
+    ? 'on demand'
+    : component.connected ? 'connected' : 'not connected';
   return (
     <div className="transport-provider-row">
       <Space direction="vertical" size={2} className="full-width">
         <Space size={6} wrap>
           <Typography.Text strong>{transportProviderLabel(component.providerId)}</Typography.Text>
           <StatusTag value={component.role} positive={['primary', 'fallback', 'feature', 'mock']} />
-          <StatusTag value={component.state} positive={['ready', 'mock']} negative={['unavailable', 'disconnected']} />
-          <StatusTag value={component.connected ? 'connected' : 'not connected'} positive={['connected']} negative={['not connected']} />
+          <StatusTag value={component.state} positive={['ready', 'mock', 'idle']} negative={['unavailable', 'disconnected']} />
+          <StatusTag value={connectionLabel} positive={['connected', 'on demand']} negative={['not connected']} />
         </Space>
         {component.userWid ? <Typography.Text type="secondary" copyable>{component.userWid}</Typography.Text> : null}
         {component.message ? <Typography.Text type="secondary">{component.message}</Typography.Text> : null}

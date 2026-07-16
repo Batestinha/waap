@@ -2182,7 +2182,7 @@ function isTransportProviderStatus(value: unknown): boolean {
     ['primary', 'fallback', 'feature', 'mock'].includes(String(value.role)) &&
     typeof value.ready === 'boolean' &&
     typeof value.connected === 'boolean' &&
-    ['ready', 'starting', 'unavailable', 'disconnected', 'mock'].includes(String(value.state)) &&
+    ['ready', 'starting', 'idle', 'unavailable', 'disconnected', 'mock'].includes(String(value.state)) &&
     (value.userWid === undefined || typeof value.userWid === 'string') &&
     (value.message === undefined || typeof value.message === 'string');
 }

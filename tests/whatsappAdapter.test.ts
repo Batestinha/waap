@@ -312,6 +312,37 @@ describe('WhatsappWebJsAdapter', () => {
     await adapter.unpair();
 
     expect(fake.client.logoutCalls).toBe(1);
+    expect(fake.client.removeAllListenersCalls).toBe(1);
+  });
+
+  it('clears Web client listeners and requests garbage collection when stopped', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const gc = vi.fn();
+    const previousGc = (globalThis as typeof globalThis & { gc?: () => void }).gc;
+    Object.defineProperty(globalThis, 'gc', {
+      configurable: true,
+      value: gc
+    });
+
+    try {
+      await adapter.start({});
+      await adapter.stop();
+
+      expect(fake.client.destroyCalls).toBe(1);
+      expect(fake.client.removeAllListenersCalls).toBe(1);
+      expect(fake.client.listeners.size).toBe(0);
+      expect(gc).toHaveBeenCalledTimes(2);
+    } finally {
+      if (previousGc) {
+        Object.defineProperty(globalThis, 'gc', {
+          configurable: true,
+          value: previousGc
+        });
+      } else {
+        delete (globalThis as typeof globalThis & { gc?: () => void }).gc;
+      }
+    }
   });
 
   it('removes stale Chromium profile locks and retries local auth startup once', async () => {
@@ -1828,6 +1859,7 @@ class FakeWhatsappClient {
   initializeCalls = 0;
   destroyCalls = 0;
   logoutCalls = 0;
+  removeAllListenersCalls = 0;
   attachEventListenersCalls = 0;
   initializeError: Error | undefined;
   requestPairingCodeError: Error | undefined;
@@ -1887,6 +1919,11 @@ class FakeWhatsappClient {
 
   on(event: string, listener: (...args: any[]) => unknown): void {
     this.listeners.set(event, listener);
+  }
+
+  removeAllListeners(): void {
+    this.removeAllListenersCalls += 1;
+    this.listeners.clear();
   }
 
   async emit(event: string, ...args: any[]): Promise<void> {

@@ -221,7 +221,7 @@ export interface WhatsAppSessionLinkState {
 export type TransportRuntimeMode = 'mock' | 'whatsmeow' | 'hybrid';
 export type TransportProviderRuntimeId = 'mock' | 'web' | 'whatsmeow';
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
-export type TransportProviderState = 'ready' | 'starting' | 'unavailable' | 'disconnected' | 'mock';
+export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected' | 'mock';
 
 export interface TransportProviderStatus {
   providerId: TransportProviderRuntimeId;
