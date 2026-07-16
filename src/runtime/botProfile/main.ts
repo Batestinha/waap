@@ -1051,10 +1051,7 @@ async function main(): Promise<void> {
     return handled;
   };
 
-  const observePrivateFlowPromptReply = async (message: NormalizedMessage): Promise<boolean> => {
-    if (message.context !== 'private') {
-      return false;
-    }
+  const observeFlowPromptReply = async (message: NormalizedMessage): Promise<boolean> => {
     const prompt = message.quotedMsgId
       ? await flowEngine.observeQuotedReply({
           quotedMessageId: message.quotedMsgId,
@@ -1063,13 +1060,15 @@ async function main(): Promise<void> {
           fromMe: message.fromMe,
           transport
         })
-      : await flowEngine.observePlainReply({
-          chatId: message.chatId,
-          voterWid: message.senderWid,
-          body: message.body,
-          fromMe: message.fromMe,
-          transport
-        });
+      : message.context === 'private'
+        ? await flowEngine.observePlainReply({
+            chatId: message.chatId,
+            voterWid: message.senderWid,
+            body: message.body,
+            fromMe: message.fromMe,
+            transport
+          })
+        : { handled: false as const };
     if (!prompt.handled) {
       return false;
     }
@@ -1487,7 +1486,7 @@ async function main(): Promise<void> {
           actorMessage.context === 'private' &&
           actorMatchesWid(actor, ownerWid) &&
           (message.chatId === message.senderWid || await identityResolver.matches(message.chatId, ownerWid));
-        if (await observePrivateFlowPromptReply(actorMessage)) {
+        if (await observeFlowPromptReply(actorMessage)) {
           return;
         }
         if (actorMessage.fromMe && !ownerSelfMessage) {
