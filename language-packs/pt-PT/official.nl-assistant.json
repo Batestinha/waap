@@ -4,7 +4,7 @@
   "official.nl-assistant.help.command": "Fazer perguntas sobre capacidades e operações com ferramentas auditadas.",
   "official.nl-assistant.enabled": "O modo de linguagem natural do assistente está ativado para este âmbito.",
   "official.nl-assistant.disabled": "O modo de linguagem natural do assistente está desativado para este âmbito.",
-  "official.nl-assistant.status": "Assistente ativo={enabled}, menções={respondToMentions}, requerConfirmação={requireConfirmation}, permiteExecuçãoDeComandos={allowCommandExecution}, modelo={provider}/{model}.",
+  "official.nl-assistant.status": "Assistente ativo={enabled}, gatilhosGrupo={respondToMentions}, requerConfirmação={requireConfirmation}, permiteExecuçãoDeComandos={allowCommandExecution}, fornecedor={provider}, endpoint={endpoint}.",
   "official.nl-assistant.updated": "Definição do assistente atualizada.",
   "official.nl-assistant.quotaUpdated": "Substituição de quota do assistente atualizada.",
   "official.nl-assistant.quotaCleared": "Substituição de quota do assistente limpa.",

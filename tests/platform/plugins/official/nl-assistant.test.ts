@@ -91,6 +91,12 @@ describe('official.nl-assistant', () => {
     await expect(harness.run('/assistant status')).resolves.toMatchObject({
       text: expect.stringContaining('enabled=false')
     });
+    await expect(harness.run('/assistant status')).resolves.toMatchObject({
+      text: expect.stringContaining('groupTriggers=true')
+    });
+    await expect(harness.run('/assistant status')).resolves.toMatchObject({
+      text: expect.stringContaining('endpoint=provider default')
+    });
     await expect(harness.run('/assistant on')).resolves.toMatchObject({
       text: 'Assistant natural-language mode is enabled for this scope.'
     });

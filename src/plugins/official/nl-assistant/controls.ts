@@ -39,9 +39,9 @@ function control(
 
 export const nlAssistantControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Enable the assistant in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
-  control('respondToMentions', 'Respond to mentions', 'Respond when mentioned in group chat.', 20, { type: 'boolean' }, { widget: 'toggle' }),
-  control('requireConfirmation', 'Require confirmation', 'Require explicit confirmation before elevated assistant tools execute.', 30, { type: 'boolean' }, { widget: 'toggle' }),
-  control('allowCommandExecution', 'Allow command execution', 'Advertise command execution as an assistant capability for this scope.', 40, { type: 'boolean' }, { widget: 'toggle' }),
+  control('respondToMentions', 'Group mention and quote replies', 'Respond in group chat when the bot is mentioned or someone replies to a bot message.', 20, { type: 'boolean' }, { widget: 'toggle' }),
+  control('requireConfirmation', 'Confirm all tool calls', 'Require confirmation before every assistant tool call. Mentions and mutating, dangerous, or unknown commands still require confirmation even when this is off.', 30, { type: 'boolean' }, { widget: 'toggle' }),
+  control('allowCommandExecution', 'Allow command tool', 'Allow the assistant to propose and execute existing slash commands through the audited command path. Eligible calls may still require confirmation.', 40, { type: 'boolean' }, { widget: 'toggle' }),
   control('acknowledgement.enabled', 'Send acknowledgement', 'Send a short quoted message when an assistant request is accepted.', 50, { type: 'boolean' }, { widget: 'toggle' }),
   control('model.provider', 'Model provider', 'Assistant model provider: deterministic, OpenAI, Anthropic, Google Gemini, OpenRouter, or Ollama.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {
     widget: 'segmented',
@@ -58,11 +58,11 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('model.reasoningEffort', 'Reasoning effort', 'Reasoning effort hint for providers that support it.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),
   control('model.endpoint', 'Endpoint', 'Optional provider endpoint override. Leave empty to use the built-in provider endpoint.', 100, { type: 'string', format: 'url' }, { widget: 'url' }),
   control('maxQuestionLength', 'Max question length', 'Maximum accepted question length.', 110, { type: 'number', unit: 'items', min: 1, max: 4000 }, { widget: 'number' }),
-  control('quota.enabled', 'Quota enabled', 'Enable assistant quota controls.', 120, { type: 'boolean' }, { widget: 'toggle' }),
-  control('quota.mode', 'Quota mode', 'Quota enforcement mode.', 130, { type: 'enum', enum: optionValues(['enforce', 'audit']) }, { widget: 'segmented' }),
-  control('quota.accountDailyLimit', 'Account daily limit', 'Daily assistant requests per account.', 140, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
-  control('quota.accountMonthlyLimit', 'Account monthly limit', 'Monthly assistant requests per account.', 150, { type: 'number', unit: 'items', min: 0, max: 10000000 }, { widget: 'number' }),
-  control('quota.scopeDailyLimit', 'Scope daily limit', 'Daily assistant requests per scope. Empty disables scope cap.', 160, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
+  control('quota.enabled', 'Quota enabled', 'Enable assistant quota enforcement and usage metering for external model providers.', 120, { type: 'boolean' }, { widget: 'toggle' }),
+  control('quota.mode', 'Quota mode', 'Choose whether external-provider quota breaches block requests or only write audit records.', 130, { type: 'enum', enum: optionValues(['enforce', 'audit']) }, { widget: 'segmented' }),
+  control('quota.accountDailyLimit', 'Account daily limit', 'Daily external-provider assistant requests per account.', 140, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
+  control('quota.accountMonthlyLimit', 'Account monthly limit', 'Monthly external-provider assistant requests per account.', 150, { type: 'number', unit: 'items', min: 0, max: 10000000 }, { widget: 'number' }),
+  control('quota.scopeDailyLimit', 'Scope daily limit', 'Daily external-provider assistant requests per scope. Empty disables the shared scope cap.', 160, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
   control('audit.storeQuestionText', 'Store question text', 'Store assistant question text for audit. This has privacy impact.', 170, { type: 'boolean' }, { widget: 'toggle' }),
   control('failure.text', 'Failure text', 'Message sent when the assistant provider or runtime call fails. Leave blank for the localized default.', 180, { type: 'string', max: 1000 }, {
     widget: 'text',

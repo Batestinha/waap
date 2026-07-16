@@ -6,7 +6,7 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.help.command': 'Ask scoped group or platform operations questions with audited assistant tools.',
   'official.nl-assistant.enabled': 'Assistant natural-language mode is enabled for this scope.',
   'official.nl-assistant.disabled': 'Assistant natural-language mode is disabled for this scope.',
-  'official.nl-assistant.status': 'Assistant enabled={enabled}, mentions={respondToMentions}, requireConfirmation={requireConfirmation}, allowCommandExecution={allowCommandExecution}, provider={provider}, endpoint={endpoint}.',
+  'official.nl-assistant.status': 'Assistant enabled={enabled}, groupTriggers={respondToMentions}, requireConfirmation={requireConfirmation}, allowCommandExecution={allowCommandExecution}, provider={provider}, endpoint={endpoint}.',
   'official.nl-assistant.updated': 'Assistant setting updated.',
   'official.nl-assistant.quotaUpdated': 'Assistant quota override updated.',
   'official.nl-assistant.quotaCleared': 'Assistant quota override cleared.',
