@@ -1033,13 +1033,14 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
 }
 
 function normalizeRpcPollVote(vote: RpcPollVoteUpdate): PollVoteUpdate {
+  const { interactedAt, ...rest } = vote;
   return {
-    ...vote,
+    ...rest,
     selectedOptions: Array.isArray(vote.selectedOptions) ? vote.selectedOptions : [],
     selectedOptionIds: Array.isArray(vote.selectedOptionIds) ? vote.selectedOptionIds : [],
     selectedOptionNames: Array.isArray(vote.selectedOptionNames) ? vote.selectedOptionNames : [],
     selectedOptionNumbers: Array.isArray(vote.selectedOptionNumbers) ? vote.selectedOptionNumbers : [],
-    ...(vote.interactedAt ? { interactedAt: new Date(vote.interactedAt) } : {})
+    ...(interactedAt ? { interactedAt: new Date(interactedAt) } : {})
   };
 }
 
