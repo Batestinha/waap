@@ -149,7 +149,8 @@ export function defaultTransportStatus(config: AppConfig): TransportStatusSnapsh
           role: 'feature',
           ready: false,
           connected: false,
-          state: 'starting'
+          state: 'disconnected',
+          message: 'web feature provider starts on demand.'
         }
       ]
     };

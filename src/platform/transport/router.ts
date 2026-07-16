@@ -64,6 +64,7 @@ class TransportRouterCore {
   private readonly providers: readonly TransportProviderBinding[];
   private readonly mode: TransportRuntimeMode;
   private startedProviders: TransportProviderBinding[] = [];
+  private readonly startingProviders = new Map<TransportProviderBinding, Promise<void>>();
 
   constructor(providers: readonly TransportProviderBinding[], options: TransportRouterOptions) {
     if (providers.length === 0) {
@@ -80,7 +81,10 @@ class TransportRouterCore {
         if (!provider.capabilities.has('start')) {
           continue;
         }
-        await provider.adapter.start(provider.eventMode === 'silent' || (index > 0 && provider.eventMode !== 'full') ? {} : handlers);
+        if (this.shouldStartLazily(provider, index)) {
+          continue;
+        }
+        await provider.adapter.start(this.handlersForProvider(provider, index, handlers));
         started.push(provider);
       }
       this.startedProviders = started;
@@ -152,6 +156,10 @@ class TransportRouterCore {
         continue;
       }
       try {
+        const index = this.providers.indexOf(provider);
+        if (this.shouldStartLazily(provider, index)) {
+          await this.ensureProviderStarted(provider);
+        }
         return await Reflect.apply(method, provider.adapter, args);
       } catch (error) {
         if (!isTransportProviderUnavailableError(error)) {
@@ -184,6 +192,16 @@ class TransportRouterCore {
 
   private async providerStatus(provider: TransportProviderBinding, index: number): Promise<TransportProviderStatus> {
     const role = this.providerRole(provider, index);
+    if (this.shouldStartLazily(provider, index) && !this.startedProviders.includes(provider)) {
+      return {
+        providerId: provider.id as TransportProviderRuntimeId,
+        role,
+        ready: false,
+        connected: false,
+        state: 'disconnected',
+        message: `${provider.id} feature provider starts on demand.`
+      };
+    }
     try {
       const snapshot = await provider.adapter.getTransportStatus?.();
       const component = snapshot?.components.find((entry) => entry.providerId === provider.id) ?? snapshot?.components[0];
@@ -233,6 +251,41 @@ class TransportRouterCore {
         continue;
       }
       await provider.adapter.stop();
+    }
+  }
+
+  private handlersForProvider(
+    provider: TransportProviderBinding,
+    index: number,
+    handlers: TransportEventHandlers
+  ): TransportEventHandlers {
+    return provider.eventMode === 'silent' || (index > 0 && provider.eventMode !== 'full') ? {} : handlers;
+  }
+
+  private shouldStartLazily(provider: TransportProviderBinding, index: number): boolean {
+    return this.mode === 'hybrid' &&
+      this.providerRole(provider, index) === 'feature' &&
+      provider.eventMode !== 'full';
+  }
+
+  private async ensureProviderStarted(provider: TransportProviderBinding): Promise<void> {
+    if (!provider.capabilities.has('start') || this.startedProviders.includes(provider)) {
+      return;
+    }
+    const existing = this.startingProviders.get(provider);
+    if (existing) {
+      await existing;
+      return;
+    }
+    const started = provider.adapter.start({});
+    this.startingProviders.set(provider, started);
+    try {
+      await started;
+      if (!this.startedProviders.includes(provider)) {
+        this.startedProviders = [...this.startedProviders, provider];
+      }
+    } finally {
+      this.startingProviders.delete(provider);
     }
   }
 }

@@ -31,7 +31,9 @@ describe('createTransportRouter', () => {
     const onReady = vi.fn();
 
     await transport.start({ onReady });
+    expect(webFeatures.calls).toEqual([]);
     await transport.sendText('chat@g.us', 'hello');
+    expect(webFeatures.calls).toEqual([]);
     await transport.setGroupMemberTag('chat@g.us', 'speaker');
 
     expect(onReady).toHaveBeenCalledWith('primary@mock');
@@ -162,8 +164,8 @@ describe('createTransportRouter', () => {
       {
         id: 'web',
         adapter: webFallback,
-        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
-        eventMode: 'full'
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        eventMode: 'silent'
       }
     ], { mode: 'hybrid' });
 
@@ -176,7 +178,7 @@ describe('createTransportRouter', () => {
       fallbackActive: false,
       components: [
         { providerId: 'whatsmeow', role: 'primary', ready: false, connected: true },
-        { providerId: 'web', role: 'feature', ready: true, connected: true }
+        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'disconnected' }
       ]
     });
   });
@@ -214,7 +216,22 @@ describe('createTransportRouter', () => {
     const status = await transport.getTransportStatus?.();
 
     expect(onReady).toHaveBeenCalledWith('primary@mock');
+    expect(webFeatures.calls).toEqual([]);
     expect(status).toMatchObject({
+      mode: 'hybrid',
+      activeProviderId: 'whatsmeow',
+      fallbackActive: false,
+      components: [
+        { providerId: 'whatsmeow', role: 'primary', ready: true, connected: true },
+        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'disconnected' }
+      ]
+    });
+
+    await transport.setGroupMemberTag('chat@g.us', 'speaker');
+    const startedStatus = await transport.getTransportStatus?.();
+
+    expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
+    expect(startedStatus).toMatchObject({
       mode: 'hybrid',
       activeProviderId: 'whatsmeow',
       fallbackActive: false,
@@ -263,7 +280,7 @@ describe('createTransportRouter', () => {
       fallbackActive: false,
       components: [
         { providerId: 'whatsmeow', role: 'primary', ready: false, connected: true },
-        { providerId: 'web', role: 'feature', ready: true, connected: true }
+        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'disconnected' }
       ]
     });
   });

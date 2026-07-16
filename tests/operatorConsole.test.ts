@@ -3427,9 +3427,10 @@ function hybridFeatureTransportStatus() {
       {
         providerId: 'web' as const,
         role: 'feature' as const,
-        ready: true,
-        connected: true,
-        state: 'ready' as const
+        ready: false,
+        connected: false,
+        state: 'disconnected' as const,
+        message: 'web feature provider starts on demand.'
       }
     ]
   };
