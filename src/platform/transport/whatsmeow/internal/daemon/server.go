@@ -214,10 +214,18 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	id, ch := s.broker.Subscribe()
 	defer s.broker.Unsubscribe(id)
 
+	_, _ = fmt.Fprint(w, ": connected\n\n")
+	flusher.Flush()
+	heartbeat := time.NewTicker(25 * time.Second)
+	defer heartbeat.Stop()
+
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-heartbeat.C:
+			_, _ = fmt.Fprint(w, ": heartbeat\n\n")
+			flusher.Flush()
 		case event, ok := <-ch:
 			if !ok {
 				return

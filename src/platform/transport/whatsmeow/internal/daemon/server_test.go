@@ -1,6 +1,43 @@
 package daemon
 
-import "testing"
+import (
+	"bufio"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEventsStreamFlushesInitialComment(t *testing.T) {
+	server := NewServer(Config{})
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/v1/events", nil)
+	if err != nil {
+		t.Fatalf("NewRequestWithContext() error = %v", err)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("GET /v1/events error = %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/events status = %d, want %d", response.StatusCode, http.StatusOK)
+	}
+	line, err := bufio.NewReader(response.Body).ReadString('\n')
+	if err != nil {
+		t.Fatalf("ReadString() error = %v", err)
+	}
+	if !strings.HasPrefix(line, ": connected") {
+		t.Fatalf("initial SSE line = %q, want connected comment", line)
+	}
+}
 
 func TestSanitizeStoreDSN(t *testing.T) {
 	tests := []struct {
