@@ -561,14 +561,14 @@ func (s *Server) handleContactAliases(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	aliases := []string{wid.String()}
+	aliases := jidAliasStrings(wid)
 	if wid.Server == types.DefaultUserServer {
 		if lid, err := client.Store.LIDs.GetLIDForPN(r.Context(), wid); err == nil && !lid.IsEmpty() {
-			aliases = append(aliases, lid.String())
+			aliases = appendUniqueStrings(aliases, jidAliasStrings(lid)...)
 		}
 	} else if wid.Server == types.HiddenUserServer {
 		if pn, err := client.Store.LIDs.GetPNForLID(r.Context(), wid); err == nil && !pn.IsEmpty() {
-			aliases = append(aliases, pn.String())
+			aliases = appendUniqueStrings(aliases, jidAliasStrings(pn)...)
 		}
 	}
 	writeJSON(w, http.StatusOK, aliases)
@@ -623,11 +623,11 @@ func (s *Server) handleGroupCapabilities(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	botWid := s.currentBotWid()
+	botAliases := s.currentBotAliasJIDs()
 	var bot *types.GroupParticipant
 	for idx := range info.Participants {
 		participant := &info.Participants[idx]
-		if participant.JID.String() == botWid || participant.PhoneNumber.String() == botWid || participant.LID.String() == botWid {
+		if groupParticipantMatchesAnyBotAlias(participant, botAliases) {
 			bot = participant
 			break
 		}
@@ -1024,6 +1024,30 @@ func (s *Server) currentBotWid() string {
 		return ""
 	}
 	return s.client.Store.ID.String()
+}
+
+func (s *Server) currentBotAliasJIDs() []types.JID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil || s.client.Store == nil {
+		return nil
+	}
+	aliases := []types.JID{}
+	if s.client.Store.ID != nil {
+		aliases = appendUniqueJIDAliases(aliases, *s.client.Store.ID)
+	}
+	if !s.client.Store.LID.IsEmpty() {
+		aliases = appendUniqueJIDAliases(aliases, s.client.Store.LID)
+	}
+	return aliases
+}
+
+func (s *Server) currentBotAliasStrings() []string {
+	aliases := []string{}
+	for _, jid := range s.currentBotAliasJIDs() {
+		aliases = appendUniqueStrings(aliases, jid.String())
+	}
+	return aliases
 }
 
 func (s *Server) publish(event rpc.Event) {
@@ -1472,12 +1496,16 @@ func (s *Server) oldestMessageInfo(chatID string) (types.MessageInfo, bool, erro
 
 func (s *Server) normalizeMessage(event *events.Message, history bool) rpc.NormalizedMessage {
 	currentBotWid := s.currentBotWid()
-	return normalizeMessage(event, history, currentBotWid)
+	currentBotWids := s.currentBotAliasStrings()
+	return normalizeMessage(event, history, currentBotWid, currentBotWids)
 }
 
-func normalizeMessage(event *events.Message, history bool, currentBotWid string) rpc.NormalizedMessage {
+func normalizeMessage(event *events.Message, history bool, currentBotWid string, currentBotWids []string) rpc.NormalizedMessage {
 	if event == nil {
 		return rpc.NormalizedMessage{}
+	}
+	if len(currentBotWids) == 0 && strings.TrimSpace(currentBotWid) != "" {
+		currentBotWids = []string{strings.TrimSpace(currentBotWid)}
 	}
 	chatID := event.Info.Chat.String()
 	senderWid := event.Info.Sender.String()
@@ -1488,7 +1516,6 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string)
 	messageType := messageType(event)
 	media, mediaMimeType := messageMedia(event.Message)
 	contextInfo := messageContextInfo(event.Message)
-	quotedMsgID := quotedMessageID(contextInfo, chatID, currentBotWid)
 	context := "private"
 	if event.Info.IsGroup || strings.HasSuffix(chatID, "@g.us") {
 		context = "group"
@@ -1514,7 +1541,7 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string)
 		Links:             extractMessageLinks(body),
 		IsHistoryMessage:  history,
 		MediaMimeType:     mediaMimeType,
-		QuotedMsgID:       quotedMsgID,
+		QuotedMsgID:       quotedMessageID(contextInfo, chatID, currentBotWids),
 		MentionedWIDs:     mentionedWIDs(contextInfo),
 		Context:           context,
 	}
@@ -1757,13 +1784,13 @@ func messageContextInfo(message *waE2E.Message) *waE2E.ContextInfo {
 	return nil
 }
 
-func quotedMessageID(contextInfo *waE2E.ContextInfo, chatID string, currentBotWid string) string {
+func quotedMessageID(contextInfo *waE2E.ContextInfo, chatID string, currentBotWids []string) string {
 	if contextInfo == nil || strings.TrimSpace(contextInfo.GetStanzaID()) == "" {
 		return ""
 	}
 	remoteChatID := firstNonEmpty(contextInfo.GetRemoteJID(), chatID)
 	participant := strings.TrimSpace(contextInfo.GetParticipant())
-	fromMe := currentBotWid != "" && participant == currentBotWid
+	fromMe := containsString(currentBotWids, participant)
 	return serializeMessageID(fromMe, remoteChatID, contextInfo.GetStanzaID(), participant)
 }
 
@@ -1893,6 +1920,26 @@ func uniqueNonEmpty(values []string) []string {
 		result = append(result, value)
 	}
 	return result
+}
+
+func appendUniqueStrings(values []string, candidates ...string) []string {
+	for _, candidate := range candidates {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" || containsString(values, candidate) {
+			continue
+		}
+		values = append(values, candidate)
+	}
+	return values
+}
+
+func containsString(values []string, candidate string) bool {
+	for _, value := range values {
+		if value == candidate {
+			return true
+		}
+	}
+	return false
 }
 
 func jidStrings(values []types.JID) []string {
@@ -2188,6 +2235,66 @@ func parseJID(raw string) (types.JID, error) {
 		return types.EmptyJID, fmt.Errorf("invalid jid %q: %w", raw, err)
 	}
 	return jid, nil
+}
+
+func jidAliasStrings(jid types.JID) []string {
+	aliases := []string{}
+	for _, alias := range jidAliases(jid) {
+		aliases = appendUniqueStrings(aliases, alias.String())
+	}
+	return aliases
+}
+
+func jidAliases(jid types.JID) []types.JID {
+	if jid.IsEmpty() {
+		return nil
+	}
+	aliases := []types.JID{}
+	aliases = appendUniqueJID(aliases, jid)
+	aliases = appendUniqueJID(aliases, jid.ToNonAD())
+	return aliases
+}
+
+func appendUniqueJIDAliases(aliases []types.JID, jid types.JID) []types.JID {
+	for _, alias := range jidAliases(jid) {
+		aliases = appendUniqueJID(aliases, alias)
+	}
+	return aliases
+}
+
+func appendUniqueJID(values []types.JID, candidate types.JID) []types.JID {
+	if candidate.IsEmpty() {
+		return values
+	}
+	for _, value := range values {
+		if value == candidate {
+			return values
+		}
+	}
+	return append(values, candidate)
+}
+
+func groupParticipantMatchesAnyBotAlias(participant *types.GroupParticipant, botAliases []types.JID) bool {
+	if participant == nil {
+		return false
+	}
+	candidates := []types.JID{
+		participant.JID,
+		participant.PhoneNumber,
+		participant.LID,
+	}
+	for _, candidate := range candidates {
+		for _, alias := range botAliases {
+			if sameNonADJID(candidate, alias) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sameNonADJID(left types.JID, right types.JID) bool {
+	return !left.IsEmpty() && !right.IsEmpty() && left.ToNonAD() == right.ToNonAD()
 }
 
 func inviteCodeFromLink(link string) string {
