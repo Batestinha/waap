@@ -453,19 +453,22 @@ export class CommandGuard {
     groupWid?: string | undefined;
     managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   }> {
-    if (context.scopeId) {
-      return { scopeId: context.scopeId };
-    }
     if (context.message.context !== 'group') {
+      if (context.scopeId) {
+        return { scopeId: context.scopeId };
+      }
       const globalScope = await this.db.scope.findFirst({
         where: { botProfileId: this.botProfileId, kind: 'GLOBAL', name: 'Global' }
       });
       return { scopeId: globalScope?.id };
     }
 
-    const [resolved] = await this.scopeResolver.resolveGroupScopes(context.message.chatId);
+    const resolvedScopes = await this.scopeResolver.resolveGroupScopes(context.message.chatId);
+    const resolved = context.scopeId
+      ? resolvedScopes.find((scope) => scope.scopeId === context.scopeId)
+      : resolvedScopes[0];
     if (!resolved) {
-      return {};
+      return context.scopeId ? { scopeId: context.scopeId } : {};
     }
     return {
       groupId: resolved.groupId,

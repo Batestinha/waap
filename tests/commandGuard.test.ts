@@ -130,6 +130,31 @@ describe('CommandGuard permission authorization', () => {
 });
 
 describe('CommandGuard community scope authorization', () => {
+  it('keeps current group details when a group command includes an explicit current scope', async () => {
+    const db = privateManagedDb({
+      accessRecords: [],
+      groups: [
+        managedGroup({ id: 'group-child', chatId: 'child@g.us', displayName: 'Child', scopeId: 'scope-1' })
+      ],
+      enabledScopes: []
+    });
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
+
+    await expect(guard.authorize({
+      ...groupContext(),
+      scopeId: 'scope-1'
+    }, resolveCommandMetadata({
+      plane: 'group_operation',
+      mutation: 'none'
+    }))).resolves.toMatchObject({
+      allowed: true,
+      scopeId: 'scope-1',
+      groupId: 'group-child',
+      groupWid: 'child@g.us',
+      managementMode: 'MANAGE'
+    });
+  });
+
   it('uses the inherited community scope for group commands', async () => {
     const db = {
       groupRegistry: {
