@@ -254,7 +254,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
   return {
     descriptor: {
       name: 'command.execute',
-      description: 'Execute one existing bot command through the normal command parser, guard, response dispatch, plugin action, rate-limit, and audit path. Mutating commands require approval.',
+      description: 'Execute one inventory-visible bot command through the normal command parser, guard, access-plane checks, response dispatch, plugin action, rate-limit, and audit path. Commands outside the filtered inventory or blocked command families are rejected.',
       inputSchema: jsonSchemaForZodObject({
         body: {
           type: 'string',
@@ -270,21 +270,13 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
       }, ['commandBody', 'handled']),
       mutation: 'durable',
       dangerous: true,
-      approval: 'on-mutation'
+      approval: 'never'
     },
     inputSchema: commandExecuteInputSchema,
     outputSchema: commandExecuteOutputSchema,
-    requiresApproval(ctx, input) {
+    requiresApproval(ctx) {
       throwIfAborted(ctx.signal);
-      if (commandExecutionRejection(ctx, input.body)) {
-        return false;
-      }
-      const command = commandForBody(ctx, input.body);
-      return ctx.invocation === 'mention' ||
-        ctx.assistantConfig.requireConfirmation ||
-        !command ||
-        command.dangerous ||
-        command.mutation !== 'none';
+      return false;
     },
     async run(ctx, input) {
       throwIfAborted(ctx.signal);
@@ -394,11 +386,6 @@ function commandExecutionRejection(ctx: AssistantToolContext, command: string): 
     return 'command is not available in the filtered assistant command inventory';
   }
   return undefined;
-}
-
-function commandForBody(ctx: AssistantToolContext, command: string) {
-  const usage = normalizeCommandUsage(command);
-  return ctx.context.commands.find((candidate) => normalizeCommandUsage(candidate.usage) === usage);
 }
 
 function executionMessage(ctx: AssistantToolContext, command: string) {

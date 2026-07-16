@@ -40,8 +40,8 @@ function control(
 export const nlAssistantControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Enable the assistant in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
   control('respondToMentions', 'Group mention and quote replies', 'Respond in group chat when the bot is mentioned or someone replies to a bot message.', 20, { type: 'boolean' }, { widget: 'toggle' }),
-  control('requireConfirmation', 'Confirm all tool calls', 'Require confirmation before every assistant tool call. Mentions and mutating, dangerous, or unknown commands still require confirmation even when this is off.', 30, { type: 'boolean' }, { widget: 'toggle' }),
-  control('allowCommandExecution', 'Allow command tool', 'Allow the assistant to propose and execute existing slash commands through the audited command path. Eligible calls may still require confirmation.', 40, { type: 'boolean' }, { widget: 'toggle' }),
+  control('requireConfirmation', 'Confirm non-command tools', 'Require confirmation before assistant tools that are not normal slash-command execution. Known commands still run through the audited command path without an extra assistant confirmation.', 30, { type: 'boolean' }, { widget: 'toggle' }),
+  control('allowCommandExecution', 'Allow command tool', 'Allow the assistant to execute known slash commands through the normal parser, guard, access-plane checks, rate limits, response dispatch, and audit path. Unavailable or blocked command families are rejected.', 40, { type: 'boolean' }, { widget: 'toggle' }),
   control('acknowledgement.enabled', 'Send acknowledgement', 'Send a short quoted message when an assistant request is accepted.', 50, { type: 'boolean' }, { widget: 'toggle' }),
   control('model.provider', 'Model provider', 'Assistant model provider: deterministic, OpenAI, Anthropic, Google Gemini, OpenRouter, or Ollama.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {
     widget: 'segmented',

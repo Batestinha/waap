@@ -148,18 +148,28 @@ describe('official.nl-assistant', () => {
     }));
   });
 
-  it('does not send a fallback reply while awaiting tool approval for mentions', async () => {
+  it('executes known command tools from mentions without confirmation', async () => {
     const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
-    const executeCommand = vi.fn();
+    const executeCommand = vi.fn().mockResolvedValue({
+      commandBody: '/event',
+      handled: true,
+      responseText: 'event created',
+      metadata: { plane: 'group_operation', invocation: 'group_only', conversation: 'same_chat', mutation: 'durable' }
+    });
     const model = fakeModel({
       kind: 'tool_calls',
       calls: [{
         id: 'call-1',
         name: 'command.execute',
-        input: { body: '/assistant status' }
+        input: { body: '/event' }
       }]
     });
     const commandHarness = assistantHarness();
+    commandHarness.router.register('event', '*', {
+      plane: 'group_operation',
+      mutation: 'durable',
+      dangerous: true
+    }, async () => ({ handled: true, text: 'event created' }));
     const hooks = createAssistantHooks({
       ...assistantRuntime({ enabled: true, allowCommandExecution: true }),
       flowEngine: { promptChoice } as never,
@@ -172,22 +182,20 @@ describe('official.nl-assistant', () => {
       mentionedWids: ['bot@mock']
     }));
 
-    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
-      purpose: 'official.nl-assistant.tool.confirm',
-      subjectType: 'AssistantToolExecution',
-      options: expect.arrayContaining([expect.objectContaining({ id: 'confirm' })])
-    }));
-    expect(actions).toContainEqual(expect.objectContaining({
-      type: 'audit.record',
-      action: 'assistant.tool.approval_requested'
-    }));
+    expect(promptChoice).not.toHaveBeenCalled();
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
       action: 'assistant.interaction',
-      metadataJson: expect.objectContaining({ decisionKind: 'pending_approval' })
+      metadataJson: expect.objectContaining({ decisionKind: 'final' })
     }));
-    expect((actions ?? []).some((action) => action.type === 'message.sendText')).toBe(false);
-    expect(executeCommand).not.toHaveBeenCalled();
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: expect.stringContaining('/event')
+    }));
+    expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
+      body: '/event',
+      dispatchResponse: true
+    }));
   });
 
   it('does not send an acknowledgement by default for private direct requests', async () => {
@@ -943,9 +951,14 @@ describe('official.nl-assistant', () => {
     }));
   });
 
-  it('forces approval for mutating tool calls and does not execute before confirmation', async () => {
+  it('executes known mutating command tools without confirmation', async () => {
     const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
-    const executeCommand = vi.fn();
+    const executeCommand = vi.fn().mockResolvedValue({
+      commandBody: '/event',
+      handled: true,
+      responseText: 'event created',
+      metadata: { plane: 'group_operation', invocation: 'group_only', conversation: 'same_chat', mutation: 'durable' }
+    });
     const harness = assistantHarness({
       config: { enabled: true, requireConfirmation: true },
       flowEngine: { promptChoice },
@@ -955,19 +968,26 @@ describe('official.nl-assistant', () => {
         calls: [{
           id: 'call-1',
           name: 'command.execute',
-          input: { body: '/assistant status' }
+          input: { body: '/event' }
         }]
       })
     });
+    harness.router.register('event', '*', {
+      plane: 'group_operation',
+      mutation: 'durable',
+      dangerous: true
+    }, async () => ({ handled: true, text: 'event created' }));
 
     const result = await harness.ask('suggest a safe moderation setup');
 
-    expect(result).toMatchObject({ reply: false, text: '' });
-    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
-      purpose: 'official.nl-assistant.tool.confirm',
-      options: expect.arrayContaining([expect.objectContaining({ id: 'confirm' })])
+    expect(result).toMatchObject({ reply: true });
+    expect(result.text).toContain('commandBody');
+    expect(result.text).toContain('/event');
+    expect(promptChoice).not.toHaveBeenCalled();
+    expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
+      body: '/event',
+      dispatchResponse: true
     }));
-    expect(executeCommand).not.toHaveBeenCalled();
   });
 
   it('covers refusal and clarification paths', async () => {
@@ -1019,7 +1039,7 @@ describe('official.nl-assistant', () => {
     expect(result.text).toContain('Available platform commands');
   });
 
-  it('prompts for confirmation before executing command tools by default', async () => {
+  it('executes known command tools immediately by default', async () => {
     const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
     const executeCommand = vi.fn().mockResolvedValue({
       commandBody: '/assistant status',
@@ -1042,32 +1062,49 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('check status');
 
-    expect(result).toMatchObject({ reply: false, text: '' });
-    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
-      purpose: 'official.nl-assistant.tool.confirm',
-      options: expect.arrayContaining([expect.objectContaining({ id: 'confirm' })])
+    expect(result).toMatchObject({ reply: true });
+    expect(result.text).toContain('commandBody');
+    expect(promptChoice).not.toHaveBeenCalled();
+    expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
+      body: '/assistant status',
+      dispatchResponse: true
     }));
-    expect(executeCommand).not.toHaveBeenCalled();
   });
 
   it('clears pending assistant tool approvals when a request is cancelled', async () => {
     const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
     const cancelPromptBySubject = vi.fn().mockResolvedValue(1);
-    const executeCommand = vi.fn().mockResolvedValue({
-      commandBody: '/assistant status',
-      handled: true,
-      metadata: { plane: 'group_operation', invocation: 'group_only', conversation: 'same_chat', mutation: 'none' }
-    });
+    const assistantTool: AssistantTool<Record<string, never>, { text: string }> = {
+      descriptor: {
+        name: 'vendor.test.mutate',
+        description: 'Test plugin-owned assistant mutation.',
+        pluginId: 'vendor.test',
+        permission: 'vendor.test.mutate',
+        inputSchema: { type: 'object', additionalProperties: false },
+        outputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['text'],
+          properties: { text: { type: 'string' } }
+        },
+        mutation: 'durable',
+        dangerous: true,
+        approval: 'always'
+      },
+      inputSchema: z.object({}).strict(),
+      outputSchema: z.object({ text: z.string() }).strict(),
+      run: vi.fn().mockResolvedValue({ content: { text: 'queued test action' } })
+    };
     const harness = assistantHarness({
-      config: { enabled: true, allowCommandExecution: true },
+      config: { enabled: true },
       flowEngine: { promptChoice, cancelPromptBySubject },
-      executeCommand,
+      assistantTools: [assistantTool],
       model: fakeModel({
         kind: 'tool_calls',
         calls: [{
           id: 'call-1',
-          name: 'command.execute',
-          input: { body: '/assistant status' }
+          name: 'vendor.test.mutate',
+          input: {}
         }]
       })
     });
@@ -1098,7 +1135,7 @@ describe('official.nl-assistant', () => {
     });
     await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.toBeUndefined();
     await expect(harness.ephemeralStore.get('assistant-tool-execution-index:admin@c.us:admin@c.us')).resolves.toBeUndefined();
-    expect(executeCommand).not.toHaveBeenCalled();
+    expect(assistantTool.run).not.toHaveBeenCalled();
   });
 
   it('cancels active assistant model calls through the run registry', async () => {
