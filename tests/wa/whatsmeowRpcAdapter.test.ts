@@ -387,8 +387,72 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('emits daemon poll vote events to handlers', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onPollVote = vi.fn();
+
+    (adapter as unknown as { handlers: { onPollVote: typeof onPollVote } }).handlers = { onPollVote };
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'poll_vote',
+      at: '2026-07-15T12:00:00.000Z',
+      pollVote: {
+        pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+        pollChatId: 'group@g.us',
+        voterWid: 'member@lid',
+        fromMe: false,
+        selectedOptions: [{ id: 'abc123', name: '1) Alpha', number: 1 }],
+        selectedOptionIds: ['abc123'],
+        selectedOptionNames: ['1) Alpha'],
+        selectedOptionNumbers: [1],
+        interactedAt: '2026-07-15T12:00:00.000Z'
+      }
+    });
+
+    expect(onPollVote).toHaveBeenCalledWith(expect.objectContaining({
+      pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+      voterWid: 'member@lid',
+      interactedAt: new Date('2026-07-15T12:00:00.000Z'),
+      selectedOptionIds: ['abc123'],
+      selectedOptionNumbers: [1]
+    }));
+  });
+
+  it('emits daemon participant lifecycle events to handlers', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onParticipantChange = vi.fn();
+
+    (adapter as unknown as { handlers: { onParticipantChange: typeof onParticipantChange } }).handlers = { onParticipantChange };
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'participant_change',
+      at: '2026-07-15T12:00:00.000Z',
+      participantChange: {
+        id: 'group@g.us:join:member@lid:1784116800',
+        chatId: 'group@g.us',
+        actorWid: 'admin@lid',
+        affectedWids: ['member@lid'],
+        action: 'join',
+        timestamp: '2026-07-15T12:00:00.000Z'
+      }
+    });
+
+    expect(onParticipantChange).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'group@g.us:join:member@lid:1784116800',
+      chatId: 'group@g.us',
+      actorWid: 'admin@lid',
+      affectedWids: ['member@lid'],
+      action: 'join',
+      timestamp: new Date('2026-07-15T12:00:00.000Z')
+    }));
+  });
+
   it('advertises contextual sends for hybrid routing', () => {
-    const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'silent', 'hybrid');
+    const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'full', 'hybrid');
 
     expect(provider.capabilities.has('getGroupParticipants')).toBe(true);
     expect(provider.capabilities.has('getChatMessages')).toBe(true);

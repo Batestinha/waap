@@ -30,8 +30,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   }
   if (config.WA_TRANSPORT_MODE === 'hybrid') {
     return createTransportRouter([
-      createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'silent', 'hybrid'),
-      createWebPrimaryTransportProvider(new WhatsappWebJsAdapter(config))
+      createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'full', 'hybrid'),
+      createWebFeatureTransportProvider(new WhatsappWebJsAdapter(config))
     ], { mode: 'hybrid' });
   }
   return createTransportRouter([

@@ -14,17 +14,19 @@ type HealthResponse struct {
 }
 
 type Event struct {
-	Type              string             `json:"type"`
-	At                string             `json:"at"`
-	QR                string             `json:"qr,omitempty"`
-	Code              string             `json:"code,omitempty"`
-	BotWid            string             `json:"botWid,omitempty"`
-	Reason            string             `json:"reason,omitempty"`
-	Message           string             `json:"message,omitempty"`
-	RawType           string             `json:"rawType,omitempty"`
-	ChatID            string             `json:"chatId,omitempty"`
-	MessageID         string             `json:"messageId,omitempty"`
-	NormalizedMessage *NormalizedMessage `json:"normalizedMessage,omitempty"`
+	Type              string                            `json:"type"`
+	At                string                            `json:"at"`
+	QR                string                            `json:"qr,omitempty"`
+	Code              string                            `json:"code,omitempty"`
+	BotWid            string                            `json:"botWid,omitempty"`
+	Reason            string                            `json:"reason,omitempty"`
+	Message           string                            `json:"message,omitempty"`
+	RawType           string                            `json:"rawType,omitempty"`
+	ChatID            string                            `json:"chatId,omitempty"`
+	MessageID         string                            `json:"messageId,omitempty"`
+	NormalizedMessage *NormalizedMessage                `json:"normalizedMessage,omitempty"`
+	PollVote          *PollVoteUpdate                   `json:"pollVote,omitempty"`
+	ParticipantChange *NormalizedParticipantChangeEvent `json:"participantChange,omitempty"`
 }
 
 type StartRequest struct {
@@ -244,6 +246,33 @@ type NormalizedMessage struct {
 	QuotedMsgID       string                          `json:"quotedMsgId,omitempty"`
 	MentionedWIDs     []string                        `json:"mentionedWids"`
 	Context           string                          `json:"context"`
+}
+
+type PollVoteSelection struct {
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Number int    `json:"number,omitempty"`
+}
+
+type PollVoteUpdate struct {
+	PollWaMsgID           string              `json:"pollWaMsgId"`
+	PollChatID            string              `json:"pollChatId,omitempty"`
+	VoterWid              string              `json:"voterWid"`
+	FromMe                *bool               `json:"fromMe,omitempty"`
+	SelectedOptions       []PollVoteSelection `json:"selectedOptions"`
+	SelectedOptionIDs     []string            `json:"selectedOptionIds"`
+	SelectedOptionNames   []string            `json:"selectedOptionNames"`
+	SelectedOptionNumbers []int               `json:"selectedOptionNumbers"`
+	InteractedAt          string              `json:"interactedAt,omitempty"`
+}
+
+type NormalizedParticipantChangeEvent struct {
+	ID           string   `json:"id"`
+	ChatID       string   `json:"chatId"`
+	ActorWid     string   `json:"actorWid,omitempty"`
+	AffectedWIDs []string `json:"affectedWids"`
+	Action       string   `json:"action"`
+	Timestamp    string   `json:"timestamp"`
 }
 
 type ChatMessagesResponse struct {

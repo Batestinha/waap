@@ -180,6 +180,50 @@ describe('createTransportRouter', () => {
       ]
     });
   });
+
+  it('reports Web as a feature provider when hybrid uses whatsmeow-owned events', async () => {
+    const primary = new RecordingTransport('primary@mock', {
+      statusProviderId: 'whatsmeow',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const webFeatures = new RecordingTransport('web@mock', {
+      statusProviderId: 'web',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+    const onReady = vi.fn();
+
+    await transport.start({ onReady });
+    const status = await transport.getTransportStatus?.();
+
+    expect(onReady).toHaveBeenCalledWith('primary@mock');
+    expect(status).toMatchObject({
+      mode: 'hybrid',
+      activeProviderId: 'whatsmeow',
+      fallbackActive: false,
+      components: [
+        { providerId: 'whatsmeow', role: 'primary', ready: true, connected: true },
+        { providerId: 'web', role: 'feature', ready: true, connected: true }
+      ]
+    });
+  });
 });
 
 interface RecordingTransportOptions {

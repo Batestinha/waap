@@ -27,6 +27,7 @@ import type {
   KnownContact,
   KnownGroup,
   NormalizedMessage,
+  NormalizedParticipantChangeEvent,
   OutboundAddressMode,
   OutboundSendAttempt,
   OutboundSendResult,
@@ -97,9 +98,19 @@ interface RpcEvent {
   reason?: string | undefined;
   message?: string | undefined;
   normalizedMessage?: RpcNormalizedMessage | undefined;
+  pollVote?: RpcPollVoteUpdate | undefined;
+  participantChange?: RpcParticipantChangeEvent | undefined;
 }
 
 interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp'> {
+  timestamp: string;
+}
+
+interface RpcPollVoteUpdate extends Omit<PollVoteUpdate, 'interactedAt'> {
+  interactedAt?: string | undefined;
+}
+
+interface RpcParticipantChangeEvent extends Omit<NormalizedParticipantChangeEvent, 'timestamp'> {
   timestamp: string;
 }
 
@@ -900,6 +911,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       await this.handlers.onMessage?.(normalizeRpcMessage(event.normalizedMessage, event.normalizedMessage.chatId));
       return;
     }
+    if (event.type === 'poll_vote' && event.pollVote) {
+      await this.handlers.onPollVote?.(normalizeRpcPollVote(event.pollVote));
+      return;
+    }
+    if (event.type === 'participant_change' && event.participantChange) {
+      await this.handlers.onParticipantChange?.(normalizeRpcParticipantChange(event.participantChange));
+      return;
+    }
     if (event.type === 'disconnected') {
       this.readinessKnown = true;
       this.ready = false;
@@ -1010,6 +1029,25 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
     links: Array.isArray(message.links) ? message.links : [],
     mentionedWids: Array.isArray(message.mentionedWids) ? message.mentionedWids : [],
     hasMedia: Boolean(message.hasMedia)
+  };
+}
+
+function normalizeRpcPollVote(vote: RpcPollVoteUpdate): PollVoteUpdate {
+  return {
+    ...vote,
+    selectedOptions: Array.isArray(vote.selectedOptions) ? vote.selectedOptions : [],
+    selectedOptionIds: Array.isArray(vote.selectedOptionIds) ? vote.selectedOptionIds : [],
+    selectedOptionNames: Array.isArray(vote.selectedOptionNames) ? vote.selectedOptionNames : [],
+    selectedOptionNumbers: Array.isArray(vote.selectedOptionNumbers) ? vote.selectedOptionNumbers : [],
+    ...(vote.interactedAt ? { interactedAt: new Date(vote.interactedAt) } : {})
+  };
+}
+
+function normalizeRpcParticipantChange(event: RpcParticipantChangeEvent): NormalizedParticipantChangeEvent {
+  return {
+    ...event,
+    affectedWids: Array.isArray(event.affectedWids) ? event.affectedWids : [],
+    timestamp: new Date(event.timestamp)
   };
 }
 

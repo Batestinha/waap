@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	_ "github.com/lib/pq"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
@@ -29,6 +31,7 @@ import (
 const providerID = "whatsmeow"
 
 var messageLinkPattern = regexp.MustCompile(`\b(?:https?://|www\.)[^\s<>"']+`)
+var pollOptionNumberPattern = regexp.MustCompile(`^\s*(\d+)[).:-]\s+`)
 
 var supportedMethods = []string{
 	"start",
@@ -331,11 +334,13 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 	if request.AllowMultipleAnswers {
 		selectableOptions = 0
 	}
-	response, err := client.SendMessage(r.Context(), chat, client.BuildPollCreation(question, options, selectableOptions))
+	message := client.BuildPollCreation(question, options, selectableOptions)
+	response, err := client.SendMessage(r.Context(), chat, message)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.storeOutboundMessage(chat, response.ID, message)
 	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
 }
 
@@ -970,6 +975,16 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		if !ok {
 			return
 		}
+		if vote := s.normalizePollVote(event); vote != nil {
+			s.publish(rpc.Event{
+				Type:      "poll_vote",
+				RawType:   "poll_vote",
+				ChatID:    vote.PollChatID,
+				MessageID: vote.PollWaMsgID,
+				PollVote:  vote,
+			})
+			return
+		}
 		s.publish(rpc.Event{
 			Type:              "message",
 			RawType:           "message",
@@ -980,6 +995,15 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.HistorySync:
 		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
+	case *events.GroupInfo:
+		for _, change := range s.normalizeGroupInfoParticipantChanges(event) {
+			s.publish(rpc.Event{
+				Type:              "participant_change",
+				RawType:           "participant_change",
+				ChatID:            change.ChatID,
+				ParticipantChange: &change,
+			})
+		}
 	default:
 		s.publish(rpc.Event{Type: "raw", RawType: reflect.TypeOf(evt).String()})
 	}
@@ -1201,6 +1225,27 @@ func (s *Server) storeMessage(event *events.Message, history bool) (rpc.Normaliz
 	return normalized, true
 }
 
+func (s *Server) storeOutboundMessage(chat types.JID, messageID types.MessageID, raw *waE2E.Message) {
+	if raw == nil || strings.TrimSpace(string(messageID)) == "" {
+		return
+	}
+	sender, _ := parseJID(s.currentBotWid())
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:     chat,
+				Sender:   sender,
+				IsFromMe: true,
+				IsGroup:  chat.Server == types.GroupServer,
+			},
+			ID:        messageID,
+			Timestamp: time.Now(),
+		},
+		Message: raw,
+	}
+	s.storeMessage(event, false)
+}
+
 func (s *Server) storeHistorySync(event *events.HistorySync) {
 	client, err := s.requireClient()
 	if err != nil || event.Data == nil {
@@ -1245,6 +1290,141 @@ func (s *Server) chatMessages(chatID string, limit int, fromMe bool, hasFromMe b
 		}
 	}
 	return messages, nil
+}
+
+func (s *Server) normalizePollVote(event *events.Message) *rpc.PollVoteUpdate {
+	if event == nil || event.Message == nil || event.Message.GetPollUpdateMessage() == nil {
+		return nil
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		return nil
+	}
+	vote, err := client.DecryptPollVote(context.Background(), event)
+	if err != nil || vote == nil {
+		return nil
+	}
+	key := event.Message.GetPollUpdateMessage().GetPollCreationMessageKey()
+	pollChatID := firstNonEmpty(key.GetRemoteJID(), event.Info.Chat.String())
+	pollWaMsgID := serializedPollMessageKey(key, pollChatID)
+	if pollWaMsgID == "" {
+		return nil
+	}
+	voter := event.Info.Sender.String()
+	if voter == "" && event.Info.IsFromMe {
+		voter = s.currentBotWid()
+	}
+	if voter == "" {
+		return nil
+	}
+	optionNamesByHash := s.pollOptionNamesByHash(pollWaMsgID)
+	selectedOptions := make([]rpc.PollVoteSelection, 0, len(vote.GetSelectedOptions()))
+	selectedOptionIDs := make([]string, 0, len(vote.GetSelectedOptions()))
+	selectedOptionNames := make([]string, 0, len(vote.GetSelectedOptions()))
+	selectedOptionNumbers := make([]int, 0, len(vote.GetSelectedOptions()))
+	for _, rawHash := range vote.GetSelectedOptions() {
+		id := hex.EncodeToString(rawHash)
+		selection := rpc.PollVoteSelection{ID: id}
+		if name := optionNamesByHash[id]; name != "" {
+			selection.Name = name
+			selectedOptionNames = append(selectedOptionNames, name)
+			if number := pollOptionNumber(name); number > 0 {
+				selection.Number = number
+				selectedOptionNumbers = append(selectedOptionNumbers, number)
+			}
+		}
+		selectedOptions = append(selectedOptions, selection)
+		selectedOptionIDs = append(selectedOptionIDs, id)
+	}
+	interactedAt := event.Info.Timestamp
+	if interactedAt.IsZero() {
+		interactedAt = time.Now()
+	}
+	fromMe := event.Info.IsFromMe
+	return &rpc.PollVoteUpdate{
+		PollWaMsgID:           pollWaMsgID,
+		PollChatID:            pollChatID,
+		VoterWid:              voter,
+		FromMe:                &fromMe,
+		SelectedOptions:       selectedOptions,
+		SelectedOptionIDs:     selectedOptionIDs,
+		SelectedOptionNames:   selectedOptionNames,
+		SelectedOptionNumbers: selectedOptionNumbers,
+		InteractedAt:          interactedAt.UTC().Format(time.RFC3339Nano),
+	}
+}
+
+func (s *Server) pollOptionNamesByHash(pollWaMsgID string) map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, journal := range s.messages {
+		for _, entry := range journal {
+			if entry.message.ID != pollWaMsgID {
+				continue
+			}
+			creation := pollCreation(entry.raw)
+			if creation == nil {
+				return map[string]string{}
+			}
+			options := make([]string, 0, len(creation.GetOptions()))
+			for _, option := range creation.GetOptions() {
+				if name := strings.TrimSpace(option.GetOptionName()); name != "" {
+					options = append(options, name)
+				}
+			}
+			hashes := whatsmeow.HashPollOptions(options)
+			namesByHash := map[string]string{}
+			for idx, hash := range hashes {
+				if idx < len(options) {
+					namesByHash[hex.EncodeToString(hash)] = options[idx]
+				}
+			}
+			return namesByHash
+		}
+	}
+	return map[string]string{}
+}
+
+func (s *Server) normalizeGroupInfoParticipantChanges(event *events.GroupInfo) []rpc.NormalizedParticipantChangeEvent {
+	if event == nil {
+		return []rpc.NormalizedParticipantChangeEvent{}
+	}
+	actorWid := ""
+	if event.Sender != nil {
+		actorWid = event.Sender.String()
+	}
+	if actorWid == "" && event.SenderPN != nil {
+		actorWid = event.SenderPN.String()
+	}
+	timestamp := event.Timestamp
+	if timestamp.IsZero() {
+		timestamp = time.Now()
+	}
+	changes := make([]rpc.NormalizedParticipantChangeEvent, 0, 4)
+	for _, input := range []struct {
+		action string
+		wids   []types.JID
+	}{
+		{action: "join", wids: event.Join},
+		{action: "leave", wids: event.Leave},
+		{action: "promote", wids: event.Promote},
+		{action: "demote", wids: event.Demote},
+	} {
+		affected := jidStrings(input.wids)
+		if len(affected) == 0 {
+			continue
+		}
+		changeID := fmt.Sprintf("%s:%s:%s:%d", event.JID.String(), input.action, strings.Join(affected, ","), timestamp.Unix())
+		changes = append(changes, rpc.NormalizedParticipantChangeEvent{
+			ID:           changeID,
+			ChatID:       event.JID.String(),
+			ActorWid:     actorWid,
+			AffectedWIDs: affected,
+			Action:       input.action,
+			Timestamp:    timestamp.UTC().Format(time.RFC3339Nano),
+		})
+	}
+	return changes
 }
 
 func (s *Server) journalMessageByID(messageID string) (journalMessage, bool, error) {
@@ -1579,6 +1759,13 @@ func quotedMessageID(contextInfo *waE2E.ContextInfo, chatID string, currentBotWi
 	return serializeMessageID(fromMe, remoteChatID, contextInfo.GetStanzaID(), participant)
 }
 
+func serializedPollMessageKey(key *waCommon.MessageKey, fallbackChatID string) string {
+	if key == nil {
+		return ""
+	}
+	return serializeMessageID(key.GetFromMe(), firstNonEmpty(key.GetRemoteJID(), fallbackChatID), key.GetID(), key.GetParticipant())
+}
+
 func serializeMessageID(fromMe bool, chatID string, stanzaID string, participantWid string) string {
 	chatID = strings.TrimSpace(chatID)
 	stanzaID = strings.TrimSpace(stanzaID)
@@ -1698,6 +1885,28 @@ func uniqueNonEmpty(values []string) []string {
 		result = append(result, value)
 	}
 	return result
+}
+
+func jidStrings(values []types.JID) []string {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if !value.IsEmpty() {
+			result = append(result, value.String())
+		}
+	}
+	return result
+}
+
+func pollOptionNumber(name string) int {
+	match := pollOptionNumberPattern.FindStringSubmatch(name)
+	if len(match) < 2 {
+		return 0
+	}
+	value, err := strconv.Atoi(match[1])
+	if err != nil || value <= 0 {
+		return 0
+	}
+	return value
 }
 
 func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request, action whatsmeow.ParticipantChange) {
