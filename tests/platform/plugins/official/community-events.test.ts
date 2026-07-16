@@ -482,6 +482,8 @@ describe('official.community-events', () => {
         expect(calendarEvents.map((event) => event.id)).toEqual(['evt-cancelled', 'evt-scheduled']);
 
         const ics = renderIcs(calendarEvents, new Date('2026-07-01T00:00:00.000Z'));
+        expect(ics).toContain('X-WR-CALNAME:Events');
+        expect(ics).toContain('NAME:Events');
         expect(ics).toContain('SUMMARY:Scheduled climb');
         expect(ics).toContain('SUMMARY:Cancelled climb');
         expect(ics).toContain('STATUS:CONFIRMED');
@@ -493,6 +495,20 @@ describe('official.community-events', () => {
     } finally {
       rmSync(rootDir, { recursive: true, force: true });
     }
+  });
+
+  it('folds long ICS lines for calendar provider compatibility', () => {
+    const ics = renderIcs([
+      eventFixture({
+        groupTitle: 'A very long climbing session title that should be folded before it exceeds the iCalendar line length limit',
+        calendarLocation: 'A very long location name with accents like Éden and enough text to require folding'
+      })
+    ], new Date('2026-07-01T00:00:00.000Z'), 'A very long events calendar name that should also be folded by the ICS renderer');
+
+    for (const line of ics.split('\r\n').filter(Boolean)) {
+      expect(Buffer.byteLength(line, 'utf8')).toBeLessThanOrEqual(75);
+    }
+    expect(ics).toContain('\r\n ');
   });
 
   it('supports closed profile questions and suffix-derived create permissions', () => {

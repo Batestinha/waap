@@ -515,6 +515,56 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('prefers hosted calendar publication subscription URLs in event hints', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      ok: true,
+      subscription_url: 'https://topomare.example/plugins/local_event_calendar/feed.php?token=feed-token',
+      download_url: 'https://topomare.example/plugins/local_event_calendar/feed.php?scope_id=scope-1&calendar_id=events',
+      calendar_url: 'https://topomare.example/index.php?/calendar',
+      updated_on: '2026-07-16 21:18:54'
+    })));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const baseConfig = eventsConfigWithCalendarHint({
+        sendOnPollPublished: true,
+        template: 'Subscribe to {calendarDisplayName}: {calendarSubscriptionUrl}'
+      });
+      const calendar = baseConfig.calendars[0]!;
+      const harness = await createCreationHarness(rootDir, {
+        ...baseConfig,
+        calendars: [{
+          ...calendar,
+          publication: {
+            ...calendar.publication,
+            enabled: true,
+            endpointUrl: 'https://topomare.example/ws.php?format=json&method=wabp.piwigo.calendar.publish',
+            secret: 'secret'
+          }
+        }]
+      });
+      try {
+        await harness.completeEventFlow(24);
+
+        expect(fetchMock).toHaveBeenCalled();
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'announce@g.us',
+            kind: 'text',
+            payload: {
+              text: 'Subscribe to Events: https://topomare.example/plugins/local_event_calendar/feed.php?token=feed-token'
+            }
+          })
+        ]));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('sends the configured calendar hint after creating an unplanned event group', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {

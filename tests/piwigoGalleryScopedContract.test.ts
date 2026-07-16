@@ -75,7 +75,8 @@ describe('Piwigo gallery scoped contract', () => {
               scope_id: 'scope-1',
               calendar_id: 'events',
               label: 'Events',
-              download_url: 'https://gallery.example/plugins/local_event_calendar/download.php?scope_id=scope-1&calendar_id=events',
+              subscription_url: 'https://gallery.example/plugins/local_event_calendar/feed.php?token=calendar-token',
+              download_url: 'https://gallery.example/plugins/local_event_calendar/feed.php?scope_id=scope-1&calendar_id=events',
               calendar_url: 'https://gallery.example/index.php?/calendar',
               updated_on: '2026-07-12 12:00:00'
             }
@@ -99,7 +100,8 @@ describe('Piwigo gallery scoped contract', () => {
     })).resolves.toMatchObject({
       scope_id: 'scope-1',
       calendar_id: 'events',
-      download_url: expect.stringContaining('download.php')
+      subscription_url: expect.stringContaining('token='),
+      download_url: expect.stringContaining('feed.php')
     });
 
     expect(fetchMock).toHaveBeenCalledWith(

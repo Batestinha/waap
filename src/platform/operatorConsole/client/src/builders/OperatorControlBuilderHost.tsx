@@ -442,6 +442,7 @@ function EventsProfileCalendarSubscription(props: {
         const publication = asRecord(data.publication);
         const publicationEnabled = publication.enabled === true;
         const publicationConfigured = publication.configured === true;
+        const publicationSubscriptionUrl = stringValue(publication.subscriptionUrl);
         const publicationDownloadUrl = stringValue(publication.downloadUrl);
         const publicationCalendarUrl = stringValue(publication.calendarUrl);
         const publicationFeedId = stringValue(publication.feedId);
@@ -583,7 +584,8 @@ function EventsProfileCalendarSubscription(props: {
                   <Descriptions.Item label="Feed scope">{publicationEnabled ? props.scopeId : 'Disabled'}</Descriptions.Item>
                   <Descriptions.Item label="Feed ID">{publicationEnabled ? publicationFeedId || 'Use calendar ID' : 'Disabled'}</Descriptions.Item>
                   <Descriptions.Item label="Feed label">{publicationEnabled ? publicationLabel || 'Use calendar label' : 'Disabled'}</Descriptions.Item>
-                  <Descriptions.Item label=".ics URL">{publicationDownloadUrl || 'No published .ics URL'}</Descriptions.Item>
+                  <Descriptions.Item label="Subscription URL">{publicationSubscriptionUrl || 'No published subscription URL'}</Descriptions.Item>
+                  <Descriptions.Item label=".ics download">{publicationDownloadUrl || 'No manual download URL'}</Descriptions.Item>
                   {publicationUpdatedAt ? <Descriptions.Item label="Last publish">{publicationUpdatedAt}</Descriptions.Item> : null}
                   {publicationLastSuccessAt ? <Descriptions.Item label="Last successful push">{publicationLastSuccessAt}</Descriptions.Item> : null}
                   {publicationLastErrorAt ? <Descriptions.Item label="Last push error time">{publicationLastErrorAt}</Descriptions.Item> : null}
@@ -594,7 +596,7 @@ function EventsProfileCalendarSubscription(props: {
                   <Button type={publicationEnabled && publicationConfigured ? 'primary' : 'default'} icon={<Upload size={15} />} loading={publishing} disabled={!publicationEnabled || !publicationConfigured} onClick={() => void publishCalendar()}>
                     Publish now
                   </Button>
-                  <Button disabled={!publicationDownloadUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(publicationDownloadUrl, message.success, message.error)}>Copy .ics URL</Button>
+                  <Button disabled={!publicationSubscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(publicationSubscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
                   <Button disabled={!publicationDownloadUrl} {...(publicationDownloadUrl ? { href: publicationDownloadUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<Download size={15} />}>Download hosted .ics</Button>
                   <Button disabled={!publicationCalendarUrl} {...(publicationCalendarUrl ? { href: publicationCalendarUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<ExternalLink size={15} />}>Open hosted calendar</Button>
                 </Space>

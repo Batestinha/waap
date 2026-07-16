@@ -2564,6 +2564,7 @@ export class OperatorConsoleOperationsService {
       runtimeBindingId,
       feedId: publication.feedId,
       endpointUrl: publication.endpointUrl,
+      subscriptionUrl: publication.subscriptionUrl,
       downloadUrl: publication.downloadUrl
     });
     const token = calendar.subscriptionToken.trim();
@@ -2924,6 +2925,7 @@ export class OperatorConsoleOperationsService {
       endpointUrl: string;
       feedId: string;
       label: string;
+      subscriptionUrl: string;
       downloadUrl: string;
       calendarUrl: string;
       updatedAt: string;
@@ -2940,6 +2942,7 @@ export class OperatorConsoleOperationsService {
       endpointUrl: published.endpointUrl ?? target.endpointUrl,
       feedId: published.feedId ?? target.feedId,
       label: published.label ?? target.label,
+      subscriptionUrl: published.subscriptionUrl ?? '',
       downloadUrl: published.downloadUrl ?? target.downloadUrl,
       calendarUrl: published.calendarUrl ?? target.calendarUrl,
       updatedAt: published.updatedAt ?? '',
@@ -2966,13 +2969,16 @@ export class OperatorConsoleOperationsService {
     if (!outcome.ok) {
       throw httpError(outcome.attempted ? 502 : 400, outcome.error || 'Calendar publication failed.');
     }
-    const published: Partial<{ endpointUrl: string; feedId: string; label: string; downloadUrl: string; calendarUrl: string; updatedAt: string }> = {
+    const published: Partial<{ endpointUrl: string; feedId: string; label: string; subscriptionUrl: string; downloadUrl: string; calendarUrl: string; updatedAt: string }> = {
       endpointUrl: outcome.endpointUrl,
       feedId: outcome.feedId,
       label: outcome.label
     };
     if (outcome.updatedAt) {
       published.updatedAt = outcome.updatedAt;
+    }
+    if (outcome.subscriptionUrl) {
+      published.subscriptionUrl = outcome.subscriptionUrl;
     }
     if (outcome.downloadUrl) {
       published.downloadUrl = outcome.downloadUrl;
@@ -3509,6 +3515,7 @@ function publicationStateFromStored(status: StoredCalendarPublicationStatus | un
   endpointUrl: string;
   feedId: string;
   label: string;
+  subscriptionUrl: string;
   downloadUrl: string;
   calendarUrl: string;
   updatedAt: string;
@@ -3524,6 +3531,7 @@ function publicationStateFromStored(status: StoredCalendarPublicationStatus | un
     ...(status.endpointUrl ? { endpointUrl: status.endpointUrl } : {}),
     ...(status.feedId ? { feedId: status.feedId } : {}),
     ...(status.label ? { label: status.label } : {}),
+    ...(status.subscriptionUrl ? { subscriptionUrl: status.subscriptionUrl } : {}),
     ...(status.downloadUrl ? { downloadUrl: status.downloadUrl } : {}),
     ...(status.calendarUrl ? { calendarUrl: status.calendarUrl } : {}),
     ...(updatedAt ? { updatedAt } : {}),
