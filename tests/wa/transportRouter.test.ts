@@ -57,7 +57,7 @@ describe('createTransportRouter', () => {
 
   it('routes provider-specific pairing code requests to the selected provider', async () => {
     const primary = new RecordingTransport('primary@mock');
-    const webFallback = new RecordingTransport('web@mock');
+    const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
@@ -67,7 +67,7 @@ describe('createTransportRouter', () => {
       },
       {
         id: 'web',
-        adapter: webFallback,
+        adapter: webFeatures,
         capabilities: transportCapabilitySet(['start', 'stop', 'requestPairingCode']),
         eventMode: 'full'
       }
@@ -77,7 +77,7 @@ describe('createTransportRouter', () => {
 
     expect(code).toBe('PAIR1234');
     expect(primary.calls).toEqual(['requestPairingCode:+351 999 000 111']);
-    expect(webFallback.calls).toEqual([]);
+    expect(webFeatures.calls).toEqual([]);
   });
 
   it('throws a capability error for unsupported required methods', async () => {
@@ -94,9 +94,9 @@ describe('createTransportRouter', () => {
     await expect(transport.setGroupMemberTag('chat@g.us', 'speaker')).rejects.toBeInstanceOf(TransportCapabilityError);
   });
 
-  it('falls back to the next capable provider when the preferred provider is unavailable', async () => {
+  it('does not route stable methods to a Web feature provider when whatsmeow is unavailable', async () => {
     const primary = new RecordingTransport('primary@mock', { unavailableSendText: true });
-    const webFallback = new RecordingTransport('web@mock');
+    const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
@@ -106,21 +106,21 @@ describe('createTransportRouter', () => {
       },
       {
         id: 'web',
-        adapter: webFallback,
+        adapter: webFeatures,
         capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
         eventMode: 'full'
       }
-    ]);
+    ], { mode: 'hybrid' });
 
-    await transport.sendText('chat@g.us', 'hello');
+    await expect(transport.sendText('chat@g.us', 'hello')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
 
     expect(primary.calls).toEqual(['sendText:chat@g.us:hello']);
-    expect(webFallback.calls).toEqual(['sendText:chat@g.us:hello']);
+    expect(webFeatures.calls).toEqual([]);
   });
 
   it('does not fall back from real provider operation errors', async () => {
     const primary = new RecordingTransport('primary@mock', { sendTextError: new Error('send failed') });
-    const webFallback = new RecordingTransport('web@mock');
+    const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
@@ -130,14 +130,14 @@ describe('createTransportRouter', () => {
       },
       {
         id: 'web',
-        adapter: webFallback,
+        adapter: webFeatures,
         capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
         eventMode: 'full'
       }
     ]);
 
     await expect(transport.sendText('chat@g.us', 'hello')).rejects.toThrow('send failed');
-    expect(webFallback.calls).toEqual([]);
+    expect(webFeatures.calls).toEqual([]);
   });
 
   it('does not report Web as a hybrid fallback when whatsmeow is unavailable', async () => {
@@ -148,7 +148,7 @@ describe('createTransportRouter', () => {
       transportState: 'starting',
       transportMessage: 'not paired'
     });
-    const webFallback = new RecordingTransport('web@mock', {
+    const webFeatures = new RecordingTransport('web@mock', {
       statusProviderId: 'web',
       transportReady: true,
       transportConnected: true,
@@ -163,7 +163,7 @@ describe('createTransportRouter', () => {
       },
       {
         id: 'web',
-        adapter: webFallback,
+        adapter: webFeatures,
         capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
         eventMode: 'silent'
       }
@@ -329,14 +329,15 @@ class RecordingTransport extends MockTransportAdapter {
       return super.getTransportStatus();
     }
     const ready = this.options.transportReady ?? true;
+    const isWebFeature = this.options.statusProviderId === 'web';
     return {
-      mode: this.options.statusProviderId === 'web' ? 'web' : 'whatsmeow',
-      ...(ready ? { activeProviderId: this.options.statusProviderId } : {}),
+      mode: isWebFeature ? 'hybrid' : 'whatsmeow',
+      ...(ready && !isWebFeature ? { activeProviderId: this.options.statusProviderId } : {}),
       fallbackActive: false,
       components: [
         {
           providerId: this.options.statusProviderId,
-          role: 'primary',
+          role: isWebFeature ? 'feature' : 'primary',
           ready,
           connected: this.options.transportConnected ?? ready,
           state: this.options.transportState ?? (ready ? 'ready' : 'starting'),

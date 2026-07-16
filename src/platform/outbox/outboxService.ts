@@ -71,7 +71,10 @@ export class OutboxService {
 
   async sendPending(transport: TransportAdapter, limit = 25): Promise<number> {
     const rows = await this.db.outboxMessage.findMany({
-      where: { status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] } },
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
+      },
       orderBy: { createdAt: 'asc' },
       take: limit
     });

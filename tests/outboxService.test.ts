@@ -16,9 +16,18 @@ describe('OutboxService', () => {
       }
     };
     const transport = transportMock();
-    const service = new OutboxService(db as never);
+    const service = new OutboxService(db as never, undefined as never, 'runtime-1');
 
     await expect(service.sendPending(transport)).resolves.toBe(1);
+
+    expect(db.outboxMessage.findMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'runtime-1',
+        status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 25
+    });
 
     expect(updateMany).toHaveBeenCalledWith({
       where: {

@@ -1384,7 +1384,7 @@ function TransportProviderStatusRow(props: { component: TransportProviderStatus 
 
 function transportProviderLabel(providerId: string): string {
   if (providerId === 'web') {
-    return 'WhatsApp Web';
+    return 'WhatsApp Web feature provider';
   }
   if (providerId === 'whatsmeow') {
     return 'whatsmeow';
@@ -1419,7 +1419,7 @@ function RuntimeTransportCredentialPanels(props: {
           key={provider.providerId}
           id={`transport:${props.profile.envFile}:${provider.providerId}`}
           title={`${transportProviderLabel(provider.providerId)} pairing code`}
-          pairingCode={provider.providerId === 'web' ? props.status.pairingCode : undefined}
+          pairingCode={provider.providerId === 'whatsmeow' ? props.status.pairingCode : undefined}
           successMessage={`${transportProviderLabel(provider.providerId)} pairing code requested.`}
           onRequestPairingCode={async (phoneNumber) => {
             const result = await api<{ result?: { code?: string | undefined } }>(
@@ -1438,10 +1438,7 @@ function RuntimeTransportCredentialPanels(props: {
   );
 }
 
-function providerSupportsPairingCode(providerId: string, mode: TransportRuntimeMode): boolean {
-  if (mode === 'web') {
-    return providerId === 'web';
-  }
+function providerSupportsPairingCode(providerId: string, _mode: TransportRuntimeMode): boolean {
   return providerId === 'whatsmeow';
 }
 
@@ -1686,11 +1683,11 @@ function SessionStatusPanel(props: { session: WhatsappSessionState | undefined }
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="Auth strategy">{session.authStrategy}</Descriptions.Item>
-        <Descriptions.Item label="Auth client ID">{session.clientId}</Descriptions.Item>
+        <Descriptions.Item label="Web auth strategy">{session.authStrategy}</Descriptions.Item>
+        <Descriptions.Item label="Web auth client ID">{session.clientId}</Descriptions.Item>
         <Descriptions.Item label="Storage scope"><StatusTag value={session.storageScope} /></Descriptions.Item>
-        <Descriptions.Item label="LocalAuth path">{session.localAuthPath ?? 'RemoteAuth'}</Descriptions.Item>
-        <Descriptions.Item label="Recommended path">{session.recommendedLocalAuthPath ?? 'RemoteAuth'}</Descriptions.Item>
+        <Descriptions.Item label="Web LocalAuth path">{session.localAuthPath ?? 'Web RemoteAuth'}</Descriptions.Item>
+        <Descriptions.Item label="Recommended Web path">{session.recommendedLocalAuthPath ?? 'Web RemoteAuth'}</Descriptions.Item>
       </Descriptions>
       {session.message ? <Typography.Text type="secondary">{session.message}</Typography.Text> : null}
     </Space>

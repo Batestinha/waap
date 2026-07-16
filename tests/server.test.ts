@@ -70,8 +70,8 @@ describe('app server runtime admin actions', () => {
     const server = createServer({
       config: config({ ENABLE_WHATSAPP_RUNTIME: true }),
       runtimeStatus: () => ({
-        runtime: 'whatsapp-web.js',
-        transport: webTransportStatus(false),
+        runtime: 'whatsmeow',
+        transport: whatsmeowTransportStatus(false),
         whatsAppSessionId: 'test-account',
         runtimeBindingId: 'test-binding',
         botProfileId: 'test-bot',
@@ -96,7 +96,7 @@ describe('app server runtime admin actions', () => {
     expect(response.statusCode).toBe(503);
     expect(response.json()).toMatchObject({
       ok: false,
-      runtime: 'whatsapp-web.js',
+      runtime: 'whatsmeow',
       state: 'starting'
     });
     expect(response.json()).not.toHaveProperty('pairingCode');
@@ -109,8 +109,8 @@ describe('app server runtime admin actions', () => {
     const server = createServer({
       config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token', ENABLE_WHATSAPP_RUNTIME: true }),
       runtimeStatus: () => ({
-        runtime: 'whatsapp-web.js',
-        transport: webTransportStatus(false),
+        runtime: 'whatsmeow',
+        transport: whatsmeowTransportStatus(false),
         whatsAppSessionId: 'test-account',
         runtimeBindingId: 'test-binding',
         botProfileId: 'test-bot',
@@ -188,14 +188,14 @@ describe('app server runtime admin actions', () => {
   });
 });
 
-function webTransportStatus(ready: boolean) {
+function whatsmeowTransportStatus(ready: boolean) {
   return {
-    mode: 'web' as const,
-    ...(ready ? { activeProviderId: 'web' as const } : {}),
+    mode: 'whatsmeow' as const,
+    ...(ready ? { activeProviderId: 'whatsmeow' as const } : {}),
     fallbackActive: false,
     components: [
       {
-        providerId: 'web' as const,
+        providerId: 'whatsmeow' as const,
         role: 'primary' as const,
         ready,
         connected: ready,
@@ -219,7 +219,7 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     WA_PAIRING_PHONE_NUMBER: '',
     WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
     WA_PAIRING_CODE_INTERVAL_MS: 180000,
-    WA_TRANSPORT_MODE: 'web',
+    WA_TRANSPORT_MODE: 'hybrid',
     WA_WHATSMEOW_DAEMON_URL: 'http://127.0.0.1:32145',
     WA_WHATSMEOW_DAEMON_COMMAND: '/usr/local/bin/wabp-whatsmeow-daemon',
     WA_WHATSMEOW_STORE_DSN: '',

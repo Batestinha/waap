@@ -155,6 +155,7 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'sendDocument',
   'downloadMedia',
   'deleteMessage',
+  'getCurrentBotWid',
   'syncChatHistory',
   'prepareChatHistoryForArchive',
   'getChatMessages',

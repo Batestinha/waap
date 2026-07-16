@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeWhatsAppMessage } from '../../src/platform/transport/normalizer';
+import { normalizeWhatsappWebMessage } from '../../src/platform/transport/whatsappWebNormalizer';
 
-describe('normalizeWhatsAppMessage', () => {
+describe('normalizeWhatsappWebMessage', () => {
   it('preserves existing core message fields', () => {
-    const message = normalizeWhatsAppMessage({
+    const message = normalizeWhatsappWebMessage({
       id: { _serialized: 'msg-1' },
       from: 'group@g.us',
       author: 'user@c.us',
@@ -28,7 +28,7 @@ describe('normalizeWhatsAppMessage', () => {
   });
 
   it('synthesizes serialized group message ids from WhatsApp key parts', () => {
-    const message = normalizeWhatsAppMessage({
+    const message = normalizeWhatsappWebMessage({
       id: {
         id: 'ACD8DD3DC36FEBC7D5D989D260083F40',
         fromMe: false,
@@ -49,7 +49,7 @@ describe('normalizeWhatsAppMessage', () => {
   });
 
   it('normalizes object-shaped mentioned IDs from fetched history', () => {
-    const message = normalizeWhatsAppMessage({
+    const message = normalizeWhatsappWebMessage({
       id: { _serialized: 'msg-with-mentions' },
       from: 'group@g.us',
       author: 'user@c.us',
@@ -67,7 +67,7 @@ describe('normalizeWhatsAppMessage', () => {
   });
 
   it('extracts links and lowercases hostnames', () => {
-    const message = normalizeWhatsAppMessage({
+    const message = normalizeWhatsappWebMessage({
       from: 'group@g.us',
       author: 'user@c.us',
       body: 'Read https://Example.COM/path?a=1 and www.OpenAI.com/docs.'
@@ -88,7 +88,7 @@ describe('normalizeWhatsAppMessage', () => {
   });
 
   it('sets forwarded and media metadata when available', () => {
-    const message = normalizeWhatsAppMessage({
+    const message = normalizeWhatsappWebMessage({
       from: 'group@g.us',
       author: 'user@c.us',
       body: '',
@@ -104,7 +104,7 @@ describe('normalizeWhatsAppMessage', () => {
   });
 
   it('builds display text and safe payloads for structured non-text messages', () => {
-    const location = normalizeWhatsAppMessage({
+    const location = normalizeWhatsappWebMessage({
       from: 'group@g.us',
       author: 'user@c.us',
       type: 'location',
@@ -127,7 +127,7 @@ describe('normalizeWhatsAppMessage', () => {
   });
 
   it('preserves native history provenance on imported messages', () => {
-    const message = normalizeWhatsAppMessage({
+    const message = normalizeWhatsappWebMessage({
       id: { _serialized: 'history-msg-1' },
       from: 'group@g.us',
       author: 'user@c.us',

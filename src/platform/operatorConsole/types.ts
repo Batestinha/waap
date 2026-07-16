@@ -243,7 +243,7 @@ export interface RuntimeQrCodeStatus {
   matrix: string[];
 }
 
-export type TransportRuntimeMode = 'mock' | 'web' | 'whatsmeow' | 'hybrid';
+export type TransportRuntimeMode = 'mock' | 'whatsmeow' | 'hybrid';
 export type TransportProviderRuntimeId = 'mock' | 'web' | 'whatsmeow';
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
 export type TransportProviderState = 'ready' | 'starting' | 'unavailable' | 'disconnected' | 'mock';
@@ -268,7 +268,7 @@ export interface TransportStatusSnapshot {
 
 export interface BotRuntimeConnectionStatus {
   ok: boolean;
-  runtime: 'whatsapp-web.js' | 'whatsmeow' | 'hybrid' | 'mock';
+  runtime: 'whatsmeow' | 'hybrid' | 'mock';
   transport: TransportStatusSnapshot;
   whatsAppSessionId: string;
   runtimeBindingId: string;

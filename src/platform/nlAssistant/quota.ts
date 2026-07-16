@@ -6,11 +6,10 @@ import type { AssistantConfig, AssistantQuotaConfig } from './config';
 import type { AssistantPlane } from './context';
 import type { TranslateFn } from '../i18n';
 import { ensureRuntimeBinding, resolveBotProfileId, resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
-import type { AssistantAuditRecord } from './audit';
+import type { AssistantAuditRecord, AssistantChatSurface, AssistantInvocationKind, AssistantThreadRole } from './audit';
 
 const globalScopeKey = '__global__';
 
-export type AssistantQuotaSource = 'command' | 'mention' | 'private';
 export type AssistantQuotaPeriodKind = 'day' | 'month';
 export type AssistantQuotaDimensionKind = 'account-day' | 'account-month' | 'scope-day';
 
@@ -162,7 +161,9 @@ export async function checkAssistantQuota(input: {
   config: AssistantConfig;
   actorWid: string;
   scopeId: string;
-  source: AssistantQuotaSource;
+  invocation: AssistantInvocationKind;
+  chatSurface: AssistantChatSurface;
+  threadRole: AssistantThreadRole;
   plane?: AssistantPlane | undefined;
   translate?: TranslateFn | undefined;
   store?: AssistantQuotaStore | undefined;
@@ -194,7 +195,9 @@ export async function checkAssistantQuota(input: {
       text: quotaBlockedText(provider, reservation.blocked, input.plane ?? 'platform_admin', input.translate),
       auditRecords: [quotaAuditRecord('assistant.quota.blocked', {
         quotaKey: input.quotaKey,
-        source: input.source,
+        invocation: input.invocation,
+        chatSurface: input.chatSurface,
+        threadRole: input.threadRole,
         provider,
         identityId: reservation.identityId,
         observation: reservation.blocked
@@ -210,14 +213,18 @@ export async function checkAssistantQuota(input: {
     auditRecords: [
       quotaAuditRecord('assistant.quota.recorded', {
         quotaKey: input.quotaKey,
-        source: input.source,
+        invocation: input.invocation,
+        chatSurface: input.chatSurface,
+        threadRole: input.threadRole,
         provider,
         identityId: reservation.identityId,
         records: reservation.records
       }),
       ...reservation.overLimit.map((observation) => quotaAuditRecord('assistant.quota.audit_over_limit', {
         quotaKey: input.quotaKey,
-        source: input.source,
+        invocation: input.invocation,
+        chatSurface: input.chatSurface,
+        threadRole: input.threadRole,
         provider,
         identityId: reservation.identityId,
         observation
@@ -335,7 +342,9 @@ function quotaAuditRecord(
   action: string,
   input: {
     quotaKey: string;
-    source: AssistantQuotaSource;
+    invocation: AssistantInvocationKind;
+    chatSurface: AssistantChatSurface;
+    threadRole: AssistantThreadRole;
     provider: string;
     identityId: string;
     records?: AssistantQuotaUsageRecord[] | undefined;
@@ -350,7 +359,9 @@ function quotaAuditRecord(
       provider: input.provider
     },
     metadataJson: {
-      source: input.source,
+      invocation: input.invocation,
+      chatSurface: input.chatSurface,
+      threadRole: input.threadRole,
       ...(input.records ? { records: input.records.map(usageAuditRecord) } : {}),
       ...(input.observation ? { observation: usageAuditRecord(input.observation) } : {})
     }

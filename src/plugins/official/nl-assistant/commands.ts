@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
-import { commandText, groupPluginCommand, parseBoolean, parseUserReference, requireOfficialCommandRuntime, requireScopeId } from '../shared';
+import { groupPluginCommand, parseBoolean, parseUserReference, requireOfficialCommandRuntime, requireScopeId } from '../shared';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import {
   assistantQuotaConfigSchema,
@@ -21,7 +21,6 @@ import {
   type PendingAssistantToolExecution
 } from './execution';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
-import { askAssistant } from './service';
 
 const pluginId = 'official.nl-assistant';
 
@@ -156,153 +155,6 @@ export function registerAssistantCommands(
     };
   });
 
-  router.register('assistant', 'ask', groupPluginCommand(pluginId, {
-    mutation: 'none',
-    auditAction: 'assistant.ask'
-  }), async (ctx) => {
-    const question = commandText(ctx);
-    if (!question) {
-      return { handled: true, text: ctx.t('official.nl-assistant.usageAsk') };
-    }
-    const scopeId = requireScopeId(ctx);
-    const config = parseAssistantConfig(await runtime.configFor(scopeId, ctx.message.senderWid));
-    if (question.length > config.maxQuestionLength) {
-      return {
-        handled: true,
-        text: ctx.t('official.nl-assistant.questionTooLong', {
-          limit: String(config.maxQuestionLength)
-        })
-      };
-    }
-
-    const result = await askAssistant({
-      message: ctx.message,
-      actor: ctx.actor ?? {
-        wid: ctx.message.senderWid,
-        aliases: [ctx.message.senderWid],
-        fromMe: ctx.message.fromMe
-      },
-      scopeId,
-      ...(ctx.groupId ? { groupId: ctx.groupId } : {}),
-      ...(ctx.groupWid ? { groupWid: ctx.groupWid } : {}),
-      ...(ctx.managementMode ? { managementMode: ctx.managementMode } : {}),
-      config,
-      plane: 'managed_group',
-      source: 'command',
-      question,
-      runtime: {
-        config: context.config,
-        flowEngine: context.flowEngine,
-        ephemeralStore: runtime.ephemeralStore,
-        ...(runtime.mediaStore ? { mediaStore: runtime.mediaStore } : {}),
-        ...(context.executeCommand ? { executeCommand: context.executeCommand } : {}),
-        commandInventory: () => context.commandInventory?.() ?? context.router.listCommands(),
-        ...(context.catalog ? { catalog: context.catalog } : {}),
-        ...(context.botCapabilitiesFor ? { botCapabilitiesFor: context.botCapabilitiesFor } : {}),
-        ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
-        ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
-        ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
-        ...(context.assistantRunRegistry ? { runRegistry: context.assistantRunRegistry } : {}),
-        ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
-        ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
-        ...(runtime.sendAssistantStatusText ? { sendStatusText: runtime.sendAssistantStatusText } : {}),
-        resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
-        translateResolvedLocale: (locale) => context.i18n.translator(locale.locale, locale.languagePackScopes)
-      },
-      model: options.model,
-      quotaStore: options.quotaStore,
-      now: options.now?.()
-    });
-
-    return {
-      handled: true,
-      text: result.text,
-      response: { kind: 'text', text: result.text, quotedMessageId: ctx.message.id },
-      pluginActions: result.pluginActions
-    };
-  });
-
-  router.register('assistant', 'platform', {
-    plane: 'bot_admin',
-    interaction: 'private_same_chat',
-    pluginId,
-    requiredAccessPlane: 'bot_admin',
-    permission: 'ops.read',
-    mutation: 'none',
-    auditAction: 'assistant.platform',
-    assistant: {
-      summary: 'Ask platform-admin operations questions using curated platform context.',
-      intentTags: ['assistant', 'platform', 'ops'],
-      executable: false,
-      requiresConfirmation: false
-    },
-    help: {
-      familyKey: 'official.nl-assistant.help.family',
-      descriptionKey: 'official.nl-assistant.help.command',
-      usage: '/assistant platform <question>'
-    }
-  }, async (ctx) => {
-    const question = commandText(ctx);
-    if (!question) {
-      return { handled: true, text: ctx.t('official.nl-assistant.usagePlatform') };
-    }
-    const scopeId = requireScopeId(ctx);
-    const config = parseAssistantConfig(await runtime.configFor(scopeId, ctx.message.senderWid));
-    if (question.length > config.maxQuestionLength) {
-      return {
-        handled: true,
-        text: ctx.t('official.nl-assistant.questionTooLong', {
-          limit: String(config.maxQuestionLength)
-        })
-      };
-    }
-
-    const result = await askAssistant({
-      message: ctx.message,
-      actor: ctx.actor ?? {
-        wid: ctx.message.senderWid,
-        aliases: [ctx.message.senderWid],
-        fromMe: ctx.message.fromMe
-      },
-      scopeId,
-      ...(ctx.groupId ? { groupId: ctx.groupId } : {}),
-      ...(ctx.groupWid ? { groupWid: ctx.groupWid } : {}),
-      ...(ctx.managementMode ? { managementMode: ctx.managementMode } : {}),
-      config,
-      plane: 'platform_admin',
-      source: 'command',
-      question,
-      runtime: {
-        config: context.config,
-        flowEngine: context.flowEngine,
-        ephemeralStore: runtime.ephemeralStore,
-        ...(runtime.mediaStore ? { mediaStore: runtime.mediaStore } : {}),
-        ...(context.executeCommand ? { executeCommand: context.executeCommand } : {}),
-        commandInventory: () => context.commandInventory?.() ?? context.router.listCommands(),
-        ...(context.catalog ? { catalog: context.catalog } : {}),
-        ...(context.botCapabilitiesFor ? { botCapabilitiesFor: context.botCapabilitiesFor } : {}),
-        ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
-        ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
-        ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
-        ...(context.assistantRunRegistry ? { runRegistry: context.assistantRunRegistry } : {}),
-        ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
-        ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
-        ...(runtime.sendAssistantStatusText ? { sendStatusText: runtime.sendAssistantStatusText } : {}),
-        resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
-        translateResolvedLocale: (locale) => context.i18n.translator(locale.locale, locale.languagePackScopes)
-      },
-      model: options.model,
-      quotaStore: options.quotaStore,
-      now: options.now?.()
-    });
-
-    return {
-      handled: true,
-      text: result.text,
-      response: { kind: 'text', text: result.text, quotedMessageId: ctx.message.id },
-      pluginActions: result.pluginActions
-    };
-  });
 }
 
 function statusPlaceholders(config: AssistantConfig): Record<string, string> {
@@ -389,7 +241,9 @@ async function toolContextFromPending(
     appConfig: context.config,
     assistantConfig: config,
     plane: pending.plane,
-    source: pending.source,
+    invocation: pending.invocation,
+    chatSurface: pending.chatSurface,
+    threadRole: pending.threadRole,
     message: pending.message,
     actor: {
       wid: pending.actorWid,

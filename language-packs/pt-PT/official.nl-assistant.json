@@ -16,8 +16,6 @@
   "official.nl-assistant.quotaBlocked.member.accountMonth.zero": "O teu limite mensal pessoal não está a permitir novos pedidos ao assistente neste momento.",
   "official.nl-assistant.quotaBlocked.member.scopeDay.limit": "O limite diário partilhado deste grupo foi atingido ({limit} por dia).",
   "official.nl-assistant.quotaBlocked.member.scopeDay.zero": "O limite diário partilhado deste grupo não está a permitir novos pedidos ao assistente neste momento.",
-  "official.nl-assistant.usageAsk": "Utilização: /assistant ask <pergunta>",
-  "official.nl-assistant.usagePlatform": "Utilizacao: /assistant platform <pergunta>",
   "official.nl-assistant.usageConfig": "Utilização: /assistant config [key=value ...]",
   "official.nl-assistant.usageQuota": "Utilização: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear",
   "official.nl-assistant.invalidQuotaConfig": "Configuracao de quota do assistente invalida: {reason}",

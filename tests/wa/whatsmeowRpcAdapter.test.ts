@@ -73,6 +73,27 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.sendText('user@c.us', 'hello')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
   });
 
+  it('normalizes whatsmeow account JIDs to platform phone WIDs', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      providerId: 'whatsmeow',
+      ready: true,
+      connected: true,
+      userJid: '351920121402:25@s.whatsapp.net'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getCurrentBotWid()).resolves.toBe('351920121402@c.us');
+    await expect(adapter.getTransportStatus()).resolves.toMatchObject({
+      components: [
+        {
+          providerId: 'whatsmeow',
+          ready: true,
+          userWid: '351920121402@c.us'
+        }
+      ]
+    });
+  });
+
   it('returns pairing codes from the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ code: 'ABCD1234' }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -465,6 +486,23 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('normalizes ready event bot JIDs before notifying handlers', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onReady = vi.fn();
+
+    (adapter as unknown as { handlers: { onReady: typeof onReady } }).handlers = { onReady };
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'ready',
+      at: '2026-07-15T12:00:00.000Z',
+      botWid: '351920121402:25@s.whatsapp.net'
+    });
+
+    expect(onReady).toHaveBeenCalledWith('351920121402@c.us');
+  });
+
   it('emits daemon participant lifecycle events to handlers', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -508,6 +546,7 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(provider.capabilities.has('downloadMedia')).toBe(true);
     expect(provider.capabilities.has('getQuotedMessageChain')).toBe(true);
     expect(provider.capabilities.has('deleteMessage')).toBe(true);
+    expect(provider.capabilities.has('getCurrentBotWid')).toBe(true);
   });
 });
 
@@ -600,7 +639,7 @@ function config(): AppConfig {
     WA_PAIRING_PHONE_NUMBER: '',
     WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
     WA_PAIRING_CODE_INTERVAL_MS: 180000,
-    WA_TRANSPORT_MODE: 'web',
+    WA_TRANSPORT_MODE: 'hybrid',
     WA_WHATSMEOW_DAEMON_URL: 'http://127.0.0.1:32145',
     WA_WHATSMEOW_DAEMON_COMMAND: '/usr/local/bin/wabp-whatsmeow-daemon',
     WA_WHATSMEOW_STORE_DSN: '',

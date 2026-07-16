@@ -1,6 +1,5 @@
 import type { AppConfig } from '../config/runtimeConfig';
 import {
-  TRANSPORT_METHOD_NAMES,
   WEB_FEATURE_TRANSPORT_METHOD_NAMES,
   WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES,
   WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES,
@@ -23,11 +22,6 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       options.mockGroups ?? []
     );
   }
-  if (config.WA_TRANSPORT_MODE === 'whatsmeow') {
-    return createTransportRouter([
-      createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'full', 'daemon')
-    ], { mode: 'whatsmeow' });
-  }
   if (config.WA_TRANSPORT_MODE === 'hybrid') {
     return createTransportRouter([
       createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'full', 'hybrid'),
@@ -35,17 +29,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     ], { mode: 'hybrid' });
   }
   return createTransportRouter([
-    createWebPrimaryTransportProvider(new WhatsappWebJsAdapter(config))
-  ], { mode: 'web' });
-}
-
-export function createWebPrimaryTransportProvider(adapter: TransportAdapter): TransportProviderBinding {
-  return {
-    id: 'web',
-    adapter,
-    capabilities: transportCapabilitySet(TRANSPORT_METHOD_NAMES),
-    eventMode: 'full'
-  };
+    createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'full', 'daemon')
+  ], { mode: 'whatsmeow' });
 }
 
 export function createWebFeatureTransportProvider(adapter: TransportAdapter): TransportProviderBinding {

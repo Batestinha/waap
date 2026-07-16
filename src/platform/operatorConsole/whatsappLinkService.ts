@@ -338,7 +338,15 @@ export class OperatorConsoleWhatsAppLinkService {
   private spawnLinker(sessionId: string, mode: 'link' | 'unlink'): ChildProcess {
     const script = path.join(__dirname, '../../runtime/sessionLinker/main.js');
     const localAuthPath = whatsappSessionLocalAuthPath(sessionId);
-    ensureLocalAuthPathWritable(localAuthPath, sessionId);
+    try {
+      ensureLocalAuthPathWritable(localAuthPath, sessionId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      void this.appendLog(
+        sessionId,
+        `Unable to prepare Web feature LocalAuth directory ${localAuthPath}; continuing with whatsmeow-owned linking: ${message}`
+      ).catch(() => undefined);
+    }
     const runtimeEnv = runtimeUserChildEnvironment();
     return fork(script, [], {
       cwd: this.config.repoRoot,

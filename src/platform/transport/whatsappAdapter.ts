@@ -4,7 +4,7 @@ import { logger } from '../logging/logger';
 import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './chromiumProfileLock';
 import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFactory';
 import { normalizeWhatsAppMessageId } from './messageIds';
-import { normalizeWhatsAppMessage } from './normalizer';
+import { normalizeWhatsappWebMessage } from './whatsappWebNormalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { recordTransportRawError } from './rawErrorLog';
@@ -410,7 +410,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   async getTransportStatus(): Promise<TransportStatusSnapshot> {
     const component = {
       providerId: 'web' as const,
-      role: 'primary' as const,
+      role: 'feature' as const,
       ready: this.readyDelivered,
       connected: Boolean(this.client),
       state: this.readyDelivered
@@ -421,8 +421,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       ...(this.readyDelivered ? { userWid: await this.getCurrentBotWid().catch(() => undefined) } : {})
     };
     return {
-      mode: 'web',
-      ...(this.readyDelivered ? { activeProviderId: 'web' as const } : {}),
+      mode: 'hybrid',
       fallbackActive: false,
       components: [component]
     };
@@ -2015,7 +2014,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   private async normalizeMessage(message: any) {
-    return normalizeWhatsAppMessage(message, {
+    return normalizeWhatsappWebMessage(message, {
       currentBotWid: await this.getCurrentBotWid()
     });
   }

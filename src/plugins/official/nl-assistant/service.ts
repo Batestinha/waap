@@ -16,14 +16,16 @@ import {
   throwIfAborted,
   type AssistantRunRegistry,
   type AssistantConfig,
-  type AssistantInteractionSource,
+  type AssistantChatSurface,
   type AssistantModel,
   type AssistantPlane,
   type AssistantPlatformContext,
   type AssistantConversationContext,
+  type AssistantInvocationKind,
   type AssistantQuotaStore,
   type AssistantTool,
-  type AssistantToolContext
+  type AssistantToolContext,
+  type AssistantThreadRole
 } from '../../../platform/nlAssistant';
 import type { AppConfig } from '../../../platform/config/runtimeConfig';
 import { logger } from '../../../platform/logging/logger';
@@ -77,6 +79,8 @@ export interface AssistantConversationRuntime {
     actor?: MessageActor | undefined;
     text?: string | undefined;
     source: string;
+    invocation?: AssistantInvocationKind | undefined;
+    chatSurface?: AssistantChatSurface | undefined;
     storeText?: boolean | undefined;
   }) => Promise<void>) | undefined;
   resolveLocale?: ((input: LocaleResolutionContext) => Promise<ResolvedLocale>) | undefined;
@@ -97,7 +101,8 @@ export interface AssistantConversationInput {
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   plane: AssistantPlane;
-  source: AssistantInteractionSource;
+  invocation: AssistantInvocationKind;
+  chatSurface: AssistantChatSurface;
   question: string;
   config: AssistantConfig;
   runtime: AssistantConversationRuntime;
@@ -123,7 +128,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     scopeId: input.scopeId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
     ...(input.groupWid ? { groupWid: input.groupWid } : {}),
-    source: input.source,
+    source: assistantRequestSource(input),
     question: input.question,
     startedAt: input.now ?? input.message.timestamp
   });
@@ -180,7 +185,7 @@ async function askAssistantWithSignal(
   const translate = responseLocale && input.runtime.translateResolvedLocale
     ? input.runtime.translateResolvedLocale(responseLocale)
     : undefined;
-  const quoteThread = input.isQuoteReplyToBot && input.message.quotedMsgId && input.runtime.resolveQuoteThread
+  const quoteThread = input.invocation === 'quote' && input.message.quotedMsgId && input.runtime.resolveQuoteThread
     ? await input.runtime.resolveQuoteThread({
         scopeId: input.scopeId,
         message: input.message,
@@ -240,7 +245,9 @@ async function askAssistantWithSignal(
     config: assistantConfig,
     actorWid: input.actor.wid,
     scopeId: input.scopeId,
-    source: input.source,
+    invocation: input.invocation,
+    chatSurface: input.chatSurface,
+    threadRole: assistantThreadRole(input.invocation),
     plane: input.plane,
     ...(translate ? { translate } : {}),
     ...(input.quotaStore ? { store: input.quotaStore } : {}),
@@ -260,8 +267,10 @@ async function askAssistantWithSignal(
     role: 'user',
     actor: input.actor,
     text: input.question,
-    source: input.source,
-    storeText: assistantConfig.audit.storeQuestionText
+    source: assistantRequestSource(input),
+    invocation: input.invocation,
+    chatSurface: input.chatSurface,
+    storeText: true
   });
   throwIfAborted(signal);
 
@@ -269,7 +278,9 @@ async function askAssistantWithSignal(
     appConfig: input.runtime.config,
     assistantConfig,
     plane: input.plane,
-    source: input.source,
+    invocation: input.invocation,
+    chatSurface: input.chatSurface,
+    threadRole: assistantThreadRole(input.invocation),
     ...(signal ? { signal } : {}),
     message: input.message,
     actor: input.actor,
@@ -304,7 +315,9 @@ async function askAssistantWithSignal(
         call,
         config: assistantConfig,
         plane: input.plane,
-        source: input.source,
+        invocation: input.invocation,
+        chatSurface: input.chatSurface,
+        threadRole: assistantThreadRole(input.invocation),
         message: input.message,
         actor: input.actor,
         scopeId: input.scopeId,
@@ -328,7 +341,9 @@ async function askAssistantWithSignal(
     pluginActions: [
       ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
       assistantAuditRecordToPluginAction(assistantInteractionAuditRecord({
-        source: input.source,
+        invocation: input.invocation,
+        chatSurface: input.chatSurface,
+        threadRole: assistantThreadRole(input.invocation),
         decisionKind: result.kind,
         question: input.question,
         config: assistantConfig,
@@ -342,6 +357,14 @@ async function askAssistantWithSignal(
 
 function actorWids(actor: MessageActor): string[] {
   return [...new Set([actor.wid, ...actor.aliases].filter(Boolean))];
+}
+
+function assistantThreadRole(invocation: AssistantInvocationKind): AssistantThreadRole {
+  return invocation === 'quote' ? 'continuation' : 'starter';
+}
+
+function assistantRequestSource(input: AssistantConversationInput): string {
+  return input.chatSurface + ':' + input.invocation;
 }
 
 async function resolveAssistantResponseLocale(
@@ -419,7 +442,8 @@ async function assistantFailureResult(
     error,
     pluginId,
     scopeId: input.scopeId,
-    source: input.source,
+    invocation: input.invocation,
+    chatSurface: input.chatSurface,
     messageId: input.message.id
   }, 'Assistant request failed');
   const translate = await resolveAssistantTranslate(input);
@@ -432,7 +456,9 @@ async function assistantFailureResult(
     ) || 'I could not complete that assistant request. Please try again later.',
     pluginActions: [
       assistantAuditRecordToPluginAction(assistantFailureAuditRecord({
-        source: input.source,
+        invocation: input.invocation,
+        chatSurface: input.chatSurface,
+        threadRole: assistantThreadRole(input.invocation),
         question: input.question,
         config: input.config,
         error

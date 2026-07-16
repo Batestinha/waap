@@ -23,6 +23,7 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
@@ -89,11 +90,12 @@ type Server struct {
 	config Config
 	broker *Broker
 
-	mu        sync.Mutex
-	container *sqlstore.Container
-	client    *whatsmeow.Client
-	started   bool
-	messages  map[string][]journalMessage
+	mu                    sync.Mutex
+	container             *sqlstore.Container
+	client                *whatsmeow.Client
+	started               bool
+	messages              map[string][]journalMessage
+	placeholderRerequests map[string]time.Time
 }
 
 type journalMessage struct {
@@ -104,9 +106,10 @@ type journalMessage struct {
 
 func NewServer(config Config) *Server {
 	return &Server{
-		config:   config,
-		broker:   NewBroker(),
-		messages: map[string][]journalMessage{},
+		config:                config,
+		broker:                NewBroker(),
+		messages:              map[string][]journalMessage{},
+		placeholderRerequests: map[string]time.Time{},
 	}
 }
 
@@ -185,7 +188,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.client != nil && s.client.Store != nil {
 		if s.client.Store.ID != nil {
-			response.UserJID = s.client.Store.ID.String()
+			response.UserJID = platformUserWid(*s.client.Store.ID)
 		}
 		if !s.client.Store.LID.IsEmpty() {
 			response.LID = s.client.Store.LID.String()
@@ -562,8 +565,9 @@ func (s *Server) handleContactAliases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	aliases := jidAliasStrings(wid)
-	if wid.Server == types.DefaultUserServer {
-		if lid, err := client.Store.LIDs.GetLIDForPN(r.Context(), wid); err == nil && !lid.IsEmpty() {
+	pnLookup := pnLookupJID(wid)
+	if !pnLookup.IsEmpty() {
+		if lid, err := client.Store.LIDs.GetLIDForPN(r.Context(), pnLookup); err == nil && !lid.IsEmpty() {
 			aliases = appendUniqueStrings(aliases, jidAliasStrings(lid)...)
 		}
 	} else if wid.Server == types.HiddenUserServer {
@@ -893,7 +897,7 @@ func (s *Server) Start(ctx context.Context) error {
 		_ = container.Close()
 		return fmt.Errorf("load whatsmeow device: %w", err)
 	}
-	client := whatsmeow.NewClient(device, nil)
+	client := whatsmeow.NewClient(device, waLog.Stdout("Whatsmeow", "WARN", false))
 	client.AddEventHandler(s.handleWhatsmeowEvent)
 	if err := client.Connect(); err != nil {
 		_ = container.Close()
@@ -955,7 +959,7 @@ func (s *Server) health() rpc.HealthResponse {
 	}
 	if s.client != nil && s.client.Store != nil {
 		if s.client.Store.ID != nil {
-			response.UserJID = s.client.Store.ID.String()
+			response.UserJID = platformUserWid(*s.client.Store.ID)
 		}
 		if !s.client.Store.LID.IsEmpty() {
 			response.LID = s.client.Store.LID.String()
@@ -1023,7 +1027,7 @@ func (s *Server) currentBotWid() string {
 	if s.client == nil || s.client.Store == nil || s.client.Store.ID == nil {
 		return ""
 	}
-	return s.client.Store.ID.String()
+	return platformUserWid(*s.client.Store.ID)
 }
 
 func (s *Server) currentBotAliasJIDs() []types.JID {
@@ -1239,6 +1243,9 @@ func (s *Server) storeMessage(event *events.Message, history bool) (rpc.Normaliz
 	if normalized.ID == "" || normalized.ChatID == "" {
 		return rpc.NormalizedMessage{}, false
 	}
+	if s.requestPlaceholderRerequest(event, normalized, history) {
+		return normalized, false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	existing := s.messages[normalized.ChatID]
@@ -1255,6 +1262,37 @@ func (s *Server) storeMessage(event *events.Message, history bool) (rpc.Normaliz
 	}
 	s.messages[normalized.ChatID] = existing
 	return normalized, true
+}
+
+func (s *Server) requestPlaceholderRerequest(event *events.Message, normalized rpc.NormalizedMessage, history bool) bool {
+	if !isPlaceholderRerequestCandidate(event, normalized, history) {
+		return false
+	}
+	now := time.Now()
+	s.mu.Lock()
+	client := s.client
+	if client == nil {
+		s.mu.Unlock()
+		return false
+	}
+	if last, ok := s.placeholderRerequests[normalized.ID]; ok && now.Sub(last) < 2*time.Minute {
+		s.mu.Unlock()
+		return true
+	}
+	s.placeholderRerequests[normalized.ID] = now
+	s.mu.Unlock()
+
+	info := event.Info
+	go client.DangerousInternals().ImmediateRequestMessageFromPhone(context.Background(), &info)
+	return true
+}
+
+func isPlaceholderRerequestCandidate(event *events.Message, normalized rpc.NormalizedMessage, history bool) bool {
+	return event != nil &&
+		!history &&
+		!normalized.FromMe &&
+		normalized.Type == "chat" &&
+		isEmptyOrPlaceholderBody(normalized.Body)
 }
 
 func (s *Server) storeOutboundMessage(chat types.JID, messageID types.MessageID, raw *waE2E.Message) {
@@ -1512,10 +1550,10 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string,
 	if senderWid == "" && event.Info.IsFromMe {
 		senderWid = currentBotWid
 	}
-	body := messageBody(event.Message)
+	body := normalizedMessageBody(event)
 	messageType := messageType(event)
 	media, mediaMimeType := messageMedia(event.Message)
-	contextInfo := messageContextInfo(event.Message)
+	contextInfo := normalizedMessageContextInfo(event)
 	context := "private"
 	if event.Info.IsGroup || strings.HasSuffix(chatID, "@g.us") {
 		context = "group"
@@ -1542,14 +1580,39 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string,
 		IsHistoryMessage:  history,
 		MediaMimeType:     mediaMimeType,
 		QuotedMsgID:       quotedMessageID(contextInfo, chatID, currentBotWids),
-		MentionedWIDs:     mentionedWIDs(contextInfo),
+		MentionedWIDs:     mentionedWIDs(contextInfo, currentBotWids, event.IsBotInvoke),
 		Context:           context,
 	}
+}
+
+func isEmptyOrPlaceholderBody(body string) bool {
+	switch strings.TrimSpace(body) {
+	case "", "[text]", "[unknown]":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizedMessageBody(event *events.Message) string {
+	if event == nil {
+		return ""
+	}
+	return firstNonEmpty(
+		messageBody(event.Message),
+		messageBody(event.RawMessage),
+		messageBody(event.SourceWebMsg.GetMessage()),
+	)
 }
 
 func messageBody(message *waE2E.Message) string {
 	if message == nil {
 		return ""
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if text := messageBody(wrapped); text != "" {
+			return text
+		}
 	}
 	if text := strings.TrimSpace(message.GetConversation()); text != "" {
 		return text
@@ -1612,7 +1675,27 @@ func messageType(event *events.Message) string {
 	if event == nil || event.Message == nil {
 		return "unknown"
 	}
-	message := event.Message
+	if kind := messageTypeForMessage(event.Message); kind != "unknown" {
+		return kind
+	}
+	if kind := messageTypeForMessage(event.RawMessage); kind != "unknown" {
+		return kind
+	}
+	if event.Info.Type != "" {
+		return event.Info.Type
+	}
+	return "unknown"
+}
+
+func messageTypeForMessage(message *waE2E.Message) string {
+	if message == nil {
+		return "unknown"
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if kind := messageTypeForMessage(wrapped); kind != "unknown" {
+			return kind
+		}
+	}
 	switch {
 	case message.GetConversation() != "":
 		return "chat"
@@ -1654,11 +1737,32 @@ func messageType(event *events.Message) string {
 		return "message_history_bundle"
 	case message.GetProtocolMessage() != nil:
 		return "protocol"
-	case event.Info.Type != "":
-		return event.Info.Type
 	default:
 		return "unknown"
 	}
+}
+
+func wrappedMessages(message *waE2E.Message) []*waE2E.Message {
+	if message == nil {
+		return nil
+	}
+	candidates := []*waE2E.Message{
+		message.GetDeviceSentMessage().GetMessage(),
+		message.GetBotInvokeMessage().GetMessage(),
+		message.GetEphemeralMessage().GetMessage(),
+		message.GetViewOnceMessage().GetMessage(),
+		message.GetViewOnceMessageV2().GetMessage(),
+		message.GetViewOnceMessageV2Extension().GetMessage(),
+		message.GetDocumentWithCaptionMessage().GetMessage(),
+		message.GetEditedMessage().GetMessage(),
+	}
+	wrapped := make([]*waE2E.Message, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate != nil {
+			wrapped = append(wrapped, candidate)
+		}
+	}
+	return wrapped
 }
 
 func pollCreation(message *waE2E.Message) *waE2E.PollCreationMessage {
@@ -1729,9 +1833,26 @@ func messageMedia(message *waE2E.Message) (*rpc.NormalizedMessageMediaMetadata, 
 	return nil, ""
 }
 
+func normalizedMessageContextInfo(event *events.Message) *waE2E.ContextInfo {
+	if event == nil {
+		return nil
+	}
+	for _, message := range []*waE2E.Message{event.Message, event.RawMessage, event.SourceWebMsg.GetMessage()} {
+		if contextInfo := messageContextInfo(message); contextInfo != nil {
+			return contextInfo
+		}
+	}
+	return nil
+}
+
 func messageContextInfo(message *waE2E.Message) *waE2E.ContextInfo {
 	if message == nil {
 		return nil
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if contextInfo := messageContextInfo(wrapped); contextInfo != nil {
+			return contextInfo
+		}
 	}
 	if extended := message.GetExtendedTextMessage(); extended != nil {
 		return extended.GetContextInfo()
@@ -1817,11 +1938,15 @@ func serializeMessageID(fromMe bool, chatID string, stanzaID string, participant
 	return fmt.Sprintf("%s_%s_%s", prefix, chatID, stanzaID)
 }
 
-func mentionedWIDs(contextInfo *waE2E.ContextInfo) []string {
-	if contextInfo == nil {
-		return []string{}
+func mentionedWIDs(contextInfo *waE2E.ContextInfo, currentBotWids []string, isBotInvoke bool) []string {
+	mentioned := []string{}
+	if contextInfo != nil {
+		mentioned = append(mentioned, contextInfo.GetMentionedJID()...)
 	}
-	return uniqueNonEmpty(contextInfo.GetMentionedJID())
+	if isBotInvoke {
+		mentioned = append(mentioned, currentBotWids...)
+	}
+	return uniqueNonEmpty(mentioned)
 }
 
 func extractMessageLinks(body string) []rpc.NormalizedMessageLink {
@@ -2252,7 +2377,37 @@ func jidAliases(jid types.JID) []types.JID {
 	aliases := []types.JID{}
 	aliases = appendUniqueJID(aliases, jid)
 	aliases = appendUniqueJID(aliases, jid.ToNonAD())
+	if jid.User != "" && jid.Server == types.DefaultUserServer {
+		aliases = appendUniqueJID(aliases, types.NewJID(jid.User, types.LegacyUserServer))
+	} else if jid.User != "" && jid.Server == types.LegacyUserServer {
+		aliases = appendUniqueJID(aliases, types.NewJID(jid.User, types.DefaultUserServer))
+	}
 	return aliases
+}
+
+func platformUserWid(jid types.JID) string {
+	if jid.IsEmpty() {
+		return ""
+	}
+	nonAD := jid.ToNonAD()
+	if nonAD.User != "" && nonAD.Server == types.DefaultUserServer {
+		return types.NewJID(nonAD.User, types.LegacyUserServer).String()
+	}
+	return nonAD.String()
+}
+
+func pnLookupJID(jid types.JID) types.JID {
+	if jid.IsEmpty() || jid.User == "" {
+		return types.EmptyJID
+	}
+	nonAD := jid.ToNonAD()
+	if nonAD.Server == types.DefaultUserServer {
+		return nonAD
+	}
+	if nonAD.Server == types.LegacyUserServer {
+		return types.NewJID(nonAD.User, types.DefaultUserServer)
+	}
+	return types.EmptyJID
 }
 
 func appendUniqueJIDAliases(aliases []types.JID, jid types.JID) []types.JID {

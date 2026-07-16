@@ -280,7 +280,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
         return false;
       }
       const command = commandForBody(ctx, input.body);
-      return ctx.source === 'mention' ||
+      return ctx.invocation === 'mention' ||
         ctx.assistantConfig.requireConfirmation ||
         !command ||
         command.dangerous ||

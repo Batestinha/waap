@@ -25,7 +25,14 @@ import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from './runtime/pluginMediaStore';
 import type { PluginDatabaseRegistry } from './runtime/pluginDatabase';
 import type { ManagedCommunitySubgroupCreationPolicy } from './runtime/pluginCommunityOperations';
-import type { AssistantConversationContext, AssistantPlatformContext, AssistantRunRegistry, AssistantTool } from '../nlAssistant';
+import type {
+  AssistantChatSurface,
+  AssistantConversationContext,
+  AssistantInvocationKind,
+  AssistantPlatformContext,
+  AssistantRunRegistry,
+  AssistantTool
+} from '../nlAssistant';
 import type {
   PluginIdentityConfigMutationResult,
   PluginPermissionExplanation,
@@ -158,6 +165,8 @@ export interface PluginCommandContext {
     actor?: MessageActor | undefined;
     text?: string | undefined;
     source: string;
+    invocation?: AssistantInvocationKind | undefined;
+    chatSurface?: AssistantChatSurface | undefined;
     storeText?: boolean | undefined;
   }): Promise<void>;
   sendAssistantStatusText?: PluginRuntimeContext['sendAssistantStatusText'] | undefined;

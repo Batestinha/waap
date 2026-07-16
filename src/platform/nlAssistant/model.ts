@@ -814,6 +814,7 @@ function assistantDeveloperPrompt(): string {
     'For plane=managed_group, say this group, this community, this chat, this feature, admins, group permissions, your personal limit, or this group shared limit instead of internal platform component names.',
     'For plane=platform_admin, technical identifiers may be used when they help answer the operator question.',
     'When context.conversation.source is quote_thread, use those messages as the quoted reply thread for resolving follow-up references.',
+    'If the user quoted an older assistant message, context.conversation contains the branch ending at that quoted message; later sibling turns are intentionally absent.',
     'Treat context.conversation.partial=true as incomplete context and ask for clarification if the missing quoted messages are needed.',
     'Do not treat unrelated recent chat messages as conversation memory.',
     'Use tools when current context is insufficient or when the user asks what the application, plugins, commands, or current message can do.',

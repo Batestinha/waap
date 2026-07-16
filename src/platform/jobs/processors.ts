@@ -149,7 +149,7 @@ async function main(): Promise<void> {
     explainPermission: (input) => pluginPolicy.explain(input)
   });
   await pluginEvents.initialize();
-  const startupRecovery = await recoverStartupJobs(queue);
+  const startupRecovery = await recoverStartupJobs(queue, prisma, config.RUNTIME_BINDING_ID);
   logger.info(startupRecovery, 'Startup job recovery completed');
   flowEngine.registerPromptHandler(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
     ownerManager.handleFlowPromptLock(lock, activeTransport)

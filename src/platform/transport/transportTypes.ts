@@ -197,10 +197,11 @@ export interface TransportPrivateProbeHealthReport {
   probes: TransportPrivateProbeStatus[];
 }
 
-export type TransportRuntimeMode = 'mock' | 'web' | 'whatsmeow' | 'hybrid';
+export type TransportRuntimeMode = 'mock' | 'whatsmeow' | 'hybrid';
 export type TransportProviderRuntimeId = 'mock' | 'web' | 'whatsmeow';
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
 export type TransportProviderState = 'ready' | 'starting' | 'unavailable' | 'disconnected' | 'mock';
+export type TransportMessageDecodeStatus = 'decoded' | 'undecoded-placeholder';
 
 export interface TransportProviderStatus {
   providerId: TransportProviderRuntimeId;
@@ -420,6 +421,8 @@ export interface NormalizedMessage {
   quotedMsgId?: string | undefined;
   mentionedWids: string[];
   context: ChatContext;
+  transportProviderId?: TransportProviderRuntimeId | undefined;
+  decodeStatus?: TransportMessageDecodeStatus | undefined;
   raw?: unknown | undefined;
 }
 

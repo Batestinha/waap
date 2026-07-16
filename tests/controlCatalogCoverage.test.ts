@@ -62,11 +62,11 @@ describe('operator console control catalog coverage', () => {
         type: 'enum',
         enum: expect.arrayContaining([
           expect.objectContaining({ value: 'hybrid' }),
-          expect.objectContaining({ value: 'whatsmeow' }),
-          expect.objectContaining({ value: 'web' })
+          expect.objectContaining({ value: 'whatsmeow' })
         ])
       }
     });
+    expect(control?.schema.type === 'enum' ? (control.schema.enum ?? []).map((entry) => entry.value) : []).not.toContain('web');
   });
 
   it('requires safety metadata for dangerous, mutable, sensitive, numeric, and enum controls', () => {

@@ -35,6 +35,11 @@ describe('ChatArchiveService', () => {
       { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
     ))
       .resolves.toMatchObject({ archived: false, reason: 'command-message' });
+    await expect(service.archiveMessageIfEligible(
+      message({ body: '[text]' }),
+      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
+    ))
+      .resolves.toMatchObject({ archived: false, reason: 'undecoded-placeholder' });
 
     const unmanagedService = new ChatArchiveService({
       groupRegistry: {
@@ -378,6 +383,7 @@ describe('ChatArchiveService', () => {
       message({ id: 'old-msg', body: 'old', timestamp: new Date('2026-06-11T09:00:00.000Z') }),
       message({ id: 'recent-msg', body: 'recent archive', timestamp: new Date('2026-06-12T09:30:00.000Z') }),
       message({ id: 'command-msg', body: '/skip', timestamp: new Date('2026-06-12T09:45:00.000Z') }),
+      message({ id: 'placeholder-msg', body: '[text]', displayText: '[text]', timestamp: new Date('2026-06-12T09:46:00.000Z') }),
       message({ id: 'other-chat-msg', chatId: 'other@g.us', body: 'other', timestamp: new Date('2026-06-12T09:50:00.000Z') })
     ]);
     const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: 'group@g.us' }));
@@ -393,11 +399,11 @@ describe('ChatArchiveService', () => {
       }
     )).resolves.toMatchObject({
       chatId: 'group@g.us',
-      fetched: 4,
-      considered: 2,
+      fetched: 5,
+      considered: 3,
       archived: 1,
-      skipped: 1,
-      skippedReasons: { 'command-message': 1 }
+      skipped: 2,
+      skippedReasons: { 'command-message': 1, 'undecoded-placeholder': 1 }
     });
     expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
       syncHistory: undefined,

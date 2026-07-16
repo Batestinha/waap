@@ -1607,8 +1607,7 @@ export class OperatorConsoleProfileService {
     try {
       ensureLocalAuthPathWritable(localAuthPath, metadata.whatsAppSessionId);
     } catch (error) {
-      this.appendProfileLog(envFile, `Unable to prepare LocalAuth directory ${localAuthPath}: ${error instanceof Error ? error.message : String(error)}`);
-      throw error;
+      this.appendProfileLog(envFile, `Unable to prepare WhatsApp Web LocalAuth directory ${localAuthPath}; continuing with whatsmeow-owned runtime startup: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -1922,7 +1921,7 @@ export class OperatorConsoleProfileService {
         localAuthPath: null,
         recommendedLocalAuthPath: null,
         relinkRequired: false,
-        message: 'RemoteAuth sessions are keyed by WhatsApp session id.'
+        message: 'WhatsApp Web feature-provider RemoteAuth is keyed by WhatsApp session id. Whatsmeow device state is stored separately in SQL.'
       };
     }
 
@@ -1941,8 +1940,8 @@ export class OperatorConsoleProfileService {
       recommendedLocalAuthPath,
       relinkRequired: false,
       message: storageScope === 'custom'
-        ? 'This runtime uses a custom LocalAuth path. The WhatsApp session is still keyed by WhatsApp session id.'
-        : 'WhatsApp session storage is keyed by WhatsApp session id.'
+        ? 'This runtime uses a custom WhatsApp Web LocalAuth path. Whatsmeow device state is stored separately in SQL.'
+        : 'Whatsmeow device state is stored in SQL. The WhatsApp Web LocalAuth path is keyed by WhatsApp session id.'
     };
   }
 
@@ -2155,7 +2154,7 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
     return false;
   }
   return value.ok === true &&
-    ['whatsapp-web.js', 'whatsmeow', 'hybrid', 'mock'].includes(String(value.runtime)) &&
+    ['whatsmeow', 'hybrid', 'mock'].includes(String(value.runtime)) &&
     isTransportStatusSnapshot(value.transport) &&
     typeof value.whatsAppSessionId === 'string' &&
     typeof value.botProfileId === 'string' &&
@@ -2168,7 +2167,7 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
 
 function isTransportStatusSnapshot(value: unknown): boolean {
   return isRecord(value) &&
-    ['mock', 'web', 'whatsmeow', 'hybrid'].includes(String(value.mode)) &&
+    ['mock', 'whatsmeow', 'hybrid'].includes(String(value.mode)) &&
     (value.activeProviderId === undefined || ['mock', 'web', 'whatsmeow'].includes(String(value.activeProviderId))) &&
     typeof value.fallbackActive === 'boolean' &&
     (value.fallbackReason === undefined || typeof value.fallbackReason === 'string') &&

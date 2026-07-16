@@ -4,7 +4,9 @@ import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { MessageActor } from '../../../platform/identity/messageActor';
 import type {
   AssistantConfig,
-  AssistantInteractionSource,
+  AssistantChatSurface,
+  AssistantInvocationKind,
+  AssistantThreadRole,
   AssistantPlane,
   AssistantTool,
   AssistantToolCall,
@@ -32,7 +34,9 @@ export interface AssistantToolExecutionInput {
   call: AssistantToolCall;
   config: AssistantConfig;
   plane: AssistantPlane;
-  source: AssistantInteractionSource;
+  invocation: AssistantInvocationKind;
+  chatSurface: AssistantChatSurface;
+  threadRole: AssistantThreadRole;
   message: NormalizedMessage;
   actor: MessageActor;
   scopeId: string;
@@ -61,7 +65,9 @@ export interface AssistantToolApprovalRuntime {
 export interface PendingAssistantToolExecution {
   id: string;
   plane: AssistantPlane;
-  source: AssistantInteractionSource;
+  invocation: AssistantInvocationKind;
+  chatSurface: AssistantChatSurface;
+  threadRole: AssistantThreadRole;
   calls: AssistantToolCall[];
   chatId: string;
   message: NormalizedMessage;
@@ -426,7 +432,7 @@ async function requiresApproval(
   if (tool.descriptor.approval === 'never') {
     return false;
   }
-  return input.source === 'mention' ||
+  return input.invocation === 'mention' ||
     input.config.requireConfirmation ||
     tool.descriptor.dangerous ||
     tool.descriptor.mutation === 'durable';
@@ -436,7 +442,9 @@ function pendingToolExecution(input: AssistantToolExecutionInput): PendingAssist
   return {
     id: randomUUID(),
     plane: input.plane,
-    source: input.source,
+    invocation: input.invocation,
+    chatSurface: input.chatSurface,
+    threadRole: input.threadRole,
     calls: [input.call],
     chatId: input.message.chatId,
     message: input.message,

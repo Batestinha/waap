@@ -53,7 +53,7 @@ async function main(): Promise<void> {
     ...process.env,
     ENABLE_WHATSAPP_RUNTIME: true,
     WA_AUTH_STRATEGY: process.env.WA_AUTH_STRATEGY || 'local',
-    WA_LOCAL_AUTH_PATH: process.env.WA_LOCAL_AUTH_PATH || '/app/data/wwebjs_auth',
+    WA_LOCAL_AUTH_PATH: process.env.WA_LOCAL_AUTH_PATH || '',
     WA_LINK_METHOD: 'qr',
     WA_PAIRING_CODE_INTERVAL_MS: process.env.WA_PAIRING_CODE_INTERVAL_MS || '180000'
   });

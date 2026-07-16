@@ -10,7 +10,7 @@ import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEpheme
 import type { PluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
 import type { PluginPermissionExplanation, PluginRuntimeCatalog } from '../pluginRuntime/runtime/pluginRuntimeContext';
 import type { GroupCapabilities, NormalizedMessage } from '../transport/transportTypes';
-import type { AssistantInteractionSource } from './audit';
+import type { AssistantChatSurface, AssistantInvocationKind, AssistantThreadRole } from './audit';
 import type { AssistantConfig } from './config';
 import type { AssistantContext, AssistantPlane } from './context';
 
@@ -33,7 +33,9 @@ export interface AssistantToolContext {
   appConfig: AppConfig;
   assistantConfig: AssistantConfig;
   plane: AssistantPlane;
-  source: AssistantInteractionSource;
+  invocation: AssistantInvocationKind;
+  chatSurface: AssistantChatSurface;
+  threadRole: AssistantThreadRole;
   signal?: AbortSignal | undefined;
   message: NormalizedMessage;
   actor: MessageActor;

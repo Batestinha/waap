@@ -1007,7 +1007,7 @@ function testConfig(): AppConfig {
     WA_PAIRING_PHONE_NUMBER: '',
     WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
     WA_PAIRING_CODE_INTERVAL_MS: 180000,
-    WA_TRANSPORT_MODE: 'web',
+    WA_TRANSPORT_MODE: 'hybrid',
     WA_WHATSMEOW_DAEMON_URL: 'http://127.0.0.1:32145',
     WA_WHATSMEOW_DAEMON_COMMAND: '/usr/local/bin/wabp-whatsmeow-daemon',
     WA_WHATSMEOW_STORE_DSN: '',

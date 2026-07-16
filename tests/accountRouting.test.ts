@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Prisma, WhatsAppAccountRouteKind, WhatsAppSessionRole } from '@prisma/client';
+import { WhatsAppAccountRouteKind, WhatsAppSessionRole } from '@prisma/client';
 import { WhatsAppAccountRoutingService } from '../src/platform/whatsapp/accountRouting';
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
@@ -56,6 +56,8 @@ describe('WhatsAppAccountRoutingService', () => {
       routedBotProfileId: 'gallery-profile',
       reason: 'workflow-lease-held'
     });
+    expect(db.runtimeLease.findUnique).toHaveBeenCalledOnce();
+    expect(db.runtimeLease.create).not.toHaveBeenCalled();
     expect(db.whatsAppAccountProcessingReceipt.create).not.toHaveBeenCalled();
   });
 });
@@ -64,10 +66,6 @@ function routingDbFixture(input: {
   routes: Array<{ kind: WhatsAppAccountRouteKind; matchValue: string; botProfileId: string }>;
   leaseHeld?: boolean | undefined;
 }) {
-  const uniqueError = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
-    code: 'P2002',
-    clientVersion: 'test'
-  });
   return {
     whatsAppSession: {
       findUnique: vi.fn(async () => ({
@@ -87,12 +85,8 @@ function routingDbFixture(input: {
       findFirst: vi.fn(async () => ({ botProfileId: 'fallback-profile' }))
     },
     runtimeLease: {
-      create: vi.fn(async () => {
-        if (input.leaseHeld) {
-          throw uniqueError;
-        }
-        return {};
-      }),
+      create: vi.fn(async () => ({})),
+      findUnique: vi.fn(async () => input.leaseHeld ? { id: 'lease-1' } : null),
       updateMany: vi.fn(async () => ({ count: input.leaseHeld ? 0 : 1 }))
     },
     whatsAppAccountProcessingReceipt: {

@@ -179,7 +179,7 @@ class TransportRouterCore {
   }
 
   private providersFor(methodName: TransportMethodName): TransportProviderBinding[] {
-    return this.providers.filter((provider) => {
+    const capable = this.providers.map((provider, index) => ({ provider, index })).filter(({ provider }) => {
       if (!provider.capabilities.has(methodName)) {
         return false;
       }
@@ -188,6 +188,13 @@ class TransportRouterCore {
       }
       return typeof provider.adapter[methodName] === 'function';
     });
+    if (this.mode !== 'hybrid') {
+      return capable.map(({ provider }) => provider);
+    }
+    const primaryCanHandle = capable.some(({ provider, index }) => this.providerRole(provider, index) !== 'feature');
+    return capable
+      .filter(({ provider, index }) => !primaryCanHandle || this.providerRole(provider, index) !== 'feature')
+      .map(({ provider }) => provider);
   }
 
   private async providerStatus(provider: TransportProviderBinding, index: number): Promise<TransportProviderStatus> {
@@ -302,5 +309,5 @@ function inferTransportRuntimeMode(providers: readonly TransportProviderBinding[
   if (hasWhatsmeow) {
     return 'whatsmeow';
   }
-  return 'web';
+  throw new Error('whatsmeow must be configured as the live WhatsApp transport owner. Web providers are feature-gap only.');
 }

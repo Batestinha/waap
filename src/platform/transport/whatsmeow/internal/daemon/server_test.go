@@ -11,7 +11,10 @@ import (
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
+
+	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 )
 
 func TestEventsStreamFlushesInitialComment(t *testing.T) {
@@ -90,9 +93,32 @@ func TestJIDAliasStringsIncludeNonDeviceForms(t *testing.T) {
 	want := []string{
 		"351920121402:25@s.whatsapp.net",
 		"351920121402@s.whatsapp.net",
+		"351920121402@c.us",
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("jidAliasStrings() = %#v, want %#v", got, want)
+	}
+}
+
+func TestPlatformUserWidUsesLegacyPhoneWidWithoutDevice(t *testing.T) {
+	jid, err := types.ParseJID("351920121402:25@s.whatsapp.net")
+	if err != nil {
+		t.Fatalf("ParseJID() error = %v", err)
+	}
+
+	if got := platformUserWid(jid); got != "351920121402@c.us" {
+		t.Fatalf("platformUserWid() = %q, want 351920121402@c.us", got)
+	}
+}
+
+func TestPNLookupJIDAcceptsLegacyPhoneWid(t *testing.T) {
+	jid, err := types.ParseJID("351920121402@c.us")
+	if err != nil {
+		t.Fatalf("ParseJID() error = %v", err)
+	}
+
+	if got := pnLookupJID(jid).String(); got != "351920121402@s.whatsapp.net" {
+		t.Fatalf("pnLookupJID() = %q, want 351920121402@s.whatsapp.net", got)
 	}
 }
 
@@ -137,5 +163,77 @@ func TestQuotedMessageIDRecognizesBareLIDBotAlias(t *testing.T) {
 	want := "true_120363425587996803@g.us_message-1_219606660714619@lid"
 	if got != want {
 		t.Fatalf("quotedMessageID() = %q, want %q", got, want)
+	}
+}
+
+func TestNormalizeMessageRecoversBotInvokeTextAndMention(t *testing.T) {
+	inner := &waE2E.Message{
+		ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+			Text: proto.String("tudo ok?"),
+			ContextInfo: &waE2E.ContextInfo{
+				MentionedJID: []string{"219606660714619@lid"},
+			},
+		},
+	}
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:    types.NewJID("120363425587996803", types.GroupServer),
+				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				IsGroup: true,
+			},
+			ID:        "message-1",
+			Timestamp: time.Date(2026, 7, 16, 10, 11, 39, 0, time.UTC),
+			Type:      "chat",
+		},
+		Message:     &waE2E.Message{},
+		RawMessage:  &waE2E.Message{BotInvokeMessage: &waE2E.FutureProofMessage{Message: inner}},
+		IsBotInvoke: true,
+	}
+
+	got := normalizeMessage(event, false, "351920121402@s.whatsapp.net", []string{
+		"351920121402@s.whatsapp.net",
+		"219606660714619@lid",
+	})
+
+	if got.Body != "tudo ok?" {
+		t.Fatalf("Body = %q, want tudo ok?", got.Body)
+	}
+	if got.DisplayText != "tudo ok?" {
+		t.Fatalf("DisplayText = %q, want tudo ok?", got.DisplayText)
+	}
+	if got.Type != "chat" {
+		t.Fatalf("Type = %q, want chat", got.Type)
+	}
+	if strings.Join(got.MentionedWIDs, ",") != "219606660714619@lid,351920121402@s.whatsapp.net" {
+		t.Fatalf("MentionedWIDs = %#v", got.MentionedWIDs)
+	}
+}
+
+func TestPlaceholderRerequestCandidateSuppressesIncomingTextShells(t *testing.T) {
+	event := &events.Message{}
+	message := rpc.NormalizedMessage{
+		ID:            "message-1",
+		ChatID:        "120363425587996803@g.us",
+		Type:          "chat",
+		Body:          "[text]",
+		DisplayText:   "[text]",
+		MentionedWIDs: []string{},
+		Context:       "group",
+	}
+
+	if !isPlaceholderRerequestCandidate(event, message, false) {
+		t.Fatalf("isPlaceholderRerequestCandidate() = false, want true")
+	}
+
+	message.MentionedWIDs = []string{"219606660714619@lid"}
+	if !isPlaceholderRerequestCandidate(event, message, false) {
+		t.Fatalf("isPlaceholderRerequestCandidate() with mention = false, want true")
+	}
+
+	message.MentionedWIDs = nil
+	message.Body = "tudo ok?"
+	if isPlaceholderRerequestCandidate(event, message, false) {
+		t.Fatalf("isPlaceholderRerequestCandidate() with real text = true, want false")
 	}
 }

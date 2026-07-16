@@ -63,7 +63,7 @@ Multi-value string selectors should render through the shared `StringListInput` 
 
 Normal mutable config lives in the database:
 
-- `BotProfileConfig`: WhatsApp runtime/auth, Puppeteer, media/plugin runtime paths, and plugin loading policy.
+- `BotProfileConfig`: whatsmeow runtime/auth, WhatsApp Web feature-provider auth/Puppeteer settings, media/plugin runtime paths, and plugin loading policy.
 - `RuntimeSetting`: live runtime policy such as scope-bound `chatArchive.policy`.
 - `BotSetting`: durable bot-wide settings.
 - `PluginInstance.configJson`: plugin scope config.

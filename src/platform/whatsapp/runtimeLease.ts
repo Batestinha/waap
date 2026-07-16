@@ -20,21 +20,12 @@ export class RuntimeLeaseService {
     }
     const now = new Date();
     const expiresAt = new Date(now.getTime() + Math.max(1000, input.ttlMs ?? DEFAULT_LEASE_TTL_MS));
-    try {
-      await this.db.runtimeLease.create({
-        data: {
-          whatsAppAccountId: input.whatsAppAccountId,
-          workflowKey: input.workflowKey,
-          runtimeBindingId: this.runtimeBindingId,
-          expiresAt
-        }
-      });
-      return true;
-    } catch (error) {
-      if (!isUniqueConstraint(error)) {
-        throw error;
+    const leaseKey = {
+      whatsAppAccountId_workflowKey: {
+        whatsAppAccountId: input.whatsAppAccountId,
+        workflowKey: input.workflowKey
       }
-    }
+    };
 
     const updated = await this.db.runtimeLease.updateMany({
       where: {
@@ -51,7 +42,34 @@ export class RuntimeLeaseService {
         fencingToken: { increment: 1 }
       }
     });
-    return updated.count === 1;
+    if (updated.count === 1) {
+      return true;
+    }
+
+    const existing = await this.db.runtimeLease.findUnique({
+      where: leaseKey,
+      select: { id: true }
+    });
+    if (existing) {
+      return false;
+    }
+
+    try {
+      await this.db.runtimeLease.create({
+        data: {
+          whatsAppAccountId: input.whatsAppAccountId,
+          workflowKey: input.workflowKey,
+          runtimeBindingId: this.runtimeBindingId,
+          expiresAt
+        }
+      });
+      return true;
+    } catch (error) {
+      if (!isUniqueConstraint(error)) {
+        throw error;
+      }
+      return false;
+    }
   }
 }
 

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { loadConfig } from '../src/platform/config/runtimeConfig';
-import { WhatsappWebJsAdapter } from '../src/platform/transport/whatsappAdapter';
+import { createRuntimeTransport } from '../src/platform/transport/factory';
 import type { KnownGroup } from '../src/platform/transport/transportTypes';
 
 interface Args {
@@ -26,7 +26,7 @@ async function main(): Promise<void> {
     throw new Error('Refusing live WhatsApp group discovery with ALLOW_WA_REBIND_IN_DEV=true.');
   }
 
-  const adapter = new WhatsappWebJsAdapter(config);
+  const adapter = createRuntimeTransport(config);
   const ready = createDeferred<string>();
 
   try {

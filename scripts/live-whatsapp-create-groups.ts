@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { loadConfig } from '../src/platform/config/runtimeConfig';
-import { WhatsappWebJsAdapter } from '../src/platform/transport/whatsappAdapter';
+import { createRuntimeTransport } from '../src/platform/transport/factory';
 import type { CreatedGroup } from '../src/platform/transport/transportTypes';
 
 interface Args {
@@ -31,7 +31,7 @@ async function main(): Promise<void> {
   }
 
   const participantWids = parseParticipants(process.env.SOAK_LIVE_GROUP_PARTICIPANTS ?? '');
-  const adapter = new WhatsappWebJsAdapter(config);
+  const adapter = createRuntimeTransport(config);
   const ready = createDeferred<string>();
   const createdGroups: CreatedGroup[] = [];
 

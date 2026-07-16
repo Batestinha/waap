@@ -97,4 +97,34 @@ describe('recoverStartupJobs', () => {
       })
     );
   });
+
+  it('counts pending outbox rows for the current runtime binding only', async () => {
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const db = {
+      outboxMessage: {
+        count: vi.fn().mockResolvedValue(1)
+      },
+      flowPrompt: {
+        findMany: vi.fn().mockResolvedValue([])
+      },
+      flowSession: {
+        findMany: vi.fn().mockResolvedValue([])
+      }
+    };
+
+    const result = await recoverStartupJobs(queue as unknown as BotJobQueue, db as unknown as PrismaClient, 'runtime-1');
+
+    expect(result.pendingOutboxMessages).toBe(1);
+    expect(db.outboxMessage.count).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'runtime-1',
+        status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
+      }
+    });
+    expect(queue.add).toHaveBeenCalledWith(
+      'outbox.send',
+      { type: 'outbox.send', payload: { limit: 25 } },
+      expect.objectContaining({ jobId: 'startup%3Aoutbox.send' })
+    );
+  });
 });

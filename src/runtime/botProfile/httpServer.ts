@@ -12,7 +12,7 @@ export interface RuntimeAdminActionRegistry {
   execute(actionId: string, body: unknown): Promise<unknown>;
 }
 
-export type RuntimeKind = 'whatsapp-web.js' | 'whatsmeow' | 'hybrid' | 'mock';
+export type RuntimeKind = 'whatsmeow' | 'hybrid' | 'mock';
 export type RuntimeReadinessState = 'starting' | 'ready' | 'disconnected' | 'failed' | 'mock';
 
 export interface RuntimeStatus {
@@ -124,9 +124,6 @@ export function runtimeKind(config: AppConfig): RuntimeKind {
   if (!config.ENABLE_WHATSAPP_RUNTIME) {
     return 'mock';
   }
-  if (config.WA_TRANSPORT_MODE === 'web') {
-    return 'whatsapp-web.js';
-  }
   return config.WA_TRANSPORT_MODE;
 }
 
@@ -155,7 +152,7 @@ export function defaultTransportStatus(config: AppConfig): TransportStatusSnapsh
       ]
     };
   }
-  const providerId = mode === 'mock' ? 'mock' : mode === 'web' ? 'web' : 'whatsmeow';
+  const providerId = mode === 'mock' ? 'mock' : 'whatsmeow';
   const state = mode === 'mock' ? 'mock' : 'starting';
   return {
     mode,

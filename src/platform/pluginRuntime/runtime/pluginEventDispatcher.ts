@@ -37,7 +37,14 @@ import type { PluginChatArchiveExportInput, PluginPermissionExplanation, PluginR
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
-import type { AssistantConversationContext, AssistantPlatformContext, AssistantRunRegistry, AssistantTool } from '../../nlAssistant';
+import type {
+  AssistantChatSurface,
+  AssistantConversationContext,
+  AssistantInvocationKind,
+  AssistantPlatformContext,
+  AssistantRunRegistry,
+  AssistantTool
+} from '../../nlAssistant';
 import type { DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 
 type HookName = keyof PluginRuntimeHooks;
@@ -79,6 +86,8 @@ export interface PluginEventDispatcherDeps {
     actor?: MessageActor | undefined;
     text?: string | undefined;
     source: string;
+    invocation?: AssistantInvocationKind | undefined;
+    chatSurface?: AssistantChatSurface | undefined;
     storeText?: boolean | undefined;
   }) => Promise<void>) | undefined;
   sendAssistantStatusText?: NonNullable<PluginRuntimeContext['sendAssistantStatusText']> | undefined;

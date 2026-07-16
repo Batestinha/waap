@@ -3,6 +3,7 @@ import type { PluginRuntimeContext } from '../../../platform/pluginRuntime/runti
 import type { PluginMessageEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
 import {
   parseAssistantConfig,
+  type AssistantInvocationKind,
   type AssistantModel,
   type AssistantQuotaStore
 } from '../../../platform/nlAssistant';
@@ -23,8 +24,8 @@ export function createAssistantHooks(
   return {
     async onMessage(event) {
       const config = parseAssistantConfig(await context.configFor(event.scopeId, event.actorWid));
-      const addressed = isBotMention(event) || Boolean(event.isQuoteReplyToBot);
-      if (!config.enabled || !config.respondToMentions || event.isCommandLike || !addressed) {
+      const invocation = groupAssistantInvocation(event);
+      if (!config.enabled || !config.respondToMentions || event.isCommandLike || !invocation) {
         return;
       }
 
@@ -53,7 +54,7 @@ export function createAssistantHooks(
         }];
       }
 
-      const question = questionFromMention(event);
+      const question = questionFromEvent(event, invocation);
       if (question.length > config.maxQuestionLength) {
         const locale = await context.i18n.resolveLocale({
           message: event.message,
@@ -87,7 +88,8 @@ export function createAssistantHooks(
         ...(event.groupId ? { groupId: event.groupId } : {}),
         ...(event.groupWid ? { groupWid: event.groupWid } : {}),
         ...(event.managementMode ? { managementMode: event.managementMode } : {}),
-        source: 'mention',
+        invocation,
+        chatSurface: 'group',
         question,
         config,
         runtime: {
@@ -134,6 +136,19 @@ export function createAssistantHooks(
 function isBotMention(event: PluginMessageEvent): boolean {
   const botWids = uniqueWids([event.botWid, ...(event.botWids ?? [])]);
   return botWids.length > 0 && event.message.mentionedWids.some((wid) => botWids.includes(wid));
+}
+
+function groupAssistantInvocation(event: PluginMessageEvent): AssistantInvocationKind | undefined {
+  if (event.isQuoteReplyToBot) {
+    return 'quote';
+  }
+  return isBotMention(event) ? 'mention' : undefined;
+}
+
+function questionFromEvent(event: PluginMessageEvent, invocation: AssistantInvocationKind): string {
+  return invocation === 'mention'
+    ? questionFromMention(event)
+    : event.message.body.replace(/\s+/g, ' ').trim();
 }
 
 function questionFromMention(event: PluginMessageEvent): string {

@@ -67,7 +67,7 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 
 - `postgres-data`: PostgreSQL data when `COMPOSE_INFRA_MODE=local`.
 - `redis-data`: Redis data when `COMPOSE_INFRA_MODE=local`.
-- `whatsapp-auth`: WhatsApp LocalAuth session files.
+- `whatsapp-auth`: WhatsApp Web feature-provider LocalAuth session files. Whatsmeow device state is stored in SQL.
 - `media-storage`: downloaded/generated media storage.
 - `plugin-installations`: installed plugin packages.
 - `plugin-databases`: plugin-owned SQLite databases.
@@ -77,7 +77,7 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 - `tailscale-calendar-state`: public calendar Funnel Tailscale identity.
 - `backups`: local backup output.
 
-Do not delete `whatsapp-auth` unless you intend to relink the WhatsApp device. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
+Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
 
 ## Commands
 
@@ -123,4 +123,4 @@ The operator console binds to `0.0.0.0` inside the container so Docker can publi
 
 The operator-console service mounts `/var/run/docker.sock` so console lifecycle actions can start, stop, and migrate Compose services. Treat operator-console access as host-level administrative access.
 
-The real WhatsApp runtime uses unofficial WhatsApp Web automation. Use a dedicated WhatsApp session and keep the auth volume private.
+The real WhatsApp runtime uses the unofficial whatsmeow client for runtime ownership, with Chromium-backed WhatsApp Web started only for feature-gap probes. Use a dedicated WhatsApp session and keep the SQL store and Web auth volumes private.

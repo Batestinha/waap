@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { ChatContext, ChatHistoryPreparationResult, ChatHistorySyncResult, DownloadedMedia, JsonValue, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
+import { isTransportUndecodedPlaceholder } from '../transport/messageSemantics';
 import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveBotProfileId } from '../tenancy/botProfileTenant';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 
@@ -11,6 +12,7 @@ export type ChatArchiveSkipReason =
   | 'private-chat'
   | 'bot-message'
   | 'command-message'
+  | 'undecoded-placeholder'
   | 'unmanaged-group'
   | 'unbound-scope';
 
@@ -223,6 +225,9 @@ export class ChatArchiveService {
     policy: ChatArchivePolicy = {},
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveEligibleWriteResult> {
+    if (isTransportUndecodedPlaceholder(message)) {
+      return skipped(message, 'undecoded-placeholder');
+    }
     const archiveAllManagedGroups = policy.archiveAllManagedGroups !== false;
     const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
     if (boundScopeIds.length === 0 && !archiveAllManagedGroups) {
@@ -343,6 +348,9 @@ export class ChatArchiveService {
     message: NormalizedMessage,
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveWriteResult> {
+    if (isTransportUndecodedPlaceholder(message)) {
+      return skipped(message, 'undecoded-placeholder');
+    }
     const bodyText = archiveDisplayText(message);
 
     const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);

@@ -10,6 +10,7 @@ import {
   type NormalizedMessage,
   type NormalizedParticipantChangeEvent,
   type OutboundSendResult,
+  requiredQuotePolicy,
   type TransportAdapter,
   type TransportFile,
   type TransportPrivateProbeHealthReport
@@ -76,6 +77,7 @@ import { actorMatchesWid, messageWithActor, resolveMessageActor, type MessageAct
 import { IdentityResolver } from '../../platform/identity/identityResolver';
 import { PrivateRecipientResolver } from '../../platform/identity/privateRecipientResolver';
 import { MessageLedger } from '../../platform/transport/messageLedger';
+import { isTransportUndecodedPlaceholder } from '../../platform/transport/messageSemantics';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
 import { ChatArchiveAccessService, ChatArchiveExportService, ChatArchiveService, LocalChatArchiveMediaStore } from '../../platform/chatArchive';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
@@ -84,11 +86,13 @@ import { I18nService, registerLanguageCommands } from '../../platform/i18n';
 import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
 import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
 import {
-  AssistantThreadStore,
   AssistantRunRegistry,
+  PrismaAssistantThreadStore,
   parseAssistantConfig,
   rememberOutboundAssistantThreadMessage,
   resolveAssistantQuoteThread,
+  type AssistantChatSurface,
+  type AssistantInvocationKind,
   type AssistantTool
 } from '../../platform/nlAssistant';
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
@@ -141,7 +145,7 @@ async function main(): Promise<void> {
     logger
   });
   const queue = createJobQueue(config);
-  const startupRecovery = await recoverStartupJobs(queue);
+  const startupRecovery = await recoverStartupJobs(queue, prisma, config.RUNTIME_BINDING_ID);
   logger.info(startupRecovery, 'Startup job recovery completed');
   const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID);
   const i18n = new I18nService({ db: prisma, botProfileId: config.BOT_PROFILE_ID });
@@ -245,7 +249,11 @@ async function main(): Promise<void> {
     afterGroupDecommission: finalizeGroupDecommission
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
-  const assistantThreadStore = new AssistantThreadStore(assistantEphemeralStore);
+  const assistantThreadStore = new PrismaAssistantThreadStore(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+  await assistantThreadStore.deleteExpired().catch((error) => {
+    logger.warn({ error }, 'Unable to delete expired assistant thread graph rows');
+    return 0;
+  });
   const assistantRunRegistry = new AssistantRunRegistry();
   const resolveAssistantQuoteThreadForRuntime = (input: {
     scopeId: string;
@@ -254,18 +262,21 @@ async function main(): Promise<void> {
     question: string;
   }) => resolveAssistantQuoteThread({
     ...input,
-    transport,
     store: assistantThreadStore
   });
-  const rememberAssistantQuoteThreadMessageForRuntime = (input: {
+  const rememberAssistantQuoteThreadMessageForRuntime = async (input: {
     scopeId: string;
     message: NormalizedMessage;
     role: 'user' | 'assistant';
     actor?: MessageActor | undefined;
     text?: string | undefined;
     source: string;
+    invocation?: AssistantInvocationKind | undefined;
+    chatSurface?: AssistantChatSurface | undefined;
     storeText?: boolean | undefined;
-  }) => assistantThreadStore.remember(input);
+  }) => {
+    await assistantThreadStore.remember(input);
+  };
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const identityAccess = new IdentityAccessService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   const databaseRegistryFor = (plugin: (typeof loadedPlugins)[number]) => (plugin.manifest.databases ?? []).length > 0
@@ -456,18 +467,20 @@ async function main(): Promise<void> {
       logger.warn({ error: describeRuntimeError(reason) }, 'WhatsApp pairing code request failed');
       return;
     }
-    if (isWhatsappWebNavigationRace(reason)) {
+    if (isWhatsappWebFeatureProviderNavigationRace(reason)) {
       runtimeStatus.whatsappReady = false;
       if (runtimeStatus.state === 'ready') {
         runtimeStatus.state = 'disconnected';
       }
-      logger.warn({ error: describeRuntimeError(reason) }, 'WhatsApp Web navigation changed during linking');
+      logger.warn({ error: describeRuntimeError(reason) }, 'WhatsApp Web feature provider navigation changed');
       return;
     }
     logger.error({ error: describeRuntimeError(reason) }, 'Unhandled runtime promise rejection');
     process.exit(1);
   });
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
+  let readyHandledForWid: string | undefined;
+  let readyHooksInFlight: Promise<void> | undefined;
   let capabilityRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let capabilityRefreshInFlight = false;
   let participantRefreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -532,6 +545,55 @@ async function main(): Promise<void> {
       pluginEvents: pluginEventDispatcher
     });
     logger.info('Embedded job worker started');
+  };
+
+  const runTransportReadyHooksOnce = async (normalizedBotWid: string): Promise<boolean> => {
+    if (readyHandledForWid === normalizedBotWid) {
+      return false;
+    }
+    if (readyHooksInFlight) {
+      await readyHooksInFlight;
+      return readyHandledForWid !== normalizedBotWid && await runTransportReadyHooksOnce(normalizedBotWid);
+    }
+
+    const readyHooks = (async () => {
+      await ownerManager.handleBotReady(normalizedBotWid);
+      await permissionManager.seedDefaults();
+      await pluginManager.syncDefinitions();
+      await scheduleCommunityMemberTagReconciliation(pluginManager, queue);
+      await scheduleContactRefresh(queue);
+      readyHandledForWid = normalizedBotWid;
+    })();
+    readyHooksInFlight = readyHooks;
+    try {
+      await readyHooks;
+      return true;
+    } finally {
+      if (readyHooksInFlight === readyHooks) {
+        readyHooksInFlight = undefined;
+      }
+    }
+  };
+
+  const handleTransportReady = async (botWid: string, source: string): Promise<void> => {
+    const normalizedBotWid = botWid.trim();
+    if (!normalizedBotWid) {
+      return;
+    }
+    currentBotWid = normalizedBotWid;
+    currentBotWids = await resolveCurrentBotWids(normalizedBotWid);
+    runtimeStatus.whatsappReady = true;
+    runtimeStatus.state = 'ready';
+    runtimeStatus.botWid = normalizedBotWid;
+    runtimeStatus.lastReadyAt = new Date().toISOString();
+    delete runtimeStatus.pairingCode;
+    delete runtimeStatus.qrCode;
+    delete runtimeStatus.lastError;
+    const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid);
+    startEmbeddedWorker();
+    startCapabilityRefreshTimer();
+    startParticipantRefreshTimer();
+    logger.info({ botWid: normalizedBotWid, source, readyHooks: runReadyHooks }, 'WhatsApp runtime ready');
   };
 
   const refreshKnownGroupCapabilities = async (reason: string): Promise<void> => {
@@ -668,6 +730,16 @@ async function main(): Promise<void> {
     plane: 'platform_admin' | 'managed_group';
   };
 
+  type PrivateAssistantTargetResolution =
+    | { kind: false }
+    | { kind: 'ambiguous'; text: string }
+    | { kind: 'target'; target: PrivateAssistantTarget; question: string };
+
+  const assistantReplyQuoteOptions = (message: NormalizedMessage, reason: string) => ({
+    quotePolicy: requiredQuotePolicy(message.id, message.chatId, reason),
+    quotedMessageId: message.id
+  });
+
   const handlePrivateAssistantFallback = async (input: {
     message: NormalizedMessage;
     actor: MessageActor;
@@ -676,12 +748,16 @@ async function main(): Promise<void> {
     if (input.message.context !== 'private' || input.text.trim().startsWith('/')) {
       return false;
     }
-    const target = await resolvePrivateAssistantTarget(input.message, input.actor, input.text);
+    const quotedTarget = await resolvePrivateAssistantQuoteTarget(input.message, input.actor);
+    if (quotedTarget?.kind === false) {
+      return false;
+    }
+    const target = quotedTarget ?? await resolvePrivateAssistantTarget(input.message, input.actor, input.text);
     if (!target.kind) {
       return false;
     }
     if (target.kind === 'ambiguous') {
-      await transport.sendText(input.message.chatId, target.text, { quotedMessageId: input.message.id });
+      await transport.sendText(input.message.chatId, target.text, assistantReplyQuoteOptions(input.message, 'assistant-private-ambiguous-target'));
       return true;
     }
 
@@ -691,7 +767,7 @@ async function main(): Promise<void> {
     if (!assistantConfig.enabled) {
       return false;
     }
-    if (input.text.length > assistantConfig.maxQuestionLength) {
+    if (target.question.length > assistantConfig.maxQuestionLength) {
       const locale = await i18n.resolveLocale({
         message: input.message,
         actor: input.actor,
@@ -700,15 +776,11 @@ async function main(): Promise<void> {
       const t = i18n.translator(locale.locale, locale.languagePackScopes);
       await transport.sendText(input.message.chatId, t('official.nl-assistant.questionTooLong', {
         limit: String(assistantConfig.maxQuestionLength)
-      }), {
-        quotedMessageId: input.message.id
-      });
+      }), assistantReplyQuoteOptions(input.message, 'assistant-private-question-too-long'));
       return true;
     }
 
-    const isAssistantQuoteReply = input.message.quotedMsgId
-      ? (await assistantThreadStore.get(input.message.chatId, input.message.quotedMsgId))?.role === 'assistant'
-      : false;
+    const invocation = quotedTarget ? 'quote' : 'direct';
     const result = await askAssistant({
       message: input.message,
       actor: input.actor,
@@ -717,7 +789,8 @@ async function main(): Promise<void> {
       ...(target.target.groupWid ? { groupWid: target.target.groupWid } : {}),
       ...(target.target.managementMode ? { managementMode: target.target.managementMode } : {}),
       plane: target.target.plane,
-      source: 'private',
+      invocation,
+      chatSurface: 'private',
       question: target.question,
       config: assistantConfig,
       runtime: {
@@ -742,7 +815,7 @@ async function main(): Promise<void> {
         resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
         translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
       },
-      ...(isAssistantQuoteReply ? { isQuoteReplyToBot: true } : {})
+      ...(quotedTarget ? { isQuoteReplyToBot: true } : {})
     });
     await pluginActionExecutor.executeMany({
       pluginId: assistantManifest.pluginId,
@@ -753,7 +826,7 @@ async function main(): Promise<void> {
       ...(target.target.managementMode ? { managementMode: target.target.managementMode } : {}),
       actions: result.pluginActions
     });
-    const sent = await transport.sendText(input.message.chatId, result.text, { quotedMessageId: input.message.id });
+    const sent = await transport.sendText(input.message.chatId, result.text, assistantReplyQuoteOptions(input.message, 'assistant-private-response'));
     if (sent.messageId) {
       await rememberOutboundAssistantThreadMessage({
         store: assistantThreadStore,
@@ -795,15 +868,36 @@ async function main(): Promise<void> {
     });
   };
 
+  const resolvePrivateAssistantQuoteTarget = async (
+    message: NormalizedMessage,
+    actor: MessageActor
+  ): Promise<Extract<PrivateAssistantTargetResolution, { kind: 'target' | false }> | undefined> => {
+    if (!message.quotedMsgId) {
+      return undefined;
+    }
+    const quoted = await assistantThreadStore.get(message.chatId, message.quotedMsgId);
+    if (!quoted || quoted.role !== 'assistant') {
+      return undefined;
+    }
+    const question = message.body.trim();
+    if (await anyActorWid(actor.aliases, (wid) => identityAccess.hasPlane({ wid, plane: 'bot_admin' }))) {
+      const platformTarget = await resolvePlatformAssistantTarget();
+      if (platformTarget?.scopeId === quoted.scopeId) {
+        return { kind: 'target', target: platformTarget, question };
+      }
+    }
+    const managedTarget = (await resolveManagedPrivateAssistantTargets(actor))
+      .find((candidate) => candidate.scopeId === quoted.scopeId);
+    return managedTarget
+      ? { kind: 'target', target: managedTarget, question }
+      : { kind: false };
+  };
+
   const resolvePrivateAssistantTarget = async (
     message: NormalizedMessage,
     actor: MessageActor,
     text: string
-  ): Promise<
-    | { kind: false }
-    | { kind: 'ambiguous'; text: string }
-    | { kind: 'target'; target: PrivateAssistantTarget; question: string }
-  > => {
+  ): Promise<PrivateAssistantTargetResolution> => {
     if (await anyActorWid(actor.aliases, (wid) => identityAccess.hasPlane({ wid, plane: 'bot_admin' }))) {
       const platformTarget = await resolvePlatformAssistantTarget();
       return platformTarget
@@ -1334,23 +1428,7 @@ async function main(): Promise<void> {
         await updateRuntimeWhatsAppSession({ lastError: message });
       },
       onReady: async (botWid) => {
-        currentBotWid = botWid;
-        currentBotWids = await resolveCurrentBotWids(botWid);
-        runtimeStatus.whatsappReady = true;
-        runtimeStatus.state = 'ready';
-        runtimeStatus.botWid = botWid;
-        runtimeStatus.lastReadyAt = new Date().toISOString();
-        delete runtimeStatus.pairingCode;
-        delete runtimeStatus.qrCode;
-        delete runtimeStatus.lastError;
-        await ownerManager.handleBotReady(botWid);
-        await permissionManager.seedDefaults();
-        await pluginManager.syncDefinitions();
-        await scheduleCommunityMemberTagReconciliation(pluginManager, queue);
-        await scheduleContactRefresh(queue);
-        startEmbeddedWorker();
-        startCapabilityRefreshTimer();
-        startParticipantRefreshTimer();
+        await handleTransportReady(botWid, "ready-event");
       },
       onDisconnected: async (reason) => {
         currentBotWid = undefined;
@@ -1369,6 +1447,18 @@ async function main(): Promise<void> {
         stopParticipantRefreshTimer();
       },
       onMessage: async (message) => {
+        if (isTransportUndecodedPlaceholder(message)) {
+          logger.warn({
+            messageId: message.id,
+            chatId: message.chatId,
+            senderWid: message.senderWid,
+            authorWid: message.authorWid,
+            providerId: message.transportProviderId,
+            decodeStatus: message.decodeStatus,
+            type: message.type
+          }, 'Skipped undecoded WhatsApp transport placeholder');
+          return;
+        }
         await messageLedger.remember(message);
         await rememberOutboundAssistantThreadMessage({
           store: assistantThreadStore,
@@ -1508,6 +1598,15 @@ async function main(): Promise<void> {
         });
       }
     });
+    if (!worker) {
+      const botWid = await transport.getCurrentBotWid().catch((error) => {
+        logger.warn({ error }, "Unable to confirm WhatsApp readiness after transport start");
+        return undefined;
+      });
+      if (botWid) {
+        await handleTransportReady(botWid, "post-start-health");
+      }
+    }
   } catch (error) {
     runtimeStatus.whatsappReady = false;
     runtimeStatus.state = 'failed';
@@ -1563,7 +1662,7 @@ function isWhatsappPairingRequestError(error: unknown): boolean {
   return error instanceof Error && Boolean(error.stack?.includes('Client.requestPairingCode'));
 }
 
-function isWhatsappWebNavigationRace(error: unknown): boolean {
+function isWhatsappWebFeatureProviderNavigationRace(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;
   }

@@ -256,6 +256,8 @@ model RuntimeBinding {
   waMessageMedia             WaMessageMedia[]
   waChats                    WaChat[]
   flowSessions               FlowSession[]
+  assistantThreads           AssistantThread[]
+  assistantThreadMessages    AssistantThreadMessage[]
   archiveReceipts            WhatsAppAccountArchiveReceipt[]
   processingReceipts         WhatsAppAccountProcessingReceipt[]
   runtimeLeases              RuntimeLease[]
@@ -441,28 +443,30 @@ model OtpToken {
 }
 
 model Scope {
-  id                    String                       @id @default(cuid())
-  botProfileId          String
-  parentScopeId         String?
-  kind                  ScopeKind
-  name                  String
-  createdByIdentityId   String?
-  createdAt             DateTime                     @default(now())
-  botProfile            BotProfile                   @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  parent                Scope?                       @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
-  children              Scope[]                      @relation("ScopeTree")
-  createdBy             WaIdentity?                  @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
-  groups                ScopeGroup[]
-  pluginInstances       PluginInstance[]
-  pluginIdentityConfigs PluginIdentityConfig[]
-  pluginQuotaUsages     PluginQuotaUsage[]
-  roleAssignments       RoleAssignment[]
-  permissionOverrides   PermissionOverride[]
-  flowSessions          FlowSession[]
-  auditLogs             AuditLog[]
-  accessRecords         IdentityAccessRecord[]
-  communityPolicies     CommunityInheritancePolicy[]
-  whatsAppAccountRoutes WhatsAppAccountRoute[]
+  id                      String                       @id @default(cuid())
+  botProfileId            String
+  parentScopeId           String?
+  kind                    ScopeKind
+  name                    String
+  createdByIdentityId     String?
+  createdAt               DateTime                     @default(now())
+  botProfile              BotProfile                   @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  parent                  Scope?                       @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
+  children                Scope[]                      @relation("ScopeTree")
+  createdBy               WaIdentity?                  @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
+  groups                  ScopeGroup[]
+  pluginInstances         PluginInstance[]
+  pluginIdentityConfigs   PluginIdentityConfig[]
+  pluginQuotaUsages       PluginQuotaUsage[]
+  assistantThreads        AssistantThread[]
+  assistantThreadMessages AssistantThreadMessage[]
+  roleAssignments         RoleAssignment[]
+  permissionOverrides     PermissionOverride[]
+  flowSessions            FlowSession[]
+  auditLogs               AuditLog[]
+  accessRecords           IdentityAccessRecord[]
+  communityPolicies       CommunityInheritancePolicy[]
+  whatsAppAccountRoutes   WhatsAppAccountRoute[]
 
   @@index([botProfileId])
   @@index([botProfileId, parentScopeId])
@@ -703,6 +707,60 @@ model PluginQuotaUsage {
   @@index([identityId, periodKind, periodKey])
   @@index([scopeId, periodKind, periodKey])
   @@index([pluginId, provider, periodKind, periodKey])
+}
+
+model AssistantThread {
+  id                String                   @id @default(cuid())
+  runtimeBindingId  String
+  scopeId           String
+  chatSurface       String
+  starterInvocation String
+  rootMessageId     String?
+  createdByWid      String?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  lastActivityAt    DateTime                 @default(now())
+  expiresAt         DateTime
+  binding           RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  scope             Scope                    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  messages          AssistantThreadMessage[]
+
+  @@index([runtimeBindingId, scopeId, lastActivityAt])
+  @@index([runtimeBindingId, expiresAt])
+  @@index([scopeId, expiresAt])
+}
+
+model AssistantThreadMessage {
+  id                      String                   @id @default(cuid())
+  runtimeBindingId        String
+  threadId                String
+  parentId                String?
+  scopeId                 String
+  role                    String
+  providerMessageId       String
+  quotedProviderMessageId String?
+  chatId                  String
+  actorWid                String?
+  fromMe                  Boolean                  @default(false)
+  messageType             String
+  text                    String                   @default("")
+  source                  String
+  runId                   String?
+  messageTimestamp        DateTime
+  createdAt               DateTime                 @default(now())
+  expiresAt               DateTime
+  binding                 RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  scope                   Scope                    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  thread                  AssistantThread          @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  parent                  AssistantThreadMessage?  @relation("AssistantThreadMessageBranch", fields: [parentId], references: [id], onDelete: SetNull)
+  children                AssistantThreadMessage[] @relation("AssistantThreadMessageBranch")
+
+  @@unique([runtimeBindingId, providerMessageId])
+  @@index([runtimeBindingId, chatId, providerMessageId])
+  @@index([runtimeBindingId, expiresAt])
+  @@index([threadId, createdAt])
+  @@index([parentId])
+  @@index([scopeId, expiresAt])
 }
 
 model PluginInstallation {

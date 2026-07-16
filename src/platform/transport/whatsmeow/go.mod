@@ -30,3 +30,5 @@ require (
 	golang.org/x/text v0.38.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 )
+
+replace go.mau.fi/whatsmeow => ./internal/third_party/whatsmeow

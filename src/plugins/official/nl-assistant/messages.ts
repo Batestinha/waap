@@ -18,8 +18,6 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.quotaBlocked.member.accountMonth.zero': 'Your personal monthly limit is not allowing new assistant requests right now.',
   'official.nl-assistant.quotaBlocked.member.scopeDay.limit': "This group's shared daily limit has been reached ({limit} per day).",
   'official.nl-assistant.quotaBlocked.member.scopeDay.zero': "This group's shared daily limit is not allowing new assistant requests right now.",
-  'official.nl-assistant.usageAsk': 'Usage: /assistant ask <question>',
-  'official.nl-assistant.usagePlatform': 'Usage: /assistant platform <question>',
   'official.nl-assistant.usageConfig': 'Usage: /assistant config [key=value ...]',
   'official.nl-assistant.usageQuota': 'Usage: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear',
   'official.nl-assistant.invalidQuotaConfig': 'Invalid assistant quota config: {reason}',

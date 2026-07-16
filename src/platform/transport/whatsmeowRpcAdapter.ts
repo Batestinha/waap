@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { normalizePairingPhoneNumber } from './clientFactory';
+import { transportDecodeStatus } from './messageSemantics';
 import {
   formatPrivateDeliveryFallbackText,
   normalizePrivateDeliveryFallback
@@ -187,9 +188,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.startEventStream();
     const health = await this.request<HealthResponse>('POST', '/v1/start', { emitQr: true });
     this.readinessKnown = true;
-    this.ready = health.ready && Boolean(health.userJid);
-    if (health.ready && health.userJid) {
-      await this.emitReady(health.userJid);
+    const botWid = platformBotWidFromUserJid(health.userJid);
+    this.ready = health.ready && Boolean(botWid);
+    if (health.ready && botWid) {
+      await this.emitReady(botWid);
     }
   }
 
@@ -227,7 +229,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   async getTransportStatus(): Promise<TransportStatusSnapshot> {
     try {
       const health = await this.request<HealthResponse>('GET', '/v1/health');
-      const ready = health.ready && Boolean(health.userJid);
+      const userWid = platformBotWidFromUserJid(health.userJid);
+      const ready = health.ready && Boolean(userWid);
       this.readinessKnown = true;
       this.ready = ready;
       const message = ready
@@ -247,7 +250,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
             ready,
             connected: health.connected,
             state: ready ? 'ready' : health.connected ? 'starting' : 'disconnected',
-            ...(health.userJid ? { userWid: health.userJid } : {}),
+            ...(userWid ? { userWid } : {}),
             ...(message ? { message } : {})
           }
         ]
@@ -276,10 +279,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   async getCurrentBotWid(): Promise<string> {
     const health = await this.request<HealthResponse>('GET', '/v1/health');
-    if (!health.userJid) {
+    const botWid = platformBotWidFromUserJid(health.userJid);
+    if (!botWid) {
       throw new Error('Whatsmeow daemon is not paired yet.');
     }
-    return health.userJid;
+    return botWid;
   }
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
@@ -924,14 +928,19 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       await this.emitPairingCode(event.code);
       return;
     }
-    if (event.type === 'ready' && event.botWid) {
+    if (event.type === 'ready') {
+      const botWid = platformBotWidFromUserJid(event.botWid);
+      if (!botWid) {
+        return;
+      }
       this.readinessKnown = true;
       this.ready = true;
-      await this.emitReady(event.botWid);
+      await this.emitReady(botWid);
       return;
     }
     if (event.type === 'message' && event.normalizedMessage) {
-      await this.handlers.onMessage?.(normalizeRpcMessage(event.normalizedMessage, event.normalizedMessage.chatId));
+      const normalized = normalizeRpcMessage(event.normalizedMessage, event.normalizedMessage.chatId);
+      await this.handlers.onMessage?.(normalized);
       return;
     }
     if (event.type === 'poll_vote' && event.pollVote) {
@@ -1020,6 +1029,18 @@ function isWhatsmeowLifecyclePath(path: string): boolean {
     path === '/v1/unpair';
 }
 
+function platformBotWidFromUserJid(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const phoneJid = /^(\d+)(?::\d+)?@s\.whatsapp\.net$/i.exec(trimmed);
+  if (phoneJid?.[1]) {
+    return phoneJid[1] + '@c.us';
+  }
+  return trimmed;
+}
+
 async function readJsonResponse(response: Response): Promise<unknown> {
   const text = await response.text();
   if (!text) {
@@ -1065,14 +1086,19 @@ async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
   const chatId = message.chatId || fallbackChatId;
-  return {
+  const normalized: NormalizedMessage = {
     ...message,
     chatId,
     timestamp: new Date(message.timestamp),
     context: message.context === 'group' || chatId.endsWith('@g.us') ? 'group' : 'private',
     links: Array.isArray(message.links) ? message.links : [],
     mentionedWids: Array.isArray(message.mentionedWids) ? message.mentionedWids : [],
-    hasMedia: Boolean(message.hasMedia)
+    hasMedia: Boolean(message.hasMedia),
+    transportProviderId: 'whatsmeow'
+  };
+  return {
+    ...normalized,
+    decodeStatus: transportDecodeStatus(normalized)
   };
 }
 

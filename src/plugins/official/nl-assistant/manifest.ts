@@ -15,9 +15,7 @@ export const assistantManifest: PluginManifest = {
     '/assistant on',
     '/assistant off',
     '/assistant config',
-    '/assistant quota',
-    '/assistant ask',
-    '/assistant platform'
+    '/assistant quota'
   ],
   eventSubscriptions: ['message'],
   requiredPermissions: ['plugin.configure'],
@@ -32,7 +30,7 @@ export const assistantManifest: PluginManifest = {
         description: 'In-flight assistant model runs and pending assistant tool approvals.',
         mode: 'core-owned',
         scope: 'actor-chat',
-        commands: ['/assistant ask', '/assistant platform'],
+        commands: [],
         cancellableStates: ['running', 'pending-approval'],
         terminalStates: ['completed', 'cancelled', 'failed'],
         effects: ['abort-run', 'clear-pending-tool-approval']
@@ -65,11 +63,6 @@ export const assistantManifest: PluginManifest = {
         intent: 'assistant_configure',
         description: 'Enable, disable, or configure assistant behavior for the scope.',
         commands: ['/assistant on', '/assistant off', '/assistant config']
-      },
-      {
-        intent: 'assistant_ask',
-        description: 'Ask scoped group or platform operations questions and let the assistant use available tools.',
-        commands: ['/assistant ask', '/assistant platform']
       },
       {
         intent: 'assistant_quota',

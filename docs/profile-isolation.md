@@ -4,13 +4,13 @@ The platform separates the WhatsApp account identity from each linked-device aut
 
 ```text
 WhatsAppAccount(id=account-a, wid=351...@c.us)
-  -> WhatsAppSession(id=session-phone-1, localAuthPath=...)
+  -> WhatsAppSession(id=session-phone-1, whatsmeowStore=SQL, webLocalAuthPath=...)
       -> RuntimeBinding(id=binding-gallery, botProfileId=gallery-profile)
-  -> WhatsAppSession(id=session-phone-2, localAuthPath=...)
+  -> WhatsAppSession(id=session-phone-2, whatsmeowStore=SQL, webLocalAuthPath=...)
       -> RuntimeBinding(id=binding-events, botProfileId=events-profile)
 ```
 
-`WhatsAppAccount` owns the durable WhatsApp WID. `WhatsAppSession` owns one linked-device session: linker state, QR/pairing-code state, logs, role, and LocalAuth path. Multiple sessions may attach to the same account WID, matching WhatsApp's linked-device model.
+`WhatsAppAccount` owns the durable WhatsApp WID. `WhatsAppSession` owns one linked-device session record: linker state, QR/pairing-code state, logs, role, whatsmeow SQL device state, and optional WhatsApp Web feature-provider auth storage. Multiple sessions may attach to the same account WID, matching WhatsApp's linked-device model.
 
 `BotProfile` owns reusable bot behavior and config. `RuntimeBinding` attaches one WhatsApp session to one bot profile and one env/runtime.
 
@@ -49,19 +49,19 @@ docker compose --env-file .env.session-a -p wa-bot-session-a up -d bot
 
 Named runtimes must have unique `RUNTIME_BINDING_ID`, `APP_PORT`, `APP_BASE_URL`, and Compose project names. Multiple runtime bindings may share one `WhatsAppAccount` through different `WhatsAppSession` records. Only one runtime for the same linked-device session may be running while linking or using WhatsApp.
 
-The default `.env` Compose project owns local `postgres` and `redis`. Named `.env.*` runtime bindings use `COMPOSE_INFRA_MODE=external` and the shared Docker network aliases `wabp-postgres` and `wabp-redis`, so they update the same operator-console database instead of creating isolated state. They also mount the same persistent volumes through `WABP_SHARED_VOLUME_PREFIX`, including WhatsApp auth storage.
+The default `.env` Compose project owns local `postgres` and `redis`. Named `.env.*` runtime bindings use `COMPOSE_INFRA_MODE=external` and the shared Docker network aliases `wabp-postgres` and `wabp-redis`, so they update the same operator-console database instead of creating isolated state. They also mount the same persistent volumes through `WABP_SHARED_VOLUME_PREFIX`, including WhatsApp Web feature-provider auth storage; whatsmeow device state is shared through the configured SQL store.
 
 `COMPOSE_INFRA_MODE=external` is also for deployments where `DATABASE_URL` and `REDIS_URL` point to managed services outside the Compose project. The operator lifecycle uses `docker-compose.external-infra.yml`, skips local `postgres`/`redis` startup, runs migrations against the configured database, then starts the bot.
 
 ## Storage
 
-LocalAuth is session-scoped by default:
+Whatsmeow device state is stored in the configured SQL store. WhatsApp Web LocalAuth is session-scoped by default for feature-provider operations:
 
 ```text
 /app/data/wwebjs_auth/sessions/<WHATSAPP_SESSION_ID>
 ```
 
-Custom `WA_LOCAL_AUTH_PATH` values are allowed, but they still belong to the selected linked-device session. There is no profile-scoped legacy LocalAuth path.
+Custom `WA_LOCAL_AUTH_PATH` values are allowed for the Web feature provider, but they still belong to the selected linked-device session. There is no profile-scoped legacy LocalAuth path, and LocalAuth is not the owner of whatsmeow device state.
 
 ## Shared Database
 
@@ -78,4 +78,4 @@ These rows remain global in shared-DB mode and are not a hard isolation boundary
 - `PluginInstallation`, `PluginRegistrySource`, plugin package metadata, and plugin data records without a scope
 - Audit rows without a scoped or grouped target
 
-Hard isolation means running a separate platform deployment with its own operator console, Postgres, Redis, logs, and WhatsApp auth storage.
+Hard isolation means running a separate platform deployment with its own operator console, Postgres, Redis, logs, whatsmeow SQL state, and WhatsApp Web feature-provider auth storage.

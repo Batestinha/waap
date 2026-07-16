@@ -6,10 +6,14 @@ export interface AssistantAuditRecord {
   metadataJson?: Record<string, unknown> | undefined;
 }
 
-export type AssistantInteractionSource = 'command' | 'mention' | 'private';
+export type AssistantInvocationKind = 'mention' | 'direct' | 'quote';
+export type AssistantChatSurface = 'group' | 'private';
+export type AssistantThreadRole = 'starter' | 'continuation';
 
 export function assistantInteractionAuditRecord(input: {
-  source: AssistantInteractionSource;
+  invocation: AssistantInvocationKind;
+  chatSurface: AssistantChatSurface;
+  threadRole: AssistantThreadRole;
   decisionKind: string;
   question: string;
   config: AssistantConfig;
@@ -18,7 +22,9 @@ export function assistantInteractionAuditRecord(input: {
   return {
     action: 'assistant.interaction',
     metadataJson: {
-      source: input.source,
+      invocation: input.invocation,
+      chatSurface: input.chatSurface,
+      threadRole: input.threadRole,
       decisionKind: input.decisionKind,
       questionLength: input.question.length,
       questionStored: input.config.audit.storeQuestionText,
@@ -29,7 +35,9 @@ export function assistantInteractionAuditRecord(input: {
 }
 
 export function assistantFailureAuditRecord(input: {
-  source: AssistantInteractionSource;
+  invocation: AssistantInvocationKind;
+  chatSurface: AssistantChatSurface;
+  threadRole: AssistantThreadRole;
   question: string;
   config: AssistantConfig;
   error: unknown;
@@ -37,7 +45,9 @@ export function assistantFailureAuditRecord(input: {
   return {
     action: 'assistant.failed',
     metadataJson: {
-      source: input.source,
+      invocation: input.invocation,
+      chatSurface: input.chatSurface,
+      threadRole: input.threadRole,
       questionLength: input.question.length,
       questionStored: input.config.audit.storeQuestionText,
       ...(input.config.audit.storeQuestionText ? { question: input.question } : {}),

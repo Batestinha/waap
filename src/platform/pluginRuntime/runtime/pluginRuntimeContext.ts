@@ -34,7 +34,14 @@ import type {
   PluginCommandExecutionResult
 } from './pluginCommandExecution';
 import type { PluginAction } from './pluginActionTypes';
-import type { AssistantConversationContext, AssistantPlatformContext, AssistantRunRegistry, AssistantTool } from '../../nlAssistant';
+import type {
+  AssistantChatSurface,
+  AssistantConversationContext,
+  AssistantInvocationKind,
+  AssistantPlatformContext,
+  AssistantRunRegistry,
+  AssistantTool
+} from '../../nlAssistant';
 
 export type PluginGroupCapabilities = GroupCapabilities;
 
@@ -194,6 +201,8 @@ export interface PluginRuntimeContext {
     actor?: MessageActor | undefined;
     text?: string | undefined;
     source: string;
+    invocation?: AssistantInvocationKind | undefined;
+    chatSurface?: AssistantChatSurface | undefined;
     storeText?: boolean | undefined;
   }): Promise<void>;
   sendAssistantStatusText?(input: {

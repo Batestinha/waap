@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-web.js` only through the transport adapter under `src/platform/transport`. Platform services live under `src/platform`; the admin/control bot command surface lives under `src/adminBot`; runtime-specific bot-instance process code lives under `src/runtime/botInstance`; optional managed-group behavior lives under `src/plugins`.
+This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the live runtime event loop and stable WhatsApp operations; `whatsapp-web.js` exists only inside transport feature-gap/private-probe boundaries under `src/platform/transport`. Platform services live under `src/platform`; the admin/control bot command surface lives under `src/adminBot`; runtime-specific bot-instance process code lives under `src/runtime/botInstance`; optional managed-group behavior lives under `src/plugins`.
 
 ## Build And Test Commands
 
@@ -59,7 +59,8 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-we
 ## Style Rules
 
 - Keep WhatsApp runtime adapter code inside `src/platform/transport`.
-- Do not import `whatsapp-web.js` from plugins or core business modules.
+- Treat whatsmeow as the owner for runtime events, readiness, stable sends, group metadata/admin operations, media, deletes, quote-chain reads, and archive history reads.
+- Use `whatsapp-web.js` only for explicit Web-only feature gaps and private probes; do not import it from plugins or core business modules.
 - Validate runtime inputs with Zod where practical.
 - Keep command handlers small and delegate domain behavior to services.
 - Audit sensitive or administrative actions.

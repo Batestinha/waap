@@ -89,7 +89,7 @@ type RawMessageLike = {
   };
 };
 
-export interface NormalizeWhatsAppMessageOptions {
+export interface NormalizeWhatsappWebMessageOptions {
   currentBotWid?: string | undefined;
 }
 
@@ -101,9 +101,9 @@ export function inferChatContext(chatId: string): ChatContext {
   return chatId.endsWith('@g.us') ? 'group' : 'private';
 }
 
-export function normalizeWhatsAppMessage(
+export function normalizeWhatsappWebMessage(
   raw: RawMessageLike,
-  options: NormalizeWhatsAppMessageOptions = {}
+  options: NormalizeWhatsappWebMessageOptions = {}
 ): NormalizedMessage {
   const chatId = raw.fromMe ? raw.to ?? raw.from ?? '' : raw.from ?? raw.to ?? '';
   const authorWid = raw.author ?? (raw.fromMe ? options.currentBotWid ?? raw.from ?? raw.to : raw.from) ?? '';
@@ -148,6 +148,8 @@ export function normalizeWhatsAppMessage(
     ...(quotedMsgId ? { quotedMsgId } : {}),
     mentionedWids: normalizeMentionedWids(raw.mentionedIds),
     context: inferChatContext(chatId),
+    transportProviderId: 'web',
+    decodeStatus: 'decoded',
     raw
   };
 }

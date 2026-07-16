@@ -14,12 +14,14 @@ export interface StartupRecoveryResult {
 
 export async function recoverStartupJobs(
   queue: BotJobQueue,
-  db: PrismaClient = prisma
+  db: PrismaClient = prisma,
+  runtimeBindingId?: string | undefined
 ): Promise<StartupRecoveryResult> {
   const now = new Date();
   const [pendingOutboxMessages, openFlowPrompts, activeFlowSessions] = await Promise.all([
     db.outboxMessage.count({
       where: {
+        ...(runtimeBindingId ? { runtimeBindingId } : {}),
         status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
       }
     }),

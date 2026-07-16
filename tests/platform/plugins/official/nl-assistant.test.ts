@@ -10,6 +10,7 @@ import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRunti
 import { assistantManifest } from '../../../../src/plugins/official/nl-assistant/manifest';
 import { nlAssistantPlugin } from '../../../../src/plugins/official/nl-assistant';
 import { registerAssistantCommands } from '../../../../src/plugins/official/nl-assistant/commands';
+import { askAssistant } from '../../../../src/plugins/official/nl-assistant/service';
 import { createAssistantHooks } from '../../../../src/plugins/official/nl-assistant/hooks';
 import {
   AnthropicAssistantModel,
@@ -21,7 +22,7 @@ import {
   OpenAiAssistantModel,
   OpenRouterAssistantModel,
   AssistantRunRegistry,
-  AssistantThreadStore,
+  MemoryAssistantThreadStore,
   buildAssistantContext,
   commandInventoryForAssistant,
   createAssistantModelWithApiKey,
@@ -123,6 +124,15 @@ describe('official.nl-assistant', () => {
       quotedMessageId: 'msg-1',
       text: 'assistant answer'
     }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.interaction',
+      metadataJson: expect.objectContaining({
+        invocation: 'mention',
+        chatSurface: 'group',
+        threadRole: 'starter'
+      })
+    }));
     expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
       context: expect.objectContaining({
         message: expect.objectContaining({
@@ -132,21 +142,21 @@ describe('official.nl-assistant', () => {
     }));
   });
 
-  it('does not send an acknowledgement by default for command requests', async () => {
+  it('does not send an acknowledgement by default for private direct requests', async () => {
     const model = fakeModel({ kind: 'final', text: 'assistant answer' });
     const harness = assistantHarness({
       config: { enabled: true },
       model
     });
 
-    await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
+    await expect(harness.ask('what can you do?')).resolves.toMatchObject({
       text: 'assistant answer'
     });
 
     expect(harness.transport.sentMessages).toHaveLength(0);
   });
 
-  it('sends configured acknowledgement text for accepted command requests', async () => {
+  it('sends configured acknowledgement text for accepted private direct requests', async () => {
     const order: string[] = [];
     const model: AssistantModel = {
       decide: vi.fn(async () => {
@@ -166,13 +176,13 @@ describe('official.nl-assistant', () => {
       onAssistantStatusText: () => order.push('ack')
     });
 
-    await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
+    await expect(harness.ask('what can you do?')).resolves.toMatchObject({
       text: 'assistant answer'
     });
 
     expect(harness.transport.sentMessages).toEqual([
       expect.objectContaining({
-        chatId: 'group@g.us',
+        chatId: 'admin@c.us',
         kind: 'text',
         payload: expect.objectContaining({
           text: 'Working on that now.',
@@ -203,7 +213,7 @@ describe('official.nl-assistant', () => {
       quotaStore: new MemoryAssistantQuotaStore()
     });
 
-    await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
+    await expect(harness.ask('what can you do?')).resolves.toMatchObject({
       text: expect.stringContaining('Assistant request limit reached.')
     });
 
@@ -246,14 +256,14 @@ describe('official.nl-assistant', () => {
     });
   });
 
-  it('returns deterministic failure text when a command assistant model fails', async () => {
+  it('returns deterministic failure text when an assistant model fails', async () => {
     const model = throwingModel('provider unavailable');
     const harness = assistantHarness({
       config: { enabled: true },
       model
     });
 
-    await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
+    await expect(harness.ask('what can you do?')).resolves.toMatchObject({
       handled: true,
       text: 'I could not complete that assistant request. Please try again later.',
       response: {
@@ -284,7 +294,7 @@ describe('official.nl-assistant', () => {
       model
     });
 
-    await expect(harness.run('/assistant ask what can you do?')).resolves.toMatchObject({
+    await expect(harness.ask('what can you do?')).resolves.toMatchObject({
       handled: true,
       text: 'The assistant is temporarily unavailable.'
     });
@@ -368,6 +378,15 @@ describe('official.nl-assistant', () => {
       type: 'message.sendText',
       text: 'quoted assistant answer'
     }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.interaction',
+      metadataJson: expect.objectContaining({
+        invocation: 'quote',
+        chatSurface: 'group',
+        threadRole: 'continuation'
+      })
+    }));
     expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
       question: 'what does this mean?'
     }));
@@ -375,8 +394,7 @@ describe('official.nl-assistant', () => {
 
   it('passes reconstructed quote threads as assistant conversation context', async () => {
     const model = fakeModel({ kind: 'final', text: 'thread-aware answer' });
-    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, capabilities());
-    const threadStore = new AssistantThreadStore(new MemoryPluginEphemeralStore(assistantManifest.pluginId));
+    const threadStore = new MemoryAssistantThreadStore(365 * 24 * 60 * 60);
     const original = normalizedMessage({
       id: 'user-1',
       chatId: 'group@g.us',
@@ -397,7 +415,23 @@ describe('official.nl-assistant', () => {
       quotedMsgId: 'user-1',
       timestamp: new Date('2026-06-12T12:00:10Z')
     });
-    transport.seedChatMessages('group@g.us', [original, assistantReply]);
+    await threadStore.remember({
+      scopeId: 'scope-1',
+      message: original,
+      role: 'user',
+      actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false },
+      text: original.body,
+      source: 'group:mention',
+      invocation: 'mention',
+      chatSurface: 'group'
+    });
+    await threadStore.remember({
+      scopeId: 'scope-1',
+      message: assistantReply,
+      role: 'assistant',
+      text: assistantReply.body,
+      source: 'self_message'
+    });
     const runtime = {
       ...assistantRuntime({ enabled: true }),
       resolveAssistantQuoteThread: (input: {
@@ -408,11 +442,11 @@ describe('official.nl-assistant', () => {
       }) =>
         resolveAssistantQuoteThread({
           ...input,
-          transport,
           store: threadStore
         }),
-      rememberAssistantQuoteThreadMessage: (input: Parameters<AssistantThreadStore['remember']>[0]) =>
-        threadStore.remember(input)
+      rememberAssistantQuoteThreadMessage: async (input: Parameters<MemoryAssistantThreadStore['remember']>[0]) => {
+        await threadStore.remember(input);
+      }
     };
     const enabled = createAssistantHooks(runtime, { model });
 
@@ -454,6 +488,103 @@ describe('official.nl-assistant', () => {
     }));
   });
 
+  it('branches from the quoted assistant message instead of the latest thread message', async () => {
+    const model = fakeModel({ kind: 'final', text: 'branched answer' });
+    const threadStore = new MemoryAssistantThreadStore(365 * 24 * 60 * 60);
+    const actor: MessageActor = { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false };
+    const user1 = normalizedMessage({
+      id: 'user-1',
+      chatId: 'group@g.us',
+      senderWid: 'admin@c.us',
+      authorWid: 'admin@c.us',
+      body: 'Start from policy A.',
+      displayText: 'Start from policy A.',
+      timestamp: new Date('2026-06-12T12:00:00Z')
+    });
+    const assistant1 = normalizedMessage({
+      id: 'assistant-1',
+      chatId: 'group@g.us',
+      senderWid: 'bot@mock',
+      authorWid: 'bot@mock',
+      fromMe: true,
+      body: 'Policy A means observe first.',
+      displayText: 'Policy A means observe first.',
+      quotedMsgId: 'user-1',
+      timestamp: new Date('2026-06-12T12:00:10Z')
+    });
+    const user2 = normalizedMessage({
+      id: 'user-2',
+      chatId: 'group@g.us',
+      senderWid: 'admin@c.us',
+      authorWid: 'admin@c.us',
+      body: 'Continue with later context.',
+      displayText: 'Continue with later context.',
+      quotedMsgId: 'assistant-1',
+      timestamp: new Date('2026-06-12T12:01:00Z')
+    });
+    const assistant2 = normalizedMessage({
+      id: 'assistant-2',
+      chatId: 'group@g.us',
+      senderWid: 'bot@mock',
+      authorWid: 'bot@mock',
+      fromMe: true,
+      body: 'Later context that should not leak into the branch.',
+      displayText: 'Later context that should not leak into the branch.',
+      quotedMsgId: 'user-2',
+      timestamp: new Date('2026-06-12T12:01:10Z')
+    });
+    await threadStore.remember({
+      scopeId: 'scope-1',
+      message: user1,
+      role: 'user',
+      actor,
+      text: user1.body,
+      source: 'group:mention',
+      invocation: 'mention',
+      chatSurface: 'group'
+    });
+    await threadStore.remember({ scopeId: 'scope-1', message: assistant1, role: 'assistant', text: assistant1.body, source: 'self_message' });
+    await threadStore.remember({ scopeId: 'scope-1', message: user2, role: 'user', actor, text: user2.body, source: 'group:quote', invocation: 'quote', chatSurface: 'group' });
+    await threadStore.remember({ scopeId: 'scope-1', message: assistant2, role: 'assistant', text: assistant2.body, source: 'self_message' });
+
+    const runtime = {
+      ...assistantRuntime({ enabled: true }),
+      resolveAssistantQuoteThread: (input: {
+        scopeId: string;
+        message: NormalizedMessage;
+        actor: MessageActor;
+        question: string;
+      }) => resolveAssistantQuoteThread({ ...input, store: threadStore }),
+      rememberAssistantQuoteThreadMessage: async (input: Parameters<MemoryAssistantThreadStore['remember']>[0]) => {
+        await threadStore.remember(input);
+      }
+    };
+    const enabled = createAssistantHooks(runtime, { model });
+
+    await enabled.onMessage?.(messageEvent({
+      id: 'user-3',
+      body: 'branch from here instead',
+      mentionedWids: [],
+      quotedMsgId: 'assistant-1',
+      isQuoteReplyToBot: true
+    }));
+
+    expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
+      context: expect.objectContaining({
+        conversation: expect.objectContaining({
+          messages: [
+            expect.objectContaining({ waMsgId: 'user-1', text: 'Start from policy A.' }),
+            expect.objectContaining({ waMsgId: 'assistant-1', text: 'Policy A means observe first.' }),
+            expect.objectContaining({ waMsgId: 'user-3', text: 'branch from here instead' })
+          ]
+        })
+      })
+    }));
+    const conversation = (model.decide as ReturnType<typeof vi.fn>).mock.calls[0]?.[0].context.conversation;
+    expect(conversation.messages.map((message: { waMsgId: string }) => message.waMsgId)).not.toContain('user-2');
+    expect(conversation.messages.map((message: { waMsgId: string }) => message.waMsgId)).not.toContain('assistant-2');
+  });
+
   it('still returns advisory replies in OBSERVE mode', async () => {
     const model = fakeModel({ kind: 'final', text: 'observe answer' });
     const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
@@ -486,7 +617,7 @@ describe('official.nl-assistant', () => {
       config: { enabled: true }
     });
 
-    const result = await harness.run('/assistant ask can you stop invite links?');
+    const result = await harness.ask('can you stop invite links?');
 
     expect(result.text).toContain('the moderation feature is not enabled here');
     expect(result.text).toContain('admins can set up moderation');
@@ -497,7 +628,7 @@ describe('official.nl-assistant', () => {
     const model = fakeModel({ kind: 'final', text: 'Use observe, then assist, then manage.' });
     const harness = assistantHarness({ model, config: { enabled: true } });
 
-    const result = await harness.run('/assistant ask how should we handle spam in this group?');
+    const result = await harness.ask('how should we handle spam in this group?');
 
     expect(result.text).toBe('Use observe, then assist, then manage.');
     expect(result.response).toMatchObject({
@@ -517,7 +648,7 @@ describe('official.nl-assistant', () => {
     const model = fakeModel({ kind: 'final', text: 'deterministic answer' });
     const harness = assistantHarness({ model, quotaStore, config: { enabled: true } });
 
-    await expect(harness.run('/assistant ask how should we handle spam?')).resolves.toMatchObject({
+    await expect(harness.ask('how should we handle spam?')).resolves.toMatchObject({
       text: 'deterministic answer'
     });
     expect(quotaStore.reserve).not.toHaveBeenCalled();
@@ -539,10 +670,10 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    await expect(harness.run('/assistant ask how should we handle spam?')).resolves.toMatchObject({
+    await expect(harness.ask('how should we handle spam?')).resolves.toMatchObject({
       text: 'openai answer'
     });
-    const blocked = await harness.run('/assistant ask how should we handle spam today?');
+    const blocked = await harness.ask('how should we handle spam today?');
 
     expect(blocked.text).toContain('Assistant request limit reached.');
     expect(blocked.text).toContain('Your personal daily limit');
@@ -569,8 +700,8 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    await harness.run('/assistant ask how should we handle spam?');
-    const blocked = await harness.run('/assistant ask what about invite links?');
+    await harness.ask('how should we handle spam?');
+    const blocked = await harness.ask('what about invite links?');
 
     expect(blocked.text).toContain('Your personal monthly limit');
     expect(blocked.text).toContain('2026-07-01');
@@ -593,8 +724,8 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    await harness.run('/assistant ask how should we handle spam?');
-    const blocked = await harness.run('/assistant ask what about invite links?');
+    await harness.ask('how should we handle spam?');
+    const blocked = await harness.ask('what about invite links?');
 
     expect(blocked.text).toContain("This group's shared daily limit");
     expectNoMemberInternals(blocked.text);
@@ -618,14 +749,14 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    await harness.run('/assistant ask how should we handle spam?', { actorWid: 'admin@c.us' });
-    const blocked = await harness.run('/assistant ask how should we handle spam?', { actorWid: 'alias@lid' });
+    await harness.ask('how should we handle spam?', { actorWid: 'admin@c.us' });
+    const blocked = await harness.ask('how should we handle spam?', { actorWid: 'alias@lid' });
 
     expect(blocked.text).toContain('Assistant request limit reached.');
     expect(model.decide).toHaveBeenCalledTimes(1);
   });
 
-  it('/assistant ask uses actor-aware config', async () => {
+  it('private direct assistant requests use actor-aware config', async () => {
     const model = fakeModel({ kind: 'final', text: 'openai answer' });
     const configFor = vi.fn(async (_scopeId: string, actorWid?: string) =>
       actorWid === 'actor@c.us'
@@ -638,7 +769,7 @@ describe('official.nl-assistant', () => {
       configFor
     });
 
-    const result = await harness.run('/assistant ask how should we handle spam?', { actorWid: 'actor@c.us' });
+    const result = await harness.ask('how should we handle spam?', { actorWid: 'actor@c.us' });
 
     expect(configFor).toHaveBeenCalledWith('scope-1', 'actor@c.us');
     expect(result.text).toContain('Assistant request limit reached.');
@@ -693,13 +824,22 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.run('/assistant ask how should we handle spam?');
+    const result = await harness.ask('how should we handle spam?');
 
     expect(result.text).toBe('openai answer');
     expect(model.decide).toHaveBeenCalledTimes(1);
     expect(result.pluginActions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
       action: 'assistant.quota.recorded'
+    }));
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.interaction',
+      metadataJson: expect.objectContaining({
+        invocation: 'direct',
+        chatSurface: 'private',
+        threadRole: 'starter'
+      })
     }));
     expect(result.pluginActions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
@@ -772,7 +912,7 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.run('/assistant ask suggest a safe moderation setup');
+    const result = await harness.ask('suggest a safe moderation setup');
 
     expect(result.text).toContain('Approval is required');
     expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
@@ -785,10 +925,10 @@ describe('official.nl-assistant', () => {
   it('covers refusal and clarification paths', async () => {
     const harness = assistantHarness({ config: { enabled: true } });
 
-    await expect(harness.run('/assistant ask mass message everyone')).resolves.toMatchObject({
+    await expect(harness.ask('mass message everyone')).resolves.toMatchObject({
       text: expect.stringContaining('I cannot help')
     });
-    await expect(harness.run('/assistant ask ok')).resolves.toMatchObject({
+    await expect(harness.ask('ok')).resolves.toMatchObject({
       text: 'What group-management question should I answer?'
     });
   });
@@ -806,14 +946,14 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.run('/assistant ask lock the group');
+    const result = await harness.ask('lock the group');
 
     expect(result.text).toContain('command.execute: ok');
     expect(result.text).toContain('command is not available');
     expect(result.pluginActions).toContainEqual(expect.objectContaining({ type: 'audit.record' }));
   });
 
-  it('answers platform-admin operations questions with curated platform context', async () => {
+  it('answers platform-admin private direct operations questions with curated platform context', async () => {
     const harness = assistantHarness({
       assistantPlatformContext: async () => ({
         summaries: [
@@ -824,7 +964,7 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.run('/assistant platform show outbox and job status', { context: 'private' });
+    const result = await harness.ask('show outbox and job status', { plane: 'platform_admin' });
 
     expect(result.text).toContain('Platform operations context');
     expect(result.text).toContain('outbox pending=3 failed=1');
@@ -852,7 +992,7 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.run('/assistant ask check status');
+    const result = await harness.ask('check status');
 
     expect(result.text).toContain('Approval is required');
     expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
@@ -884,22 +1024,22 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.run('/assistant ask check status');
+    const result = await harness.ask('check status');
     const pendingId = promptChoice.mock.calls[0]?.[0]?.subjectId;
 
     expect(result.text).toContain('Approval is required');
     expect(pendingId).toEqual(expect.any(String));
     await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.toMatchObject({
       id: pendingId,
-      chatId: 'group@g.us',
+      chatId: 'admin@c.us',
       actorWid: 'admin@c.us'
     });
-    await expect(harness.ephemeralStore.get('assistant-tool-execution-index:group@g.us:admin@c.us')).resolves.toEqual([pendingId]);
+    await expect(harness.ephemeralStore.get('assistant-tool-execution-index:admin@c.us:admin@c.us')).resolves.toEqual([pendingId]);
 
     const cancelled = await cancelPendingAssistantToolApprovals({
       ephemeralStore: harness.ephemeralStore,
       flowEngine: { cancelPromptBySubject } as never,
-      chatId: 'group@g.us',
+      chatId: 'admin@c.us',
       actorWids: ['admin@c.us']
     });
 
@@ -909,7 +1049,7 @@ describe('official.nl-assistant', () => {
       subjectId: pendingId
     });
     await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.toBeUndefined();
-    await expect(harness.ephemeralStore.get('assistant-tool-execution-index:group@g.us:admin@c.us')).resolves.toBeUndefined();
+    await expect(harness.ephemeralStore.get('assistant-tool-execution-index:admin@c.us:admin@c.us')).resolves.toBeUndefined();
     expect(executeCommand).not.toHaveBeenCalled();
   });
 
@@ -942,17 +1082,17 @@ describe('official.nl-assistant', () => {
       assistantRunRegistry: runRegistry
     });
 
-    const runPromise = harness.run('/assistant ask wait for cancellation');
+    const runPromise = harness.ask('wait for cancellation');
     await startedPromise;
     expect(runRegistry.activeFor({
       runtimeBindingId: 'test-runtime',
-      chatId: 'group@g.us',
+      chatId: 'admin@c.us',
       actorWids: ['admin@c.us']
     })).toHaveLength(1);
 
     const cancelledRuns = runRegistry.cancel({
       runtimeBindingId: 'test-runtime',
-      chatId: 'group@g.us',
+      chatId: 'admin@c.us',
       actorWids: ['admin@c.us'],
       reason: 'Assistant request cancelled.'
     });
@@ -965,7 +1105,7 @@ describe('official.nl-assistant', () => {
     expect(modelSignal?.aborted).toBe(true);
     expect(runRegistry.activeFor({
       runtimeBindingId: 'test-runtime',
-      chatId: 'group@g.us',
+      chatId: 'admin@c.us',
       actorWids: ['admin@c.us']
     })).toHaveLength(0);
   });
@@ -1020,7 +1160,7 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.run('/assistant ask run plugin tool');
+    const result = await harness.ask('run plugin tool');
     const pendingId = promptChoice.mock.calls[0]?.[0]?.subjectId;
 
     expect(result.text).toContain('Approval is required');
@@ -1079,7 +1219,7 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.run('/assistant ask check status');
+    const result = await harness.ask('check status');
 
     expect(result.text).toContain('commandBody');
     expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
@@ -1103,7 +1243,7 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.run('/assistant ask check status');
+    const result = await harness.ask('check status');
 
     expect(result.text).toContain('Unknown assistant tool');
     expect(executeCommand).not.toHaveBeenCalled();
@@ -1124,7 +1264,7 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.run('/assistant ask enable yourself');
+    const result = await harness.ask('enable yourself');
 
     expect(result.text).toContain('Command execution blocked');
     expect(result.text).toContain('assistant self-configuration');
@@ -1609,6 +1749,72 @@ function assistantHarness(input: {
         actor: { wid: actorWid, aliases: [actorWid], fromMe: false },
         ...(options.signal ? { signal: options.signal } : {})
       });
+    },
+    async ask(question: string, options: {
+      actorWid?: string | undefined;
+      plane?: 'managed_group' | 'platform_admin' | undefined;
+      signal?: AbortSignal | undefined;
+    } = {}) {
+      const actorWid = options.actorWid ?? 'admin@c.us';
+      const plane = options.plane ?? 'managed_group';
+      const message = normalizedMessage({
+        body: question,
+        context: 'private',
+        chatId: actorWid,
+        senderWid: actorWid,
+        authorWid: actorWid,
+        mentionedWids: []
+      });
+      const resolvedConfig = parseAssistantConfig(await (input.configFor ?? (async () => config))('scope-1', actorWid));
+      const result = await askAssistant({
+        message,
+        actor: { wid: actorWid, aliases: [actorWid], fromMe: false },
+        scopeId: 'scope-1',
+        ...(plane === 'managed_group' ? { groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE' as const } : {}),
+        plane,
+        invocation: 'direct',
+        chatSurface: 'private',
+        question,
+        config: resolvedConfig,
+        runtime: {
+          config: { RUNTIME_BINDING_ID: 'test-runtime' } as never,
+          flowEngine: (input.flowEngine ?? {}) as never,
+          ephemeralStore,
+          executeCommand: input.executeCommand,
+          commandInventory: () => router.listCommands(),
+          catalog: {
+            listManifests: () => [assistantManifest, moderationManifest, insightsManifest],
+            enabledFor: async (pluginId) => catalogEnabled[pluginId] ?? false,
+            configFor: async (pluginId) => catalogConfigs[pluginId] ?? {}
+          },
+          botCapabilitiesFor: async () => capabilities(),
+          explainPermission: async () => ({
+            allowed: true,
+            reasons: ['Allowed to perform plugin.configure.']
+          }),
+          assistantPlatformContext: input.assistantPlatformContext ?? (async () => ({ summaries: [] })),
+          ...(input.assistantTools ? { assistantTools: input.assistantTools } : {}),
+          ...(input.assistantRunRegistry ? { runRegistry: input.assistantRunRegistry } : {}),
+          sendStatusText: async (status) => {
+            input.onAssistantStatusText?.();
+            await transport.sendText(status.chatId, status.text, {
+              ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
+              ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
+            });
+          },
+          resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
+          translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
+        },
+        model: input.model,
+        quotaStore: input.quotaStore,
+        ...(options.signal ? { signal: options.signal } : {})
+      });
+      return {
+        handled: true,
+        text: result.text,
+        response: { kind: 'text', text: result.text, quotedMessageId: message.id },
+        pluginActions: result.pluginActions
+      };
     }
   };
 }

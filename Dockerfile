@@ -3,6 +3,7 @@ FROM golang:1.26-bookworm AS whatsmeow-daemon
 WORKDIR /src
 
 COPY src/platform/transport/whatsmeow/go.mod src/platform/transport/whatsmeow/go.sum ./
+COPY src/platform/transport/whatsmeow/internal/third_party/whatsmeow ./internal/third_party/whatsmeow
 RUN go mod download
 
 COPY src/platform/transport/whatsmeow ./
