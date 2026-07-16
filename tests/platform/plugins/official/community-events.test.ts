@@ -17,7 +17,7 @@ import { COMMUNITY_SUBGROUPS_PLUGIN_ID } from '../../../../src/plugins/official/
 import { adoptEventLifecycle } from '../../../../src/plugins/official/community-events/adoption';
 import { eventsCalendarSubscriptionUrl } from '../../../../src/plugins/official/community-events/calendarSubscription';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
-import { createEventsHooks } from '../../../../src/plugins/official/community-events/hooks';
+import { createEventsHooks, recoverEventCleanupJobs } from '../../../../src/plugins/official/community-events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/community-events/flow';
 import { parseEventDateTime } from '../../../../src/plugins/official/community-events/datetime';
@@ -1214,6 +1214,89 @@ describe('official.community-events', () => {
     }
   });
 
+  it('recovers pending cleanup jobs from stored event lifecycles', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: 'evt-pending-cleanup',
+          pollWaMsgId: 'poll-pending-cleanup',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          cleanupAt: '2026-07-13T08:30:00.000Z',
+          closedAt: '2026-07-11T00:30:00.000Z'
+        }));
+        insertEvent(db, eventFixture({
+          id: 'evt-already-cleaned',
+          pollWaMsgId: 'poll-already-cleaned',
+          groupLifecycleStatus: 'cleaned',
+          subgroupChatId: 'cleaned-group@g.us',
+          cleanedAt: '2026-07-13T08:31:00.000Z'
+        }));
+        insertEvent(db, eventFixture({
+          id: 'evt-cancelled',
+          pollWaMsgId: 'poll-cancelled',
+          eventStatus: 'cancelled',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'cancelled-group@g.us'
+        }));
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+
+        const enqueued = await recoverEventCleanupJobs({
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: queueAdd } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
+          enabledFor: vi.fn().mockResolvedValue(true)
+        });
+
+        expect(enqueued).toBe(1);
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.cleanup,
+            scopeId: 'scope-1',
+            groupId: 'group-1',
+            groupWid: 'source@g.us',
+            payload: { eventId: 'evt-pending-cleanup', attempt: 0 }
+          })
+        }, expect.objectContaining({
+          jobId: `${EVENTS_JOBS.cleanup}%3Aevt-pending-cleanup%3Astartup%3A2026-07-13T08%3A30%3A00.000Z%3A2026-07-01T00%3A00%3A00.000Z`
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('adopts a poll-only event and snapshots existing votes', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
@@ -1640,6 +1723,119 @@ describe('official.community-events', () => {
             retryDelaysMinutes: [15, 60, 360, 1440],
             lastFailureMessage: expect.stringContaining('archive unavailable'),
             lastFailureAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+          }
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('marks cleanup complete when decommission leaves the subgroup despite participant removal failures', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = newEventId();
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-partial-cleanup',
+          groupLifecycleStatus: 'cleanup_failed',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          closedAt: '2026-07-11T00:30:00.000Z',
+          error: 'previous cleanup failure'
+        }));
+
+        const decommissionManagedGroup = vi.fn().mockResolvedValue({
+          chatId: 'event-group@g.us',
+          removedWids: ['bob@c.us'],
+          failedRemovals: [{ wid: 'carol@c.us', reason: 'forbidden' }],
+          archiveReplay: {
+            chatId: 'event-group@g.us',
+            fetched: 1,
+            considered: 1,
+            archived: 1,
+            skipped: 0,
+            skippedReasons: {}
+          },
+          steps: [
+            { name: 'removeParticipants' as const, status: 'partial' as const },
+            { name: 'leaveGroup' as const, status: 'succeeded' as const },
+            { name: 'managementCleanup' as const, status: 'succeeded' as const }
+          ],
+          communityUnlinked: false,
+          left: true,
+          chatDeleted: false,
+          managementMarkedLeft: true
+        });
+        const setConfig = vi.fn(async () => undefined);
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
+          enabledFor: vi.fn().mockResolvedValue(true),
+          setConfig,
+          decommissionManagedGroup
+        };
+        const hooks = createEventsHooks(context);
+
+        const cleanupActions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId },
+          runAt: new Date('2026-07-13T08:30:00.000Z')
+        });
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'cleaned',
+          calendarStatus: 'included',
+          subgroupChatId: 'event-group@g.us'
+        });
+        expect(getEvent(db, eventId)?.error).toBeUndefined();
+        expect(cleanupActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.cleaned'
+        }));
+        expect(cleanupActions).not.toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob'
+        }));
+        expect(setConfig).toHaveBeenCalledWith('scope-1', {
+          cleanup: {
+            retryDelaysMinutes: [15, 60, 360, 1440],
+            lastFailureMessage: '',
+            lastFailureAt: ''
           }
         });
       } finally {

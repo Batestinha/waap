@@ -92,6 +92,36 @@ describe('PluginEventDispatcher', () => {
     expect(otherJob).not.toHaveBeenCalled();
   });
 
+  it('fails targeted plugin jobs after auditing hook failures', async () => {
+    const audit = auditMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('target.plugin', ['plugin.job'], {
+          onPluginJob: vi.fn().mockRejectedValue(new Error('job hook failed'))
+        })
+      ],
+      manager: managerMock({ enabled: { 'target.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      audit
+    });
+
+    await expect(dispatcher.dispatchPluginJob({
+      pluginId: 'target.plugin',
+      jobName: 'digest',
+      scopeId: 'scope-1',
+      payload: { ok: true }
+    })).rejects.toThrow('job hook failed');
+
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.hook.failed',
+      targetJson: expect.objectContaining({
+        pluginId: 'target.plugin',
+        hook: 'onPluginJob',
+        subscription: 'plugin.job'
+      })
+    }));
+  });
+
   it('dispatches group decommission lifecycle events to subscribed plugins', async () => {
     const onGroupDecommissioned = vi.fn();
     const skipped = vi.fn();

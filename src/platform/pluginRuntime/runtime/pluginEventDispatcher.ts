@@ -335,6 +335,7 @@ export class PluginEventDispatcher {
       hookName: 'onPluginJob',
       scopes,
       targetPluginId: input.pluginId,
+      throwOnHookError: true,
       buildEvent: (plugin, scope): PluginJobEvent => ({
         pluginId: plugin.manifest.pluginId,
         scopeId: scope.scopeId,
@@ -377,6 +378,7 @@ export class PluginEventDispatcher {
     hookName: HookName;
     scopes: DispatchScope[];
     targetPluginId?: string | undefined;
+    throwOnHookError?: boolean | undefined;
     sourceMessage?: NormalizedMessage | undefined;
     buildEvent(plugin: BotPlugin, scope: DispatchScope): Event;
   }): Promise<void> {
@@ -426,6 +428,9 @@ export class PluginEventDispatcher {
               reason: error instanceof Error ? error.message : String(error)
             }
           });
+          if (input.throwOnHookError) {
+            throw error;
+          }
         }
       }
     }
