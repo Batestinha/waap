@@ -138,7 +138,7 @@ describe('createTransportRouter', () => {
     expect(webFallback.calls).toEqual([]);
   });
 
-  it('reports hybrid fallback when whatsmeow is unavailable and Web is ready', async () => {
+  it('does not report Web as a hybrid fallback when whatsmeow is unavailable', async () => {
     const primary = new RecordingTransport('primary@mock', {
       statusProviderId: 'whatsmeow',
       transportReady: false,
@@ -169,14 +169,14 @@ describe('createTransportRouter', () => {
 
     const status = await transport.getTransportStatus?.();
 
+    expect(status?.activeProviderId).toBeUndefined();
+    expect(status?.fallbackReason).toBeUndefined();
     expect(status).toMatchObject({
       mode: 'hybrid',
-      activeProviderId: 'web',
-      fallbackActive: true,
-      fallbackReason: 'not paired',
+      fallbackActive: false,
       components: [
         { providerId: 'whatsmeow', role: 'primary', ready: false, connected: true },
-        { providerId: 'web', role: 'fallback', ready: true, connected: true }
+        { providerId: 'web', role: 'feature', ready: true, connected: true }
       ]
     });
   });
@@ -220,6 +220,49 @@ describe('createTransportRouter', () => {
       fallbackActive: false,
       components: [
         { providerId: 'whatsmeow', role: 'primary', ready: true, connected: true },
+        { providerId: 'web', role: 'feature', ready: true, connected: true }
+      ]
+    });
+  });
+
+  it('does not promote a Web feature provider when the whatsmeow event owner is not ready', async () => {
+    const primary = new RecordingTransport('primary@mock', {
+      statusProviderId: 'whatsmeow',
+      transportReady: false,
+      transportConnected: true,
+      transportState: 'starting',
+      transportMessage: 'not paired'
+    });
+    const webFeatures = new RecordingTransport('web@mock', {
+      statusProviderId: 'web',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    const status = await transport.getTransportStatus?.();
+
+    expect(status?.activeProviderId).toBeUndefined();
+    expect(status?.fallbackReason).toBeUndefined();
+    expect(status).toMatchObject({
+      mode: 'hybrid',
+      fallbackActive: false,
+      components: [
+        { providerId: 'whatsmeow', role: 'primary', ready: false, connected: true },
         { providerId: 'web', role: 'feature', ready: true, connected: true }
       ]
     });

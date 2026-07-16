@@ -822,7 +822,7 @@ describe('operator console', () => {
         runtimeStatus: {
           ok: true,
           runtime: 'hybrid',
-          transport: hybridFallbackTransportStatus(),
+          transport: hybridFeatureTransportStatus(),
           whatsAppSessionId: 'wa-account',
           runtimeBindingId: envFile === '.env.bot-a' ? 'binding-a' : 'binding-local',
           botProfileId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
@@ -863,8 +863,8 @@ describe('operator console', () => {
       runtimeStatus: {
         runtime: 'hybrid',
         transport: {
-          fallbackActive: true,
-          activeProviderId: 'web'
+          fallbackActive: false,
+          activeProviderId: 'whatsmeow'
         },
         pairingCode: {
           code: 'ABCD1234'
@@ -1039,7 +1039,7 @@ describe('operator console', () => {
     expect(app).toContain('Bot Presets');
     expect(app).toContain('Bot Container');
     expect(app).toContain('SelectedProfileLinkPanel');
-    expect(app).toContain('Hybrid fallback active');
+    expect(app).toContain('Primary transport degraded');
     expect(app).toContain('Transport mode');
     expect(app).toContain('Runtime QR Code');
     expect(app).toContain('providerSupportsPairingCode');
@@ -3410,28 +3410,26 @@ function runtimeBindingDb(input: {
   };
 }
 
-function hybridFallbackTransportStatus() {
+function hybridFeatureTransportStatus() {
   return {
     mode: 'hybrid' as const,
-    activeProviderId: 'web' as const,
-    fallbackActive: true,
-    fallbackReason: 'Whatsmeow daemon is connected but not paired yet.',
+    activeProviderId: 'whatsmeow' as const,
+    fallbackActive: false,
     components: [
       {
         providerId: 'whatsmeow' as const,
         role: 'primary' as const,
-        ready: false,
-        connected: true,
-        state: 'starting' as const,
-        message: 'Whatsmeow daemon is connected but not paired yet.'
-      },
-      {
-        providerId: 'web' as const,
-        role: 'fallback' as const,
         ready: true,
         connected: true,
         state: 'ready' as const,
         userWid: '351920121402@c.us'
+      },
+      {
+        providerId: 'web' as const,
+        role: 'feature' as const,
+        ready: true,
+        connected: true,
+        state: 'ready' as const
       }
     ]
   };

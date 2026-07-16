@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
-import { createServer } from '../src/runtime/botProfile/httpServer';
+import { createServer, defaultRuntimeStatus } from '../src/runtime/botProfile/httpServer';
 
 describe('app server runtime admin actions', () => {
   it('dispatches runtime admin actions when the configured token matches', async () => {
@@ -149,6 +149,39 @@ describe('app server runtime admin actions', () => {
       qrCode: {
         value: 'qr-session-value',
         matrix: ['101', '010', '101']
+      }
+    });
+  });
+
+  it('describes the hybrid default status as whatsmeow primary plus Web feature coverage', () => {
+    const status = defaultRuntimeStatus(config({
+      ENABLE_WHATSAPP_RUNTIME: true,
+      WA_TRANSPORT_MODE: 'hybrid'
+    }));
+
+    expect(status.transport.activeProviderId).toBeUndefined();
+    expect(status).toMatchObject({
+      runtime: 'hybrid',
+      whatsappReady: false,
+      transport: {
+        mode: 'hybrid',
+        fallbackActive: false,
+        components: [
+          {
+            providerId: 'whatsmeow',
+            role: 'primary',
+            ready: false,
+            connected: false,
+            state: 'starting'
+          },
+          {
+            providerId: 'web',
+            role: 'feature',
+            ready: false,
+            connected: false,
+            state: 'starting'
+          }
+        ]
       }
     });
   });

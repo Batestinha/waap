@@ -17,6 +17,7 @@ import type {
   BotProfileTemplateSummary,
   LauncherState,
   TransportProviderStatus,
+  TransportRuntimeMode,
   TransportStatusSnapshot,
   WhatsAppAccountRouteState,
   WhatsAppSessionLinkState,
@@ -1344,8 +1345,8 @@ function TransportStatusSnapshotView(props: {
         <Alert
           type="warning"
           showIcon
-          message="Hybrid fallback active"
-          description={props.status.fallbackReason ?? 'Web transport is handling supported operations.'}
+          message="Primary transport degraded"
+          description={props.status.fallbackReason ?? 'The primary transport provider reported degraded status.'}
         />
       ) : null}
       <Descriptions bordered size="small" column={1}>
@@ -1396,8 +1397,9 @@ function RuntimeTransportCredentialPanels(props: {
   status: NonNullable<WhatsappConnectionState['runtimeStatus']>;
   onPairingRequested: () => void;
 }): ReactElement {
+  const transportMode = props.status.transport.mode;
   const pairingProviders = props.status.transport.components.filter((component) =>
-    !component.ready && providerSupportsPairingCode(component.providerId)
+    !component.ready && providerSupportsPairingCode(component.providerId, transportMode)
   );
   const showQr = !props.status.whatsappReady && Boolean(props.status.qrCode?.matrix?.length);
   if (!showQr && pairingProviders.length === 0) {
@@ -1436,8 +1438,11 @@ function RuntimeTransportCredentialPanels(props: {
   );
 }
 
-function providerSupportsPairingCode(providerId: string): boolean {
-  return providerId === 'web' || providerId === 'whatsmeow';
+function providerSupportsPairingCode(providerId: string, mode: TransportRuntimeMode): boolean {
+  if (mode === 'web') {
+    return providerId === 'web';
+  }
+  return providerId === 'whatsmeow';
 }
 
 interface WhatsAppQrCodeView {

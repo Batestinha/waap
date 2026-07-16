@@ -132,6 +132,28 @@ export function runtimeKind(config: AppConfig): RuntimeKind {
 
 export function defaultTransportStatus(config: AppConfig): TransportStatusSnapshot {
   const mode = transportStatusMode(config);
+  if (mode === 'hybrid') {
+    return {
+      mode,
+      fallbackActive: false,
+      components: [
+        {
+          providerId: 'whatsmeow',
+          role: 'primary',
+          ready: false,
+          connected: false,
+          state: 'starting'
+        },
+        {
+          providerId: 'web',
+          role: 'feature',
+          ready: false,
+          connected: false,
+          state: 'starting'
+        }
+      ]
+    };
+  }
   const providerId = mode === 'mock' ? 'mock' : mode === 'web' ? 'web' : 'whatsmeow';
   const state = mode === 'mock' ? 'mock' : 'starting';
   return {

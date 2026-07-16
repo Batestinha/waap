@@ -107,19 +107,16 @@ class TransportRouterCore {
       this.providers.map((provider, index) => this.providerStatus(provider, index))
     );
     const preferred = components[0];
-    const web = components.find((component) => component.providerId === 'web');
-    const fallbackActive = this.mode === 'hybrid' && preferred?.providerId === 'whatsmeow' && !preferred.ready && Boolean(web?.ready);
-    const activeProviderId = fallbackActive
-      ? 'web'
-      : components.find((component) => component.ready)?.providerId;
-    const fallbackReason = fallbackActive
-      ? preferred.message ?? 'Whatsmeow is unavailable; Web transport is handling supported operations.'
-      : undefined;
+    let activeProvider: TransportProviderStatus | undefined;
+    if (this.mode === 'hybrid') {
+      activeProvider = preferred?.ready ? preferred : undefined;
+    } else {
+      activeProvider = components.find((component) => component.ready);
+    }
     return {
       mode: this.mode,
-      ...(activeProviderId ? { activeProviderId } : {}),
-      fallbackActive,
-      ...(fallbackReason ? { fallbackReason } : {}),
+      ...(activeProvider ? { activeProviderId: activeProvider.providerId } : {}),
+      fallbackActive: false,
       components
     };
   }
@@ -225,7 +222,7 @@ class TransportRouterCore {
       if (provider.id === 'whatsmeow') {
         return 'primary';
       }
-      return provider.capabilities.has('sendText') ? 'fallback' : 'feature';
+      return 'feature';
     }
     return index === 0 ? 'primary' : 'fallback';
   }
