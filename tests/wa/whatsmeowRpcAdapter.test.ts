@@ -387,6 +387,51 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('reconnects daemon event streams after an unexpected close', async () => {
+    let eventRequests = 0;
+    let resolveSecondMessage: () => void = () => undefined;
+    const secondMessage = new Promise<void>((resolve) => {
+      resolveSecondMessage = resolve;
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (url) => {
+      const path = String(url);
+      if (path.endsWith('/v1/events')) {
+        eventRequests += 1;
+        const messageId = eventRequests === 1
+          ? 'false_group@g.us_msg-1_member@lid'
+          : 'false_group@g.us_msg-2_member@lid';
+        return sseResponse([{
+          type: 'message',
+          at: '2026-07-15T12:00:00.000Z',
+          normalizedMessage: rpcMessage({ id: messageId })
+        }]);
+      }
+      if (path.endsWith('/v1/start') || path.endsWith('/v1/stop')) {
+        return jsonResponse({
+          providerId: 'whatsmeow',
+          ready: true,
+          connected: true,
+          userJid: 'bot@s.whatsapp.net'
+        });
+      }
+      return jsonResponse({ providerId: 'whatsmeow', ready: true, connected: true });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onMessage = vi.fn((message: NormalizedMessage) => {
+      if (message.id === 'false_group@g.us_msg-2_member@lid') {
+        resolveSecondMessage();
+      }
+    });
+
+    await adapter.start({ onMessage });
+    await withTimeout(secondMessage, 2_000, 'Timed out waiting for reconnected whatsmeow event stream.');
+    await adapter.stop();
+
+    expect(eventRequests).toBeGreaterThanOrEqual(2);
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ id: 'false_group@g.us_msg-1_member@lid' }));
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ id: 'false_group@g.us_msg-2_member@lid' }));
+  });
+
   it('emits daemon poll vote events to handlers', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -471,6 +516,35 @@ function jsonResponse(body: unknown): Response {
     status: 200,
     headers: { 'content-type': 'application/json' }
   });
+}
+
+function sseResponse(events: unknown[]): Response {
+  const encoder = new TextEncoder();
+  return new Response(new ReadableStream({
+    start(controller) {
+      for (const event of events) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      }
+      controller.close();
+    }
+  }), {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' }
+  });
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
 }
 
 function rpcMessage(overrides: Omit<Partial<NormalizedMessage>, 'timestamp'> & { timestamp?: string | Date }): Record<string, unknown> {

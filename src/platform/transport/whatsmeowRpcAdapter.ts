@@ -60,6 +60,9 @@ interface WhatsmeowRpcAdapterOptions {
   fetchImpl?: typeof fetch | undefined;
 }
 
+const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
+const EVENT_STREAM_RECONNECT_MAX_DELAY_MS = 30_000;
+
 interface HealthResponse {
   providerId: string;
   ready: boolean;
@@ -844,11 +847,31 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.eventAbortController?.abort();
     const controller = new AbortController();
     this.eventAbortController = controller;
-    void this.consumeEventStream(controller).catch((error) => {
-      if (!controller.signal.aborted) {
-        logger.warn({ error }, 'Whatsmeow daemon event stream failed');
+    void this.consumeEventStreamLoop(controller);
+  }
+
+  private async consumeEventStreamLoop(controller: AbortController): Promise<void> {
+    let reconnects = 0;
+    while (!controller.signal.aborted) {
+      try {
+        await this.consumeEventStream(controller);
+        if (controller.signal.aborted) {
+          return;
+        }
+        reconnects += 1;
+        const retryInMs = eventStreamReconnectDelayMs(reconnects);
+        logger.warn({ retryInMs }, 'Whatsmeow daemon event stream ended; reconnecting');
+        await delayWithAbort(retryInMs, controller.signal);
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        reconnects += 1;
+        const retryInMs = eventStreamReconnectDelayMs(reconnects);
+        logger.warn({ error, retryInMs }, 'Whatsmeow daemon event stream failed; reconnecting');
+        await delayWithAbort(retryInMs, controller.signal);
       }
-    });
+    }
   }
 
   private async consumeEventStream(controller: AbortController): Promise<void> {
@@ -1017,6 +1040,27 @@ function listenAddressFromBaseUrl(baseUrl: string): string {
   const parsed = new URL(baseUrl);
   const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
   return `${parsed.hostname}:${port}`;
+}
+
+function eventStreamReconnectDelayMs(reconnects: number): number {
+  const exponent = Math.min(Math.max(reconnects - 1, 0), 7);
+  return Math.min(
+    EVENT_STREAM_RECONNECT_MAX_DELAY_MS,
+    EVENT_STREAM_RECONNECT_BASE_DELAY_MS * (2 ** exponent)
+  );
+}
+
+async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return;
+  }
+  try {
+    await delay(ms, undefined, { signal });
+  } catch (error) {
+    if ((error as { name?: string }).name !== 'AbortError') {
+      throw error;
+    }
+  }
 }
 
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
