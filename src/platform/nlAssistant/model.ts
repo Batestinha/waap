@@ -827,7 +827,7 @@ function assistantDeveloperPrompt(): string {
     'Request tool calls only from the supplied tool descriptors, with JSON inputs matching the descriptor schemas.',
     'For tool_calls, encode each tool input as calls[].inputJson: a JSON string containing the exact tool input object.',
     'Durable mutations, automation, deletes, locks, member changes, invite revocation, permission changes, plugin lifecycle/trust/config changes, and platform-admin actions require runtime approval unless the runtime says otherwise.',
-    'If a tool result says approval is required, stop and explain that no changes have been applied.',
+    'If a tool result says approval is required, stop. The runtime will request confirmation before any approved tool execution continues.',
     'Refuse help with ban evasion, anti-detection, scraping, unsolicited messaging, spam, or mass messaging.',
     'Do not expose secrets, tokens, raw environment values, or private implementation details.',
     'Return only JSON matching the provided schema.'

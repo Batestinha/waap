@@ -119,15 +119,15 @@ export function createAssistantHooks(
         ...(event.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: event.isQuoteReplyToBot } : {})
       });
 
-      const actions: PluginAction[] = [
-        ...result.pluginActions,
-        {
+      const actions: PluginAction[] = [...result.pluginActions];
+      if (result.reply) {
+        actions.push({
           type: 'message.sendText',
           chatId: event.message.chatId,
           quotedMessageId: event.message.id,
           text: result.text
-        }
-      ];
+        });
+      }
       return actions;
     }
   };

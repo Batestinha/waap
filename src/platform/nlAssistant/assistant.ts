@@ -58,7 +58,7 @@ export interface AssistantRunInput {
 }
 
 export interface AssistantRunResult {
-  kind: 'final' | 'clarify' | 'refusal' | 'stopped' | 'cancelled';
+  kind: 'final' | 'clarify' | 'refusal' | 'pending_approval' | 'stopped' | 'cancelled';
   text: string;
   history: AssistantTurnHistoryEntry[];
 }
@@ -113,8 +113,8 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
 
       if (results.some((result) => result.status === 'needs_approval')) {
         return {
-          kind: 'stopped',
-          text: renderApprovalPending(results),
+          kind: 'pending_approval',
+          text: '',
           history
         };
       }
@@ -157,22 +157,6 @@ export function parseAssistantModelTurn(input: unknown): AssistantModelTurn {
     }
   }
   return assistantModelTurnSchema.parse(input);
-}
-
-function renderApprovalPending(results: AssistantToolResult[]): string {
-  const pending = results.filter((result) => result.status === 'needs_approval');
-  if (pending.length === 0) {
-    return 'Approval is required before continuing.';
-  }
-  const summaries = pending
-    .map((result) => {
-      if (isRecord(result.content) && typeof result.content.summary === 'string') {
-        return `- ${result.content.summary}`;
-      }
-      return `- ${result.name}`;
-    })
-    .join('\n');
-  return ['Approval is required before continuing. No changes have been applied.', summaries].join('\n');
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -148,6 +148,48 @@ describe('official.nl-assistant', () => {
     }));
   });
 
+  it('does not send a fallback reply while awaiting tool approval for mentions', async () => {
+    const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
+    const executeCommand = vi.fn();
+    const model = fakeModel({
+      kind: 'tool_calls',
+      calls: [{
+        id: 'call-1',
+        name: 'command.execute',
+        input: { body: '/assistant status' }
+      }]
+    });
+    const commandHarness = assistantHarness();
+    const hooks = createAssistantHooks({
+      ...assistantRuntime({ enabled: true, allowCommandExecution: true }),
+      flowEngine: { promptChoice } as never,
+      commandInventory: () => commandHarness.router.listCommands(),
+      executeCommand
+    }, { model });
+
+    const actions = await hooks.onMessage?.(messageEvent({
+      body: '@bot consegues iniciar uma criação de evento?',
+      mentionedWids: ['bot@mock']
+    }));
+
+    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
+      purpose: 'official.nl-assistant.tool.confirm',
+      subjectType: 'AssistantToolExecution',
+      options: expect.arrayContaining([expect.objectContaining({ id: 'confirm' })])
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.tool.approval_requested'
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.interaction',
+      metadataJson: expect.objectContaining({ decisionKind: 'pending_approval' })
+    }));
+    expect((actions ?? []).some((action) => action.type === 'message.sendText')).toBe(false);
+    expect(executeCommand).not.toHaveBeenCalled();
+  });
+
   it('does not send an acknowledgement by default for private direct requests', async () => {
     const model = fakeModel({ kind: 'final', text: 'assistant answer' });
     const harness = assistantHarness({
@@ -920,7 +962,7 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('suggest a safe moderation setup');
 
-    expect(result.text).toContain('Approval is required');
+    expect(result).toMatchObject({ reply: false, text: '' });
     expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
       purpose: 'official.nl-assistant.tool.confirm',
       options: expect.arrayContaining([expect.objectContaining({ id: 'confirm' })])
@@ -1000,7 +1042,7 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('check status');
 
-    expect(result.text).toContain('Approval is required');
+    expect(result).toMatchObject({ reply: false, text: '' });
     expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
       purpose: 'official.nl-assistant.tool.confirm',
       options: expect.arrayContaining([expect.objectContaining({ id: 'confirm' })])
@@ -1033,7 +1075,7 @@ describe('official.nl-assistant', () => {
     const result = await harness.ask('check status');
     const pendingId = promptChoice.mock.calls[0]?.[0]?.subjectId;
 
-    expect(result.text).toContain('Approval is required');
+    expect(result).toMatchObject({ reply: false, text: '' });
     expect(pendingId).toEqual(expect.any(String));
     await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.toMatchObject({
       id: pendingId,
@@ -1169,7 +1211,7 @@ describe('official.nl-assistant', () => {
     const result = await harness.ask('run plugin tool');
     const pendingId = promptChoice.mock.calls[0]?.[0]?.subjectId;
 
-    expect(result.text).toContain('Approval is required');
+    expect(result).toMatchObject({ reply: false, text: '' });
     expect(pendingId).toEqual(expect.any(String));
     expect(executeAssistantToolPluginActions).not.toHaveBeenCalled();
     expect(promptHandler).toBeDefined();
@@ -1818,7 +1860,8 @@ function assistantHarness(input: {
       return {
         handled: true,
         text: result.text,
-        response: { kind: 'text', text: result.text, quotedMessageId: message.id },
+        reply: result.reply,
+        ...(result.reply ? { response: { kind: 'text', text: result.text, quotedMessageId: message.id } } : {}),
         pluginActions: result.pluginActions
       };
     }

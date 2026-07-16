@@ -117,6 +117,7 @@ export interface AssistantConversationInput {
 
 export interface AssistantConversationResult {
   text: string;
+  reply: boolean;
   pluginActions: PluginAction[];
 }
 
@@ -257,6 +258,7 @@ async function askAssistantWithSignal(
   if (quota.kind === 'blocked') {
     return {
       text: quota.text,
+      reply: true,
       pluginActions: assistantAuditRecordsToPluginActions(quota.auditRecords)
     };
   }
@@ -338,6 +340,7 @@ async function askAssistantWithSignal(
   });
   return {
     text: result.text,
+    reply: result.kind !== 'pending_approval',
     pluginActions: [
       ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
       assistantAuditRecordToPluginAction(assistantInteractionAuditRecord({
@@ -430,6 +433,7 @@ async function assistantCancellationResult(input: AssistantConversationInput): P
       'official.nl-assistant.cancelled',
       'Assistant request cancelled.'
     ) || 'Assistant request cancelled.',
+    reply: true,
     pluginActions: []
   };
 }
@@ -454,6 +458,7 @@ async function assistantFailureResult(
       'official.nl-assistant.failed',
       'I could not complete that assistant request. Please try again later.'
     ) || 'I could not complete that assistant request. Please try again later.',
+    reply: true,
     pluginActions: [
       assistantAuditRecordToPluginAction(assistantFailureAuditRecord({
         invocation: input.invocation,
