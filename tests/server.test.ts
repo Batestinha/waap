@@ -153,7 +153,7 @@ describe('app server runtime admin actions', () => {
     });
   });
 
-  it('describes the hybrid default status as whatsmeow primary plus Web feature coverage', () => {
+  it('describes the hybrid default status as whatsmeow primary plus Baileys and Web feature coverage', () => {
     const status = defaultRuntimeStatus(config({
       ENABLE_WHATSAPP_RUNTIME: true,
       WA_TRANSPORT_MODE: 'hybrid'
@@ -173,6 +173,14 @@ describe('app server runtime admin actions', () => {
             ready: false,
             connected: false,
             state: 'starting'
+          },
+          {
+            providerId: 'baileys',
+            role: 'feature',
+            ready: false,
+            connected: false,
+            state: 'idle',
+            message: 'baileys feature provider is idle and starts on demand.'
           },
           {
             providerId: 'web',

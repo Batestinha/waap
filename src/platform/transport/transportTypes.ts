@@ -198,7 +198,7 @@ export interface TransportPrivateProbeHealthReport {
 }
 
 export type TransportRuntimeMode = 'mock' | 'whatsmeow' | 'hybrid';
-export type TransportProviderRuntimeId = 'mock' | 'web' | 'whatsmeow';
+export type TransportProviderRuntimeId = 'mock' | 'web' | 'baileys' | 'whatsmeow';
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
 export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected' | 'mock';
 export type TransportMessageDecodeStatus = 'decoded' | 'undecoded-placeholder';
@@ -332,7 +332,7 @@ export interface GroupMetadataSnapshot {
   isCommunity?: boolean | undefined;
   isCommunityAnnounce?: boolean | undefined;
   metadataKeys: string[];
-  source: 'chat.groupMetadata' | 'pupPage.WWebJS.getChatModel' | 'pupPage.groupMetadataCollection' | 'whatsmeow.GetGroupInfo' | 'not-found';
+  source: 'chat.groupMetadata' | 'pupPage.WWebJS.getChatModel' | 'pupPage.groupMetadataCollection' | 'whatsmeow.GetGroupInfo' | 'baileys.groupMetadata' | 'not-found';
   raw?: JsonValue | undefined;
 }
 

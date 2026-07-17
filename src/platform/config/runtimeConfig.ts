@@ -61,6 +61,7 @@ export const appConfigSchema = z.object({
   WA_WHATSMEOW_DAEMON_URL: z.string().url().default('http://127.0.0.1:32145'),
   WA_WHATSMEOW_DAEMON_COMMAND: z.string().min(1).default('/usr/local/bin/wabp-whatsmeow-daemon'),
   WA_WHATSMEOW_STORE_DSN: z.string().optional().default(''),
+  WA_BAILEYS_AUTH_PATH: z.string().optional().default(''),
   WA_WEB_FEATURE_IDLE_TIMEOUT_MS: z.coerce.number().int().min(0).max(3600000).default(300000),
   WA_TRANSPORT_RAW_ERROR_LOG: z.enum(['off', 'redacted', 'raw']).default('off'),
   WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: z.coerce.number().int().positive().max(262144).default(20000),
@@ -98,9 +99,10 @@ export const appConfigSchema = z.object({
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });
 
-export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'WHATSAPP_SESSION_ID' | 'RUNTIME_BINDING_ID'> & {
+export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'WHATSAPP_SESSION_ID' | 'RUNTIME_BINDING_ID' | 'WA_BAILEYS_AUTH_PATH'> & {
   WHATSAPP_SESSION_ID: string;
   RUNTIME_BINDING_ID: string;
+  WA_BAILEYS_AUTH_PATH?: string | undefined;
 };
 
 export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
@@ -120,6 +122,7 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'WA_WHATSMEOW_DAEMON_URL',
   'WA_WHATSMEOW_DAEMON_COMMAND',
   'WA_WHATSMEOW_STORE_DSN',
+  'WA_BAILEYS_AUTH_PATH',
   'WA_WEB_FEATURE_IDLE_TIMEOUT_MS',
   'WA_TRANSPORT_RAW_ERROR_LOG',
   'WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES',
@@ -171,7 +174,8 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
     BOT_INTERNAL_ADMIN_TOKEN: botInternalAdminToken,
     WHATSAPP_SESSION_ID: whatsAppSessionId,
     RUNTIME_BINDING_ID: runtimeBindingId,
-    WA_LOCAL_AUTH_PATH: parsed.WA_LOCAL_AUTH_PATH || (whatsAppSessionId ? whatsappSessionLocalAuthPath(whatsAppSessionId) : '')
+    WA_LOCAL_AUTH_PATH: parsed.WA_LOCAL_AUTH_PATH || (whatsAppSessionId ? whatsappSessionLocalAuthPath(whatsAppSessionId) : ''),
+    WA_BAILEYS_AUTH_PATH: parsed.WA_BAILEYS_AUTH_PATH || (whatsAppSessionId ? whatsappSessionBaileysAuthPath(whatsAppSessionId) : '')
   };
 }
 
@@ -189,6 +193,10 @@ function readSecretFile(filePath: string): string {
 
 function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {
   return `/app/data/wwebjs_auth/sessions/${safeFileComponent(whatsAppSessionId)}`;
+}
+
+function whatsappSessionBaileysAuthPath(whatsAppSessionId: string): string {
+  return `/app/data/baileys_auth/sessions/${safeFileComponent(whatsAppSessionId)}`;
 }
 
 function safeFileComponent(value: unknown): string {

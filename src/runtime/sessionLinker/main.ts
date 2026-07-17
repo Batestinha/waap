@@ -67,7 +67,10 @@ async function main(): Promise<void> {
   });
   pairingCodeIntervalMs = config.WA_PAIRING_CODE_INTERVAL_MS;
   transport = createRuntimeTransport(config, {
-    webFeatureEventMode: mode === 'link' && targetProviderId === 'web' ? 'full' : undefined
+    providerEventModes: {
+      ...(mode === 'link' && targetProviderId === 'baileys' ? { baileys: 'full' as const } : {}),
+      ...(mode === 'link' && targetProviderId === 'web' ? { web: 'full' as const } : {})
+    }
   });
   send({ type: 'started' });
   transportStart = transport.start({
@@ -231,5 +234,5 @@ function errorMessage(error: unknown): string {
 }
 
 function normalizeProviderId(raw: unknown): TransportProviderRuntimeId | undefined {
-  return raw === 'web' || raw === 'whatsmeow' ? raw : undefined;
+  return raw === 'web' || raw === 'baileys' || raw === 'whatsmeow' ? raw : undefined;
 }

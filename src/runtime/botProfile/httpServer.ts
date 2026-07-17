@@ -144,6 +144,14 @@ export function defaultTransportStatus(config: AppConfig): TransportStatusSnapsh
           state: 'starting'
         },
         {
+          providerId: 'baileys',
+          role: 'feature',
+          ready: false,
+          connected: false,
+          state: 'idle',
+          message: 'baileys feature provider is idle and starts on demand.'
+        },
+        {
           providerId: 'web',
           role: 'feature',
           ready: false,

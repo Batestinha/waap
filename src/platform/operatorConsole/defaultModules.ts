@@ -12,7 +12,7 @@ const envFileParamsSchema = z.object({
 });
 
 const transportProviderParamsSchema = envFileParamsSchema.extend({
-  providerId: z.enum(['web', 'whatsmeow'])
+  providerId: z.enum(['web', 'baileys', 'whatsmeow'])
 });
 
 const sessionIdParamsSchema = z.object({
@@ -537,7 +537,7 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
         return deps.whatsappLinks.stopLinkSession(decodeURIComponent(sessionId));
       });
       server.delete('/api/v1/whatsapp-sessions/:sessionId/providers/:providerId', async (request) => {
-        const params = sessionIdParamsSchema.extend({ providerId: z.enum(['web', 'whatsmeow']) }).parse(request.params);
+        const params = sessionIdParamsSchema.extend({ providerId: z.enum(['web', 'baileys', 'whatsmeow']) }).parse(request.params);
         return deps.whatsappLinks.unlinkProvider(decodeURIComponent(params.sessionId), {
           ...transportUnpairBodySchema.parse(request.body ?? {}),
           providerId: params.providerId

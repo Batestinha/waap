@@ -171,6 +171,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private emittedPairingCode: string | undefined;
   private ready = false;
   private readinessKnown = false;
+  private readonly pollVotes = new Map<string, PollVoteUpdate[]>();
 
   constructor(
     private readonly config: AppConfig,
@@ -332,8 +333,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('getPrivateProbeStatuses');
   }
 
-  getPollVotes(_pollWaMsgId: string): Promise<PollVoteUpdate[]> {
-    return this.unsupported('getPollVotes');
+  async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
+    return this.pollVotes.get(pollWaMsgId) ?? [];
   }
 
   async syncChatHistory(chatId: string): Promise<boolean> {
@@ -625,8 +626,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/groups/description', { chatId, text: description });
   }
 
-  setGroupPicture(_chatId: string, _file: TransportFile): Promise<void> {
-    return this.unsupported('setGroupPicture');
+  async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
+    await this.postOk('/v1/groups/picture', {
+      chatId,
+      filename: file.filename,
+      mimeType: file.mimeType,
+      dataBase64: (await transportFileBuffer(file)).toString('base64')
+    });
   }
 
   async deleteGroupPicture(chatId: string): Promise<void> {
@@ -944,7 +950,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       return;
     }
     if (event.type === 'poll_vote' && event.pollVote) {
-      await this.handlers.onPollVote?.(normalizeRpcPollVote(event.pollVote));
+      const vote = normalizeRpcPollVote(event.pollVote);
+      const existing = this.pollVotes.get(vote.pollWaMsgId) ?? [];
+      this.pollVotes.set(vote.pollWaMsgId, [
+        ...existing.filter((row) => row.voterWid !== vote.voterWid),
+        vote
+      ]);
+      await this.handlers.onPollVote?.(vote);
       return;
     }
     if (event.type === 'participant_change' && event.participantChange) {

@@ -1,0 +1,1074 @@
+import { createHash } from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
+import pino from 'pino';
+import type {
+  AnyMessageContent,
+  BaileysEventMap,
+  ConnectionState,
+  GroupMetadata,
+  WASocket,
+  WAMessage,
+  WAMessageKey,
+  proto
+} from '@whiskeysockets/baileys';
+import type { AppConfig } from '../config/runtimeConfig';
+import { logger } from '../logging/logger';
+import { normalizePairingPhoneNumber } from './clientFactory';
+import { extractMessageLinks, inferChatContext } from './whatsappWebNormalizer';
+import { serializeWhatsAppMessageKey } from './messageIds';
+import { splitTransportText } from './textChunking';
+import { TransportProviderUnavailableError } from './transportErrors';
+import type {
+  AddParticipantsWithHistoryOptions,
+  AddParticipantsWithHistoryResult,
+  ChatMessageFetchOptions,
+  ChatHistoryPreparationOptions,
+  ChatHistoryPreparationResult,
+  CommunityLinkedGroup,
+  CreateCommunityOptions,
+  CreatedCommunity,
+  CreatedGroup,
+  DownloadedMedia,
+  GroupCapabilities,
+  GroupMetadataSnapshot,
+  GroupParticipant,
+  KnownContact,
+  KnownGroup,
+  NormalizedMessage,
+  NormalizedParticipantChangeEvent,
+  OutboundSendResult,
+  PollContentValidation,
+  PollVoteSelection,
+  PollVoteUpdate,
+  ScheduledEventInput,
+  SendDocumentOptions,
+  SendMediaOptions,
+  SendPollConfig,
+  SendTextOptions,
+  TransportAdapter,
+  TransportEventHandlers,
+  TransportFile,
+  TransportStatusSnapshot
+} from './transportTypes';
+import { quotedMessageIdFromQuotePolicy } from './transportTypes';
+
+type BaileysModule = typeof import('@whiskeysockets/baileys');
+
+interface BaileysAdapterOptions {
+  authPath?: string | undefined;
+  importBaileys?: (() => Promise<BaileysModule>) | undefined;
+}
+
+const nativeImport = new Function('specifier', 'return import(specifier)') as <T>(specifier: string) => Promise<T>;
+const pollOptionNumberPattern = /^\s*(\d+)[).:-]\s+/;
+
+let loadedBaileys: Promise<BaileysModule> | undefined;
+
+export class BaileysAdapter implements TransportAdapter {
+  private readonly authPath: string;
+  private readonly importBaileys: () => Promise<BaileysModule>;
+  private socket: WASocket | undefined;
+  private saveCreds: (() => Promise<void>) | undefined;
+  private handlers: TransportEventHandlers = {};
+  private ready = false;
+  private connected = false;
+  private currentWid: string | undefined;
+  private lastStatusMessage: string | undefined;
+  private readonly contacts = new Map<string, KnownContact>();
+  private readonly groups = new Map<string, GroupMetadata>();
+  private readonly messages = new Map<string, WAMessage>();
+  private readonly chatMessages = new Map<string, WAMessage[]>();
+  private readonly pollVotes = new Map<string, PollVoteUpdate[]>();
+
+  constructor(
+    private readonly config: AppConfig,
+    options: BaileysAdapterOptions = {}
+  ) {
+    this.authPath = options.authPath ?? config.WA_BAILEYS_AUTH_PATH ?? '';
+    this.importBaileys = options.importBaileys ?? loadBaileys;
+  }
+
+  async start(handlers: TransportEventHandlers): Promise<void> {
+    this.handlers = handlers;
+    if (!this.authPath) {
+      throw new TransportProviderUnavailableError('baileys', 'WA_BAILEYS_AUTH_PATH is not configured.');
+    }
+    await mkdir(this.authPath, { recursive: true });
+    const baileys = await this.importBaileys();
+    const { state, saveCreds } = await baileys.useMultiFileAuthState(this.authPath);
+    this.saveCreds = saveCreds;
+    const socket = baileys.makeWASocket({
+      auth: state,
+      logger: pino({ level: 'silent' }),
+      browser: baileys.Browsers.ubuntu('Chrome'),
+      printQRInTerminal: false,
+      markOnlineOnConnect: false,
+      syncFullHistory: false
+    });
+    this.socket = socket;
+    socket.ev.on('creds.update', () => {
+      void this.saveCreds?.().catch((error) => logger.warn({ error }, 'Unable to persist Baileys credentials'));
+    });
+    socket.ev.on('connection.update', (update) => {
+      void this.handleConnectionUpdate(update).catch((error) => logger.warn({ error }, 'Baileys connection update failed'));
+    });
+    socket.ev.on('messages.upsert', (event) => {
+      void this.handleMessagesUpsert(event).catch((error) => logger.warn({ error }, 'Baileys message event handling failed'));
+    });
+    socket.ev.on('messages.update', (updates) => {
+      void this.handleMessageUpdates(updates).catch((error) => logger.warn({ error }, 'Baileys message update handling failed'));
+    });
+    socket.ev.on('messaging-history.set', (event) => {
+      this.rememberContacts(event.contacts);
+      this.rememberMessages(event.messages);
+    });
+    socket.ev.on('contacts.upsert', (contacts) => this.rememberContacts(contacts));
+    socket.ev.on('contacts.update', (contacts) => this.rememberContacts(contacts));
+    socket.ev.on('groups.upsert', (groups) => this.rememberGroups(groups));
+    socket.ev.on('groups.update', (groups) => this.rememberGroups(groups));
+    socket.ev.on('group-participants.update', (event) => {
+      void this.handlers.onParticipantChange?.(normalizeParticipantChange(event));
+    });
+  }
+
+  async stop(): Promise<void> {
+    const socket = this.socket;
+    this.socket = undefined;
+    this.ready = false;
+    this.connected = false;
+    if (socket) {
+      await socket.end(undefined);
+    }
+  }
+
+  async getTransportStatus(): Promise<TransportStatusSnapshot> {
+    const message = this.ready
+      ? undefined
+      : this.lastStatusMessage ?? (this.socket ? 'Baileys is not linked yet.' : 'Baileys feature provider has not started.');
+    return {
+      mode: 'hybrid',
+      fallbackActive: false,
+      components: [
+        {
+          providerId: 'baileys',
+          role: 'feature',
+          ready: this.ready,
+          connected: this.connected,
+          state: this.ready ? 'ready' : this.socket ? 'starting' : 'disconnected',
+          ...(this.currentWid ? { userWid: this.currentWid } : {}),
+          ...(message ? { message } : {})
+        }
+      ]
+    };
+  }
+
+  async requestPairingCode(phoneNumber?: string): Promise<string> {
+    const socket = this.requireSocket();
+    const code = await socket.requestPairingCode(normalizePairingPhoneNumber(phoneNumber || this.config.WA_PAIRING_PHONE_NUMBER));
+    await this.handlers.onPairingCode?.(code, 'baileys');
+    return code;
+  }
+
+  async unpair(): Promise<void> {
+    const socket = this.requireSocket();
+    await socket.logout('operator requested Baileys unlink');
+    this.ready = false;
+    this.currentWid = undefined;
+  }
+
+  async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
+    let result: OutboundSendResult = {};
+    for (const chunk of splitTransportText(text)) {
+      result = await this.sendMessage(chatId, {
+        text: chunk,
+        ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids.map(toBaileysJid) } : {})
+      }, options);
+    }
+    return result;
+  }
+
+  sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
+    const values = numberPollOptions(options);
+    return this.sendMessage(chatId, {
+      poll: {
+        name: question,
+        values,
+        selectableCount: config?.allowMultipleAnswers ? values.length : 1,
+        ...(config?.messageSecret ? { messageSecret: config.messageSecret } : {})
+      }
+    });
+  }
+
+  async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
+    return {
+      titleFits: question.length > 0,
+      optionsFit: options.length > 0 && options.every((option) => option.length > 0),
+      limits: {}
+    };
+  }
+
+  async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
+    return this.pollVotes.get(pollWaMsgId) ?? [];
+  }
+
+  async prepareChatHistoryForArchive(chatId: string, _options?: ChatHistoryPreparationOptions): Promise<ChatHistoryPreparationResult> {
+    return { chatId };
+  }
+
+  async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
+    let rows = [...(this.chatMessages.get(platformWid(chatId)) ?? [])];
+    if (options.fromMe !== undefined) {
+      rows = rows.filter((message) => Boolean(message.key.fromMe) === options.fromMe);
+    }
+    rows.sort((left, right) => messageTimestampMs(left) - messageTimestampMs(right));
+    if (options.limit !== undefined) {
+      rows = rows.slice(Math.max(0, rows.length - Math.max(0, Math.floor(options.limit))));
+    }
+    return rows.map((message) => normalizeBaileysMessage(message, this.currentWid));
+  }
+
+  async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
+    const buffer = await transportFileBuffer(file);
+    const base = {
+      mimetype: file.mimeType,
+      ...(options?.caption ? { caption: options.caption } : {})
+    };
+    if (file.mimeType.startsWith('image/')) {
+      return this.sendMessage(chatId, { image: buffer, ...base }, options);
+    }
+    if (file.mimeType.startsWith('video/')) {
+      return this.sendMessage(chatId, { video: buffer, ...base }, options);
+    }
+    if (file.mimeType.startsWith('audio/')) {
+      return this.sendMessage(chatId, { audio: buffer, mimetype: file.mimeType }, options);
+    }
+    return this.sendDocument(chatId, file, options);
+  }
+
+  async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
+    return this.sendMessage(chatId, {
+      document: await transportFileBuffer(file),
+      mimetype: file.mimeType,
+      fileName: file.filename,
+      ...(options?.caption ? { caption: options.caption } : {})
+    }, options);
+  }
+
+  async downloadMedia(messageId: string): Promise<DownloadedMedia | null> {
+    const socket = await this.requireReadySocket();
+    const message = this.messages.get(messageId);
+    const media = mediaContent(message?.message ?? undefined);
+    if (!media) {
+      return null;
+    }
+    const baileys = await this.importBaileys();
+    const stream = await baileys.downloadContentFromMessage(media.content as never, media.kind);
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.from(chunk));
+    }
+    void socket;
+    return {
+      ...(media.filename ? { filename: media.filename } : {}),
+      mimeType: media.mimeType,
+      buffer: Buffer.concat(chunks)
+    };
+  }
+
+  async deleteMessage(messageId: string): Promise<void> {
+    const key = messageKeyFromSerializedId(messageId);
+    await this.sendMessage(key.remoteJid ?? '', { delete: key });
+  }
+
+  async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
+    const key = messageKeyFromSerializedId(messageId);
+    const baileys = await this.importBaileys();
+    await this.sendMessage(key.remoteJid ?? '', {
+      pin: key,
+      type: baileys.proto.PinInChat.Type.PIN_FOR_ALL,
+      time: normalizePinDuration(durationSeconds)
+    } as AnyMessageContent);
+  }
+
+  async unpinMessage(messageId: string): Promise<void> {
+    const key = messageKeyFromSerializedId(messageId);
+    const baileys = await this.importBaileys();
+    await this.sendMessage(key.remoteJid ?? '', {
+      pin: key,
+      type: baileys.proto.PinInChat.Type.UNPIN_FOR_ALL
+    } as AnyMessageContent);
+  }
+
+  async getCurrentBotWid(): Promise<string> {
+    await this.requireReadySocket();
+    if (!this.currentWid) {
+      throw new Error('Baileys is linked but did not report a WhatsApp WID.');
+    }
+    return this.currentWid;
+  }
+
+  async getContactAliases(wid: string): Promise<string[]> {
+    const contact = this.contacts.get(platformWid(wid));
+    return contact?.displayName ? [contact.displayName] : [];
+  }
+
+  async getKnownGroups(): Promise<KnownGroup[]> {
+    const groups = await this.fetchAllGroups();
+    return groups.map((group) => ({ chatId: platformWid(group.id), displayName: group.subject || group.id }));
+  }
+
+  async getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
+    const socket = await this.requireReadySocket();
+    const result = await socket.communityFetchLinkedGroups(toBaileysJid(parentCommunityJid));
+    return result.linkedGroups.map((group) => ({
+      chatId: platformWid(group.id ?? ''),
+      displayName: group.subject || group.id || '',
+      ...(typeof group.size === 'number' ? { participantCount: group.size } : {})
+    })).filter((group) => group.chatId);
+  }
+
+  async getKnownContacts(): Promise<KnownContact[]> {
+    return [...this.contacts.values()];
+  }
+
+  async isKnownContact(wid: string): Promise<boolean> {
+    const normalized = platformWid(wid);
+    if (this.contacts.has(normalized)) {
+      return true;
+    }
+    const socket = await this.requireReadySocket();
+    if (!normalized.endsWith('@c.us')) {
+      return false;
+    }
+    const result = await socket.onWhatsApp(normalized.replace(/@c\.us$/i, ''));
+    return Boolean(result?.some((entry) => entry.exists));
+  }
+
+  async createGroup(title: string, participantWids: string[]): Promise<CreatedGroup> {
+    const socket = await this.requireReadySocket();
+    const created = await socket.groupCreate(title, participantWids.map(toBaileysJid));
+    this.rememberGroups([created]);
+    return {
+      chatId: platformWid(created.id),
+      title: created.subject || title,
+      participants: Object.fromEntries(participantWids.map((wid) => [wid, {
+        isGroupCreator: false,
+        isInviteV4Sent: false
+      }]))
+    };
+  }
+
+  async createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {
+    const socket = await this.requireReadySocket();
+    const created = await socket.communityCreate(title, options?.description ?? '');
+    if (!created) {
+      throw new Error('Baileys did not return created community metadata.');
+    }
+    this.rememberGroups([created]);
+    return {
+      chatId: platformWid(created.id),
+      title: created.subject || title,
+      ...(created.desc ? { description: created.desc } : {})
+    };
+  }
+
+  async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
+    const metadata = await this.groupMetadata(chatId);
+    return {
+      chatId: platformWid(metadata.id),
+      displayName: metadata.subject,
+      ...(metadata.linkedParent ? { linkedParent: platformWid(metadata.linkedParent) } : {}),
+      ...(metadata.isCommunity !== undefined ? { isCommunity: metadata.isCommunity } : {}),
+      ...(metadata.isCommunityAnnounce !== undefined ? { isCommunityAnnounce: metadata.isCommunityAnnounce } : {}),
+      metadataKeys: Object.keys(metadata).sort(),
+      source: 'baileys.groupMetadata',
+      raw: metadata as unknown as GroupMetadataSnapshot['raw']
+    };
+  }
+
+  async getGroupParticipants(chatId: string): Promise<GroupParticipant[]> {
+    const metadata = await this.groupMetadata(chatId);
+    return metadata.participants.map((participant) => {
+      const displayName = cleanDisplayName(participant.name ?? participant.notify);
+      return {
+        wid: platformWid(participant.id),
+        ...(displayName ? { displayName } : {}),
+        isAdmin: participant.admin === 'admin' || participant.admin === 'superadmin' || participant.isAdmin === true,
+        isSuperAdmin: participant.admin === 'superadmin' || participant.isSuperAdmin === true
+      };
+    });
+  }
+
+  async getGroupCapabilities(chatId: string): Promise<GroupCapabilities> {
+    const metadata = await this.groupMetadata(chatId);
+    const botAliases = new Set([this.currentWid, this.socket?.user?.id].filter(Boolean).map((jid) => platformWid(jid ?? '')));
+    const bot = metadata.participants.find((participant) => botAliases.has(platformWid(participant.id)));
+    const botIsSuperAdmin = bot?.admin === 'superadmin' || bot?.isSuperAdmin === true;
+    const botIsAdmin = botIsSuperAdmin || bot?.admin === 'admin' || bot?.isAdmin === true;
+    const botIsMember = Boolean(bot);
+    return {
+      botIsMember,
+      botIsAdmin,
+      botIsSuperAdmin,
+      canSend: botIsMember && !metadata.announce || botIsAdmin,
+      canChangeInfo: botIsAdmin || metadata.restrict !== true,
+      canAddMembers: botIsAdmin || metadata.memberAddMode === true,
+      canRemoveMembers: botIsAdmin,
+      canPromoteDemote: botIsAdmin,
+      canDeleteMessages: botIsAdmin,
+      canApproveMembers: botIsAdmin,
+      canManageInvite: botIsAdmin,
+      canSetSubject: botIsAdmin || metadata.restrict !== true,
+      canSetDescription: botIsAdmin || metadata.restrict !== true
+    };
+  }
+
+  async addParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.updateParticipants(chatId, [participantWid], 'add');
+  }
+
+  async canSendGroupHistoryBundle(_chatId: string): Promise<boolean> {
+    return false;
+  }
+
+  addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
+    return this.unsupported('addParticipantsWithHistory');
+  }
+
+  async removeParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.updateParticipants(chatId, [participantWid], 'remove');
+  }
+
+  async promoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.updateParticipants(chatId, [participantWid], 'promote');
+  }
+
+  async demoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.updateParticipants(chatId, [participantWid], 'demote');
+  }
+
+  async setGroupMemberTag(chatId: string, tag: string): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.updateMemberLabel(toBaileysJid(chatId), tag);
+  }
+
+  async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    await this.requestParticipantsUpdate(chatId, [participantWid], 'approve');
+  }
+
+  async rejectMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    await this.requestParticipantsUpdate(chatId, [participantWid], 'reject');
+  }
+
+  async setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.groupSettingUpdate(toBaileysJid(chatId), enabled ? 'announcement' : 'not_announcement');
+  }
+
+  async setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.groupSettingUpdate(toBaileysJid(chatId), enabled ? 'locked' : 'unlocked');
+  }
+
+  async setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.groupMemberAddMode(toBaileysJid(chatId), enabled ? 'admin_add' : 'all_member_add');
+  }
+
+  async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.groupJoinApprovalMode(toBaileysJid(chatId), enabled ? 'on' : 'off');
+  }
+
+  async setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.groupToggleEphemeral(toBaileysJid(chatId), durationSeconds);
+  }
+
+  setGroupReportToAdminMode(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setGroupReportToAdminMode');
+  }
+
+  setCommunityGroupAddEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setCommunityGroupAddEveryoneAllowed');
+  }
+
+  async setGroupSubject(chatId: string, subject: string): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.groupUpdateSubject(toBaileysJid(chatId), subject);
+  }
+
+  async setGroupDescription(chatId: string, description: string): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.groupUpdateDescription(toBaileysJid(chatId), description);
+  }
+
+  async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.updateProfilePicture(toBaileysJid(chatId), await transportFileBuffer(file));
+  }
+
+  async deleteGroupPicture(chatId: string): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.removeProfilePicture(toBaileysJid(chatId));
+  }
+
+  async getGroupInviteCode(chatId: string): Promise<string | null> {
+    const socket = await this.requireReadySocket();
+    return await socket.groupInviteCode(toBaileysJid(chatId)) ?? null;
+  }
+
+  async revokeGroupInvite(chatId: string): Promise<string | null> {
+    const socket = await this.requireReadySocket();
+    return await socket.groupRevokeInvite(toBaileysJid(chatId)) ?? null;
+  }
+
+  async linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.communityLinkGroup(toBaileysJid(childGroupJid), toBaileysJid(parentCommunityJid));
+  }
+
+  async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.communityUnlinkGroup(toBaileysJid(childGroupJid), toBaileysJid(parentCommunityJid));
+  }
+
+  async leaveGroup(chatId: string): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.groupLeave(toBaileysJid(chatId));
+  }
+
+  async deleteChat(chatId: string): Promise<boolean> {
+    const socket = await this.requireReadySocket();
+    const lastMessage = latestMessage(this.chatMessages.get(platformWid(chatId)) ?? []);
+    if (!lastMessage) {
+      return false;
+    }
+    await socket.chatModify({ delete: true, lastMessages: [lastMessage] }, toBaileysJid(chatId));
+    return true;
+  }
+
+  sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {
+    return this.sendMessage(chatId, {
+      event: {
+        name: event.title,
+        startDate: event.startsAt,
+        ...(event.description ? { description: event.description } : {}),
+        ...(event.endsAt ? { endDate: event.endsAt } : {}),
+        ...(event.location ? { location: { name: event.location, address: event.location } } : {})
+      }
+    });
+  }
+
+  private async sendMessage(chatId: string, content: AnyMessageContent, options?: SendTextOptions): Promise<OutboundSendResult> {
+    const socket = await this.requireReadySocket();
+    const quoted = quotedMessageForOptions(options, this.messages);
+    const sent = await socket.sendMessage(toBaileysJid(chatId), content, quoted ? { quoted } : undefined);
+    if (sent) {
+      this.rememberMessages([sent]);
+      return outboundResultFromMessage(sent);
+    }
+    return {};
+  }
+
+  private requireSocket(): WASocket {
+    if (!this.socket) {
+      throw new TransportProviderUnavailableError('baileys', 'Baileys feature provider has not started.');
+    }
+    return this.socket;
+  }
+
+  private async requireReadySocket(): Promise<WASocket> {
+    const socket = this.requireSocket();
+    if (!this.ready) {
+      throw new TransportProviderUnavailableError('baileys', this.lastStatusMessage ?? 'Baileys feature provider is not linked yet.');
+    }
+    return socket;
+  }
+
+  private async handleConnectionUpdate(update: Partial<ConnectionState>): Promise<void> {
+    if (update.qr) {
+      await this.handlers.onQrCode?.({
+        value: update.qr,
+        receivedAt: new Date().toISOString(),
+        matrix: []
+      });
+    }
+    if (update.connection === 'open') {
+      this.connected = true;
+      this.ready = true;
+      this.currentWid = platformWid(this.socket?.user?.id ?? this.currentWid ?? '');
+      this.lastStatusMessage = undefined;
+      if (this.currentWid) {
+        await this.handlers.onReady?.(this.currentWid);
+      }
+    } else if (update.connection === 'connecting') {
+      this.connected = true;
+      this.ready = false;
+      this.lastStatusMessage = 'Baileys is connecting.';
+    } else if (update.connection === 'close') {
+      this.connected = false;
+      this.ready = false;
+      this.lastStatusMessage = update.lastDisconnect?.error?.message ?? 'Baileys connection closed.';
+      await this.handlers.onDisconnected?.(this.lastStatusMessage);
+    }
+  }
+
+  private async handleMessagesUpsert(event: BaileysEventMap['messages.upsert']): Promise<void> {
+    this.rememberMessages(event.messages);
+    for (const message of event.messages) {
+      await this.handlers.onMessage?.(normalizeBaileysMessage(message, this.currentWid));
+    }
+  }
+
+  private async handleMessageUpdates(updates: BaileysEventMap['messages.update']): Promise<void> {
+    for (const update of updates) {
+      const messageId = serializedIdFromMessageKey(update.key);
+      if (!messageId) {
+        continue;
+      }
+      const existing = this.messages.get(messageId);
+      if (existing) {
+        Object.assign(existing, update.update);
+      }
+      const pollUpdates = update.update.pollUpdates ?? existing?.pollUpdates;
+      if (pollUpdates?.length && existing) {
+        for (const vote of votesFromPollUpdates(existing, pollUpdates, this.currentWid)) {
+          this.upsertPollVote(vote);
+          await this.handlers.onPollVote?.(vote);
+        }
+      }
+    }
+  }
+
+  private rememberMessages(messages: readonly WAMessage[]): void {
+    for (const message of messages) {
+      const id = serializedIdFromMessageKey(message.key);
+      const chatId = platformWid(message.key.remoteJid ?? '');
+      if (!id || !chatId) {
+        continue;
+      }
+      this.messages.set(id, message);
+      const existing = this.chatMessages.get(chatId) ?? [];
+      this.chatMessages.set(chatId, [...existing.filter((row) => serializedIdFromMessageKey(row.key) !== id), message]);
+    }
+  }
+
+  private rememberContacts(contacts: readonly { id?: string | null; name?: string | null; notify?: string | null; verifiedName?: string | null }[]): void {
+    for (const contact of contacts) {
+      const wid = platformWid(contact.id ?? '');
+      if (!wid) {
+        continue;
+      }
+      this.contacts.set(wid, {
+        wid,
+        ...(cleanDisplayName(contact.name ?? contact.notify ?? contact.verifiedName) ? { displayName: cleanDisplayName(contact.name ?? contact.notify ?? contact.verifiedName) } : {})
+      });
+    }
+  }
+
+  private rememberGroups(groups: readonly Partial<GroupMetadata>[]): void {
+    for (const group of groups) {
+      if (!group.id) {
+        continue;
+      }
+      const existing = this.groups.get(platformWid(group.id));
+      this.groups.set(platformWid(group.id), { ...existing, ...group } as GroupMetadata);
+    }
+  }
+
+  private async fetchAllGroups(): Promise<GroupMetadata[]> {
+    const socket = await this.requireReadySocket();
+    const groups = Object.values(await socket.groupFetchAllParticipating());
+    this.rememberGroups(groups);
+    return groups;
+  }
+
+  private async groupMetadata(chatId: string): Promise<GroupMetadata> {
+    const normalized = platformWid(chatId);
+    const cached = this.groups.get(normalized);
+    if (cached?.participants) {
+      return cached;
+    }
+    const socket = await this.requireReadySocket();
+    const metadata = await socket.groupMetadata(toBaileysJid(chatId));
+    this.rememberGroups([metadata]);
+    return metadata;
+  }
+
+  private async updateParticipants(chatId: string, participantWids: string[], action: 'add' | 'remove' | 'promote' | 'demote'): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.groupParticipantsUpdate(toBaileysJid(chatId), participantWids.map(toBaileysJid), action);
+  }
+
+  private async requestParticipantsUpdate(chatId: string, participantWids: string[], action: 'approve' | 'reject'): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.groupRequestParticipantsUpdate(toBaileysJid(chatId), participantWids.map(toBaileysJid), action);
+  }
+
+  private upsertPollVote(vote: PollVoteUpdate): void {
+    const existing = this.pollVotes.get(vote.pollWaMsgId) ?? [];
+    this.pollVotes.set(vote.pollWaMsgId, [
+      ...existing.filter((row) => row.voterWid !== vote.voterWid),
+      vote
+    ]);
+  }
+
+  private unsupported(method: string): Promise<never> {
+    return Promise.reject(new Error(`Baileys transport does not support ${method} yet.`));
+  }
+}
+
+async function loadBaileys(): Promise<BaileysModule> {
+  loadedBaileys ??= nativeImport<BaileysModule>('@whiskeysockets/baileys');
+  return loadedBaileys;
+}
+
+function normalizeBaileysMessage(message: WAMessage, currentBotWid: string | undefined): NormalizedMessage {
+  const chatId = platformWid(message.key.remoteJid ?? '');
+  const sender = platformWid(message.key.participant ?? (message.key.fromMe ? currentBotWid ?? '' : message.key.remoteJid ?? ''));
+  const id = serializedIdFromMessageKey(message.key) ?? `${chatId}:${messageTimestampMs(message)}`;
+  const content = unwrapMessage(message.message);
+  const type = content ? Object.keys(content)[0] ?? 'unknown' : 'unknown';
+  const body = messageBody(content);
+  const media = mediaMetadata(content);
+  const quotedMsgId = quotedMessageId(content, chatId, currentBotWid);
+  const mentionedWids = mentionedJids(content).map(platformWid).filter(Boolean);
+  return {
+    id,
+    chatId,
+    authorWid: sender || chatId,
+    senderWid: sender || chatId,
+    fromMe: Boolean(message.key.fromMe),
+    timestamp: new Date(messageTimestampMs(message)),
+    type,
+    body,
+    displayText: body,
+    hasMedia: Boolean(media),
+    ...(media ? { media, mediaMimeType: media.mimeType } : {}),
+    links: extractMessageLinks(body),
+    ...(quotedMsgId ? { quotedMsgId } : {}),
+    mentionedWids,
+    context: inferChatContext(chatId),
+    transportProviderId: 'baileys',
+    decodeStatus: 'decoded',
+    raw: message
+  };
+}
+
+function unwrapMessage(message: proto.IMessage | null | undefined): proto.IMessage | undefined {
+  const container = message?.ephemeralMessage?.message ?? message?.viewOnceMessage?.message ?? message?.viewOnceMessageV2?.message ?? message;
+  return container ?? undefined;
+}
+
+function messageBody(message: proto.IMessage | undefined): string {
+  if (!message) {
+    return '';
+  }
+  return message.conversation ??
+    message.extendedTextMessage?.text ??
+    message.imageMessage?.caption ??
+    message.videoMessage?.caption ??
+    message.documentMessage?.caption ??
+    message.pollCreationMessage?.name ??
+    message.pollCreationMessageV2?.name ??
+    message.pollCreationMessageV3?.name ??
+    message.eventMessage?.name ??
+    message.reactionMessage?.text ??
+    '';
+}
+
+function mediaMetadata(message: proto.IMessage | undefined): NormalizedMessage['media'] | undefined {
+  const media = mediaContent(message);
+  if (!media) {
+    return undefined;
+  }
+  return {
+    ...(media.filename ? { filename: media.filename } : {}),
+    mimeType: media.mimeType,
+    ...(media.sizeBytes !== undefined ? { sizeBytes: media.sizeBytes } : {}),
+    ...(media.width !== undefined ? { width: media.width } : {}),
+    ...(media.height !== undefined ? { height: media.height } : {}),
+    ...(media.durationSeconds !== undefined ? { durationSeconds: media.durationSeconds } : {})
+  };
+}
+
+function mediaContent(message: proto.IMessage | undefined): {
+  kind: 'image' | 'video' | 'audio' | 'document' | 'sticker';
+  content: unknown;
+  mimeType: string;
+  filename?: string | undefined;
+  sizeBytes?: number | undefined;
+  width?: number | undefined;
+  height?: number | undefined;
+  durationSeconds?: number | undefined;
+} | undefined {
+  const content = unwrapMessage(message);
+  if (content?.imageMessage) {
+    return mediaRecord('image', content.imageMessage, content.imageMessage.mimetype, undefined, content.imageMessage.fileLength, content.imageMessage.width, content.imageMessage.height);
+  }
+  if (content?.videoMessage) {
+    return mediaRecord('video', content.videoMessage, content.videoMessage.mimetype, undefined, content.videoMessage.fileLength, content.videoMessage.width, content.videoMessage.height, content.videoMessage.seconds);
+  }
+  if (content?.audioMessage) {
+    return mediaRecord('audio', content.audioMessage, content.audioMessage.mimetype, undefined, content.audioMessage.fileLength, undefined, undefined, content.audioMessage.seconds);
+  }
+  if (content?.documentMessage) {
+    return mediaRecord('document', content.documentMessage, content.documentMessage.mimetype, content.documentMessage.fileName, content.documentMessage.fileLength);
+  }
+  if (content?.stickerMessage) {
+    return mediaRecord('sticker', content.stickerMessage, content.stickerMessage.mimetype, undefined, content.stickerMessage.fileLength, content.stickerMessage.width, content.stickerMessage.height);
+  }
+  return undefined;
+}
+
+function mediaRecord(
+  kind: 'image' | 'video' | 'audio' | 'document' | 'sticker',
+  content: unknown,
+  mimeType: string | null | undefined,
+  filename?: string | null | undefined,
+  size?: number | LongLike | null | undefined,
+  width?: number | null | undefined,
+  height?: number | null | undefined,
+  seconds?: number | null | undefined
+): ReturnType<typeof mediaContent> {
+  return {
+    kind,
+    content,
+    mimeType: mimeType ?? 'application/octet-stream',
+    ...(filename ? { filename } : {}),
+    ...(longToNumber(size) !== undefined ? { sizeBytes: longToNumber(size) } : {}),
+    ...(typeof width === 'number' ? { width } : {}),
+    ...(typeof height === 'number' ? { height } : {}),
+    ...(typeof seconds === 'number' ? { durationSeconds: seconds } : {})
+  };
+}
+
+function mentionedJids(message: proto.IMessage | undefined): string[] {
+  const context = message?.extendedTextMessage?.contextInfo ??
+    message?.imageMessage?.contextInfo ??
+    message?.videoMessage?.contextInfo ??
+    message?.documentMessage?.contextInfo;
+  return context?.mentionedJid ?? [];
+}
+
+function quotedMessageId(message: proto.IMessage | undefined, chatId: string, currentBotWid: string | undefined): string | undefined {
+  const context = message?.extendedTextMessage?.contextInfo ??
+    message?.imageMessage?.contextInfo ??
+    message?.videoMessage?.contextInfo ??
+    message?.documentMessage?.contextInfo;
+  const stanzaId = context?.stanzaId;
+  if (!stanzaId) {
+    return undefined;
+  }
+  return serializeWhatsAppMessageKey({
+    fromMe: platformWid(context?.participant ?? '') === currentBotWid,
+    remoteChatId: platformWid(context?.remoteJid ?? chatId),
+    stanzaId,
+    ...(context?.participant ? { participantWid: platformWid(context.participant) } : {})
+  });
+}
+
+function outboundResultFromMessage(message: WAMessage): OutboundSendResult {
+  const messageId = serializedIdFromMessageKey(message.key);
+  return {
+    ...(messageId ? { messageId } : {}),
+    ...(message.key.remoteJid ? { remoteChatId: platformWid(message.key.remoteJid) } : {})
+  };
+}
+
+function serializedIdFromMessageKey(key: WAMessageKey | null | undefined): string | undefined {
+  if (!key?.remoteJid || !key.id) {
+    return undefined;
+  }
+  return serializeWhatsAppMessageKey({
+    fromMe: Boolean(key.fromMe),
+    remoteChatId: platformWid(key.remoteJid),
+    stanzaId: key.id,
+    ...(key.participant ? { participantWid: platformWid(key.participant) } : {})
+  });
+}
+
+function messageKeyFromSerializedId(messageId: string): WAMessageKey {
+  const parts = /^(true|false)_([^_]+)_([^_]+)(?:_(.+))?$/.exec(messageId);
+  if (!parts?.[2] || !parts[3]) {
+    throw new Error(`Invalid serialized WhatsApp message id: ${messageId}`);
+  }
+  return {
+    fromMe: parts[1] === 'true',
+    remoteJid: toBaileysJid(parts[2]),
+    id: parts[3],
+    ...(parts[4] ? { participant: toBaileysJid(parts[4]) } : {})
+  };
+}
+
+function quotedMessageForOptions(options: SendTextOptions | undefined, messages: Map<string, WAMessage>): WAMessage | undefined {
+  const quotedMessageId = quotedMessageIdFromQuotePolicy(options?.quotePolicy) ?? options?.quotedMessageId;
+  if (!quotedMessageId) {
+    return undefined;
+  }
+  const quoted = messages.get(quotedMessageId);
+  if (!quoted && options?.quotePolicy?.mode === 'required') {
+    throw new Error(`Required quoted message ${quotedMessageId} is not available in the Baileys message store.`);
+  }
+  return quoted;
+}
+
+function votesFromPollUpdates(pollMessage: WAMessage, updates: readonly proto.IPollUpdate[], currentBotWid: string | undefined): PollVoteUpdate[] {
+  const pollWaMsgId = serializedIdFromMessageKey(pollMessage.key);
+  if (!pollWaMsgId) {
+    return [];
+  }
+  const optionByHash = pollOptionHashMap(pollMessage.message);
+  return updates.flatMap((update) => {
+    const voterWid = platformWid(update.pollUpdateMessageKey?.participant ?? update.pollUpdateMessageKey?.remoteJid ?? '');
+    if (!voterWid) {
+      return [];
+    }
+    const selectedOptions = (update.vote?.selectedOptions ?? []).map((hash, index) => {
+      const id = Buffer.from(hash).toString('hex');
+      const name = optionByHash.get(Buffer.from(hash).toString()) ?? optionByHash.get(id) ?? undefined;
+      return {
+        id,
+        ...(name ? { name } : {}),
+        number: optionNumber(name, index)
+      } satisfies PollVoteSelection;
+    });
+    return [{
+      pollWaMsgId,
+      ...(pollMessage.key.remoteJid ? { pollChatId: platformWid(pollMessage.key.remoteJid) } : {}),
+      voterWid,
+      fromMe: voterWid === currentBotWid,
+      selectedOptions,
+      selectedOptionIds: selectedOptions.flatMap((option) => option.id ? [option.id] : []),
+      selectedOptionNames: selectedOptions.flatMap((option) => option.name ? [option.name] : []),
+      selectedOptionNumbers: selectedOptions.flatMap((option) => typeof option.number === 'number' ? [option.number] : []),
+      ...(longToNumber(update.senderTimestampMs ?? update.serverTimestampMs) !== undefined
+        ? { interactedAt: new Date(longToNumber(update.senderTimestampMs ?? update.serverTimestampMs) ?? Date.now()) }
+        : {})
+    }];
+  });
+}
+
+function pollOptionHashMap(message: proto.IMessage | null | undefined): Map<string, string> {
+  const options = unwrapMessage(message)?.pollCreationMessage?.options ??
+    unwrapMessage(message)?.pollCreationMessageV2?.options ??
+    unwrapMessage(message)?.pollCreationMessageV3?.options ??
+    [];
+  const map = new Map<string, string>();
+  for (const option of options) {
+    if (!option.optionName) {
+      continue;
+    }
+    for (const key of pollOptionLookupKeys(option.optionName)) {
+      map.set(key, option.optionName);
+    }
+  }
+  return map;
+}
+
+function pollOptionLookupKeys(optionName: string): string[] {
+  const digest = createHash('sha256').update(Buffer.from(optionName)).digest();
+  return [optionName, digest.toString(), digest.toString('hex')];
+}
+
+function optionNumber(name: string | undefined, index: number): number {
+  const match = pollOptionNumberPattern.exec(name ?? '');
+  return match?.[1] ? Number(match[1]) : index + 1;
+}
+
+function normalizeParticipantChange(event: BaileysEventMap['group-participants.update']): NormalizedParticipantChangeEvent {
+  const timestamp = new Date();
+  return {
+    id: `${platformWid(event.id)}:${event.action}:${event.participants.map((participant) => platformWid(participant.id)).join(',')}:${Math.floor(timestamp.getTime() / 1000)}`,
+    chatId: platformWid(event.id),
+    actorWid: platformWid(event.author),
+    affectedWids: event.participants.map((participant) => platformWid(participant.id)).filter(Boolean),
+    action: participantAction(event.action),
+    timestamp,
+    raw: event
+  };
+}
+
+function participantAction(action: string): NormalizedParticipantChangeEvent['action'] {
+  if (action === 'add') return 'add';
+  if (action === 'remove') return 'remove';
+  if (action === 'promote') return 'promote';
+  if (action === 'demote') return 'demote';
+  return 'unknown';
+}
+
+function platformWid(jid: string | null | undefined): string {
+  const trimmed = String(jid ?? '').trim();
+  if (!trimmed) {
+    return '';
+  }
+  const withoutDevice = trimmed.replace(/^(\d+):\d+@s\.whatsapp\.net$/i, '$1@s.whatsapp.net');
+  if (withoutDevice.endsWith('@s.whatsapp.net')) {
+    return withoutDevice.replace(/@s\.whatsapp\.net$/i, '@c.us');
+  }
+  return withoutDevice;
+}
+
+function toBaileysJid(wid: string): string {
+  const normalized = String(wid).trim();
+  if (normalized.endsWith('@c.us')) {
+    return normalized.replace(/@c\.us$/i, '@s.whatsapp.net');
+  }
+  return normalized;
+}
+
+function numberPollOptions(options: string[]): string[] {
+  return options.map((option, index) => /^\s*\d+[).:-]\s+/.test(option) ? option : `${index + 1}) ${option}`);
+}
+
+function normalizePinDuration(durationSeconds: number): 86400 | 604800 | 2592000 {
+  if (durationSeconds <= 86400) {
+    return 86400;
+  }
+  if (durationSeconds <= 604800) {
+    return 604800;
+  }
+  return 2592000;
+}
+
+function latestMessage(messages: readonly WAMessage[]): WAMessage | undefined {
+  return [...messages].sort((left, right) => messageTimestampMs(right) - messageTimestampMs(left))[0];
+}
+
+function messageTimestampMs(message: WAMessage): number {
+  const raw = longToNumber(message.messageTimestamp) ?? Date.now() / 1000;
+  return raw > 10_000_000_000 ? raw : raw * 1000;
+}
+
+type LongLike = number | { toNumber(): number } | { low: number; high: number; unsigned?: boolean };
+
+function longToNumber(value: LongLike | null | undefined): number | undefined {
+  if (typeof value === 'number') {
+    return value;
+  }
+  if (value && typeof (value as { toNumber?: unknown }).toNumber === 'function') {
+    return (value as { toNumber(): number }).toNumber();
+  }
+  if (value && typeof (value as { low?: unknown }).low === 'number' && typeof (value as { high?: unknown }).high === 'number') {
+    const record = value as { low: number; high: number; unsigned?: boolean };
+    return record.high * 0x100000000 + (record.low >>> 0);
+  }
+  return undefined;
+}
+
+async function transportFileBuffer(file: TransportFile): Promise<Buffer> {
+  if (file.buffer) {
+    return file.buffer;
+  }
+  if (!file.path) {
+    throw new Error(`Transport file ${file.filename} has no buffer or path.`);
+  }
+  const { readFile } = await import('node:fs/promises');
+  return readFile(file.path);
+}
+
+function cleanDisplayName(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed || undefined;
+}

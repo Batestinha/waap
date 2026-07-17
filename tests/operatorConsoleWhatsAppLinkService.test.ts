@@ -204,7 +204,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     });
   });
 
-  it('reports primary and Web provider link state for a stopped account', async () => {
+  it('reports primary, Baileys, and Web provider link state for a stopped account', async () => {
     vi.mocked(fork).mockClear();
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-web-auth-'));
     const sessionDir = path.join(authPath, 'session-session-a');
@@ -222,6 +222,12 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
             status: 'linked',
             linked: true,
             userWid: '351111111111@c.us'
+          }),
+          expect.objectContaining({
+            providerId: 'baileys',
+            status: 'unlinked',
+            linked: false,
+            authPath: '/app/data/baileys_auth/sessions/session-a'
           }),
           expect.objectContaining({
             providerId: 'web',

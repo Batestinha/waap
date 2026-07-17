@@ -1043,7 +1043,7 @@ describe('operator console', () => {
     expect(app).toContain('Transport mode');
     expect(app).toContain('PrimaryWhatsAppLinkPanel');
     expect(app).toContain('WebFeatureProviderPanel');
-    expect(app).toContain('Optional Web Feature Provider');
+    expect(app).toContain('${providerLabel} Feature Provider');
     expect(app).toContain('Runtime bridge');
     expect(app).toContain('PairingCodeRequestForm');
     expect(app).toContain('/transport/${encodeURIComponent(providerId)}/pairing-code');
@@ -1072,7 +1072,7 @@ describe('operator console', () => {
     expect(app).not.toContain('ProviderLinkCredentialPanel');
     expect(app).toContain('providerLinkRows');
     expect(app).toContain('Cancel linking');
-    expect(app).toContain('Set up Web feature provider');
+    expect(app).toContain('Set up {providerLabel}');
     expect(app).toContain('Stop ${botText} for ${action}?');
     expect(app).not.toContain('Stop bot and ${action}?');
     expect(app).toContain('stopRunningRuntime: true');

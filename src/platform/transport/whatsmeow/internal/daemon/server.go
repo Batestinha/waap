@@ -72,6 +72,7 @@ var supportedMethods = []string{
 	"setGroupDisappearingMessages",
 	"setGroupSubject",
 	"setGroupDescription",
+	"setGroupPicture",
 	"deleteGroupPicture",
 	"getGroupInviteCode",
 	"revokeGroupInvite",
@@ -153,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/groups/disappearing-messages", s.handleSetGroupDisappearingMessages)
 	mux.HandleFunc("POST /v1/groups/subject", s.handleSetGroupSubject)
 	mux.HandleFunc("POST /v1/groups/description", s.handleSetGroupDescription)
+	mux.HandleFunc("POST /v1/groups/picture", s.handleSetGroupPicture)
 	mux.HandleFunc("POST /v1/groups/delete-picture", s.handleDeleteGroupPicture)
 	mux.HandleFunc("POST /v1/groups/invite-code", s.handleGetGroupInviteCode)
 	mux.HandleFunc("POST /v1/groups/revoke-invite", s.handleRevokeGroupInvite)
@@ -820,6 +822,28 @@ func (s *Server) handleSetGroupDescription(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := client.SetGroupDescription(r.Context(), chat, request.Text); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleSetGroupPicture(w http.ResponseWriter, r *http.Request) {
+	var request rpc.ChatPictureRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	data, err := base64.StdEncoding.DecodeString(request.DataBase64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid picture data: %v", err))
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	if _, err := client.SetGroupPhoto(r.Context(), chat, data); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

@@ -1767,13 +1767,13 @@ const runtimeActionSchemas = {
     fromMe: z.boolean().optional()
   }).strict(),
   transportPairingCode: z.object({
-    providerId: z.enum(['web', 'whatsmeow']),
+    providerId: z.enum(['web', 'baileys', 'whatsmeow']),
     phoneNumber: z.string().trim().optional(),
     showNotification: z.boolean().optional(),
     intervalMs: z.number().int().positive().optional()
   }).strict(),
   transportProvider: z.object({
-    providerId: z.enum(['web', 'whatsmeow'])
+    providerId: z.enum(['web', 'baileys', 'whatsmeow'])
   }).strict(),
   officialEventsAdopt: z.object({
     scopeId: z.string().trim().min(1),

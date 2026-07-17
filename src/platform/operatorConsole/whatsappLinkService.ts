@@ -4,7 +4,7 @@ import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { Prisma, type PrismaClient, WhatsAppSessionState } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import { safeFileComponent, whatsappSessionLocalAuthPath } from './envFile';
+import { safeFileComponent, whatsappSessionBaileysAuthPath, whatsappSessionLocalAuthPath } from './envFile';
 import type { OperatorConsoleConfig } from './types';
 import type { OperatorConsoleProfileService } from './profileService';
 import { ensureLocalAuthPathWritable, runtimeUserChildEnvironment, runtimeUserChildOptions } from './localAuthPermissions';
@@ -14,6 +14,8 @@ import type { TransportProviderRuntimeId } from '../transport/transportTypes';
 const PAIRING_CODE_INTERVAL_MS = 180000;
 const LOG_LIMIT_CHARS = 20000;
 const DEFAULT_LINK_PAIRING_PROVIDER_ID: TransportProviderRuntimeId = 'whatsmeow';
+const LINKABLE_TRANSPORT_PROVIDER_IDS = ['whatsmeow', 'baileys', 'web'] as const satisfies readonly TransportProviderRuntimeId[];
+const FEATURE_PROVIDER_IDS = ['baileys', 'web'] as const satisfies readonly TransportProviderRuntimeId[];
 
 type LinkerChildMessage = {
   type: 'started';
@@ -320,7 +322,7 @@ export class OperatorConsoleWhatsAppLinkService {
       clearPairingCode: true
     });
     const child = this.spawnLinker(sessionId, 'link', {
-      exitOnReady: input.providerId === 'web' ? false : !session.wid,
+      exitOnReady: isFeatureProviderId(input.providerId) ? false : !session.wid,
       providerId: input.providerId
     });
     const managed: ManagedSessionLink = {
@@ -512,7 +514,7 @@ export class OperatorConsoleWhatsAppLinkService {
         }
         return;
       case 'unpaired':
-        if (message.providerId === 'web') {
+        if (isFeatureProviderId(message.providerId)) {
           const session = await this.db.whatsAppSession.findUnique({
             where: { id: managed.sessionId },
             select: { wid: true }
@@ -522,7 +524,7 @@ export class OperatorConsoleWhatsAppLinkService {
             clearQr: true,
             clearPairingCode: true
           });
-          await this.appendLog(managed.sessionId, 'WhatsApp Web feature provider unlinked.');
+          await this.appendLog(managed.sessionId, `${message.providerId} feature provider unlinked.`);
           return;
         }
         await this.setState(managed.sessionId, WhatsAppSessionState.UNLINKED, {
@@ -737,7 +739,7 @@ function normalizeProviderUnlinkInput(rawInput: unknown): { providerId: Transpor
 }
 
 function normalizePairingProviderId(raw: unknown): TransportProviderRuntimeId {
-  if (raw === 'web' || raw === 'whatsmeow') {
+  if (isLinkableTransportProviderId(raw)) {
     return raw;
   }
   if (raw === undefined || raw === null || raw === '') {
@@ -795,7 +797,10 @@ function sessionProviderViews(
   managed: ManagedSessionLink | undefined
 ): Array<Record<string, unknown>> {
   const whatsmeowActive = providerIsActive(managed, 'whatsmeow');
+  const baileysActive = providerIsActive(managed, 'baileys');
   const webActive = providerIsActive(managed, 'web');
+  const baileysAuthPath = whatsappSessionBaileysAuthPath(session.id);
+  const baileysSavedCredentials = localAuthHasAnySavedCredentials(baileysAuthPath);
   const webAuthPath = session.localAuthPath || whatsappSessionLocalAuthPath(session.id);
   const webSavedCredentials = localAuthHasSavedCredentials(webAuthPath, session.id);
   return [
@@ -812,6 +817,21 @@ function sessionProviderViews(
       message: session.wid
         ? 'Primary whatsmeow device is linked.'
         : 'No primary whatsmeow device is linked.'
+    },
+    {
+      providerId: 'baileys',
+      role: 'feature',
+      status: providerLinkStatus(baileysSavedCredentials, baileysActive, managed?.mode, 'saved_credentials'),
+      linked: baileysSavedCredentials,
+      active: baileysActive,
+      canLink: !baileysSavedCredentials,
+      canRequestPairingCode: true,
+      canUnlink: baileysSavedCredentials,
+      authPath: baileysAuthPath,
+      ...(baileysSavedCredentials && session.wid ? { userWid: session.wid } : {}),
+      message: baileysSavedCredentials
+        ? 'Saved Baileys feature-provider credentials are present.'
+        : 'No saved Baileys feature-provider credentials were found.'
     },
     {
       providerId: 'web',
@@ -841,6 +861,14 @@ function providerIsActive(managed: ManagedSessionLink | undefined, providerId: T
   return providerId === 'whatsmeow';
 }
 
+function isLinkableTransportProviderId(raw: unknown): raw is TransportProviderRuntimeId {
+  return typeof raw === 'string' && (LINKABLE_TRANSPORT_PROVIDER_IDS as readonly string[]).includes(raw);
+}
+
+function isFeatureProviderId(providerId: TransportProviderRuntimeId | undefined): boolean {
+  return Boolean(providerId && (FEATURE_PROVIDER_IDS as readonly string[]).includes(providerId));
+}
+
 function providerLinkStatus(
   linked: boolean,
   active: boolean,
@@ -863,6 +891,17 @@ function localAuthHasSavedCredentials(localAuthPath: string, sessionId: string):
       return false;
     }
     return readdirSync(sessionDir).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function localAuthHasAnySavedCredentials(authPath: string): boolean {
+  try {
+    if (!statSync(authPath).isDirectory()) {
+      return false;
+    }
+    return readdirSync(authPath).length > 0;
   } catch {
     return false;
   }

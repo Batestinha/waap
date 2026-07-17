@@ -34,6 +34,7 @@ export const EDITABLE_ENV_KEYS = [
   'WA_WHATSMEOW_DAEMON_URL',
   'WA_WHATSMEOW_DAEMON_COMMAND',
   'WA_WHATSMEOW_STORE_DSN',
+  'WA_BAILEYS_AUTH_PATH',
   'WA_WEB_FEATURE_IDLE_TIMEOUT_MS',
   ...SHARED_RUNTIME_DEPLOYMENT_KEYS
 ] as const;
@@ -318,4 +319,8 @@ function normalizePhoneNumber(raw: string): string {
 
 export function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {
   return `/app/data/wwebjs_auth/sessions/${safeFileComponent(whatsAppSessionId)}`;
+}
+
+export function whatsappSessionBaileysAuthPath(whatsAppSessionId: string): string {
+  return `/app/data/baileys_auth/sessions/${safeFileComponent(whatsAppSessionId)}`;
 }

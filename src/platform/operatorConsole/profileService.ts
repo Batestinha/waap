@@ -27,6 +27,7 @@ import type {
   WhatsappSessionState
 } from './types';
 import {
+  whatsappSessionBaileysAuthPath,
   whatsappSessionLocalAuthPath,
   DEFAULT_BOT_ENV_FILE,
   EDITABLE_ENV_KEYS,
@@ -790,6 +791,7 @@ export class OperatorConsoleProfileService {
           APP_BASE_URL: appBaseUrl,
           WA_AUTH_STRATEGY: stringValue(dbConfig?.WA_AUTH_STRATEGY, binding.whatsAppSession.authStrategy || 'local'),
           WA_LOCAL_AUTH_PATH: stringValue(dbConfig?.WA_LOCAL_AUTH_PATH, binding.whatsAppSession.localAuthPath || whatsappSessionLocalAuthPath(binding.whatsAppSessionId)),
+          WA_BAILEYS_AUTH_PATH: stringValue(dbConfig?.WA_BAILEYS_AUTH_PATH, whatsappSessionBaileysAuthPath(binding.whatsAppSessionId)),
           ...settingsToEnvUpdates(settings),
           [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: String(settings.startOnOperatorConsoleBoot)
         },
@@ -1298,6 +1300,7 @@ export class OperatorConsoleProfileService {
       APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
+      WA_BAILEYS_AUTH_PATH: whatsappSessionBaileysAuthPath(input.whatsAppSessionId),
       ...settingsToEnvUpdates(input.settings)
     };
     await this.upsertBotProfileConfig(input.botProfileId, input.whatsAppSessionId, runtimeBindingId, {
@@ -1310,6 +1313,7 @@ export class OperatorConsoleProfileService {
       APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
+      WA_BAILEYS_AUTH_PATH: whatsappSessionBaileysAuthPath(input.whatsAppSessionId),
       ...settingsToEnvUpdates(input.settings),
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: input.settings.startOnOperatorConsoleBoot
     });
@@ -2168,7 +2172,7 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
 function isTransportStatusSnapshot(value: unknown): boolean {
   return isRecord(value) &&
     ['mock', 'whatsmeow', 'hybrid'].includes(String(value.mode)) &&
-    (value.activeProviderId === undefined || ['mock', 'web', 'whatsmeow'].includes(String(value.activeProviderId))) &&
+    (value.activeProviderId === undefined || ['mock', 'web', 'baileys', 'whatsmeow'].includes(String(value.activeProviderId))) &&
     typeof value.fallbackActive === 'boolean' &&
     (value.fallbackReason === undefined || typeof value.fallbackReason === 'string') &&
     Array.isArray(value.components) &&
@@ -2178,7 +2182,7 @@ function isTransportStatusSnapshot(value: unknown): boolean {
 
 function isTransportProviderStatus(value: unknown): boolean {
   return isRecord(value) &&
-    ['mock', 'web', 'whatsmeow'].includes(String(value.providerId)) &&
+    ['mock', 'web', 'baileys', 'whatsmeow'].includes(String(value.providerId)) &&
     ['primary', 'fallback', 'feature', 'mock'].includes(String(value.role)) &&
     typeof value.ready === 'boolean' &&
     typeof value.connected === 'boolean' &&

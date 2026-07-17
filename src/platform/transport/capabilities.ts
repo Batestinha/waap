@@ -1,6 +1,6 @@
 import type { TransportAdapter } from './transportTypes';
 
-export type TransportProviderId = 'mock' | 'web' | 'whatsmeow';
+export type TransportProviderId = 'mock' | 'web' | 'baileys' | 'whatsmeow';
 
 export type TransportMethodName = {
   [K in keyof TransportAdapter]-?: NonNullable<TransportAdapter[K]> extends (...args: never[]) => unknown ? K : never;
@@ -91,6 +91,57 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'sendScheduledEvent'
 ] as const satisfies readonly TransportMethodName[];
 
+export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
+  'start',
+  'stop',
+  'requestPairingCode',
+  'unpair',
+  'sendText',
+  'sendPoll',
+  'validatePollContent',
+  'getPollVotes',
+  'getChatMessages',
+  'sendMedia',
+  'sendDocument',
+  'downloadMedia',
+  'deleteMessage',
+  'pinMessage',
+  'unpinMessage',
+  'getCurrentBotWid',
+  'getKnownGroups',
+  'getCommunityLinkedGroups',
+  'getKnownContacts',
+  'isKnownContact',
+  'createGroup',
+  'createCommunity',
+  'getGroupMetadataSnapshot',
+  'getGroupParticipants',
+  'getGroupCapabilities',
+  'addParticipant',
+  'removeParticipant',
+  'promoteParticipant',
+  'demoteParticipant',
+  'setGroupMemberTag',
+  'approveMembershipRequest',
+  'rejectMembershipRequest',
+  'setGroupMessagesAdminsOnly',
+  'setGroupInfoAdminsOnly',
+  'setGroupAddMembersAdminsOnly',
+  'setGroupMembershipApprovalMode',
+  'setGroupDisappearingMessages',
+  'setGroupSubject',
+  'setGroupDescription',
+  'setGroupPicture',
+  'deleteGroupPicture',
+  'getGroupInviteCode',
+  'revokeGroupInvite',
+  'linkCommunityGroup',
+  'unlinkCommunityGroup',
+  'leaveGroup',
+  'deleteChat',
+  'sendScheduledEvent'
+] as const satisfies readonly TransportMethodName[];
+
 export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES = [
   'start',
   'stop',
@@ -107,6 +158,7 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'sendText',
   'sendPoll',
   'validatePollContent',
+  'getPollVotes',
   'sendMedia',
   'sendDocument',
   'downloadMedia',
@@ -139,6 +191,7 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'setGroupDisappearingMessages',
   'setGroupSubject',
   'setGroupDescription',
+  'setGroupPicture',
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
@@ -150,9 +203,12 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'start',
   'stop',
+  'requestPairingCode',
+  'unpair',
   'sendText',
   'sendPoll',
   'validatePollContent',
+  'getPollVotes',
   'sendMedia',
   'sendDocument',
   'downloadMedia',
@@ -185,6 +241,7 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'setGroupDisappearingMessages',
   'setGroupSubject',
   'setGroupDescription',
+  'setGroupPicture',
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
@@ -246,6 +303,7 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
 export const TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(TRANSPORT_METHOD_NAMES);
 export const OPTIONAL_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(OPTIONAL_TRANSPORT_METHOD_NAMES);
 export const WEB_FEATURE_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WEB_FEATURE_TRANSPORT_METHOD_NAMES);
+export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES);

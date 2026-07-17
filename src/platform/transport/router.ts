@@ -438,8 +438,9 @@ function inferTransportRuntimeMode(providers: readonly TransportProviderBinding[
     return 'mock';
   }
   const hasWeb = providers.some((provider) => provider.id === 'web');
+  const hasBaileys = providers.some((provider) => provider.id === 'baileys');
   const hasWhatsmeow = providers.some((provider) => provider.id === 'whatsmeow');
-  if (hasWeb && hasWhatsmeow) {
+  if ((hasWeb || hasBaileys) && hasWhatsmeow) {
     return 'hybrid';
   }
   if (hasWhatsmeow) {

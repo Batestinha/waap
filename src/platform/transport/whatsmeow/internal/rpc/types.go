@@ -108,6 +108,13 @@ type ChatTextRequest struct {
 	Text   string `json:"text"`
 }
 
+type ChatPictureRequest struct {
+	ChatID     string `json:"chatId"`
+	Filename   string `json:"filename,omitempty"`
+	MimeType   string `json:"mimeType,omitempty"`
+	DataBase64 string `json:"dataBase64"`
+}
+
 type CommunityLinkRequest struct {
 	ChildGroupJID      string `json:"childGroupJid"`
 	ParentCommunityJID string `json:"parentCommunityJid"`

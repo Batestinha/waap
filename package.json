@@ -57,6 +57,7 @@
     "@refinedev/antd": "^6.0.3",
     "@refinedev/core": "^5.0.12",
     "@refinedev/react-router": "^2.0.4",
+    "@whiskeysockets/baileys": "^7.0.0-rc13",
     "antd": "^5.29.3",
     "bullmq": "^5.56.0",
     "chrono-node": "^2.9.1",
