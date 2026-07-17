@@ -587,7 +587,7 @@ describe('official.community-events', () => {
     const profile = parseEventsConfig({
       eventProfiles: [{
         ...baseProfile,
-        optionalPromptSuffix: 'Send any symbol to skip this question.',
+        optionalPromptSuffix: 'Send any symbol\n\n* to skip this question.\n',
         questions: baseProfile.questions.map((question) => question.key === 'style'
           ? { ...question, required: false }
           : question)
@@ -615,7 +615,8 @@ describe('official.community-events', () => {
     });
 
     expect(definition.initialStepId).toBe('q-climbing-style');
-    expect(definition.steps['q-climbing-style']?.prompt).toBe('Climbing style\nSend any symbol to skip this question.');
+    expect(profile.optionalPromptSuffix).toBe('Send any symbol\n\n* to skip this question.\n');
+    expect(definition.steps['q-climbing-style']?.prompt).toBe('Climbing style\nSend any symbol\n\n* to skip this question.\n');
 
     const skipped = resolveFlowStepInput(definition, {
       currentStepId: definition.initialStepId,

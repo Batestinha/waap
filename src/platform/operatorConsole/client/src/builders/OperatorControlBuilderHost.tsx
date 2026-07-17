@@ -1541,7 +1541,7 @@ function OfficialEventsProfileBuilder(props: {
                 />
               </label>
               <label className="events-field">
-                <span>Optional prompt suffix</span>
+                <span>Suffix for non-required questions</span>
                 <Input.TextArea
                   autoSize={{ minRows: 2, maxRows: 4 }}
                   value={draft.optionalPromptSuffix}
@@ -2491,7 +2491,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const id = draft.id.trim();
   const label = draft.label.trim();
   const permissionSuffix = (draft.permissionSuffix.trim() || id).trim();
-  const optionalPromptSuffix = draft.optionalPromptSuffix.trim();
+  const optionalPromptSuffix = draft.optionalPromptSuffix.trim() ? draft.optionalPromptSuffix : '';
   const questions = draft.questions.map((question) => ({
     draftId: question.draftId,
     key: question.key.trim(),
@@ -3060,7 +3060,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     throw new Error('Profile label is required.');
   }
   if (draft.optionalPromptSuffix.length > 500) {
-    throw new Error('Optional prompt suffix must be 500 characters or fewer.');
+    throw new Error('Suffix for non-required questions must be 500 characters or fewer.');
   }
   if (!/^[a-z][a-z0-9-]*$/.test(draft.permissionSuffix)) {
     throw new Error('Permission suffix must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens.');
