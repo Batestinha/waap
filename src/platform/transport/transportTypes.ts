@@ -197,7 +197,7 @@ export interface TransportPrivateProbeHealthReport {
   probes: TransportPrivateProbeStatus[];
 }
 
-export type TransportRuntimeMode = 'mock' | 'whatsmeow' | 'hybrid';
+export type TransportRuntimeMode = 'mock' | 'hybrid';
 export type TransportProviderRuntimeId = 'mock' | 'web' | 'baileys' | 'whatsmeow';
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
 export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected' | 'mock';

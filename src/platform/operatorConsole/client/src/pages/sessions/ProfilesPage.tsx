@@ -45,6 +45,11 @@ interface WhatsAppSessionGroup {
   profiles: BotProfileState[];
 }
 
+type SocketTransportProviderId = Exclude<LinkableTransportProviderId, 'web'>;
+
+const SOCKET_TRANSPORT_PROVIDER_IDS = ['whatsmeow', 'baileys'] as const satisfies readonly SocketTransportProviderId[];
+const ORDERED_TRANSPORT_PROVIDER_IDS = ['whatsmeow', 'baileys', 'web'] as const satisfies readonly LinkableTransportProviderId[];
+
 export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const { message, modal } = App.useApp();
   const state = usePageData<LauncherState>('/api/v1/profiles', props.refreshKey, props.onAuthLost);
@@ -661,9 +666,12 @@ function SessionLinkingPanel(props: {
     runtimeConnection.data?.bridge.liveWhatsappActionsAvailable
   );
   const runtimeBridgeChecking = Boolean(props.selectedProfile?.bot.running && runtimeConnection.loading && !runtimeConnection.data);
+  const primaryProviderId = primarySocketProviderId(props.selectedProfile);
+  const primaryProviderLabel = transportProviderLabel(primaryProviderId);
+  const isPrimaryProvider = (providerId: LinkableTransportProviderId) => providerId === primaryProviderId;
 
   const confirmExternalLinkerRuntimeStop = (providerId: LinkableTransportProviderId, action: string): Promise<boolean> => new Promise((resolve) => {
-    const reason = providerId === 'whatsmeow'
+    const reason = isPrimaryProvider(providerId)
       ? 'Primary account linking starts a separate linker process that owns the WhatsApp credentials until login completes.'
       : `${transportProviderLabel(providerId)} setup starts a separate feature-provider client until login completes.`;
     const botText = props.account.runningProfiles === 1 ? 'running bot' : 'running bots';
@@ -683,6 +691,7 @@ function SessionLinkingPanel(props: {
         method: 'POST',
         bodyJson: {
           providerId,
+          primaryProviderId,
           ...(stopRunningRuntime ? { stopRunningRuntime: true } : {})
         }
       });
@@ -746,6 +755,7 @@ function SessionLinkingPanel(props: {
       method: 'POST',
       bodyJson: {
         providerId,
+        primaryProviderId,
         phoneNumber,
         ...(stopRunningRuntime ? { stopRunningRuntime: true } : {})
       }
@@ -757,18 +767,19 @@ function SessionLinkingPanel(props: {
   const unlinkProvider = (providerId: LinkableTransportProviderId) => {
     const providerLabel = transportProviderLabel(providerId);
     const usesRuntime = runtimeBridgeAvailable && Boolean(props.selectedProfile);
+    const isPrimary = isPrimaryProvider(providerId);
     const externalStopText = props.account.runningProfiles > 0
       ? ` The ${props.account.runningProfiles === 1 ? 'running bot' : 'running bots'} for this account will be stopped first because an external unlinker needs exclusive session ownership.`
       : '';
     modal.confirm({
       title: `Unlink ${providerLabel}?`,
-      content: providerId === 'whatsmeow'
+      content: isPrimary
         ? usesRuntime
-          ? 'This asks the running bot runtime to log out the primary whatsmeow transport and clear the account WID.'
-          : `This logs out the primary whatsmeow transport and clears the account WID.${externalStopText}`
+          ? `This asks the running bot runtime to log out the primary ${providerLabel} transport and clear the account WID.`
+          : `This logs out the primary ${providerLabel} transport and clears the account WID.${externalStopText}`
         : usesRuntime
-          ? `This asks the running bot runtime to log out only the ${providerLabel} feature provider. The primary whatsmeow transport remains linked.`
-          : `This logs out only the ${providerLabel} feature provider. The primary whatsmeow transport remains linked.${externalStopText}`,
+          ? `This asks the running bot runtime to log out only the ${providerLabel} feature provider. The primary ${primaryProviderLabel} transport remains linked.`
+          : `This logs out only the ${providerLabel} feature provider. The primary ${primaryProviderLabel} transport remains linked.${externalStopText}`,
       okText: `Unlink ${providerLabel}`,
       okButtonProps: { danger: true },
       async onOk() {
@@ -782,7 +793,7 @@ function SessionLinkingPanel(props: {
           } else {
             await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${providerId}`, {
               method: 'DELETE',
-              bodyJson: { confirm: true, stopRunningRuntime: props.account.runningProfiles > 0 }
+              bodyJson: { confirm: true, primaryProviderId, stopRunningRuntime: props.account.runningProfiles > 0 }
             });
             message.success(`${providerLabel} unlink requested.`);
           }
@@ -797,12 +808,12 @@ function SessionLinkingPanel(props: {
   return (
     <AsyncBoundary state={props.linkState}>
       {(data) => {
-        const linked = Boolean(data.session.wid);
+        const providers = providerLinkRows(data.session, primaryProviderId);
+        const primaryProvider = providers.find((provider) => provider.providerId === primaryProviderId) ?? primaryProviderFallback(data.session, primaryProviderId);
+        const featureProviders = providers.filter((provider) => provider.providerId !== primaryProvider.providerId);
+        const linked = primaryProvider.linked || Boolean(primaryProvider.userWid);
         const stale = !linked && isStaleLinkSession(data.session);
         const canCancel = data.session?.active && data.session.state !== 'UNLINKING';
-        const providers = providerLinkRows(data.session);
-        const primaryProvider = providers.find((provider) => provider.providerId === 'whatsmeow') ?? primaryProviderFallback(data.session);
-        const featureProviders = providers.filter((provider) => provider.role === 'feature');
         return (
           <Space direction="vertical" size="large" className="full-width whatsapp-link-panel">
             <RuntimeOwnershipNotice
@@ -818,9 +829,9 @@ function SessionLinkingPanel(props: {
               canCancel={canCancel}
               onCancelLinking={cancelLinking}
               onRefresh={refresh}
-              onStartLink={() => startProviderLink('whatsmeow')}
-              onUnlinkProvider={() => unlinkProvider('whatsmeow')}
-              onRequestPairingCode={(phoneNumber) => requestProviderPairingCode('whatsmeow', phoneNumber, data.session.active)}
+              onStartLink={() => startProviderLink(primaryProvider.providerId)}
+              onUnlinkProvider={() => unlinkProvider(primaryProvider.providerId)}
+              onRequestPairingCode={(phoneNumber) => requestProviderPairingCode(primaryProvider.providerId, phoneNumber, data.session.active)}
             />
             {featureProviders.map((provider) => (
               <WebFeatureProviderPanel
@@ -901,18 +912,19 @@ function PrimaryWhatsAppLinkPanel(props: {
   onUnlinkProvider: () => void;
   onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
 }): ReactElement {
-  const linked = Boolean(props.session.session.wid);
+  const linked = props.provider.linked || Boolean(props.provider.userWid);
   const providerActive = props.provider.active;
+  const providerWid = props.provider.userWid ?? props.session.session.wid;
   return (
     <Card
       title="WhatsApp Account"
       size="small"
-      extra={<StatusTag value={linkStatusLabel(props.session)} positive={['linked']} negative={['not linked', 'failed', 'unlinking']} />}
+      extra={<StatusTag value={providerStatusLabel(props.provider.status)} positive={['linked', 'saved auth']} negative={['unlinked', 'unlinking']} />}
     >
       <Space direction="vertical" size="middle" className="full-width">
         <Descriptions bordered size="small" column={1}>
           <Descriptions.Item label="Account">{props.session.session.displayName ?? props.session.session.whatsAppSessionId}</Descriptions.Item>
-          <Descriptions.Item label="WhatsApp WID">{linked ? props.session.session.wid : 'Not linked'}</Descriptions.Item>
+          <Descriptions.Item label="WhatsApp WID">{linked && providerWid ? providerWid : 'Not linked'}</Descriptions.Item>
           <Descriptions.Item label="Last ready">{props.session.session.readyAt ?? 'Never'}</Descriptions.Item>
           {providerActive ? <Descriptions.Item label="Last QR">{props.session.session.lastQrAt ?? 'Unset'}</Descriptions.Item> : null}
         </Descriptions>
@@ -1423,6 +1435,7 @@ function AttachProfileDrawer(props: {
           settings: {
             enableWhatsappRuntime: true,
             startOnOperatorConsoleBoot: false,
+            waPrimaryTransportProvider: 'whatsmeow',
             waLinkMethod: 'qr',
             waPairingPhoneNumber: '',
             waPairingCodeIntervalMs: 180000,
@@ -1540,6 +1553,14 @@ function ProfileSettingsForm(props: { profile: BotProfileState; onChanged: () =>
     >
       <Form.Item name="enableWhatsappRuntime" label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
       <Form.Item name="startOnOperatorConsoleBoot" label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
+      <Form.Item name="waPrimaryTransportProvider" label="Primary socket provider">
+        <Select
+          options={[
+            { value: 'whatsmeow', label: 'whatsmeow' },
+            { value: 'baileys', label: 'Baileys' }
+          ]}
+        />
+      </Form.Item>
     </Form>
   );
 }
@@ -1706,7 +1727,7 @@ function TransportProviderStatusRow(props: {
 
 function transportProviderLabel(providerId: string): string {
   if (providerId === 'web') {
-    return 'WhatsApp Web feature provider';
+    return 'WhatsApp Web';
   }
   if (providerId === 'baileys') {
     return 'Baileys';
@@ -1715,6 +1736,10 @@ function transportProviderLabel(providerId: string): string {
     return 'whatsmeow';
   }
   return 'Mock';
+}
+
+function primarySocketProviderId(profile: BotProfileState | null): SocketTransportProviderId {
+  return profile?.settings.waPrimaryTransportProvider === 'baileys' ? 'baileys' : 'whatsmeow';
 }
 
 function pairingCodeForProvider(
@@ -1737,50 +1762,101 @@ function qrCodeForProvider(
   return (qrCode.providerId ?? 'whatsmeow') === providerId ? qrCode : null;
 }
 
-function providerLinkRows(session: WhatsAppSessionLinkState['session']): WhatsAppSessionProviderLinkState[] {
-  if (session.providers?.length) {
-    return session.providers;
-  }
-  return [
-    primaryProviderFallback(session),
-    {
-      providerId: 'baileys',
-      role: 'feature',
-      status: 'unlinked',
-      linked: false,
-      active: false,
-      canLink: true,
-      canRequestPairingCode: true,
-      canUnlink: false,
-      message: 'No saved Baileys feature-provider credentials were found.'
-    },
-    {
-      providerId: 'web',
-      role: 'feature',
-      status: 'unlinked',
-      linked: false,
-      active: false,
-      canLink: true,
-      canRequestPairingCode: true,
-      canUnlink: false,
-      message: 'No saved WhatsApp Web feature-provider credentials were found.'
-    }
+function providerLinkRows(
+  session: WhatsAppSessionLinkState['session'],
+  primaryProviderId: SocketTransportProviderId
+): WhatsAppSessionProviderLinkState[] {
+  const sourceRows = session.providers?.length
+    ? session.providers
+    : ORDERED_TRANSPORT_PROVIDER_IDS.map((providerId) => providerFallback(session, providerId, primaryProviderId));
+  const sourceByProvider = new Map(sourceRows.map((provider) => [provider.providerId, provider]));
+  const providerOrder: LinkableTransportProviderId[] = [
+    primaryProviderId,
+    ...SOCKET_TRANSPORT_PROVIDER_IDS.filter((providerId) => providerId !== primaryProviderId),
+    'web'
   ];
+  return providerOrder.map((providerId) => decorateProviderRole(
+    sourceByProvider.get(providerId) ?? providerFallback(session, providerId, primaryProviderId),
+    primaryProviderId
+  ));
 }
 
-function primaryProviderFallback(session: WhatsAppSessionLinkState['session']): WhatsAppSessionProviderLinkState {
+function providerFallback(
+  session: WhatsAppSessionLinkState['session'],
+  providerId: LinkableTransportProviderId,
+  primaryProviderId: SocketTransportProviderId
+): WhatsAppSessionProviderLinkState {
+  if (providerId === primaryProviderId) {
+    return primaryProviderFallback(session, primaryProviderId);
+  }
+  return featureProviderFallback(session, providerId);
+}
+
+function primaryProviderFallback(
+  session: WhatsAppSessionLinkState['session'],
+  providerId: SocketTransportProviderId
+): WhatsAppSessionProviderLinkState {
+  const linked = Boolean(session.wid);
+  const providerLabel = transportProviderLabel(providerId);
   return {
-    providerId: 'whatsmeow',
+    providerId,
     role: 'primary',
-    status: session.wid ? 'linked' : 'unlinked',
-    linked: Boolean(session.wid),
+    status: linked ? 'linked' : 'unlinked',
+    linked,
     active: session.active,
-    canLink: !session.wid,
+    canLink: !linked,
     canRequestPairingCode: true,
-    canUnlink: Boolean(session.wid),
+    canUnlink: linked,
     ...(session.wid ? { userWid: session.wid } : {}),
-    message: session.wid ? 'Primary whatsmeow device is linked.' : 'No primary whatsmeow device is linked.'
+    message: linked ? `Primary ${providerLabel} transport is linked.` : `No primary ${providerLabel} transport is linked.`
   };
+}
+
+function featureProviderFallback(
+  session: WhatsAppSessionLinkState['session'],
+  providerId: LinkableTransportProviderId
+): WhatsAppSessionProviderLinkState {
+  const linked = providerId === 'whatsmeow' ? Boolean(session.wid) : false;
+  return {
+    providerId,
+    role: 'feature',
+    status: linked ? 'saved_credentials' : 'unlinked',
+    linked,
+    active: false,
+    canLink: !linked,
+    canRequestPairingCode: true,
+    canUnlink: linked,
+    ...(linked && session.wid ? { userWid: session.wid } : {}),
+    message: providerCredentialsMessage(providerId, linked, 'feature')
+  };
+}
+
+function decorateProviderRole(
+  provider: WhatsAppSessionProviderLinkState,
+  primaryProviderId: SocketTransportProviderId
+): WhatsAppSessionProviderLinkState {
+  const role = provider.providerId === primaryProviderId ? 'primary' : 'feature';
+  return {
+    ...provider,
+    role,
+    message: providerCredentialsMessage(provider.providerId, provider.linked, role)
+  };
+}
+
+function providerCredentialsMessage(
+  providerId: LinkableTransportProviderId,
+  linked: boolean,
+  role: WhatsAppSessionProviderLinkState['role']
+): string {
+  const providerLabel = transportProviderLabel(providerId);
+  if (role === 'primary') {
+    return linked
+      ? `Primary ${providerLabel} transport is linked.`
+      : `No primary ${providerLabel} transport is linked.`;
+  }
+  return linked
+    ? `Saved ${providerLabel} feature-provider credentials are present.`
+    : `No saved ${providerLabel} feature-provider credentials were found.`;
 }
 
 interface WhatsAppQrCodeView {
@@ -1861,6 +1937,14 @@ function SharedProfileSettingsFields(): ReactElement {
     <>
       <Form.Item name={['settings', 'enableWhatsappRuntime']} label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
       <Form.Item name={['settings', 'startOnOperatorConsoleBoot']} label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
+      <Form.Item name={['settings', 'waPrimaryTransportProvider']} label="Primary socket provider">
+        <Select
+          options={[
+            { value: 'whatsmeow', label: 'whatsmeow' },
+            { value: 'baileys', label: 'Baileys' }
+          ]}
+        />
+      </Form.Item>
       <Form.Item name={['settings', 'waPairingCodeShowNotification']} label="Show pairing-code notification" valuePropName="checked"><Switch /></Form.Item>
       <Form.Item name={['settings', 'waPairingCodeIntervalMs']} label="Pairing-code interval ms">
         <InputNumber min={30000} max={600000} step={30000} className="full-width" />
@@ -1873,6 +1957,7 @@ function defaultSharedSettings(): Omit<BotProfileState['settings'], 'envExists'>
   return {
     enableWhatsappRuntime: true,
     startOnOperatorConsoleBoot: false,
+    waPrimaryTransportProvider: 'whatsmeow',
     waLinkMethod: 'qr',
     waPairingPhoneNumber: '',
     waPairingCodeShowNotification: true,
@@ -1885,6 +1970,7 @@ function normalizedSharedSettings(settings: Partial<BotProfileState['settings']>
   return {
     enableWhatsappRuntime: settings?.enableWhatsappRuntime === true,
     startOnOperatorConsoleBoot: settings?.startOnOperatorConsoleBoot === true,
+    waPrimaryTransportProvider: settings?.waPrimaryTransportProvider === 'baileys' ? 'baileys' : 'whatsmeow',
     waLinkMethod: 'qr',
     waPairingPhoneNumber: '',
     waPairingCodeShowNotification: settings?.waPairingCodeShowNotification !== false,
@@ -2099,17 +2185,6 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
   if (!left) return right;
   if (!right) return left;
   return right > left ? right : left;
-}
-
-function linkStatusLabel(data: WhatsAppSessionLinkState): string {
-  if (data.session.wid) {
-    return data.session.active && data.session.state === 'UNLINKING' ? 'unlinking' : 'linked';
-  }
-  if (data.session.state === 'UNLINKED') return 'not linked';
-  if (data.session.state === 'QR_WAITING') return 'waiting for scan';
-  if (data.session.state === 'PAIRING_CODE_WAITING') return 'waiting for pairing code';
-  if (isStaleLinkSession(data.session)) return `${data.session.state.toLowerCase()} stale`;
-  return data.session.state;
 }
 
 function routeLabel(route: WhatsAppAccountRouteState): string {

@@ -140,7 +140,7 @@ describe('createTransportRouter', () => {
         capabilities: transportCapabilitySet(['start', 'stop']),
         eventMode: 'full'
       }
-    ], { mode: 'whatsmeow' });
+    ], { mode: 'hybrid', primaryProviderId: 'whatsmeow' });
     const onQrCode = vi.fn();
     const onPairingCode = vi.fn();
 
@@ -311,6 +311,51 @@ describe('createTransportRouter', () => {
       components: [
         { providerId: 'whatsmeow', role: 'primary', ready: true, connected: true },
         { providerId: 'web', role: 'feature', ready: true, connected: true }
+      ]
+    });
+  });
+
+  it('uses the configured socket provider as primary and starts all others lazily', async () => {
+    const whatsmeowFeatures = new RecordingTransport('whatsmeow@mock', {
+      statusProviderId: 'whatsmeow',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const baileysPrimary = new RecordingTransport('baileys@mock', {
+      statusProviderId: 'baileys',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: whatsmeowFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        eventMode: 'silent'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysPrimary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      }
+    ], { mode: 'hybrid', primaryProviderId: 'baileys' });
+
+    await transport.start({});
+    await transport.sendText('chat@g.us', 'hello');
+    await transport.setGroupMemberTag('chat@g.us', 'speaker');
+    const status = await transport.getTransportStatus?.();
+
+    expect(baileysPrimary.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
+    expect(whatsmeowFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
+    expect(status).toMatchObject({
+      mode: 'hybrid',
+      activeProviderId: 'baileys',
+      components: [
+        { providerId: 'whatsmeow', role: 'feature', ready: true },
+        { providerId: 'baileys', role: 'primary', ready: true }
       ]
     });
   });
@@ -522,7 +567,7 @@ class RecordingTransport extends MockTransportAdapter {
     const ready = this.options.transportReady ?? true;
     const isWebFeature = this.options.statusProviderId === 'web';
     return {
-      mode: isWebFeature ? 'hybrid' : 'whatsmeow',
+      mode: 'hybrid',
       ...(ready && !isWebFeature ? { activeProviderId: this.options.statusProviderId } : {}),
       fallbackActive: false,
       components: [

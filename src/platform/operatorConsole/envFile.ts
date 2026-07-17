@@ -30,7 +30,7 @@ export const EDITABLE_ENV_KEYS = [
   'WA_PAIRING_PHONE_NUMBER',
   'WA_PAIRING_CODE_SHOW_NOTIFICATION',
   'WA_PAIRING_CODE_INTERVAL_MS',
-  'WA_TRANSPORT_MODE',
+  'WA_PRIMARY_TRANSPORT_PROVIDER',
   'WA_WHATSMEOW_DAEMON_URL',
   'WA_WHATSMEOW_DAEMON_COMMAND',
   'WA_WHATSMEOW_STORE_DSN',
@@ -171,6 +171,7 @@ export function loadProfileSettings(envMap: Record<string, string>, envPath: str
   return {
     enableWhatsappRuntime: parseBoolean(envMap.ENABLE_WHATSAPP_RUNTIME, false),
     startOnOperatorConsoleBoot: parseBoolean(envMap.START_ON_OPERATOR_CONSOLE_BOOT, false),
+    waPrimaryTransportProvider: normalizePrimaryTransportProvider(envMap.WA_PRIMARY_TRANSPORT_PROVIDER),
     waLinkMethod: envMap.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' : 'qr',
     waPairingPhoneNumber: envMap.WA_PAIRING_PHONE_NUMBER || '',
     waPairingCodeShowNotification: parseBoolean(envMap.WA_PAIRING_CODE_SHOW_NOTIFICATION, true),
@@ -233,6 +234,7 @@ export function normalizeSettings(input: unknown): Omit<BotProfileSettings, 'env
   const settings = {
     enableWhatsappRuntime: Boolean(value.enableWhatsappRuntime),
     startOnOperatorConsoleBoot: value.startOnOperatorConsoleBoot === true,
+    waPrimaryTransportProvider: normalizePrimaryTransportProvider(value.waPrimaryTransportProvider),
     waLinkMethod: value.waLinkMethod === 'pairing_code' ? 'pairing_code' as const : 'qr' as const,
     waPairingPhoneNumber: String(value.waPairingPhoneNumber || '').trim(),
     waPairingCodeShowNotification: value.waPairingCodeShowNotification !== false,
@@ -245,6 +247,7 @@ export function normalizeSettings(input: unknown): Omit<BotProfileSettings, 'env
 export function settingsToEnvUpdates(settings: Omit<BotProfileSettings, 'envExists'>): Record<string, string> {
   return {
     ENABLE_WHATSAPP_RUNTIME: String(settings.enableWhatsappRuntime),
+    WA_PRIMARY_TRANSPORT_PROVIDER: settings.waPrimaryTransportProvider,
     WA_LINK_METHOD: settings.waLinkMethod,
     WA_PAIRING_PHONE_NUMBER: settings.waPairingPhoneNumber,
     WA_PAIRING_CODE_SHOW_NOTIFICATION: String(settings.waPairingCodeShowNotification),
@@ -315,6 +318,10 @@ function validatePairingSettings(settings: Omit<BotProfileSettings, 'envExists'>
 
 function normalizePhoneNumber(raw: string): string {
   return raw.replace(/\D/g, '');
+}
+
+function normalizePrimaryTransportProvider(value: unknown): 'whatsmeow' | 'baileys' {
+  return value === 'baileys' ? 'baileys' : 'whatsmeow';
 }
 
 export function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {

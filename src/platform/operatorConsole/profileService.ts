@@ -249,6 +249,7 @@ export class OperatorConsoleProfileService {
         { name: 'postgres-data', warning: 'Database persistence. Back up before destructive maintenance.' },
         { name: 'redis-data', warning: 'Queue/cache persistence.' },
         { name: 'whatsapp-auth', warning: 'Do not delete unless intending to relink WhatsApp.' },
+        { name: 'baileys-auth', warning: 'Baileys linked-device credentials. Do not delete unless intending to relink Baileys.' },
         { name: 'media-storage', warning: 'Stored media may contain private content.' },
         { name: 'plugin-installations', warning: 'Plugin installations execute trusted Node code when loaded.' },
         { name: 'app-logs', warning: 'Logs can include operational metadata.' },
@@ -769,6 +770,7 @@ export class OperatorConsoleProfileService {
       const settings = {
         enableWhatsappRuntime: parseDbBoolean(dbConfig?.ENABLE_WHATSAPP_RUNTIME, fallbackSettings.enableWhatsappRuntime),
         startOnOperatorConsoleBoot: parseDbBoolean(dbConfig?.[START_ON_OPERATOR_CONSOLE_BOOT_KEY], fallbackSettings.startOnOperatorConsoleBoot),
+        waPrimaryTransportProvider: normalizePrimaryTransportProvider(dbConfig?.WA_PRIMARY_TRANSPORT_PROVIDER),
         waLinkMethod: dbConfig?.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' as const : 'qr' as const,
         waPairingPhoneNumber: stringValue(dbConfig?.WA_PAIRING_PHONE_NUMBER, fallbackSettings.waPairingPhoneNumber),
         waPairingCodeShowNotification: parseDbBoolean(dbConfig?.WA_PAIRING_CODE_SHOW_NOTIFICATION, fallbackSettings.waPairingCodeShowNotification),
@@ -1119,6 +1121,7 @@ export class OperatorConsoleProfileService {
     const settings = {
       enableWhatsappRuntime: false,
       startOnOperatorConsoleBoot: false,
+      waPrimaryTransportProvider: state.settings.waPrimaryTransportProvider,
       waLinkMethod: state.settings.waLinkMethod,
       waPairingPhoneNumber: state.settings.waPairingPhoneNumber,
       waPairingCodeShowNotification: state.settings.waPairingCodeShowNotification,
@@ -1872,6 +1875,7 @@ export class OperatorConsoleProfileService {
         dbConfig[START_ON_OPERATOR_CONSOLE_BOOT_KEY],
         fallback.startOnOperatorConsoleBoot
       ),
+      waPrimaryTransportProvider: normalizePrimaryTransportProvider(dbConfig.WA_PRIMARY_TRANSPORT_PROVIDER),
       waLinkMethod: dbConfig.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' : 'qr',
       waPairingPhoneNumber: stringValue(dbConfig.WA_PAIRING_PHONE_NUMBER, fallback.waPairingPhoneNumber),
       waPairingCodeShowNotification: parseDbBoolean(
@@ -1897,6 +1901,7 @@ export class OperatorConsoleProfileService {
         dbConfig[START_ON_OPERATOR_CONSOLE_BOOT_KEY],
         fallback.startOnOperatorConsoleBoot
       ),
+      waPrimaryTransportProvider: normalizePrimaryTransportProvider(dbConfig.WA_PRIMARY_TRANSPORT_PROVIDER),
       waLinkMethod: dbConfig.WA_LINK_METHOD === 'qr' ? 'qr' : fallback.waLinkMethod,
       waPairingPhoneNumber: stringValue(dbConfig.WA_PAIRING_PHONE_NUMBER, fallback.waPairingPhoneNumber),
       waPairingCodeShowNotification: parseDbBoolean(
@@ -2070,6 +2075,10 @@ function positiveIntegerValue(value: unknown, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function normalizePrimaryTransportProvider(value: unknown): 'whatsmeow' | 'baileys' {
+  return value === 'baileys' ? 'baileys' : 'whatsmeow';
+}
+
 function normalizeRouteKind(value: unknown): WhatsAppAccountRouteKind {
   const kind = String(value || '').trim().toUpperCase();
   if (kind === WhatsAppAccountRouteKind.CHAT) {
@@ -2130,6 +2139,7 @@ function defaultProfileSettings(): Omit<BotProfileSettings, 'envExists'> {
   return {
     enableWhatsappRuntime: true,
     startOnOperatorConsoleBoot: false,
+    waPrimaryTransportProvider: 'whatsmeow',
     waLinkMethod: 'qr',
     waPairingPhoneNumber: '',
     waPairingCodeShowNotification: true,

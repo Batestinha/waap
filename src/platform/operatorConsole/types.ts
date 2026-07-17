@@ -28,6 +28,7 @@ export type ComposeInfraMode = 'local' | 'external';
 export interface BotProfileSettings {
   enableWhatsappRuntime: boolean;
   startOnOperatorConsoleBoot: boolean;
+  waPrimaryTransportProvider: 'whatsmeow' | 'baileys';
   waLinkMethod: 'pairing_code' | 'qr';
   waPairingPhoneNumber: string;
   waPairingCodeShowNotification: boolean;
@@ -245,7 +246,7 @@ export interface RuntimeQrCodeStatus {
   matrix: string[];
 }
 
-export type TransportRuntimeMode = 'mock' | 'whatsmeow' | 'hybrid';
+export type TransportRuntimeMode = 'mock' | 'hybrid';
 export type TransportProviderRuntimeId = 'mock' | 'web' | 'baileys' | 'whatsmeow';
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
 export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected' | 'mock';
@@ -270,7 +271,7 @@ export interface TransportStatusSnapshot {
 
 export interface BotRuntimeConnectionStatus {
   ok: boolean;
-  runtime: 'whatsmeow' | 'hybrid' | 'mock';
+  runtime: 'hybrid' | 'mock';
   transport: TransportStatusSnapshot;
   whatsAppSessionId: string;
   runtimeBindingId: string;

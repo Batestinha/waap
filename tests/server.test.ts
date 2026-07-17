@@ -70,7 +70,7 @@ describe('app server runtime admin actions', () => {
     const server = createServer({
       config: config({ ENABLE_WHATSAPP_RUNTIME: true }),
       runtimeStatus: () => ({
-        runtime: 'whatsmeow',
+        runtime: 'hybrid',
         transport: whatsmeowTransportStatus(false),
         whatsAppSessionId: 'test-account',
         runtimeBindingId: 'test-binding',
@@ -96,7 +96,7 @@ describe('app server runtime admin actions', () => {
     expect(response.statusCode).toBe(503);
     expect(response.json()).toMatchObject({
       ok: false,
-      runtime: 'whatsmeow',
+      runtime: 'hybrid',
       state: 'starting'
     });
     expect(response.json()).not.toHaveProperty('pairingCode');
@@ -109,7 +109,7 @@ describe('app server runtime admin actions', () => {
     const server = createServer({
       config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token', ENABLE_WHATSAPP_RUNTIME: true }),
       runtimeStatus: () => ({
-        runtime: 'whatsmeow',
+        runtime: 'hybrid',
         transport: whatsmeowTransportStatus(false),
         whatsAppSessionId: 'test-account',
         runtimeBindingId: 'test-binding',
@@ -155,8 +155,7 @@ describe('app server runtime admin actions', () => {
 
   it('describes the hybrid default status as whatsmeow primary plus Baileys and Web feature coverage', () => {
     const status = defaultRuntimeStatus(config({
-      ENABLE_WHATSAPP_RUNTIME: true,
-      WA_TRANSPORT_MODE: 'hybrid'
+      ENABLE_WHATSAPP_RUNTIME: true
     }));
 
     expect(status.transport.activeProviderId).toBeUndefined();
@@ -194,11 +193,42 @@ describe('app server runtime admin actions', () => {
       }
     });
   });
+
+  it('describes Baileys as primary when configured as the socket owner', () => {
+    const status = defaultRuntimeStatus(config({
+      ENABLE_WHATSAPP_RUNTIME: true,
+      WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys'
+    }));
+
+    expect(status).toMatchObject({
+      runtime: 'hybrid',
+      transport: {
+        mode: 'hybrid',
+        components: [
+          {
+            providerId: 'baileys',
+            role: 'primary',
+            state: 'starting'
+          },
+          {
+            providerId: 'whatsmeow',
+            role: 'feature',
+            state: 'idle'
+          },
+          {
+            providerId: 'web',
+            role: 'feature',
+            state: 'idle'
+          }
+        ]
+      }
+    });
+  });
 });
 
 function whatsmeowTransportStatus(ready: boolean) {
   return {
-    mode: 'whatsmeow' as const,
+    mode: 'hybrid' as const,
     ...(ready ? { activeProviderId: 'whatsmeow' as const } : {}),
     fallbackActive: false,
     components: [
@@ -227,7 +257,7 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     WA_PAIRING_PHONE_NUMBER: '',
     WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
     WA_PAIRING_CODE_INTERVAL_MS: 180000,
-    WA_TRANSPORT_MODE: 'hybrid',
+    WA_PRIMARY_TRANSPORT_PROVIDER: 'whatsmeow',
     WA_WHATSMEOW_DAEMON_URL: 'http://127.0.0.1:32145',
     WA_WHATSMEOW_DAEMON_COMMAND: '/usr/local/bin/wabp-whatsmeow-daemon',
     WA_WHATSMEOW_STORE_DSN: '',

@@ -172,6 +172,7 @@ export interface BotProfileState {
 export interface BotProfileSettings {
   enableWhatsappRuntime: boolean;
   startOnOperatorConsoleBoot: boolean;
+  waPrimaryTransportProvider: 'whatsmeow' | 'baileys';
   waLinkMethod: 'pairing_code' | 'qr';
   waPairingPhoneNumber: string;
   waPairingCodeShowNotification: boolean;
@@ -236,7 +237,7 @@ export interface WhatsAppSessionProviderLinkState {
   message?: string | undefined;
 }
 
-export type TransportRuntimeMode = 'mock' | 'whatsmeow' | 'hybrid';
+export type TransportRuntimeMode = 'mock' | 'hybrid';
 export type TransportProviderRuntimeId = 'mock' | 'web' | 'baileys' | 'whatsmeow';
 export type LinkableTransportProviderId = 'web' | 'baileys' | 'whatsmeow';
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';

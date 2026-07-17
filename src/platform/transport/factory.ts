@@ -26,19 +26,26 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       options.mockGroups ?? []
     );
   }
-  if (config.WA_TRANSPORT_MODE === 'hybrid') {
-    return createTransportRouter([
-      createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'full', 'hybrid'),
-      createBaileysFeatureTransportProvider(new BaileysAdapter(config), options.providerEventModes?.baileys),
-      createWebFeatureTransportProvider(
-        new WhatsappWebJsAdapter(config),
-        options.providerEventModes?.web ?? options.webFeatureEventMode
-      )
-    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS });
-  }
+  const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
   return createTransportRouter([
-    createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'full', 'daemon')
-  ], { mode: 'whatsmeow' });
+    createWhatsmeowTransportProvider(
+      new WhatsmeowRpcAdapter(config),
+      primaryProviderId === 'whatsmeow' ? 'full' : 'silent',
+      'hybrid'
+    ),
+    createBaileysFeatureTransportProvider(
+      new BaileysAdapter(config),
+      primaryProviderId === 'baileys' ? 'full' : options.providerEventModes?.baileys
+    ),
+    createWebFeatureTransportProvider(
+      new WhatsappWebJsAdapter(config),
+      options.providerEventModes?.web ?? options.webFeatureEventMode
+    )
+  ], {
+    mode: 'hybrid',
+    primaryProviderId,
+    lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS
+  });
 }
 
 export function createBaileysFeatureTransportProvider(

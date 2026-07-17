@@ -2,7 +2,7 @@ import cors from '@fastify/cors';
 import fastify, { type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
-import type { TransportProviderRuntimeId, TransportRuntimeMode, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
+import type { TransportProviderRuntimeId, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
 
 const runtimeActionParamsSchema = z.object({
   actionId: z.string().min(1)
@@ -12,7 +12,7 @@ export interface RuntimeAdminActionRegistry {
   execute(actionId: string, body: unknown): Promise<unknown>;
 }
 
-export type RuntimeKind = 'whatsmeow' | 'hybrid' | 'mock';
+export type RuntimeKind = 'hybrid' | 'mock';
 export type RuntimeReadinessState = 'starting' | 'ready' | 'disconnected' | 'failed' | 'mock';
 
 export interface RuntimeStatus {
@@ -126,62 +126,48 @@ export function runtimeKind(config: AppConfig): RuntimeKind {
   if (!config.ENABLE_WHATSAPP_RUNTIME) {
     return 'mock';
   }
-  return config.WA_TRANSPORT_MODE;
+  return 'hybrid';
 }
 
 export function defaultTransportStatus(config: AppConfig): TransportStatusSnapshot {
-  const mode = transportStatusMode(config);
+  const mode = config.ENABLE_WHATSAPP_RUNTIME ? 'hybrid' : 'mock';
   if (mode === 'hybrid') {
+    const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
+    const providers = [
+      primaryProviderId,
+      ...(['whatsmeow', 'baileys'] as const).filter((providerId) => providerId !== primaryProviderId),
+      'web' as const
+    ];
     return {
       mode,
       fallbackActive: false,
-      components: [
-        {
-          providerId: 'whatsmeow',
-          role: 'primary',
+      components: providers.map((providerId) => {
+        const primary = providerId === primaryProviderId;
+        return {
+          providerId,
+          role: primary ? 'primary' as const : 'feature' as const,
           ready: false,
           connected: false,
-          state: 'starting'
-        },
-        {
-          providerId: 'baileys',
-          role: 'feature',
-          ready: false,
-          connected: false,
-          state: 'idle',
-          message: 'baileys feature provider is idle and starts on demand.'
-        },
-        {
-          providerId: 'web',
-          role: 'feature',
-          ready: false,
-          connected: false,
-          state: 'idle',
-          message: 'web feature provider is idle and starts on demand.'
-        }
-      ]
+          state: primary ? 'starting' as const : 'idle' as const,
+          ...(primary ? {} : { message: `${providerId} feature provider is idle and starts on demand.` })
+        };
+      })
     };
   }
-  const providerId = mode === 'mock' ? 'mock' : 'whatsmeow';
-  const state = mode === 'mock' ? 'mock' : 'starting';
   return {
     mode,
-    ...(mode === 'mock' ? { activeProviderId: 'mock' as const } : {}),
+    activeProviderId: 'mock',
     fallbackActive: false,
     components: [
       {
-        providerId,
-        role: mode === 'mock' ? 'mock' : 'primary',
-        ready: mode === 'mock',
-        connected: mode === 'mock',
-        state
+        providerId: 'mock',
+        role: 'mock',
+        ready: true,
+        connected: true,
+        state: 'mock'
       }
     ]
   };
-}
-
-function transportStatusMode(config: AppConfig): TransportRuntimeMode {
-  return config.ENABLE_WHATSAPP_RUNTIME ? config.WA_TRANSPORT_MODE : 'mock';
 }
 
 function assertInternalAdminRequest(request: FastifyRequest, config: AppConfig): void {

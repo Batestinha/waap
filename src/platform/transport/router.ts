@@ -28,6 +28,7 @@ export interface TransportProviderBinding {
 
 export interface TransportRouterOptions {
   mode?: TransportRuntimeMode | undefined;
+  primaryProviderId?: Exclude<TransportProviderId, 'mock' | 'web'> | undefined;
   lazyProviderIdleTimeoutMs?: number | undefined;
 }
 
@@ -66,6 +67,7 @@ export function createTransportRouter(providers: readonly TransportProviderBindi
 class TransportRouterCore {
   private readonly providers: readonly TransportProviderBinding[];
   private readonly mode: TransportRuntimeMode;
+  private readonly primaryProviderId: TransportProviderId | undefined;
   private readonly lazyProviderIdleTimeoutMs: number;
   private startedProviders: TransportProviderBinding[] = [];
   private readonly startingProviders = new Map<TransportProviderBinding, Promise<void>>();
@@ -79,6 +81,9 @@ class TransportRouterCore {
     }
     this.providers = providers;
     this.mode = options.mode ?? inferTransportRuntimeMode(providers);
+    this.primaryProviderId = this.mode === 'hybrid'
+      ? normalizePrimaryProviderId(providers, options.primaryProviderId)
+      : undefined;
     this.lazyProviderIdleTimeoutMs = Math.max(0, options.lazyProviderIdleTimeoutMs ?? 0);
   }
 
@@ -122,13 +127,9 @@ class TransportRouterCore {
     const components = await Promise.all(
       this.providers.map((provider, index) => this.providerStatus(provider, index))
     );
-    const preferred = components[0];
-    let activeProvider: TransportProviderStatus | undefined;
-    if (this.mode === 'hybrid') {
-      activeProvider = preferred?.ready ? preferred : undefined;
-    } else {
-      activeProvider = components.find((component) => component.ready);
-    }
+    const activeProvider = this.mode === 'hybrid'
+      ? components.find((component) => component.role === 'primary' && component.ready)
+      : components.find((component) => component.ready);
     return {
       mode: this.mode,
       ...(activeProvider ? { activeProviderId: activeProvider.providerId } : {}),
@@ -263,7 +264,7 @@ class TransportRouterCore {
       return 'mock';
     }
     if (this.mode === 'hybrid') {
-      if (provider.id === 'whatsmeow') {
+      if (provider.id === this.primaryProviderId) {
         return 'primary';
       }
       return 'feature';
@@ -440,11 +441,25 @@ function inferTransportRuntimeMode(providers: readonly TransportProviderBinding[
   const hasWeb = providers.some((provider) => provider.id === 'web');
   const hasBaileys = providers.some((provider) => provider.id === 'baileys');
   const hasWhatsmeow = providers.some((provider) => provider.id === 'whatsmeow');
-  if ((hasWeb || hasBaileys) && hasWhatsmeow) {
+  if (hasWeb || hasBaileys || hasWhatsmeow) {
     return 'hybrid';
   }
-  if (hasWhatsmeow) {
-    return 'whatsmeow';
+  throw new Error('At least one socket WhatsApp transport provider is required.');
+}
+
+function normalizePrimaryProviderId(
+  providers: readonly TransportProviderBinding[],
+  requested: Exclude<TransportProviderId, 'mock' | 'web'> | undefined
+): TransportProviderId {
+  if (requested) {
+    if (!providers.some((provider) => provider.id === requested)) {
+      throw new Error(`Primary transport provider ${requested} is not configured.`);
+    }
+    return requested;
   }
-  throw new Error('whatsmeow must be configured as the live WhatsApp transport owner. Web providers are feature-gap only.');
+  const provider = providers.find((entry) => entry.id !== 'mock' && entry.id !== 'web');
+  if (!provider) {
+    throw new Error('A non-Web socket transport provider is required as primary.');
+  }
+  return provider.id;
 }

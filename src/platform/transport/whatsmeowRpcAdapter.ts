@@ -240,7 +240,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
           ? 'Whatsmeow daemon is connected but not paired yet.'
           : 'Whatsmeow daemon is not connected.';
       return {
-        mode: 'whatsmeow',
+        mode: 'hybrid',
         ...(ready ? { activeProviderId: 'whatsmeow' as const } : {}),
         fallbackActive: false,
         ...(message ? { fallbackReason: message } : {}),
@@ -261,7 +261,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       this.readinessKnown = true;
       const message = error instanceof Error ? error.message : String(error);
       return {
-        mode: 'whatsmeow',
+        mode: 'hybrid',
         fallbackActive: false,
         fallbackReason: message,
         components: [

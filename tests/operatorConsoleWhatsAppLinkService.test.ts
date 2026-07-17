@@ -156,6 +156,60 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.rows.get('session-a')?.logs).toContain('Requested whatsmeow pairing code for ********5678.');
   });
 
+  it('uses the configured socket primary for external pairing code requests', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.requestPairingCode('session-a', {
+      primaryProviderId: 'baileys',
+      phoneNumber: '+351 912 345 678'
+    })).resolves.toMatchObject({
+      session: {
+        whatsAppSessionId: 'session-a',
+        active: true,
+        activeProviderId: 'baileys',
+        providers: [
+          expect.objectContaining({ providerId: 'baileys', role: 'primary', active: true }),
+          expect.objectContaining({ providerId: 'whatsmeow', role: 'feature' }),
+          expect.objectContaining({ providerId: 'web', role: 'feature' })
+        ]
+      }
+    });
+
+    expect(vi.mocked(fork)).toHaveBeenCalledWith(
+      expect.any(String),
+      [],
+      expect.objectContaining({
+        env: expect.objectContaining({
+          SESSION_LINKER_MODE: 'link',
+          SESSION_LINKER_PROVIDER_ID: 'baileys',
+          SESSION_LINKER_EXIT_ON_READY: 'true'
+        })
+      })
+    );
+    expect(child.send).toHaveBeenCalledWith({
+      type: 'requestPairingCode',
+      providerId: 'baileys',
+      phoneNumber: '351912345678',
+      showNotification: true,
+      intervalMs: 180000
+    });
+  });
+
   it('starts the provider linker automatically before requesting a pairing code', async () => {
     vi.mocked(fork).mockClear();
     const child = new EventEmitter() as EventEmitter & {

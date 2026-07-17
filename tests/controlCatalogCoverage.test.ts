@@ -51,18 +51,18 @@ describe('operator console control catalog coverage', () => {
     }
   });
 
-  it('advertises hybrid as the default WhatsApp transport mode', () => {
+  it('advertises whatsmeow as the default primary socket provider', () => {
     const control = builtinControls.find((entry) =>
-      entry.storage.kind === 'bot-profile-config' && entry.storage.key === 'WA_TRANSPORT_MODE'
+      entry.storage.kind === 'bot-profile-config' && entry.storage.key === 'WA_PRIMARY_TRANSPORT_PROVIDER'
     );
 
     expect(control).toMatchObject({
-      defaultValue: 'hybrid',
+      defaultValue: 'whatsmeow',
       schema: {
         type: 'enum',
         enum: expect.arrayContaining([
-          expect.objectContaining({ value: 'hybrid' }),
-          expect.objectContaining({ value: 'whatsmeow' })
+          expect.objectContaining({ value: 'whatsmeow' }),
+          expect.objectContaining({ value: 'baileys' })
         ])
       }
     });

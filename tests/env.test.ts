@@ -50,10 +50,10 @@ describe('runtime env loading', () => {
     expect(config.APP_BASE_URL).toBe('http://localhost:3210');
   });
 
-  it('defaults live WhatsApp transport selection to hybrid', () => {
+  it('defaults the primary WhatsApp socket provider to whatsmeow', () => {
     const config = loadConfig(baseEnv());
 
-    expect(config.WA_TRANSPORT_MODE).toBe('hybrid');
+    expect(config.WA_PRIMARY_TRANSPORT_PROVIDER).toBe('whatsmeow');
     expect(config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS).toBe(300000);
   });
 

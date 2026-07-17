@@ -13,9 +13,11 @@ import type { TransportProviderRuntimeId } from '../transport/transportTypes';
 
 const PAIRING_CODE_INTERVAL_MS = 180000;
 const LOG_LIMIT_CHARS = 20000;
-const DEFAULT_LINK_PAIRING_PROVIDER_ID: TransportProviderRuntimeId = 'whatsmeow';
+const DEFAULT_PRIMARY_PROVIDER_ID: PrimaryTransportProviderId = 'whatsmeow';
 const LINKABLE_TRANSPORT_PROVIDER_IDS = ['whatsmeow', 'baileys', 'web'] as const satisfies readonly TransportProviderRuntimeId[];
-const FEATURE_PROVIDER_IDS = ['baileys', 'web'] as const satisfies readonly TransportProviderRuntimeId[];
+const PRIMARY_TRANSPORT_PROVIDER_IDS = ['whatsmeow', 'baileys'] as const satisfies readonly TransportProviderRuntimeId[];
+
+type PrimaryTransportProviderId = Extract<TransportProviderRuntimeId, 'whatsmeow' | 'baileys'>;
 
 type LinkerChildMessage = {
   type: 'started';
@@ -54,6 +56,7 @@ interface ManagedSessionLink {
   child: ChildProcess;
   mode: 'link' | 'unlink';
   providerId?: TransportProviderRuntimeId | undefined;
+  primaryProviderId: PrimaryTransportProviderId;
   stopping: boolean;
   forgetAfterUnlinked?: boolean;
 }
@@ -64,6 +67,7 @@ interface LinkNewSessionInput {
 
 interface PairingCodeInput {
   providerId: TransportProviderRuntimeId;
+  primaryProviderId: PrimaryTransportProviderId;
   phoneNumber: string;
   showNotification: boolean;
   stopRunningRuntime?: boolean | undefined;
@@ -71,6 +75,7 @@ interface PairingCodeInput {
 
 interface StartLinkSessionInput {
   providerId?: TransportProviderRuntimeId | undefined;
+  primaryProviderId: PrimaryTransportProviderId;
   stopRunningRuntime?: boolean | undefined;
 }
 
@@ -121,6 +126,7 @@ export class OperatorConsoleWhatsAppLinkService {
     if (!managed) {
       await this.startLinkSession(sessionId, {
         providerId: input.providerId,
+        primaryProviderId: input.primaryProviderId,
         ...(input.stopRunningRuntime ? { stopRunningRuntime: true } : {})
       });
       managed = this.requireManaged(sessionId);
@@ -179,6 +185,7 @@ export class OperatorConsoleWhatsAppLinkService {
       sessionId,
       child,
       mode: 'unlink',
+      primaryProviderId: DEFAULT_PRIMARY_PROVIDER_ID,
       stopping: false,
       forgetAfterUnlinked: true
     };
@@ -227,6 +234,7 @@ export class OperatorConsoleWhatsAppLinkService {
       sessionId,
       child,
       mode: 'unlink',
+      primaryProviderId: DEFAULT_PRIMARY_PROVIDER_ID,
       stopping: false
     };
     await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
@@ -272,6 +280,7 @@ export class OperatorConsoleWhatsAppLinkService {
       child,
       mode: 'unlink',
       providerId: input.providerId,
+      primaryProviderId: input.primaryProviderId,
       stopping: false
     };
     await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
@@ -311,10 +320,12 @@ export class OperatorConsoleWhatsAppLinkService {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
     }
     const input = normalizeStartLinkSessionInput(rawInput);
+    const providerId = input.providerId ?? input.primaryProviderId;
+    const featureProvider = providerId !== input.primaryProviderId;
     const stoppedRuntimes = await this.stopSessionRuntimes(
       sessionId,
       { ...(input.stopRunningRuntime ? { stopRunningRuntime: true } : {}) },
-      input.providerId ? `linking ${input.providerId}` : 'linking'
+      `linking ${providerId}`
     );
     await this.setState(sessionId, WhatsAppSessionState.STARTING, {
       lastError: null,
@@ -322,14 +333,15 @@ export class OperatorConsoleWhatsAppLinkService {
       clearPairingCode: true
     });
     const child = this.spawnLinker(sessionId, 'link', {
-      exitOnReady: isFeatureProviderId(input.providerId) ? false : !session.wid,
-      providerId: input.providerId
+      exitOnReady: featureProvider ? false : !session.wid,
+      providerId
     });
     const managed: ManagedSessionLink = {
       sessionId,
       child,
       mode: 'link',
-      providerId: input.providerId,
+      providerId,
+      primaryProviderId: input.primaryProviderId,
       stopping: false
     };
     this.registerChild(managed);
@@ -514,7 +526,7 @@ export class OperatorConsoleWhatsAppLinkService {
         }
         return;
       case 'unpaired':
-        if (isFeatureProviderId(message.providerId)) {
+        if (message.providerId && message.providerId !== managed.primaryProviderId) {
           const session = await this.db.whatsAppSession.findUnique({
             where: { id: managed.sessionId },
             select: { wid: true }
@@ -707,9 +719,11 @@ function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
   if (!phoneNumber) {
     throw new Error('Pairing phone number is required.');
   }
-  const providerId = normalizePairingProviderId(input.providerId);
+  const primaryProviderId = normalizePrimaryProviderId(input.primaryProviderId);
+  const providerId = normalizePairingProviderId(input.providerId, primaryProviderId);
   return {
     providerId,
+    primaryProviderId,
     phoneNumber,
     showNotification: input.showNotification !== false,
     ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {})
@@ -718,34 +732,48 @@ function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
 
 function normalizeStartLinkSessionInput(rawInput: unknown): StartLinkSessionInput {
   const input = isRecord(rawInput) ? rawInput : {};
+  const primaryProviderId = normalizePrimaryProviderId(input.primaryProviderId);
   return {
     ...(input.providerId !== undefined && input.providerId !== null && input.providerId !== ''
-      ? { providerId: normalizePairingProviderId(input.providerId) }
+      ? { providerId: normalizePairingProviderId(input.providerId, primaryProviderId) }
       : {}),
+    primaryProviderId,
     ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {})
   };
 }
 
-function normalizeProviderUnlinkInput(rawInput: unknown): { providerId: TransportProviderRuntimeId; confirm: true; stopRunningRuntime?: boolean | undefined } {
+function normalizeProviderUnlinkInput(rawInput: unknown): { providerId: TransportProviderRuntimeId; primaryProviderId: PrimaryTransportProviderId; confirm: true; stopRunningRuntime?: boolean | undefined } {
   const input = isRecord(rawInput) ? rawInput : {};
   if (input.confirm !== true) {
     throw new Error('Confirm is required to unlink a WhatsApp transport provider.');
   }
+  const primaryProviderId = normalizePrimaryProviderId(input.primaryProviderId);
   return {
-    providerId: normalizePairingProviderId(input.providerId),
+    providerId: normalizePairingProviderId(input.providerId, primaryProviderId),
+    primaryProviderId,
     confirm: true,
     ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {})
   };
 }
 
-function normalizePairingProviderId(raw: unknown): TransportProviderRuntimeId {
+function normalizePairingProviderId(raw: unknown, defaultProviderId: PrimaryTransportProviderId): TransportProviderRuntimeId {
   if (isLinkableTransportProviderId(raw)) {
     return raw;
   }
   if (raw === undefined || raw === null || raw === '') {
-    return DEFAULT_LINK_PAIRING_PROVIDER_ID;
+    return defaultProviderId;
   }
   throw new Error(`Unsupported WhatsApp pairing provider: ${String(raw)}.`);
+}
+
+function normalizePrimaryProviderId(raw: unknown): PrimaryTransportProviderId {
+  if (isPrimaryTransportProviderId(raw)) {
+    return raw;
+  }
+  if (raw === undefined || raw === null || raw === '') {
+    return DEFAULT_PRIMARY_PROVIDER_ID;
+  }
+  throw new Error(`Unsupported primary WhatsApp transport provider: ${String(raw)}.`);
 }
 
 function sessionView(session: {
@@ -796,6 +824,7 @@ function sessionProviderViews(
   },
   managed: ManagedSessionLink | undefined
 ): Array<Record<string, unknown>> {
+  const primaryProviderId = managed?.primaryProviderId ?? DEFAULT_PRIMARY_PROVIDER_ID;
   const whatsmeowActive = providerIsActive(managed, 'whatsmeow');
   const baileysActive = providerIsActive(managed, 'baileys');
   const webActive = providerIsActive(managed, 'web');
@@ -803,24 +832,21 @@ function sessionProviderViews(
   const baileysSavedCredentials = localAuthHasAnySavedCredentials(baileysAuthPath);
   const webAuthPath = session.localAuthPath || whatsappSessionLocalAuthPath(session.id);
   const webSavedCredentials = localAuthHasSavedCredentials(webAuthPath, session.id);
-  return [
-    {
+  const providerRows = [
+    providerView({
       providerId: 'whatsmeow',
-      role: 'primary',
+      primaryProviderId,
       status: providerLinkStatus(Boolean(session.wid), whatsmeowActive, managed?.mode),
       linked: Boolean(session.wid),
       active: whatsmeowActive,
       canLink: !session.wid,
       canRequestPairingCode: true,
       canUnlink: Boolean(session.wid),
-      ...(session.wid ? { userWid: session.wid } : {}),
-      message: session.wid
-        ? 'Primary whatsmeow device is linked.'
-        : 'No primary whatsmeow device is linked.'
-    },
-    {
+      ...(session.wid ? { userWid: session.wid } : {})
+    }),
+    providerView({
       providerId: 'baileys',
-      role: 'feature',
+      primaryProviderId,
       status: providerLinkStatus(baileysSavedCredentials, baileysActive, managed?.mode, 'saved_credentials'),
       linked: baileysSavedCredentials,
       active: baileysActive,
@@ -828,14 +854,11 @@ function sessionProviderViews(
       canRequestPairingCode: true,
       canUnlink: baileysSavedCredentials,
       authPath: baileysAuthPath,
-      ...(baileysSavedCredentials && session.wid ? { userWid: session.wid } : {}),
-      message: baileysSavedCredentials
-        ? 'Saved Baileys feature-provider credentials are present.'
-        : 'No saved Baileys feature-provider credentials were found.'
-    },
-    {
+      ...(baileysSavedCredentials && session.wid ? { userWid: session.wid } : {})
+    }),
+    providerView({
       providerId: 'web',
-      role: 'feature',
+      primaryProviderId,
       status: providerLinkStatus(webSavedCredentials, webActive, managed?.mode, 'saved_credentials'),
       linked: webSavedCredentials,
       active: webActive,
@@ -843,12 +866,13 @@ function sessionProviderViews(
       canRequestPairingCode: true,
       canUnlink: webSavedCredentials,
       authPath: path.join(webAuthPath, `session-${session.id}`),
-      ...(webSavedCredentials && session.wid ? { userWid: session.wid } : {}),
-      message: webSavedCredentials
-        ? 'Saved WhatsApp Web feature-provider credentials are present.'
-        : 'No saved WhatsApp Web feature-provider credentials were found.'
-    }
+      ...(webSavedCredentials && session.wid ? { userWid: session.wid } : {})
+    })
   ];
+  return [
+    providerRows.find((provider) => provider.providerId === primaryProviderId),
+    ...providerRows.filter((provider) => provider.providerId !== primaryProviderId)
+  ].filter((provider): provider is Record<string, unknown> => Boolean(provider));
 }
 
 function providerIsActive(managed: ManagedSessionLink | undefined, providerId: TransportProviderRuntimeId): boolean {
@@ -858,15 +882,68 @@ function providerIsActive(managed: ManagedSessionLink | undefined, providerId: T
   if (managed.providerId) {
     return managed.providerId === providerId;
   }
-  return providerId === 'whatsmeow';
+  return providerId === managed.primaryProviderId;
 }
 
 function isLinkableTransportProviderId(raw: unknown): raw is TransportProviderRuntimeId {
   return typeof raw === 'string' && (LINKABLE_TRANSPORT_PROVIDER_IDS as readonly string[]).includes(raw);
 }
 
-function isFeatureProviderId(providerId: TransportProviderRuntimeId | undefined): boolean {
-  return Boolean(providerId && (FEATURE_PROVIDER_IDS as readonly string[]).includes(providerId));
+function isPrimaryTransportProviderId(raw: unknown): raw is PrimaryTransportProviderId {
+  return typeof raw === 'string' && (PRIMARY_TRANSPORT_PROVIDER_IDS as readonly string[]).includes(raw);
+}
+
+function providerView(input: {
+  providerId: TransportProviderRuntimeId;
+  primaryProviderId: PrimaryTransportProviderId;
+  status: string;
+  linked: boolean;
+  active: boolean;
+  canLink: boolean;
+  canRequestPairingCode: boolean;
+  canUnlink: boolean;
+  authPath?: string | undefined;
+  userWid?: string | undefined;
+}): Record<string, unknown> {
+  const role = input.providerId === input.primaryProviderId ? 'primary' : 'feature';
+  return {
+    providerId: input.providerId,
+    role,
+    status: input.status,
+    linked: input.linked,
+    active: input.active,
+    canLink: input.canLink,
+    canRequestPairingCode: input.canRequestPairingCode,
+    canUnlink: input.canUnlink,
+    ...(input.authPath ? { authPath: input.authPath } : {}),
+    ...(input.userWid ? { userWid: input.userWid } : {}),
+    message: providerCredentialsMessage(input.providerId, input.linked, role)
+  };
+}
+
+function providerCredentialsMessage(providerId: TransportProviderRuntimeId, linked: boolean, role: 'primary' | 'feature'): string {
+  const providerLabel = transportProviderLabel(providerId);
+  if (role === 'primary') {
+    return linked
+      ? `Primary ${providerLabel} transport is linked.`
+      : `No primary ${providerLabel} transport is linked.`;
+  }
+  return linked
+    ? `Saved ${providerLabel} feature-provider credentials are present.`
+    : `No saved ${providerLabel} feature-provider credentials were found.`;
+}
+
+function transportProviderLabel(providerId: TransportProviderRuntimeId): string {
+  if (providerId === 'web') {
+    return 'WhatsApp Web';
+  }
+  if (providerId === 'baileys') {
+    return 'Baileys';
+  }
+  if (providerId === 'whatsmeow') {
+    return 'whatsmeow';
+  }
+  return 'Mock';
 }
 
 function providerLinkStatus(

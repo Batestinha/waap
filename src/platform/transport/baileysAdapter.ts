@@ -163,8 +163,22 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async requestPairingCode(phoneNumber?: string): Promise<string> {
-    const socket = this.requireSocket();
-    const code = await socket.requestPairingCode(normalizePairingPhoneNumber(phoneNumber || this.config.WA_PAIRING_PHONE_NUMBER));
+    const normalizedPhoneNumber = normalizePairingPhoneNumber(phoneNumber || this.config.WA_PAIRING_PHONE_NUMBER);
+    if (!normalizedPhoneNumber) {
+      throw new Error('A pairing phone number is required before requesting a Baileys pairing code.');
+    }
+    let socket = await this.requirePairingSocket();
+    let code: string;
+    try {
+      code = await socket.requestPairingCode(normalizedPhoneNumber);
+    } catch (error) {
+      if (!isConnectionClosedError(error)) {
+        throw error;
+      }
+      await this.restartSocketForPairing();
+      socket = this.requireSocket();
+      code = await socket.requestPairingCode(normalizedPhoneNumber);
+    }
     await this.handlers.onPairingCode?.(code, 'baileys');
     return code;
   }
@@ -576,6 +590,22 @@ export class BaileysAdapter implements TransportAdapter {
       throw new TransportProviderUnavailableError('baileys', 'Baileys feature provider has not started.');
     }
     return this.socket;
+  }
+
+  private async requirePairingSocket(): Promise<WASocket> {
+    if (!this.socket || (!this.connected && !this.ready)) {
+      await this.restartSocketForPairing();
+    }
+    return this.requireSocket();
+  }
+
+  private async restartSocketForPairing(): Promise<void> {
+    try {
+      await this.stop();
+    } catch (error) {
+      logger.warn({ error }, 'Unable to stop closed Baileys socket before pairing restart');
+    }
+    await this.start(this.handlers);
   }
 
   private async requireReadySocket(): Promise<WASocket> {
@@ -1016,6 +1046,10 @@ function toBaileysJid(wid: string): string {
     return normalized.replace(/@c\.us$/i, '@s.whatsapp.net');
   }
   return normalized;
+}
+
+function isConnectionClosedError(error: unknown): boolean {
+  return error instanceof Error && /connection closed/i.test(error.message);
 }
 
 function numberPollOptions(options: string[]): string[] {
