@@ -3359,6 +3359,10 @@ function nativeControlMutationStatus(result: unknown): NativeControlMutationStat
   if (result.status === 'partial' || result.status === 'failed' || result.status === 'succeeded') {
     return result.status;
   }
+  const stepSummary = summarizeOperationSteps(result.steps);
+  if (stepSummary && stepSummary.failedCount > 0) {
+    return stepSummary.failedCount === stepSummary.count ? 'failed' : 'partial';
+  }
   const participantSummary = summarizeParticipantResults(result.results);
   if (participantSummary && participantSummary.failedCount > 0) {
     return participantSummary.failedCount === participantSummary.count ? 'failed' : 'partial';
@@ -3366,7 +3370,11 @@ function nativeControlMutationStatus(result: unknown): NativeControlMutationStat
   return 'succeeded';
 }
 
-function summarizeOperationSteps(value: unknown): unknown {
+function summarizeOperationSteps(value: unknown): {
+  count: number;
+  failedCount: number;
+  failed?: Array<{ name: string; status: string; message?: string | undefined }> | undefined;
+} | undefined {
   if (!Array.isArray(value)) {
     return undefined;
   }

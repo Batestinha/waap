@@ -38,6 +38,7 @@ export interface DecommissionManagedGroupResult {
   leaveFailed?: string | undefined;
   chatDeleted: boolean;
   chatDeleteFailed?: string | undefined;
+  chatDeleteSkippedReason?: string | undefined;
   managementMarkedLeft?: boolean | undefined;
   managementMarkLeftFailed?: string | undefined;
   childResults?: DecommissionManagedGroupResult[] | undefined;
@@ -51,6 +52,7 @@ export async function decommissionManagedGroup(input: {
   transport: TransportAdapter;
   chatId: string;
   decommissionChildren?: boolean | undefined;
+  beforeGroupDecommission?: ((chatId: string) => Promise<void>) | undefined;
 }): Promise<DecommissionManagedGroupResult> {
   const steps: DecommissionManagedGroupStep[] = [];
   const childResults: DecommissionManagedGroupResult[] = [];
@@ -75,7 +77,8 @@ export async function decommissionManagedGroup(input: {
         const childResult = await decommissionManagedGroup({
           transport: input.transport,
           chatId: child.chatId,
-          decommissionChildren: false
+          decommissionChildren: false,
+          ...(input.beforeGroupDecommission ? { beforeGroupDecommission: input.beforeGroupDecommission } : {})
         });
         childResults.push(childResult);
         steps.push({
@@ -86,6 +89,8 @@ export async function decommissionManagedGroup(input: {
       }
     }
   }
+
+  await input.beforeGroupDecommission?.(input.chatId);
 
   const metadata = await input.transport.getGroupMetadataSnapshot(input.chatId).then((snapshot) => {
     steps.push({ name: 'readMetadata', status: 'succeeded', details: { source: snapshot.source } });
@@ -209,15 +214,20 @@ export async function decommissionManagedGroup(input: {
   }
   let chatDeleted = false;
   let chatDeleteFailed: string | undefined;
+  let chatDeleteSkippedReason: string | undefined;
   try {
     chatDeleted = await input.transport.deleteChat(input.chatId);
   } catch (error) {
-    chatDeleteFailed = errorMessage(error);
+    if (isUnsupportedTransportMethodError(error, 'deleteChat')) {
+      chatDeleteSkippedReason = errorMessage(error);
+    } else {
+      chatDeleteFailed = errorMessage(error);
+    }
   }
   steps.push({
     name: 'deleteChat',
-    status: chatDeleted ? 'succeeded' : 'failed',
-    ...(chatDeleteFailed ? { message: chatDeleteFailed } : {})
+    status: chatDeleted ? 'succeeded' : chatDeleteSkippedReason ? 'skipped' : 'failed',
+    ...(chatDeleteSkippedReason || chatDeleteFailed ? { message: chatDeleteSkippedReason ?? chatDeleteFailed } : {})
   });
   return {
     chatId: input.chatId,
@@ -235,6 +245,7 @@ export async function decommissionManagedGroup(input: {
     ...(leaveFailed ? { leaveFailed } : {}),
     chatDeleted,
     ...(chatDeleteFailed ? { chatDeleteFailed } : {}),
+    ...(chatDeleteSkippedReason ? { chatDeleteSkippedReason } : {}),
     ...(childResults.length ? { childResults } : {})
   };
 }
@@ -339,4 +350,16 @@ function participantRemovalStatus(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isUnsupportedTransportMethodError(error: unknown, methodName: string): boolean {
+  if (error && typeof error === 'object') {
+    const record = error as { name?: unknown; methodName?: unknown };
+    if (record.name === 'TransportCapabilityError' && record.methodName === methodName) {
+      return true;
+    }
+  }
+  const message = errorMessage(error);
+  return message === `No configured WhatsApp transport provider supports ${methodName}.` ||
+    message === `Whatsmeow RPC transport does not support ${methodName} yet.`;
 }

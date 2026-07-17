@@ -814,6 +814,43 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
+  it('uses the injected decommission runner for plugin decommission actions', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [
+      { chatId: 'group@g.us', displayName: 'Group' }
+    ]);
+    const audit = auditMock();
+    const decommissionManagedGroup = vi.fn(async () => ({
+      chatId: 'group@g.us',
+      steps: [],
+      removedParticipantWids: [],
+      failedParticipantRemovals: [],
+      communityUnlinked: false,
+      left: true,
+      chatDeleted: true
+    }));
+    const executor = executorFor({ transport, audit, decommissionManagedGroup });
+
+    await executor.execute({
+      ...baseInput(['group.decommission']),
+      scopeId: 'scope-1',
+      managementMode: 'MANAGE',
+      action: { type: 'group.decommission', groupWid: 'group@g.us', reason: 'cleanup' }
+    });
+
+    expect(transport.sentMessages).toEqual([]);
+    expect(decommissionManagedGroup).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      source: {
+        kind: 'plugin_action',
+        pluginId: 'test.plugin',
+        actionType: 'group.decommission',
+        reason: 'cleanup'
+      }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
   it('audits failed transport operations and continues later actions', async () => {
     class FailingTransport extends MockTransportAdapter {
       override async removeParticipant(): Promise<void> {
@@ -1219,6 +1256,7 @@ function executorFor(input: {
   outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
   privateRecipientResolver?: ConstructorParameters<typeof PluginActionExecutor>[0]['privateRecipientResolver'] | undefined;
   afterGroupDecommission?: ReturnType<typeof vi.fn> | undefined;
+  decommissionManagedGroup?: ConstructorParameters<typeof PluginActionExecutor>[0]['decommissionManagedGroup'] | undefined;
   groups?: ReturnType<typeof groupsMock> | undefined;
 }): PluginActionExecutor {
   return new PluginActionExecutor({
@@ -1228,6 +1266,7 @@ function executorFor(input: {
     ...(input.outbox ? { outbox: input.outbox as never } : {}),
     ...(input.privateRecipientResolver ? { privateRecipientResolver: input.privateRecipientResolver } : {}),
     groups: input.groups ?? groupsMock(),
+    ...(input.decommissionManagedGroup ? { decommissionManagedGroup: input.decommissionManagedGroup } : {}),
     ...(input.afterGroupDecommission ? { afterGroupDecommission: input.afterGroupDecommission } : {})
   });
 }

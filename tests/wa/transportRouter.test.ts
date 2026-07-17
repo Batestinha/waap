@@ -24,7 +24,7 @@ describe('createTransportRouter', () => {
       {
         id: 'web',
         adapter: webFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag', 'deleteChat']),
         eventMode: 'silent'
       }
     ]);
@@ -35,10 +35,11 @@ describe('createTransportRouter', () => {
     await transport.sendText('chat@g.us', 'hello');
     expect(webFeatures.calls).toEqual([]);
     await transport.setGroupMemberTag('chat@g.us', 'speaker');
+    await transport.deleteChat('chat@g.us');
 
     expect(onReady).toHaveBeenCalledWith('primary@mock');
     expect(primary.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
-    expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
+    expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker', 'deleteChat:chat@g.us']);
   });
 
   it('keeps unsupported optional methods absent', () => {
@@ -426,6 +427,11 @@ class RecordingTransport extends MockTransportAdapter {
       throw this.options.sendTextError;
     }
     return super.sendText(chatId, text, options);
+  }
+
+  override async deleteChat(chatId: string): Promise<boolean> {
+    this.calls.push(`deleteChat:${chatId}`);
+    return super.deleteChat(chatId);
   }
 
   async requestPairingCode(phoneNumber?: string): Promise<string> {

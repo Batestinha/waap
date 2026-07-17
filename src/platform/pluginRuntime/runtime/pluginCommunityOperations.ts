@@ -3,7 +3,8 @@ import { EnrollmentStatus } from '@prisma/client';
 import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
-import { decommissionManagedGroup, markDecommissionedGroupsLeftForArchiveLineage, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
+import { decommissionManagedGroupWithArchiveReplay } from '../../governance/groups/groupDecommissionRunner';
+import type { DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type { CreatedGroup, TransportAdapter } from '../../transport/transportTypes';
 
@@ -85,9 +86,6 @@ export interface ManagedCommunitySubgroupCreationPolicy {
   parentGroupAddPermission: 'everyone' | 'community_admins';
   parentMemberAddPermission: 'everyone' | 'community_admins';
 }
-
-const DECOMMISSION_ARCHIVE_REPLAY_LIMIT = 500;
-const DECOMMISSION_ARCHIVE_REPLAY_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 export function createPluginCommunityOperations(
   deps: PluginCommunityOperationsDeps
@@ -283,26 +281,14 @@ export function createPluginCommunityOperations(
     },
 
     async decommissionManagedGroup(input) {
-      const archivePolicy = await ensureChatArchivePolicyForScope(input.scopeId);
-      const now = new Date();
-      const archiveReplay = await deps.chatArchive.replayChatHistoryIfEligible(
-        deps.transport,
-        input.chatId,
-        archivePolicy,
-        {
-          since: new Date(now.getTime() - DECOMMISSION_ARCHIVE_REPLAY_LOOKBACK_MS),
-          until: now,
-          limit: DECOMMISSION_ARCHIVE_REPLAY_LIMIT
-        }
-      );
-      const lifecycle = await decommissionManagedGroup({
-        transport: deps.transport,
-        chatId: input.chatId
-      });
-      await markDecommissionedGroupsLeftForArchiveLineage({
+      const lifecycle = await decommissionManagedGroupWithArchiveReplay({
+        config: deps.config,
+        runtimeConfig: deps.runtimeConfig,
+        chatArchive: deps.chatArchive,
         groups: deps.groups,
         transport: deps.transport,
-        result: lifecycle
+        scopeId: input.scopeId,
+        chatId: input.chatId
       });
       const managementMarkedLeft = lifecycle.managementMarkedLeft ?? false;
       return {
@@ -312,7 +298,7 @@ export function createPluginCommunityOperations(
           wid: failure.wid,
           reason: failure.message
         })),
-        archiveReplay,
+        archiveReplay: lifecycle.archiveReplay,
         steps: lifecycle.steps,
         ...(lifecycle.linkedParentChatId ? { linkedParentChatId: lifecycle.linkedParentChatId } : {}),
         communityUnlinked: lifecycle.communityUnlinked,

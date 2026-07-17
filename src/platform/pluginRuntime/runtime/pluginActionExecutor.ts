@@ -37,6 +37,12 @@ export interface PluginActionExecutorDeps {
   outbox?: OutboxService | undefined;
   groups: Pick<GroupManager, 'registerLinkedCommunityChild'>;
   privateRecipientResolver?: { resolve(wid: string): Promise<PrivateRecipientResolution> } | undefined;
+  decommissionManagedGroup?: ((input: {
+    scopeId: string;
+    chatId: string;
+    decommissionChildren?: boolean | undefined;
+    source: PluginGroupDecommissionSource;
+  }) => Promise<DecommissionManagedGroupResult>) | undefined;
   afterGroupDecommission?: ((result: DecommissionManagedGroupResult, source: PluginGroupDecommissionSource) => Promise<void>) | undefined;
 }
 
@@ -644,6 +650,7 @@ export class PluginActionExecutor {
       case 'group.decommission':
       case 'community.decommission':
         await this.executeGroupDecommission({
+          scopeId: input.scopeId,
           chatId: action.groupWid,
           source: {
             kind: 'plugin_action',
@@ -655,6 +662,7 @@ export class PluginActionExecutor {
         return {};
       case 'community.decommissionWithChildren':
         await this.executeGroupDecommission({
+          scopeId: input.scopeId,
           chatId: action.groupWid,
           decommissionChildren: true,
           source: {
@@ -857,10 +865,15 @@ export class PluginActionExecutor {
   }
 
   private async executeGroupDecommission(input: {
+    scopeId: string;
     chatId: string;
     decommissionChildren?: boolean | undefined;
     source: PluginGroupDecommissionSource;
   }): Promise<void> {
+    if (this.deps.decommissionManagedGroup) {
+      await this.deps.decommissionManagedGroup(input);
+      return;
+    }
     const result = await decommissionManagedGroup({
       transport: this.deps.transport,
       chatId: input.chatId,

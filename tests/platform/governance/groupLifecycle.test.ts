@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decommissionManagedGroup, markDecommissionedGroupsLeftForArchiveLineage } from '../../../src/platform/governance/groups/groupLifecycle';
+import { TransportCapabilityError } from '../../../src/platform/transport/router';
 import { MockTransportAdapter, type GroupCapabilities } from '../../../src/platform/transport/transportTypes';
 
 describe('decommissionManagedGroup', () => {
@@ -90,6 +91,30 @@ describe('decommissionManagedGroup', () => {
     await expect(transport.getKnownGroups()).resolves.toEqual([]);
   });
 
+  it('skips chat deletion when no configured transport provider supports it', async () => {
+    class DeleteUnsupportedTransport extends MockTransportAdapter {
+      override async deleteChat(): Promise<boolean> {
+        throw new TransportCapabilityError('deleteChat', ['whatsmeow']);
+      }
+    }
+    const transport = new DeleteUnsupportedTransport('bot@mock', [
+      { chatId: 'group@g.us', displayName: 'Managed Group' }
+    ]);
+
+    await expect(decommissionManagedGroup({
+      transport,
+      chatId: 'group@g.us'
+    })).resolves.toMatchObject({
+      chatId: 'group@g.us',
+      left: true,
+      chatDeleted: false,
+      chatDeleteSkippedReason: 'No configured WhatsApp transport provider supports deleteChat.',
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'deleteChat', status: 'skipped' })
+      ])
+    });
+  });
+
   it('continues with leave and chat deletion when community unlink verification fails', async () => {
     class UnlinkFailsTransport extends MockTransportAdapter {
       override async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
@@ -177,6 +202,59 @@ describe('decommissionManagedGroup', () => {
       'leaveGroup',
       'deleteChat'
     ]);
+  });
+
+  it('runs the pre-decommission hook before mutating each child and parent group', async () => {
+    const calls: string[] = [];
+    class RecordingTransport extends MockTransportAdapter {
+      override async getCommunityLinkedGroups(parentCommunityJid: string) {
+        calls.push(`list:${parentCommunityJid}`);
+        return super.getCommunityLinkedGroups(parentCommunityJid);
+      }
+
+      override async getGroupMetadataSnapshot(chatId: string) {
+        calls.push(`metadata:${chatId}`);
+        return super.getGroupMetadataSnapshot(chatId);
+      }
+
+      override async leaveGroup(chatId: string): Promise<void> {
+        calls.push(`leave:${chatId}`);
+        return super.leaveGroup(chatId);
+      }
+    }
+    const transport = new RecordingTransport(
+      'bot@mock',
+      [
+        { chatId: 'community@g.us', displayName: 'Community' },
+        { chatId: 'child@g.us', displayName: 'Child' }
+      ],
+      [],
+      {},
+      {},
+      {
+        'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
+        'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
+      }
+    );
+
+    await decommissionManagedGroup({
+      transport,
+      chatId: 'community@g.us',
+      decommissionChildren: true,
+      beforeGroupDecommission: async (chatId) => {
+        calls.push(`archive:${chatId}`);
+      }
+    });
+
+    expect(calls.indexOf('archive:child@g.us')).toBeLessThan(calls.indexOf('metadata:child@g.us'));
+    expect(calls.indexOf('archive:community@g.us')).toBeLessThan(calls.indexOf('metadata:community@g.us'));
+    expect(calls).toEqual(expect.arrayContaining([
+      'list:community@g.us',
+      'archive:child@g.us',
+      'leave:child@g.us',
+      'archive:community@g.us',
+      'leave:community@g.us'
+    ]));
   });
 
   it('marks deleted community children left while retaining pre-unlink archive lineage', async () => {
