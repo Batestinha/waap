@@ -279,6 +279,7 @@ describe('Piwigo gallery scoped contract', () => {
     const commands = router.listCommands();
     const sendGallery = commands.find((command) => command.namespace === 'send' && command.subcommand === 'gallery');
     const upload = commands.find((command) => command.namespace === 'upload' && command.subcommand === '*');
+    const loginGallery = commands.find((command) => command.namespace === 'login' && command.subcommand === 'gallery');
 
     expect(sendGallery?.metadata).toMatchObject({
       invocation: 'private_only',
@@ -294,6 +295,7 @@ describe('Piwigo gallery scoped contract', () => {
       invocation: 'group_only',
       conversation: 'same_chat'
     });
+    expect(loginGallery).toBeUndefined();
   });
 
   it('starts uploads with the Piwigo-linked WhatsApp alias when the sender is a LID', async () => {

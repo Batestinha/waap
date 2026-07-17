@@ -909,7 +909,6 @@
             "/upload",
             "/accept",
             "/refuse",
-            "/login gallery",
             "/register gallery"
           ],
           "eventSubscriptions": [

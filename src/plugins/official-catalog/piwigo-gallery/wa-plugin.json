@@ -17,7 +17,6 @@
     "/upload",
     "/accept",
     "/refuse",
-    "/login gallery",
     "/register gallery"
   ],
   "eventSubscriptions": [
@@ -132,11 +131,10 @@
       },
       {
         "intent": "gallery_account",
-        "description": "Accept, refuse, log in, or register a linked gallery account.",
+        "description": "Accept, refuse, or register a linked gallery account.",
         "commands": [
           "/accept",
           "/refuse",
-          "/login gallery",
           "/register gallery"
         ]
       }
