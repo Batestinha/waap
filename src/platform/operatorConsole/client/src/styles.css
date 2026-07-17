@@ -612,6 +612,17 @@ select {
   min-width: 0;
 }
 
+.guided-builder-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.guided-builder-section-help {
+  flex: 0 0 auto;
+}
+
 .guided-builder-section-head .ant-typography,
 .guided-template-head .ant-typography,
 .events-row-section-head .ant-typography {

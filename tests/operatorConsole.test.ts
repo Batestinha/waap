@@ -2091,6 +2091,9 @@ describe('operator console', () => {
     expect(guidedBuilder).not.toContain('onDragStart');
     expect(guidedBuilder).not.toContain('contentEditable');
     expect(guidedBuilder).toContain('Input.TextArea');
+    expect(guidedBuilder).toContain('HelpCircle');
+    expect(guidedBuilder).toContain('description?: ReactNode');
+    expect(guidedBuilder).toContain('section help');
     expect(guidedBuilder).toContain('onMouseDown={(event) => event.preventDefault()}');
     expect(guidedBuilder).toContain('rememberSelection');
     expect(guidedBuilder).toContain('clampSelectionOffset');
@@ -2101,6 +2104,9 @@ describe('operator console', () => {
     expect(builderHost).toContain('Counts as going');
     expect(builderHost).toContain('Counts as not going');
     expect(builderHost).toContain('eventPollOptionSelectOptions');
+    expect(builderHost).toContain('Reusable meaning buckets for poll options');
+    expect(builderHost).toContain('The exact WhatsApp poll choices');
+    expect(builderHost).toContain('Shortcut for assigning the typed poll option IDs');
     expect(app).not.toContain("props.pluginId === 'official.community-events'");
     expect(app).not.toContain("props.pluginId === 'official.nl-assistant'");
     expect(eventsControls).toContain("builderId: 'official.community-events.event-profiles.v1'");

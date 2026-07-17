@@ -1,7 +1,8 @@
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
 import { useRef } from 'react';
-import { Button, Input, Typography } from 'antd';
+import { Button, Input, Tooltip, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
+import { HelpCircle } from 'lucide-react';
 
 export interface BuilderTemplateVariable {
   token: string;
@@ -14,13 +15,27 @@ export function GuidedBuilder(props: { children: ReactNode; className?: string |
 
 export function BuilderSection(props: {
   title: string;
+  description?: ReactNode | undefined;
   extra?: ReactNode | undefined;
   children: ReactNode;
 }): ReactElement {
   return (
     <div className="guided-builder-section">
       <div className="guided-builder-section-head">
-        <Typography.Title level={5}>{props.title}</Typography.Title>
+        <div className="guided-builder-section-title">
+          <Typography.Title level={5}>{props.title}</Typography.Title>
+          {props.description ? (
+            <Tooltip title={props.description}>
+              <Button
+                type="text"
+                size="small"
+                className="guided-builder-section-help"
+                icon={<HelpCircle size={14} />}
+                aria-label={`${props.title} section help`}
+              />
+            </Tooltip>
+          ) : null}
+        </div>
         {props.extra}
       </div>
       {props.children}

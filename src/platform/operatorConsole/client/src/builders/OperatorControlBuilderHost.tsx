@@ -804,7 +804,10 @@ function OfficialEventsAdoptionPanel(props: {
         ))}
 
         {selectedProfile ? (
-          <BuilderSection title="Event Answers">
+          <BuilderSection
+            title="Event Answers"
+            description="Values to store on the adopted event. These answers fill event templates, calendar fields, and subgroup titles for the imported poll or group."
+          >
             <div className="page-grid two-column">
               {selectedProfile.questions.map((question) => (
                 <EventAdoptionAnswerInput
@@ -1069,7 +1072,10 @@ function SendGroupHistoryPreparePanel(props: {
           return (
             <Space direction="vertical" size="middle" className="full-width">
               {warnings.map((warning) => <Alert key={warning} type="warning" showIcon message={warning} />)}
-              <BuilderSection title="Delivery Settings">
+              <BuilderSection
+                title="Delivery Settings"
+                description="Controls whether group history delivery is enabled, which caption is used for exported PDFs, which groups are exempt, and how many days of history are included."
+              >
                 <Checkbox checked={enabled} disabled={savingSettings} onChange={(event) => saveEnabled(event.target.checked)}>
                   Enabled
                 </Checkbox>
@@ -1572,7 +1578,10 @@ function OfficialEventsProfileBuilder(props: {
               />
             </div>
 
-            <BuilderSection title="Poll Behavior">
+            <BuilderSection
+              title="Poll Behavior"
+              description="Controls when the poll closes before the event starts, when event subgroups are cleaned up, and whether voters may select more than one option."
+            >
               <div className="page-grid two-column">
                 <label className="events-field">
                   <span>Poll close offset hours</span>
@@ -1597,7 +1606,10 @@ function OfficialEventsProfileBuilder(props: {
               onCountingChange={(options, responseClasses) => updatePoll({ options, responseClasses })}
             />
 
-            <BuilderSection title="Unplanned Events">
+            <BuilderSection
+              title="Unplanned Events"
+              description="Template used when the event is created after the poll close time and the platform creates an event subgroup immediately instead of publishing a poll."
+            >
               <EventsTemplateBuilder
                 profile={draft}
                 label="Announcement template"
@@ -1608,7 +1620,10 @@ function OfficialEventsProfileBuilder(props: {
               />
             </BuilderSection>
 
-            <BuilderSection title="Calendar">
+            <BuilderSection
+              title="Calendar"
+              description="Configures the scoped .ics export for events from this profile, including which calendar file receives the event and which question supplies the location."
+            >
               <Typography.Text type="secondary">Write a scoped .ics export for event subscribers.</Typography.Text>
               <div className="page-grid two-column">
                 <label className="events-field">
@@ -1980,6 +1995,7 @@ function EventsQuestionBuilder(props: {
   return (
     <BuilderSection
       title="Questions"
+      description="Questions asked during event creation. Their keys become template variables and identify the date, time, location, and other event answers."
       extra={
         <Button
           icon={<Plus size={15} />}
@@ -2132,6 +2148,7 @@ function EventsResponseClassBuilder(props: {
   return (
     <BuilderSection
       title="Response Classes"
+      description="Reusable meaning buckets for poll options. Event group classes add voters to the event subgroup; attendance count classes count voters as attendees."
       extra={
         <Button
           icon={<Plus size={15} />}
@@ -2184,6 +2201,7 @@ function EventsOptionBuilder(props: {
     <>
       <BuilderSection
         title="Poll Options"
+        description="The exact WhatsApp poll choices. IDs are stable internal names used by vote counting and automation; labels are what voters see in WhatsApp."
         extra={
           <Button
             icon={<Plus size={15} />}
@@ -2252,7 +2270,10 @@ function EventsPollCountingBuilder(props: {
     }), responseClasses);
   };
   return (
-    <BuilderSection title="Poll Vote Counting">
+    <BuilderSection
+      title="Poll Vote Counting"
+      description="Shortcut for assigning the typed poll option IDs above to going or not-going behavior without manually editing response classes."
+    >
       <div className="page-grid two-column">
         <label className="events-field">
           <span>Counts as going</span>
@@ -2313,7 +2334,10 @@ function EventsCalendarHintBuilder(props: {
     props.onChange({ ...props.value, ...patch });
   };
   return (
-    <BuilderSection title="Calendar Hint">
+    <BuilderSection
+      title="Calendar Hint"
+      description="Optional message sent with the poll or unplanned event so participants can find the calendar subscription link."
+    >
       <Space direction="vertical" size="middle" className="full-width">
         <Space wrap>
           <Checkbox
