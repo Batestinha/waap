@@ -33,6 +33,7 @@ type LinkerChildMessage = {
   botWid: string;
 } | {
   type: 'unpaired';
+  providerId?: TransportProviderRuntimeId | undefined;
   previousWid: string;
 } | {
   type: 'disconnected';
@@ -49,6 +50,7 @@ interface ManagedSessionLink {
   sessionId: string;
   child: ChildProcess;
   mode: 'link' | 'unlink';
+  providerId?: TransportProviderRuntimeId | undefined;
   stopping: boolean;
   forgetAfterUnlinked?: boolean;
 }
@@ -219,6 +221,52 @@ export class OperatorConsoleWhatsAppLinkService {
     };
   }
 
+  async unlinkProvider(sessionId: string, rawInput: unknown): Promise<unknown> {
+    const input = normalizeProviderUnlinkInput(rawInput);
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: sessionId },
+      select: { id: true, wid: true }
+    });
+    if (!session) {
+      throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
+    }
+    if (input.providerId === 'whatsmeow' && !session.wid) {
+      await this.setState(sessionId, WhatsAppSessionState.UNLINKED, {
+        wid: null,
+        lastError: null,
+        clearQr: true,
+        clearPairingCode: true
+      });
+      await this.appendLog(sessionId, 'whatsmeow link already absent; marked session unlinked.');
+      return {
+        sessionId,
+        providerId: input.providerId,
+        unlinked: true,
+        ...(await this.sessionState(sessionId) as Record<string, unknown>)
+      };
+    }
+    const stoppedRuntimes = await this.stopSessionRuntimes(sessionId, input, `unlinking ${input.providerId}`);
+    await this.stopManagedLinkerBeforeForget(sessionId);
+    const child = this.spawnLinker(sessionId, 'unlink', { providerId: input.providerId });
+    const managed: ManagedSessionLink = {
+      sessionId,
+      child,
+      mode: 'unlink',
+      providerId: input.providerId,
+      stopping: false
+    };
+    await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
+    this.registerChild(managed);
+    await this.appendLog(sessionId, `Started ${input.providerId} unlinker for ${sessionId}.`);
+    return {
+      sessionId,
+      providerId: input.providerId,
+      unlinkPending: true,
+      stoppedRuntimes,
+      ...(await this.sessionState(sessionId) as Record<string, unknown>)
+    };
+  }
+
   isSessionLinking(sessionId: string): boolean {
     return this.managed.has(sessionId);
   }
@@ -238,7 +286,7 @@ export class OperatorConsoleWhatsAppLinkService {
     }
     const session = await this.db.whatsAppSession.findUnique({
       where: { id: sessionId },
-      select: { id: true }
+      select: { id: true, wid: true }
     });
     if (!session) {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
@@ -250,7 +298,7 @@ export class OperatorConsoleWhatsAppLinkService {
       clearQr: true,
       clearPairingCode: true
     });
-    const child = this.spawnLinker(sessionId, 'link');
+    const child = this.spawnLinker(sessionId, 'link', { exitOnReady: !session.wid });
     const managed: ManagedSessionLink = {
       sessionId,
       child,
@@ -340,7 +388,10 @@ export class OperatorConsoleWhatsAppLinkService {
     this.managed.delete(sessionId);
   }
 
-  private spawnLinker(sessionId: string, mode: 'link' | 'unlink'): ChildProcess {
+  private spawnLinker(sessionId: string, mode: 'link' | 'unlink', options: {
+    exitOnReady?: boolean | undefined;
+    providerId?: TransportProviderRuntimeId | undefined;
+  } = {}): ChildProcess {
     const script = path.join(__dirname, '../../runtime/sessionLinker/main.js');
     const localAuthPath = whatsappSessionLocalAuthPath(sessionId);
     try {
@@ -369,7 +420,9 @@ export class OperatorConsoleWhatsAppLinkService {
         WA_LINK_METHOD: 'qr',
         WA_PAIRING_CODE_INTERVAL_MS: String(PAIRING_CODE_INTERVAL_MS),
         ENABLE_WHATSAPP_RUNTIME: 'true',
-        SESSION_LINKER_MODE: mode
+        SESSION_LINKER_MODE: mode,
+        SESSION_LINKER_EXIT_ON_READY: options.exitOnReady === false ? 'false' : 'true',
+        ...(options.providerId ? { SESSION_LINKER_PROVIDER_ID: options.providerId } : {})
       }
     });
   }
@@ -434,6 +487,19 @@ export class OperatorConsoleWhatsAppLinkService {
         }
         return;
       case 'unpaired':
+        if (message.providerId === 'web') {
+          const session = await this.db.whatsAppSession.findUnique({
+            where: { id: managed.sessionId },
+            select: { wid: true }
+          });
+          await this.setState(managed.sessionId, session?.wid ? WhatsAppSessionState.READY : WhatsAppSessionState.UNLINKED, {
+            lastError: null,
+            clearQr: true,
+            clearPairingCode: true
+          });
+          await this.appendLog(managed.sessionId, 'WhatsApp Web feature provider unlinked.');
+          return;
+        }
         await this.setState(managed.sessionId, WhatsAppSessionState.UNLINKED, {
           wid: null,
           whatsAppAccountId: null,
@@ -619,6 +685,18 @@ function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
     providerId,
     phoneNumber,
     showNotification: input.showNotification !== false
+  };
+}
+
+function normalizeProviderUnlinkInput(rawInput: unknown): { providerId: TransportProviderRuntimeId; confirm: true; stopRunningRuntime?: boolean | undefined } {
+  const input = isRecord(rawInput) ? rawInput : {};
+  if (input.confirm !== true) {
+    throw new Error('Confirm is required to unlink a WhatsApp transport provider.');
+  }
+  return {
+    providerId: normalizePairingProviderId(input.providerId),
+    confirm: true,
+    ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {})
   };
 }
 

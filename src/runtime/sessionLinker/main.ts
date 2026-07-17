@@ -32,6 +32,7 @@ type ChildMessage = {
   botWid: string;
 } | {
   type: 'unpaired';
+  providerId?: TransportProviderRuntimeId | undefined;
   previousWid: string;
 } | {
   type: 'disconnected';
@@ -49,6 +50,8 @@ let stopping = false;
 let lastPairingCodeEmission: string | undefined;
 let pairingCodeIntervalMs = 180000;
 const mode = process.env.SESSION_LINKER_MODE === 'unlink' ? 'unlink' : 'link';
+const exitOnReady = process.env.SESSION_LINKER_EXIT_ON_READY !== 'false';
+const unlinkProviderId = normalizeProviderId(process.env.SESSION_LINKER_PROVIDER_ID);
 
 async function main(): Promise<void> {
   const loaded = loadRuntimeEnv(process.env);
@@ -67,6 +70,9 @@ async function main(): Promise<void> {
   await transport.start({
     onQrCode: (qr) => {
       if (mode === 'unlink') {
+        if (unlinkProviderId) {
+          return;
+        }
         send({ type: 'error', message: 'No linked WhatsApp session was available to unlink.' });
         void shutdown(1);
         return;
@@ -77,6 +83,9 @@ async function main(): Promise<void> {
     onPairingCodeError: (message) => send({ type: 'pairingCodeError', message }),
     onReady: async (botWid) => {
       if (mode === 'unlink') {
+        if (unlinkProviderId) {
+          return;
+        }
         if (!transport?.unpair) {
           throw new Error('Current transport does not support WhatsApp unpair.');
         }
@@ -86,11 +95,16 @@ async function main(): Promise<void> {
         return;
       }
       send({ type: 'ready', botWid });
-      await stopTransport();
-      process.exit(0);
+      if (exitOnReady) {
+        await stopTransport();
+        process.exit(0);
+      }
     },
     onDisconnected: (reason) => send({ type: 'disconnected', reason })
   });
+  if (mode === 'unlink' && unlinkProviderId) {
+    await unlinkProvider(unlinkProviderId);
+  }
 }
 
 process.on('message', (message: ParentMessage) => {
@@ -175,6 +189,22 @@ async function stopTransport(): Promise<void> {
   }
 }
 
+async function unlinkProvider(providerId: TransportProviderRuntimeId): Promise<void> {
+  if (!transport?.requestProviderUnpair) {
+    throw new Error('Current transport does not support provider-specific WhatsApp unpair.');
+  }
+  const previousWid = await providerWid(providerId);
+  await transport.requestProviderUnpair(providerId);
+  send({ type: 'unpaired', providerId, previousWid: previousWid ?? providerId });
+  await stopTransport();
+  process.exit(0);
+}
+
+async function providerWid(providerId: TransportProviderRuntimeId): Promise<string | undefined> {
+  const status = await transport?.getTransportStatus?.().catch(() => undefined);
+  return status?.components.find((component) => component.providerId === providerId)?.userWid;
+}
+
 function send(message: ChildMessage): void {
   if (process.send) {
     process.send(message);
@@ -185,4 +215,8 @@ function send(message: ChildMessage): void {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function normalizeProviderId(raw: unknown): TransportProviderRuntimeId | undefined {
+  return raw === 'web' || raw === 'whatsmeow' ? raw : undefined;
 }

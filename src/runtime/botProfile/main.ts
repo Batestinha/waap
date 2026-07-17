@@ -1772,6 +1772,9 @@ const runtimeActionSchemas = {
     showNotification: z.boolean().optional(),
     intervalMs: z.number().int().positive().optional()
   }).strict(),
+  transportProvider: z.object({
+    providerId: z.enum(['web', 'whatsmeow'])
+  }).strict(),
   officialEventsAdopt: z.object({
     scopeId: z.string().trim().min(1),
     mode: z.enum(['poll', 'group']),
@@ -2122,6 +2125,23 @@ function createRuntimeAdminActions(input: {
             requested: true,
             providerId: parsed.providerId,
             ...(typeof code === 'string' && code ? { code } : {})
+          };
+        }
+        case 'whatsapp.transport.unpair': {
+          const parsed = runtimeActionSchemas.transportProvider.parse(body);
+          if (!input.transport.requestProviderUnpair) {
+            throw httpError(501, 'Current transport does not support provider-specific WhatsApp unpair.');
+          }
+          await input.transport.requestProviderUnpair(parsed.providerId);
+          let previousWid: string | null = null;
+          if (parsed.providerId === 'whatsmeow') {
+            previousWid = await input.owners.clearWhatsAppSessionBinding(OPERATOR_CONSOLE_ACTOR_WID);
+            input.markWhatsappUnpaired();
+          }
+          return {
+            unpaired: true,
+            providerId: parsed.providerId,
+            previousWid
           };
         }
         case 'whatsapp.session.unpair': {

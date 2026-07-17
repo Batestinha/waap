@@ -151,6 +151,15 @@ class TransportRouterCore {
     return this.invokeProviderMethod(provider, index, 'requestPairingCode', [phoneNumber, showNotification, intervalMs]);
   }
 
+  async requestProviderUnpair(providerId: TransportProviderRuntimeId): Promise<void> {
+    const provider = this.providers.find((entry) => entry.id === providerId);
+    if (!provider || typeof provider.adapter.unpair !== 'function') {
+      throw new TransportCapabilityError('unpair', this.providers.map((entry) => entry.id));
+    }
+    const index = this.providers.indexOf(provider);
+    await this.invokeProviderMethod(provider, index, 'unpair', []);
+  }
+
   async invoke(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {
     if (methodName === 'start') {
       return this.start(args[0] as TransportEventHandlers);

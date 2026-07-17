@@ -299,6 +299,18 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented'
   }),
   action({
+    id: 'whatsapp.transport.unpair',
+    title: 'Unlink transport provider',
+    description: 'Unlink one WhatsApp transport provider without forcing every provider off the account.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
     id: 'account.setKnownType',
     title: 'Set known account type',
     description: 'Replace an identity known-type source for operator-managed access.',

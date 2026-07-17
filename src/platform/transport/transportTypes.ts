@@ -475,6 +475,7 @@ export interface TransportAdapter {
     showNotification?: boolean,
     intervalMs?: number
   ): Promise<string | void>;
+  requestProviderUnpair?(providerId: TransportProviderRuntimeId): Promise<void>;
   unpair?(): Promise<void>;
   sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult>;
   sendPoll(

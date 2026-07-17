@@ -107,6 +107,30 @@ describe('createTransportRouter', () => {
     expect(primary.calls).toEqual([]);
   });
 
+  it('routes provider-specific unpair requests to the selected provider', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.requestProviderUnpair?.('web');
+
+    expect(webFeatures.calls).toEqual(['start', 'unpair']);
+    expect(primary.calls).toEqual([]);
+  });
+
   it('tags full-provider QR and pairing-code events with the provider id', async () => {
     const primary = new EventfulTransport('primary@mock');
     const transport = createTransportRouter([
@@ -485,6 +509,10 @@ class RecordingTransport extends MockTransportAdapter {
   async requestPairingCode(phoneNumber?: string): Promise<string> {
     this.calls.push(`requestPairingCode:${phoneNumber ?? ''}`);
     return 'PAIR1234';
+  }
+
+  async unpair(): Promise<void> {
+    this.calls.push('unpair');
   }
 
   override async getTransportStatus(): Promise<TransportStatusSnapshot> {

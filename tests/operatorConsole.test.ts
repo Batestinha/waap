@@ -1066,10 +1066,13 @@ describe('operator console', () => {
     expect(app).toContain('Start linking');
     expect(app).toContain('Cancel linking');
     expect(app).toContain('Restart linking');
-    expect(app).toContain('Stop bot and restart linking?');
+    expect(app).toContain('Start provider linker');
+    expect(app).toContain('Stop provider linker');
+    expect(app).toContain('Stop bot and start provider linker?');
     expect(app).toContain('stopRunningRuntime: true');
     expect(app).toContain('This account link is not running.');
-    expect(app).toContain('Linking QR state is ignored while this account has a WhatsApp WID.');
+    expect(app).toContain('Provider controls stay available');
+    expect(app).toContain('/providers/${providerId}');
     expect(app).toContain('No WhatsApp WID is bound, so deletion happens immediately.');
     expect(app).toContain('waiting for scan');
     expect(app).not.toContain("data.account.wid ?? 'Unlinked'");

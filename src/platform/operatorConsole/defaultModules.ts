@@ -36,6 +36,10 @@ const transportPairingCodeBodySchema = z.object({
   showNotification: z.boolean().optional()
 });
 
+const transportUnpairBodySchema = z.object({
+  confirm: z.boolean().optional()
+});
+
 const runtimeContextBindingIdsSchema = z.object({
   runtimeBindingIds: z.array(z.string().trim().min(1)).min(1).max(50)
 });
@@ -532,6 +536,13 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
         const { sessionId } = sessionIdParamsSchema.parse(request.params);
         return deps.whatsappLinks.stopLinkSession(decodeURIComponent(sessionId));
       });
+      server.delete('/api/v1/whatsapp-sessions/:sessionId/providers/:providerId', async (request) => {
+        const params = sessionIdParamsSchema.extend({ providerId: z.enum(['web', 'whatsmeow']) }).parse(request.params);
+        return deps.whatsappLinks.unlinkProvider(decodeURIComponent(params.sessionId), {
+          ...transportUnpairBodySchema.parse(request.body ?? {}),
+          providerId: params.providerId
+        });
+      });
       server.delete('/api/v1/whatsapp-sessions/:sessionId', async (request) => {
         const { sessionId } = sessionIdParamsSchema.parse(request.params);
         return deps.whatsappLinks.forgetSession(decodeURIComponent(sessionId), request.body);
@@ -626,6 +637,15 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
         const profile = await deps.profiles.profileState(decodeURIComponent(envFile));
         return deps.operations.executeOperatorConsoleAction('whatsapp.transport.pairing.request', {
           ...transportPairingCodeBodySchema.parse(request.body ?? {}),
+          providerId,
+          runtimeBindingId: profile.runtimeBindingId
+        });
+      });
+      server.delete('/api/v1/profiles/:envFile/transport/:providerId', async (request) => {
+        const { envFile, providerId } = transportProviderParamsSchema.parse(request.params);
+        const profile = await deps.profiles.profileState(decodeURIComponent(envFile));
+        return deps.operations.executeOperatorConsoleAction('whatsapp.transport.unpair', {
+          ...transportUnpairBodySchema.parse(request.body ?? {}),
           providerId,
           runtimeBindingId: profile.runtimeBindingId
         });
