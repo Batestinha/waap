@@ -712,19 +712,19 @@ function SessionLinkingPanel(props: {
             {!linked ? (
               <WhatsAppLinkCredentialPanels
                 qrCode={data.session?.qrCode}
-                qrTitle="QR Code"
+                qrTitle={`${transportProviderLabel(data.session?.qrCode?.providerId ?? 'whatsmeow')} QR Code`}
                 qrEmptyDescription={data.session?.active ? 'Waiting for WhatsApp QR update' : 'No active account link'}
                 stale={stale}
                 pairingTarget={{
                   id: `session:${props.account.whatsAppSessionId}`,
-                  title: 'Manual Pairing Code',
+                  title: `${transportProviderLabel(data.session?.pairingCode?.providerId ?? 'whatsmeow')} Manual Pairing Code`,
                   disabled: !data.session?.active,
                   pairingCode: data.session?.pairingCode,
                   successMessage: 'Pairing code requested.',
                   onRequestPairingCode: async (phoneNumber) => {
                     await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/pairing-code`, {
                       method: 'POST',
-                      bodyJson: { phoneNumber }
+                      bodyJson: { providerId: 'whatsmeow', phoneNumber }
                     });
                     props.linkState.reload();
                     return {};
@@ -1447,12 +1447,14 @@ function providerSupportsPairingCode(providerId: string, _mode: TransportRuntime
 
 interface WhatsAppQrCodeView {
   value?: string | undefined;
+  providerId?: string | undefined;
   receivedAt?: string | undefined;
   matrix?: string[] | undefined;
 }
 
 interface WhatsAppPairingCodeView {
   code?: string | undefined;
+  providerId?: string | undefined;
   receivedAt?: string | undefined;
   expiresAt?: string | undefined;
 }

@@ -448,7 +448,7 @@ export interface NormalizedParticipantChangeEvent {
 
 export interface TransportEventHandlers {
   onQrCode?(qr: TransportQrCode): Promise<void> | void;
-  onPairingCode?(code: string): Promise<void> | void;
+  onPairingCode?(code: string, providerId?: TransportProviderRuntimeId): Promise<void> | void;
   onPairingCodeError?(message: string): Promise<void> | void;
   onReady?(botWid: string): Promise<void> | void;
   onDisconnected?(reason: string): Promise<void> | void;
@@ -461,6 +461,7 @@ export interface TransportQrCode {
   value: string;
   receivedAt: string;
   matrix: string[];
+  providerId?: TransportProviderRuntimeId | undefined;
 }
 
 export interface TransportAdapter {

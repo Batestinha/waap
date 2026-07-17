@@ -233,12 +233,14 @@ export interface RuntimeBridgeStatus {
 
 export interface RuntimePairingCodeStatus {
   code: string;
+  providerId?: TransportProviderRuntimeId | undefined;
   receivedAt: string;
   expiresAt?: string | undefined;
 }
 
 export interface RuntimeQrCodeStatus {
   value: string;
+  providerId?: TransportProviderRuntimeId | undefined;
   receivedAt: string;
   matrix: string[];
 }

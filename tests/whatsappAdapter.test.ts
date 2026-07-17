@@ -152,7 +152,7 @@ describe('WhatsappWebJsAdapter', () => {
     const onPairingCode = vi.fn();
 
     await adapter.start({ onPairingCode });
-    await adapter.requestPairingCode();
+    await expect(adapter.requestPairingCode()).resolves.toBe('ABCD1234');
 
     expect(fake.client.requestPairingCodeCalls).toEqual([{
       phoneNumber: '351912345678',

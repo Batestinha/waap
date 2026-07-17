@@ -8,9 +8,11 @@ import type { OperatorConsoleConfig } from './types';
 import type { OperatorConsoleProfileService } from './profileService';
 import { ensureLocalAuthPathWritable, runtimeUserChildEnvironment, runtimeUserChildOptions } from './localAuthPermissions';
 import { ensureWhatsAppAccountForWid } from '../whatsapp/accountService';
+import type { TransportProviderRuntimeId } from '../transport/transportTypes';
 
 const PAIRING_CODE_INTERVAL_MS = 180000;
 const LOG_LIMIT_CHARS = 20000;
+const DEFAULT_LINK_PAIRING_PROVIDER_ID: TransportProviderRuntimeId = 'whatsmeow';
 
 type LinkerChildMessage = {
   type: 'started';
@@ -19,6 +21,7 @@ type LinkerChildMessage = {
   qr: unknown;
 } | {
   type: 'pairingCode';
+  providerId?: TransportProviderRuntimeId | undefined;
   code: string;
   receivedAt: string;
   expiresAt: string;
@@ -55,6 +58,7 @@ interface LinkNewSessionInput {
 }
 
 interface PairingCodeInput {
+  providerId: TransportProviderRuntimeId;
   phoneNumber: string;
   showNotification: boolean;
 }
@@ -105,11 +109,12 @@ export class OperatorConsoleWhatsAppLinkService {
     const managed = this.requireManaged(sessionId);
     managed.child.send?.({
       type: 'requestPairingCode',
+      providerId: input.providerId,
       phoneNumber: input.phoneNumber,
       showNotification: input.showNotification,
       intervalMs: PAIRING_CODE_INTERVAL_MS
     });
-    await this.appendLog(managed.sessionId, `Requested pairing code for ${redactedPhone(input.phoneNumber)}.`);
+    await this.appendLog(managed.sessionId, `Requested ${input.providerId} pairing code for ${redactedPhone(input.phoneNumber)}.`);
     return this.sessionState(sessionId);
   }
 
@@ -385,13 +390,14 @@ export class OperatorConsoleWhatsAppLinkService {
       case 'pairingCode':
         await this.setState(managed.sessionId, WhatsAppSessionState.PAIRING_CODE_WAITING, {
           pairingCodeJson: {
+            ...(message.providerId ? { providerId: message.providerId } : {}),
             code: message.code,
             receivedAt: message.receivedAt,
             expiresAt: message.expiresAt
           },
           lastError: null
         });
-        await this.appendLog(managed.sessionId, 'Received WhatsApp pairing code.');
+        await this.appendLog(managed.sessionId, `Received ${message.providerId ?? 'WhatsApp'} pairing code.`);
         return;
       case 'pairingCodeError':
         await this.setState(managed.sessionId, undefined, { lastError: message.message });
@@ -608,10 +614,22 @@ function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
   if (!phoneNumber) {
     throw new Error('Pairing phone number is required.');
   }
+  const providerId = normalizePairingProviderId(input.providerId);
   return {
+    providerId,
     phoneNumber,
     showNotification: input.showNotification !== false
   };
+}
+
+function normalizePairingProviderId(raw: unknown): TransportProviderRuntimeId {
+  if (raw === 'web' || raw === 'whatsmeow') {
+    return raw;
+  }
+  if (raw === undefined || raw === null || raw === '') {
+    return DEFAULT_LINK_PAIRING_PROVIDER_ID;
+  }
+  throw new Error(`Unsupported WhatsApp pairing provider: ${String(raw)}.`);
 }
 
 function sessionView(session: {

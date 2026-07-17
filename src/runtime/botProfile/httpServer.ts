@@ -2,7 +2,7 @@ import cors from '@fastify/cors';
 import fastify, { type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
-import type { TransportRuntimeMode, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
+import type { TransportProviderRuntimeId, TransportRuntimeMode, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
 
 const runtimeActionParamsSchema = z.object({
   actionId: z.string().min(1)
@@ -34,12 +34,14 @@ export interface RuntimeStatus {
 
 export interface RuntimePairingCodeStatus {
   code: string;
+  providerId?: TransportProviderRuntimeId | undefined;
   receivedAt: string;
   expiresAt?: string | undefined;
 }
 
 export interface RuntimeQrCodeStatus {
   value: string;
+  providerId?: TransportProviderRuntimeId | undefined;
   receivedAt: string;
   matrix: string[];
 }

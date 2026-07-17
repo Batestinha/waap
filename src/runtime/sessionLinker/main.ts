@@ -1,10 +1,11 @@
 import { loadRuntimeEnv } from '../../platform/config/env';
 import { parseAppConfigInput } from '../../platform/config/runtimeConfig';
 import { createRuntimeTransport } from '../../platform/transport/factory';
-import type { TransportAdapter, TransportQrCode } from '../../platform/transport/transportTypes';
+import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode } from '../../platform/transport/transportTypes';
 
 type ParentMessage = {
   type: 'requestPairingCode';
+  providerId?: TransportProviderRuntimeId | undefined;
   phoneNumber: string;
   showNotification?: boolean | undefined;
   intervalMs?: number | undefined;
@@ -19,6 +20,7 @@ type ChildMessage = {
   qr: TransportQrCode;
 } | {
   type: 'pairingCode';
+  providerId?: TransportProviderRuntimeId | undefined;
   code: string;
   receivedAt: string;
   expiresAt: string;
@@ -44,6 +46,8 @@ type ChildMessage = {
 
 let transport: TransportAdapter | null = null;
 let stopping = false;
+let lastPairingCodeEmission: string | undefined;
+let pairingCodeIntervalMs = 180000;
 const mode = process.env.SESSION_LINKER_MODE === 'unlink' ? 'unlink' : 'link';
 
 async function main(): Promise<void> {
@@ -57,6 +61,7 @@ async function main(): Promise<void> {
     WA_LINK_METHOD: 'qr',
     WA_PAIRING_CODE_INTERVAL_MS: process.env.WA_PAIRING_CODE_INTERVAL_MS || '180000'
   });
+  pairingCodeIntervalMs = config.WA_PAIRING_CODE_INTERVAL_MS;
   transport = createRuntimeTransport(config);
   send({ type: 'started' });
   await transport.start({
@@ -68,15 +73,7 @@ async function main(): Promise<void> {
       }
       send({ type: 'qr', qr });
     },
-    onPairingCode: (code) => {
-      const receivedAt = new Date();
-      send({
-        type: 'pairingCode',
-        code,
-        receivedAt: receivedAt.toISOString(),
-        expiresAt: new Date(receivedAt.getTime() + config.WA_PAIRING_CODE_INTERVAL_MS).toISOString()
-      });
-    },
+    onPairingCode: (code, providerId) => sendPairingCode(code, providerId),
     onPairingCodeError: (message) => send({ type: 'pairingCodeError', message }),
     onReady: async (botWid) => {
       if (mode === 'unlink') {
@@ -121,11 +118,45 @@ async function handleParentMessage(message: ParentMessage): Promise<void> {
     return;
   }
   if (message.type === 'requestPairingCode') {
-    if (!transport?.requestPairingCode) {
+    if (!transport) {
       throw new Error('Current transport does not support pairing-code requests.');
     }
-    await transport.requestPairingCode(message.phoneNumber, message.showNotification, message.intervalMs);
+    if (message.providerId && transport.requestProviderPairingCode) {
+      const code = await transport.requestProviderPairingCode(
+        message.providerId,
+        message.phoneNumber,
+        message.showNotification,
+        message.intervalMs
+      );
+      if (code) {
+        sendPairingCode(code, message.providerId);
+      }
+      return;
+    }
+    if (!transport.requestPairingCode) {
+      throw new Error('Current transport does not support pairing-code requests.');
+    }
+    const code = await transport.requestPairingCode(message.phoneNumber, message.showNotification, message.intervalMs);
+    if (code) {
+      sendPairingCode(code);
+    }
   }
+}
+
+function sendPairingCode(code: string, providerId?: TransportProviderRuntimeId | undefined): void {
+  const emissionKey = `${providerId ?? 'default'}:${code}`;
+  if (lastPairingCodeEmission === emissionKey) {
+    return;
+  }
+  lastPairingCodeEmission = emissionKey;
+  const receivedAt = new Date();
+  send({
+    type: 'pairingCode',
+    ...(providerId ? { providerId } : {}),
+    code,
+    receivedAt: receivedAt.toISOString(),
+    expiresAt: new Date(receivedAt.getTime() + pairingCodeIntervalMs).toISOString()
+  });
 }
 
 async function shutdown(code: number): Promise<void> {

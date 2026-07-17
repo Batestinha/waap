@@ -1418,13 +1418,14 @@ async function main(): Promise<void> {
           lastError: null
         });
       },
-      onPairingCode: async (code) => {
+      onPairingCode: async (code, providerId) => {
         const receivedAt = new Date();
         const expiresAt = new Date(receivedAt.getTime() + config.WA_PAIRING_CODE_INTERVAL_MS);
         runtimeStatus.whatsappReady = false;
         runtimeStatus.state = 'starting';
         runtimeStatus.pairingCode = {
           code,
+          ...(providerId ? { providerId } : {}),
           receivedAt: receivedAt.toISOString(),
           expiresAt: expiresAt.toISOString()
         };
@@ -1433,6 +1434,7 @@ async function main(): Promise<void> {
           state: WhatsAppSessionState.PAIRING_CODE_WAITING,
           pairingCodeJson: {
             code,
+            ...(providerId ? { providerId } : {}),
             receivedAt: receivedAt.toISOString(),
             expiresAt: expiresAt.toISOString()
           },

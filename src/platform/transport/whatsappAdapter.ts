@@ -144,7 +144,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private pollCharacterLimits: PollCharacterLimits | undefined;
   private readonly messageCacheLimit: number;
   private readonly createClient: (config: AppConfig) => WhatsappClientLike;
-  private pairingCodeRequest: Promise<void> | undefined;
+  private pairingCodeRequest: Promise<string | void> | undefined;
   private lastPairingCodeRequestAt = 0;
   private readonly privateProbeState = new Map<string, PrivateProbeState>();
   private readyDelivered = false;
@@ -300,7 +300,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
-  async requestPairingCode(phoneNumberInput?: string, showNotification?: boolean, intervalMs?: number): Promise<void> {
+  async requestPairingCode(phoneNumberInput?: string, showNotification?: boolean, intervalMs?: number): Promise<string | void> {
     if (this.pairingCodeRequest) {
       return this.pairingCodeRequest;
     }
@@ -331,23 +331,23 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return this.pairingCodeRequest;
   }
 
-  private async requestPairingCodeOnce(phoneNumber: string, showNotification: boolean, intervalMs: number): Promise<void> {
+  private async requestPairingCodeOnce(phoneNumber: string, showNotification: boolean, intervalMs: number): Promise<string | void> {
     const client = this.requireClient();
     try {
       if (client.requestPairingCode) {
-        await client.requestPairingCode(
+        const code = await client.requestPairingCode(
           phoneNumber,
           showNotification,
           intervalMs
         );
-        return;
+        return code;
       }
 
       if (client.pupPage?.evaluate) {
         const code = await this.requestPairingCodeFromPage(client, phoneNumber, showNotification);
         logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
         await this.handlers.onPairingCode?.(code);
-        return;
+        return code;
       }
 
       await this.reportPairingCodeRequestFailure(

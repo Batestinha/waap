@@ -4,6 +4,7 @@ import type {
   TransportProviderRole,
   TransportProviderRuntimeId,
   TransportProviderStatus,
+  TransportQrCode,
   TransportRuntimeMode,
   TransportStatusSnapshot
 } from './transportTypes';
@@ -276,7 +277,18 @@ class TransportRouterCore {
     index: number,
     handlers: TransportEventHandlers
   ): TransportEventHandlers {
-    return provider.eventMode === 'silent' || (index > 0 && provider.eventMode !== 'full') ? {} : handlers;
+    if (provider.eventMode === 'silent' || (index > 0 && provider.eventMode !== 'full')) {
+      return {};
+    }
+    const providerId = provider.id as TransportProviderRuntimeId;
+    const routedHandlers: TransportEventHandlers = { ...handlers };
+    if (handlers.onQrCode) {
+      routedHandlers.onQrCode = (qr: TransportQrCode) => handlers.onQrCode?.({ ...qr, providerId });
+    }
+    if (handlers.onPairingCode) {
+      routedHandlers.onPairingCode = (code: string) => handlers.onPairingCode?.(code, providerId);
+    }
+    return routedHandlers;
   }
 
   private shouldStartLazily(provider: TransportProviderBinding, index: number): boolean {

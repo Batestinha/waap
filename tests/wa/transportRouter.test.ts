@@ -81,6 +81,54 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
+  it('can request a provider-specific Web pairing code without exposing generic hybrid pairing', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    const code = await transport.requestProviderPairingCode?.('web', '+351 999 000 111');
+
+    expect(transport.requestPairingCode).toBeUndefined();
+    expect(code).toBe('PAIR1234');
+    expect(webFeatures.calls).toEqual(['start', 'requestPairingCode:+351 999 000 111']);
+    expect(primary.calls).toEqual([]);
+  });
+
+  it('tags full-provider QR and pairing-code events with the provider id', async () => {
+    const primary = new EventfulTransport('primary@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop']),
+        eventMode: 'full'
+      }
+    ], { mode: 'whatsmeow' });
+    const onQrCode = vi.fn();
+    const onPairingCode = vi.fn();
+
+    await transport.start({ onQrCode, onPairingCode });
+
+    expect(onQrCode).toHaveBeenCalledWith(expect.objectContaining({
+      value: 'qr-from-provider',
+      providerId: 'whatsmeow'
+    }));
+    expect(onPairingCode).toHaveBeenCalledWith('PAIR1234', 'whatsmeow');
+  });
+
   it('throws a capability error for unsupported required methods', async () => {
     const primary = new RecordingTransport('primary@mock');
     const transport = createTransportRouter([
@@ -465,5 +513,18 @@ class RecordingTransport extends MockTransportAdapter {
   override async setGroupMemberTag(chatId: string, tag: string): Promise<void> {
     this.calls.push(`setGroupMemberTag:${chatId}:${tag}`);
     return super.setGroupMemberTag(chatId, tag);
+  }
+}
+
+class EventfulTransport extends RecordingTransport {
+  override async start(...args: Parameters<MockTransportAdapter['start']>): ReturnType<MockTransportAdapter['start']> {
+    const [handlers] = args;
+    this.calls.push('start');
+    await handlers.onQrCode?.({
+      value: 'qr-from-provider',
+      receivedAt: '2026-06-30T00:00:00.000Z',
+      matrix: ['01', '10']
+    });
+    await handlers.onPairingCode?.('PAIR1234');
   }
 }

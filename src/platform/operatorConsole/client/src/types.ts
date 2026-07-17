@@ -201,11 +201,13 @@ export interface WhatsAppSessionLinkState {
     active: boolean;
     qrCode: {
       value?: string | undefined;
+      providerId?: string | undefined;
       receivedAt?: string | undefined;
       matrix?: string[] | undefined;
     } | null;
     pairingCode: {
       code?: string | undefined;
+      providerId?: string | undefined;
       receivedAt?: string | undefined;
       expiresAt?: string | undefined;
     } | null;
@@ -326,8 +328,8 @@ export interface WhatsappConnectionState {
     whatsappReady: boolean;
     state: string;
     botWid?: string;
-    pairingCode?: { code: string; receivedAt: string; expiresAt?: string };
-    qrCode?: { value: string; receivedAt: string; matrix: string[] };
+    pairingCode?: { code: string; providerId?: string; receivedAt: string; expiresAt?: string };
+    qrCode?: { value: string; providerId?: string; receivedAt: string; matrix: string[] };
     lastError?: string;
   } | null;
   runtimeStatusError: { kind: string; message: string } | null;
