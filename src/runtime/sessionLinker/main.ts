@@ -46,12 +46,13 @@ type ChildMessage = {
 };
 
 let transport: TransportAdapter | null = null;
+let transportStart: Promise<void> | undefined;
 let stopping = false;
 let lastPairingCodeEmission: string | undefined;
 let pairingCodeIntervalMs = 180000;
 const mode = process.env.SESSION_LINKER_MODE === 'unlink' ? 'unlink' : 'link';
 const exitOnReady = process.env.SESSION_LINKER_EXIT_ON_READY !== 'false';
-const unlinkProviderId = normalizeProviderId(process.env.SESSION_LINKER_PROVIDER_ID);
+const targetProviderId = normalizeProviderId(process.env.SESSION_LINKER_PROVIDER_ID);
 
 async function main(): Promise<void> {
   const loaded = loadRuntimeEnv(process.env);
@@ -65,12 +66,14 @@ async function main(): Promise<void> {
     WA_PAIRING_CODE_INTERVAL_MS: process.env.WA_PAIRING_CODE_INTERVAL_MS || '180000'
   });
   pairingCodeIntervalMs = config.WA_PAIRING_CODE_INTERVAL_MS;
-  transport = createRuntimeTransport(config);
+  transport = createRuntimeTransport(config, {
+    webFeatureEventMode: mode === 'link' && targetProviderId === 'web' ? 'full' : undefined
+  });
   send({ type: 'started' });
-  await transport.start({
+  transportStart = transport.start({
     onQrCode: (qr) => {
       if (mode === 'unlink') {
-        if (unlinkProviderId) {
+        if (targetProviderId) {
           return;
         }
         send({ type: 'error', message: 'No linked WhatsApp session was available to unlink.' });
@@ -83,7 +86,7 @@ async function main(): Promise<void> {
     onPairingCodeError: (message) => send({ type: 'pairingCodeError', message }),
     onReady: async (botWid) => {
       if (mode === 'unlink') {
-        if (unlinkProviderId) {
+        if (targetProviderId) {
           return;
         }
         if (!transport?.unpair) {
@@ -102,8 +105,9 @@ async function main(): Promise<void> {
     },
     onDisconnected: (reason) => send({ type: 'disconnected', reason })
   });
-  if (mode === 'unlink' && unlinkProviderId) {
-    await unlinkProvider(unlinkProviderId);
+  await transportStart;
+  if (mode === 'unlink' && targetProviderId) {
+    await unlinkProvider(targetProviderId);
   }
 }
 
@@ -132,11 +136,9 @@ async function handleParentMessage(message: ParentMessage): Promise<void> {
     return;
   }
   if (message.type === 'requestPairingCode') {
-    if (!transport) {
-      throw new Error('Current transport does not support pairing-code requests.');
-    }
-    if (message.providerId && transport.requestProviderPairingCode) {
-      const code = await transport.requestProviderPairingCode(
+    const currentTransport = await requireStartedTransport();
+    if (message.providerId && currentTransport.requestProviderPairingCode) {
+      const code = await currentTransport.requestProviderPairingCode(
         message.providerId,
         message.phoneNumber,
         message.showNotification,
@@ -147,14 +149,24 @@ async function handleParentMessage(message: ParentMessage): Promise<void> {
       }
       return;
     }
-    if (!transport.requestPairingCode) {
+    if (!currentTransport.requestPairingCode) {
       throw new Error('Current transport does not support pairing-code requests.');
     }
-    const code = await transport.requestPairingCode(message.phoneNumber, message.showNotification, message.intervalMs);
+    const code = await currentTransport.requestPairingCode(message.phoneNumber, message.showNotification, message.intervalMs);
     if (code) {
       sendPairingCode(code);
     }
   }
+}
+
+async function requireStartedTransport(): Promise<TransportAdapter> {
+  if (transportStart) {
+    await transportStart;
+  }
+  if (!transport) {
+    throw new Error('Current transport does not support pairing-code requests.');
+  }
+  return transport;
 }
 
 function sendPairingCode(code: string, providerId?: TransportProviderRuntimeId | undefined): void {
@@ -186,6 +198,7 @@ async function stopTransport(): Promise<void> {
   if (transport) {
     await transport.stop();
     transport = null;
+    transportStart = undefined;
   }
 }
 

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { type ChildProcess, fork } from 'node:child_process';
+import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { Prisma, type PrismaClient, WhatsAppSessionState } from '@prisma/client';
 import { prisma } from '../db/prisma';
@@ -63,6 +64,12 @@ interface PairingCodeInput {
   providerId: TransportProviderRuntimeId;
   phoneNumber: string;
   showNotification: boolean;
+  stopRunningRuntime?: boolean | undefined;
+}
+
+interface StartLinkSessionInput {
+  providerId?: TransportProviderRuntimeId | undefined;
+  stopRunningRuntime?: boolean | undefined;
 }
 
 export class OperatorConsoleWhatsAppLinkService {
@@ -103,12 +110,22 @@ export class OperatorConsoleWhatsAppLinkService {
     if (!session) {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
     }
-    return { session: sessionView(session, this.managed.has(sessionId)) };
+    return { session: sessionView(session, this.managed.get(sessionId)) };
   }
 
   async requestPairingCode(sessionId: string, rawInput: unknown): Promise<unknown> {
     const input = normalizePairingCodeInput(rawInput);
-    const managed = this.requireManaged(sessionId);
+    let managed = this.managed.get(sessionId);
+    if (!managed) {
+      await this.startLinkSession(sessionId, {
+        providerId: input.providerId,
+        ...(input.stopRunningRuntime ? { stopRunningRuntime: true } : {})
+      });
+      managed = this.requireManaged(sessionId);
+    }
+    if (managed.mode !== 'link') {
+      throw new Error('This WhatsApp session is currently unlinking. Wait for unlinking to finish before requesting a pairing code.');
+    }
     managed.child.send?.({
       type: 'requestPairingCode',
       providerId: input.providerId,
@@ -291,18 +308,26 @@ export class OperatorConsoleWhatsAppLinkService {
     if (!session) {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
     }
-    const input = isRecord(rawInput) ? rawInput : {};
-    const stoppedRuntimes = await this.stopSessionRuntimes(sessionId, input, 'linking');
+    const input = normalizeStartLinkSessionInput(rawInput);
+    const stoppedRuntimes = await this.stopSessionRuntimes(
+      sessionId,
+      { ...(input.stopRunningRuntime ? { stopRunningRuntime: true } : {}) },
+      input.providerId ? `linking ${input.providerId}` : 'linking'
+    );
     await this.setState(sessionId, WhatsAppSessionState.STARTING, {
       lastError: null,
       clearQr: true,
       clearPairingCode: true
     });
-    const child = this.spawnLinker(sessionId, 'link', { exitOnReady: !session.wid });
+    const child = this.spawnLinker(sessionId, 'link', {
+      exitOnReady: input.providerId === 'web' ? false : !session.wid,
+      providerId: input.providerId
+    });
     const managed: ManagedSessionLink = {
       sessionId,
       child,
       mode: 'link',
+      providerId: input.providerId,
       stopping: false
     };
     this.registerChild(managed);
@@ -684,7 +709,18 @@ function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
   return {
     providerId,
     phoneNumber,
-    showNotification: input.showNotification !== false
+    showNotification: input.showNotification !== false,
+    ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {})
+  };
+}
+
+function normalizeStartLinkSessionInput(rawInput: unknown): StartLinkSessionInput {
+  const input = isRecord(rawInput) ? rawInput : {};
+  return {
+    ...(input.providerId !== undefined && input.providerId !== null && input.providerId !== ''
+      ? { providerId: normalizePairingProviderId(input.providerId) }
+      : {}),
+    ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {})
   };
 }
 
@@ -726,7 +762,8 @@ function sessionView(session: {
   logs: string;
   createdAt: Date;
   updatedAt: Date;
-}, active: boolean): unknown {
+}, managed: ManagedSessionLink | undefined): unknown {
+  const providers = sessionProviderViews(session, managed);
   return {
     whatsAppSessionId: session.id,
     displayName: session.displayName,
@@ -734,7 +771,9 @@ function sessionView(session: {
     authStrategy: session.authStrategy,
     localAuthPath: session.localAuthPath,
     state: session.state,
-    active,
+    active: Boolean(managed),
+    activeProviderId: managed?.providerId ?? null,
+    providers,
     qrCode: session.qrCodeJson,
     pairingCode: session.pairingCodeJson,
     lastQrAt: session.lastQrAt?.toISOString() ?? null,
@@ -745,6 +784,88 @@ function sessionView(session: {
     createdAt: session.createdAt.toISOString(),
     updatedAt: session.updatedAt.toISOString()
   };
+}
+
+function sessionProviderViews(
+  session: {
+    id: string;
+    wid: string | null;
+    localAuthPath: string;
+  },
+  managed: ManagedSessionLink | undefined
+): Array<Record<string, unknown>> {
+  const whatsmeowActive = providerIsActive(managed, 'whatsmeow');
+  const webActive = providerIsActive(managed, 'web');
+  const webAuthPath = session.localAuthPath || whatsappSessionLocalAuthPath(session.id);
+  const webSavedCredentials = localAuthHasSavedCredentials(webAuthPath, session.id);
+  return [
+    {
+      providerId: 'whatsmeow',
+      role: 'primary',
+      status: providerLinkStatus(Boolean(session.wid), whatsmeowActive, managed?.mode),
+      linked: Boolean(session.wid),
+      active: whatsmeowActive,
+      canLink: !session.wid,
+      canRequestPairingCode: true,
+      canUnlink: Boolean(session.wid),
+      ...(session.wid ? { userWid: session.wid } : {}),
+      message: session.wid
+        ? 'Primary whatsmeow device is linked.'
+        : 'No primary whatsmeow device is linked.'
+    },
+    {
+      providerId: 'web',
+      role: 'feature',
+      status: providerLinkStatus(webSavedCredentials, webActive, managed?.mode, 'saved_credentials'),
+      linked: webSavedCredentials,
+      active: webActive,
+      canLink: !webSavedCredentials,
+      canRequestPairingCode: true,
+      canUnlink: webSavedCredentials,
+      authPath: path.join(webAuthPath, `session-${session.id}`),
+      ...(webSavedCredentials && session.wid ? { userWid: session.wid } : {}),
+      message: webSavedCredentials
+        ? 'Saved WhatsApp Web feature-provider credentials are present.'
+        : 'No saved WhatsApp Web feature-provider credentials were found.'
+    }
+  ];
+}
+
+function providerIsActive(managed: ManagedSessionLink | undefined, providerId: TransportProviderRuntimeId): boolean {
+  if (!managed) {
+    return false;
+  }
+  if (managed.providerId) {
+    return managed.providerId === providerId;
+  }
+  return providerId === 'whatsmeow';
+}
+
+function providerLinkStatus(
+  linked: boolean,
+  active: boolean,
+  mode: ManagedSessionLink['mode'] | undefined,
+  linkedStatus = 'linked'
+): string {
+  if (active && mode === 'unlink') {
+    return 'unlinking';
+  }
+  if (active && mode === 'link') {
+    return linked ? linkedStatus : 'linking';
+  }
+  return linked ? linkedStatus : 'unlinked';
+}
+
+function localAuthHasSavedCredentials(localAuthPath: string, sessionId: string): boolean {
+  const sessionDir = path.join(localAuthPath, `session-${sessionId}`);
+  try {
+    if (!statSync(sessionDir).isDirectory()) {
+      return false;
+    }
+    return readdirSync(sessionDir).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 function activeStates(): WhatsAppSessionState[] {

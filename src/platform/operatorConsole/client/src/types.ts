@@ -199,6 +199,8 @@ export interface WhatsAppSessionLinkState {
     wid: string | null;
     state: string;
     active: boolean;
+    activeProviderId?: TransportProviderRuntimeId | null | undefined;
+    providers?: WhatsAppSessionProviderLinkState[] | undefined;
     qrCode: {
       value?: string | undefined;
       providerId?: string | undefined;
@@ -220,8 +222,23 @@ export interface WhatsAppSessionLinkState {
   };
 }
 
+export interface WhatsAppSessionProviderLinkState {
+  providerId: LinkableTransportProviderId;
+  role: 'primary' | 'feature';
+  status: 'linked' | 'saved_credentials' | 'unlinked' | 'linking' | 'unlinking';
+  linked: boolean;
+  active: boolean;
+  canLink: boolean;
+  canRequestPairingCode: boolean;
+  canUnlink: boolean;
+  userWid?: string | undefined;
+  authPath?: string | undefined;
+  message?: string | undefined;
+}
+
 export type TransportRuntimeMode = 'mock' | 'whatsmeow' | 'hybrid';
 export type TransportProviderRuntimeId = 'mock' | 'web' | 'whatsmeow';
+export type LinkableTransportProviderId = 'web' | 'whatsmeow';
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
 export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected' | 'mock';
 

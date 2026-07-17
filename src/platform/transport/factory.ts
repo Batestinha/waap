@@ -13,6 +13,7 @@ import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
 export interface CreateRuntimeTransportOptions {
   mockBotWid?: string | undefined;
   mockGroups?: KnownGroup[] | undefined;
+  webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
 }
 
 export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions = {}): TransportAdapter {
@@ -25,7 +26,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   if (config.WA_TRANSPORT_MODE === 'hybrid') {
     return createTransportRouter([
       createWhatsmeowTransportProvider(new WhatsmeowRpcAdapter(config), 'full', 'hybrid'),
-      createWebFeatureTransportProvider(new WhatsappWebJsAdapter(config))
+      createWebFeatureTransportProvider(new WhatsappWebJsAdapter(config), options.webFeatureEventMode)
     ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS });
   }
   return createTransportRouter([
@@ -33,12 +34,15 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   ], { mode: 'whatsmeow' });
 }
 
-export function createWebFeatureTransportProvider(adapter: TransportAdapter): TransportProviderBinding {
+export function createWebFeatureTransportProvider(
+  adapter: TransportAdapter,
+  eventMode: TransportProviderBinding['eventMode'] = 'silent'
+): TransportProviderBinding {
   return {
     id: 'web',
     adapter,
     capabilities: transportCapabilitySet(WEB_FEATURE_TRANSPORT_METHOD_NAMES),
-    eventMode: 'silent'
+    eventMode
   };
 }
 
