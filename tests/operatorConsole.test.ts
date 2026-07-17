@@ -2087,12 +2087,12 @@ describe('operator console', () => {
     expect(guidedBuilder).not.toContain('dangerouslySetInnerHTML');
     expect(guidedBuilder).not.toContain('draggable');
     expect(guidedBuilder).not.toContain('onDragStart');
-    expect(guidedBuilder).toContain('useLayoutEffect');
+    expect(guidedBuilder).not.toContain('contentEditable');
+    expect(guidedBuilder).toContain('Input.TextArea');
     expect(guidedBuilder).toContain('onMouseDown={(event) => event.preventDefault()}');
-    expect(guidedBuilder).toContain('TOKEN_CARET_BOUNDARY');
-    expect(guidedBuilder).toContain('stripTokenCaretBoundaries');
-    expect(guidedBuilder).toContain('previousNodeSkippingCaretBoundary');
-    expect(guidedBuilder).toContain('document.createDocumentFragment');
+    expect(guidedBuilder).toContain('rememberSelection');
+    expect(guidedBuilder).toContain('clampSelectionOffset');
+    expect(guidedBuilder).toContain('setSelectionRange');
     expect(builderHost).toContain('Response Classes');
     expect(builderHost).toContain('Poll Options');
     expect(app).not.toContain("props.pluginId === 'official.community-events'");

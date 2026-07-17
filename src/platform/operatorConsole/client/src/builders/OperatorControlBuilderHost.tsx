@@ -2491,7 +2491,12 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const id = draft.id.trim();
   const label = draft.label.trim();
   const permissionSuffix = (draft.permissionSuffix.trim() || id).trim();
-  const optionalPromptSuffix = draft.optionalPromptSuffix.trim() ? draft.optionalPromptSuffix : '';
+  const optionalPromptSuffix = authoredEventText(draft.optionalPromptSuffix);
+  const pollTitleTemplate = authoredEventText(draft.poll.titleTemplate);
+  const groupTitleTemplate = authoredEventText(draft.group.titleTemplate);
+  const unplannedAnnouncementTemplate = authoredEventText(draft.unplanned.announcementTemplate);
+  const calendarDescriptionTemplate = authoredEventText(draft.calendar.descriptionTemplate);
+  const calendarHintTemplate = authoredEventText(draft.calendar.hint.template);
   const questions = draft.questions.map((question) => ({
     draftId: question.draftId,
     key: question.key.trim(),
@@ -2533,27 +2538,27 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     questions,
     poll: {
       ...draft.poll,
-      titleTemplate: draft.poll.titleTemplate.trim(),
+      titleTemplate: pollTitleTemplate,
       responseClasses,
       options,
       closeOffsetHoursBeforeStart: Number(draft.poll.closeOffsetHoursBeforeStart)
     },
     group: {
-      titleTemplate: draft.group.titleTemplate.trim(),
+      titleTemplate: groupTitleTemplate,
       cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
     },
     unplanned: {
-      announcementTemplate: draft.unplanned.announcementTemplate.trim()
+      announcementTemplate: unplannedAnnouncementTemplate
     },
     calendar: {
       calendarId: draft.calendar.calendarId.trim(),
       durationMinutes: Number(draft.calendar.durationMinutes),
       locationQuestionKey: draft.calendar.locationQuestionKey.trim(),
-      descriptionTemplate: draft.calendar.descriptionTemplate.trim(),
+      descriptionTemplate: calendarDescriptionTemplate,
       hint: {
         sendOnPollPublished: draft.calendar.hint.sendOnPollPublished,
         sendOnUnplannedCreated: draft.calendar.hint.sendOnUnplannedCreated,
-        template: draft.calendar.hint.template.trim()
+        template: calendarHintTemplate
       }
     }
   }, responseClassIds, calendarIds);
@@ -2564,13 +2569,13 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   if (draft.calendar.locationQuestionKey.trim()) {
     calendar.locationQuestionKey = draft.calendar.locationQuestionKey.trim();
   }
-  if (draft.calendar.descriptionTemplate.trim()) {
-    calendar.descriptionTemplate = draft.calendar.descriptionTemplate.trim();
+  if (calendarDescriptionTemplate) {
+    calendar.descriptionTemplate = calendarDescriptionTemplate;
   }
   calendar.hint = {
     sendOnPollPublished: draft.calendar.hint.sendOnPollPublished,
     sendOnUnplannedCreated: draft.calendar.hint.sendOnUnplannedCreated,
-    template: draft.calendar.hint.template.trim()
+    template: calendarHintTemplate
   };
   const record: JsonRecord = {
     id,
@@ -2583,22 +2588,26 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     startsAtTimeQuestionKey: draft.startsAtTimeQuestionKey.trim(),
     questions: storedQuestions,
     poll: {
-      titleTemplate: draft.poll.titleTemplate.trim(),
+      titleTemplate: pollTitleTemplate,
       responseClasses,
       options,
       allowMultipleAnswers: draft.poll.allowMultipleAnswers,
       closeOffsetHoursBeforeStart: Number(draft.poll.closeOffsetHoursBeforeStart)
     },
     group: {
-      titleTemplate: draft.group.titleTemplate.trim(),
+      titleTemplate: groupTitleTemplate,
       cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
     },
     unplanned: {
-      announcementTemplate: draft.unplanned.announcementTemplate.trim()
+      announcementTemplate: unplannedAnnouncementTemplate
     },
     calendar
   };
   return record;
+}
+
+function authoredEventText(value: string): string {
+  return value.trim() ? value : '';
 }
 
 function defaultEventProfileDraft(id: string): EventsProfileDraft {
@@ -3107,13 +3116,13 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (!startsAtTime || startsAtTime.type !== 'time') {
     throw new Error('Time question must reference a time question.');
   }
-  if (!draft.poll.titleTemplate) {
+  if (!draft.poll.titleTemplate.trim()) {
     throw new Error('Poll title template is required.');
   }
-  if (!draft.group.titleTemplate) {
+  if (!draft.group.titleTemplate.trim()) {
     throw new Error('Group title template is required.');
   }
-  if (!draft.unplanned.announcementTemplate) {
+  if (!draft.unplanned.announcementTemplate.trim()) {
     throw new Error('Unplanned announcement template is required.');
   }
   if (!draft.poll.responseClasses.length) {
@@ -3166,7 +3175,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if ((draft.calendar.hint.sendOnPollPublished || draft.calendar.hint.sendOnUnplannedCreated) && !draft.calendar.calendarId) {
     throw new Error('Calendar hint requires a configured calendar export.');
   }
-  if (!draft.calendar.hint.template) {
+  if (!draft.calendar.hint.template.trim()) {
     throw new Error('Calendar hint template is required.');
   }
   if (draft.calendar.locationQuestionKey && !questionKeys.has(draft.calendar.locationQuestionKey)) {

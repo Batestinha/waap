@@ -226,6 +226,40 @@ describe('official.community-events', () => {
     expect(profile.allowScopeMemberCreation).toBe(true);
   });
 
+  it('preserves authored punctuation and page breaks in event templates', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const profile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        poll: {
+          ...baseProfile.poll,
+          titleTemplate: '{style}\n\n*\n'
+        },
+        group: {
+          ...baseProfile.group,
+          titleTemplate: '{place}\n\n-\n'
+        },
+        unplanned: {
+          announcementTemplate: '{creatorDisplayName}\n\n* {groupJoinUrl}\n'
+        },
+        calendar: {
+          ...baseProfile.calendar,
+          descriptionTemplate: '{style}\n\n*',
+          hint: {
+            ...baseProfile.calendar.hint,
+            template: '{calendarDisplayName}\n\n* {calendarSubscriptionUrl}\n'
+          }
+        }
+      }]
+    }).eventProfiles[0]!;
+
+    expect(profile.poll.titleTemplate).toBe('{style}\n\n*\n');
+    expect(profile.group.titleTemplate).toBe('{place}\n\n-\n');
+    expect(profile.unplanned.announcementTemplate).toBe('{creatorDisplayName}\n\n* {groupJoinUrl}\n');
+    expect(profile.calendar.descriptionTemplate).toBe('{style}\n\n*');
+    expect(profile.calendar.hint.template).toBe('{calendarDisplayName}\n\n* {calendarSubscriptionUrl}\n');
+  });
+
   it('builds tokenized calendar subscription URLs for the operator console route', () => {
     expect(eventsCalendarSubscriptionUrl({
       operatorConsolePublicOrigin: 'https://operator.example/base',
