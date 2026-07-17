@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import type { BotProfileMetadata, BotProfileSettings, ComposeInfraMode, CreateBotProfileInput } from './types';
+import { isPrimaryEligibleTransportProviderId, normalizeTransportProviderId } from '../transport/providerRegistry';
 
 export const DEFAULT_BOT_ENV_FILE = '.env';
 export const DEFAULT_BOT_PROFILE_ID = 'operator-console';
@@ -320,8 +321,12 @@ function normalizePhoneNumber(raw: string): string {
   return raw.replace(/\D/g, '');
 }
 
-function normalizePrimaryTransportProvider(value: unknown): 'whatsmeow' | 'baileys' {
-  return value === 'baileys' ? 'baileys' : 'whatsmeow';
+function normalizePrimaryTransportProvider(value: unknown): string {
+  const providerId = normalizeTransportProviderId(value);
+  if (!isPrimaryEligibleTransportProviderId(providerId)) {
+    throw new Error(`Unsupported primary WhatsApp transport provider: ${providerId}.`);
+  }
+  return providerId;
 }
 
 export function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {

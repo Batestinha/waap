@@ -18,6 +18,7 @@ import type {
   LauncherState,
   LinkableTransportProviderId,
   TransportProviderStatus,
+  TransportProviderMetadata,
   TransportStatusSnapshot,
   WhatsAppAccountRouteState,
   WhatsAppSessionProviderLinkState,
@@ -45,10 +46,9 @@ interface WhatsAppSessionGroup {
   profiles: BotProfileState[];
 }
 
-type SocketTransportProviderId = Exclude<LinkableTransportProviderId, 'web'>;
+type SocketTransportProviderId = string;
 
-const SOCKET_TRANSPORT_PROVIDER_IDS = ['whatsmeow', 'baileys'] as const satisfies readonly SocketTransportProviderId[];
-const ORDERED_TRANSPORT_PROVIDER_IDS = ['whatsmeow', 'baileys', 'web'] as const satisfies readonly LinkableTransportProviderId[];
+const DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID = 'whatsmeow';
 
 export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const { message, modal } = App.useApp();
@@ -112,6 +112,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                       account={selectedSession}
                       allProfiles={data.profiles}
                       profileTemplates={profileTemplates}
+                      transportProviders={data.transportProviders ?? defaultTransportProviders()}
                       activeTab={sessionWorkspaceTab}
                       onTabChange={setSessionWorkspaceTab}
                       onClose={() => {
@@ -166,6 +167,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                       botProfileId={selectedProfileTemplate?.botProfileId ?? ''}
                       sessions={data.sessions ?? []}
                       profiles={data.profiles}
+                      transportProviders={data.transportProviders ?? defaultTransportProviders()}
                       onDeleted={() => setSelectedProfileId('')}
                       onChanged={state.reload}
                       refreshKey={props.refreshKey}
@@ -192,6 +194,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
               open={createProfileTemplateOpen}
               sessions={data.sessions ?? []}
               profiles={data.profiles}
+              transportProviders={data.transportProviders ?? defaultTransportProviders()}
               onClose={() => setCreateProfileTemplateOpen(false)}
               onCreated={() => {
                 setCreateProfileTemplateOpen(false);
@@ -213,6 +216,7 @@ function BotProfileWorkspace(props: {
   botProfileId: string;
   sessions: WhatsAppSessionSummary[];
   profiles: BotProfileState[];
+  transportProviders: TransportProviderMetadata[];
   onDeleted: () => void;
   onChanged: () => void;
   refreshKey: number;
@@ -256,7 +260,7 @@ function BotProfileWorkspace(props: {
                 {
                   key: 'config',
                   label: 'Configuration',
-                  children: <BotProfileConfigForm detail={detail} onChanged={reload} />
+                  children: <BotProfileConfigForm detail={detail} transportProviders={props.transportProviders} onChanged={reload} />
                 },
                 {
                   key: 'sessions',
@@ -291,6 +295,7 @@ function BotProfileWorkspace(props: {
         profile={detailState.data ?? null}
         account={attachSession}
         profiles={props.profiles}
+        transportProviders={props.transportProviders}
         open={Boolean(attachSession)}
         onClose={() => setAttachSession(null)}
         onCreated={() => {
@@ -321,7 +326,7 @@ function BotProfileOverview(props: { detail: BotProfileDetail }): ReactElement {
   );
 }
 
-function BotProfileConfigForm(props: { detail: BotProfileDetail; onChanged: () => void }): ReactElement {
+function BotProfileConfigForm(props: { detail: BotProfileDetail; transportProviders: TransportProviderMetadata[]; onChanged: () => void }): ReactElement {
   const { message } = App.useApp();
   const [form] = Form.useForm();
   useEffect(() => {
@@ -356,7 +361,7 @@ function BotProfileConfigForm(props: { detail: BotProfileDetail; onChanged: () =
         message="Changes apply to every bot using this preset."
       />
       <Form.Item name="botProfileDisplayName" label="Preset display name"><Input /></Form.Item>
-      <SharedProfileSettingsFields />
+      <SharedProfileSettingsFields transportProviders={props.transportProviders} />
       <Button type="primary" htmlType="submit">Save preset config</Button>
     </Form>
   );
@@ -460,6 +465,7 @@ function SessionWorkspace(props: {
   account: WhatsAppSessionGroup | null;
   allProfiles: BotProfileState[];
   profileTemplates: BotProfileTemplateSummary[];
+  transportProviders: TransportProviderMetadata[];
   activeTab: string;
   onTabChange: (tab: string) => void;
   onClose: () => void;
@@ -537,6 +543,7 @@ function SessionWorkspace(props: {
                 <SessionLinkingPanel
                   account={account}
                   selectedProfile={selectedProfile}
+                  transportProviders={props.transportProviders}
                   linkState={linkState}
                   refreshKey={props.refreshKey}
                   onAuthLost={props.onAuthLost}
@@ -609,6 +616,7 @@ function SessionWorkspace(props: {
         account={account}
         profiles={props.allProfiles}
         profileTemplates={props.profileTemplates}
+        transportProviders={props.transportProviders}
         open={createProfileOpen}
         onClose={() => setCreateProfileOpen(false)}
         onCreated={() => {
@@ -623,6 +631,7 @@ function SessionWorkspace(props: {
 function SessionLinkingPanel(props: {
   account: WhatsAppSessionGroup;
   selectedProfile: BotProfileState | null;
+  transportProviders: TransportProviderMetadata[];
   linkState: AsyncState<WhatsAppSessionLinkState>;
   refreshKey: number;
   onAuthLost: () => void;
@@ -667,13 +676,13 @@ function SessionLinkingPanel(props: {
   );
   const runtimeBridgeChecking = Boolean(props.selectedProfile?.bot.running && runtimeConnection.loading && !runtimeConnection.data);
   const primaryProviderId = primarySocketProviderId(props.selectedProfile);
-  const primaryProviderLabel = transportProviderLabel(primaryProviderId);
+  const primaryProviderLabel = transportProviderLabel(primaryProviderId, props.transportProviders);
   const isPrimaryProvider = (providerId: LinkableTransportProviderId) => providerId === primaryProviderId;
 
   const confirmExternalLinkerRuntimeStop = (providerId: LinkableTransportProviderId, action: string): Promise<boolean> => new Promise((resolve) => {
     const reason = isPrimaryProvider(providerId)
       ? 'Primary account linking starts a separate linker process that owns the WhatsApp credentials until login completes.'
-      : `${transportProviderLabel(providerId)} setup starts a separate feature-provider client until login completes.`;
+      : `${transportProviderLabel(providerId, props.transportProviders)} setup starts a separate feature-provider client until login completes.`;
     const botText = props.account.runningProfiles === 1 ? 'running bot' : 'running bots';
     modal.confirm({
       title: `Stop ${botText} for ${action}?`,
@@ -695,7 +704,7 @@ function SessionLinkingPanel(props: {
           ...(stopRunningRuntime ? { stopRunningRuntime: true } : {})
         }
       });
-      message.success(`${transportProviderLabel(providerId)} link started.`);
+      message.success(`${transportProviderLabel(providerId, props.transportProviders)} link started.`);
       refresh();
     } catch (error) {
       message.error(errorMessage(error));
@@ -765,7 +774,7 @@ function SessionLinkingPanel(props: {
   };
 
   const unlinkProvider = (providerId: LinkableTransportProviderId) => {
-    const providerLabel = transportProviderLabel(providerId);
+    const providerLabel = transportProviderLabel(providerId, props.transportProviders);
     const usesRuntime = runtimeBridgeAvailable && Boolean(props.selectedProfile);
     const isPrimary = isPrimaryProvider(providerId);
     const externalStopText = props.account.runningProfiles > 0
@@ -808,8 +817,8 @@ function SessionLinkingPanel(props: {
   return (
     <AsyncBoundary state={props.linkState}>
       {(data) => {
-        const providers = providerLinkRows(data.session, primaryProviderId);
-        const primaryProvider = providers.find((provider) => provider.providerId === primaryProviderId) ?? primaryProviderFallback(data.session, primaryProviderId);
+        const providers = providerLinkRows(data.session, primaryProviderId, props.transportProviders);
+        const primaryProvider = providers.find((provider) => provider.providerId === primaryProviderId) ?? primaryProviderFallback(data.session, primaryProviderId, props.transportProviders);
         const featureProviders = providers.filter((provider) => provider.providerId !== primaryProvider.providerId);
         const linked = primaryProvider.linked || Boolean(primaryProvider.userWid);
         const stale = !linked && isStaleLinkSession(data.session);
@@ -855,6 +864,7 @@ function SessionLinkingPanel(props: {
             <SelectedProfileLinkPanel
               profile={props.selectedProfile}
               connectionState={runtimeConnection}
+              transportProviders={props.transportProviders}
               onRuntimeAction={refresh}
               onChanged={props.onChanged}
             />
@@ -1273,6 +1283,7 @@ function CreateProfileTemplateDrawer(props: {
   open: boolean;
   sessions: WhatsAppSessionSummary[];
   profiles: BotProfileState[];
+  transportProviders: TransportProviderMetadata[];
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
@@ -1326,7 +1337,7 @@ function CreateProfileTemplateDrawer(props: {
       >
         <Form.Item name="botProfileId" label="Preset ID" rules={[{ required: true }]}><Input /></Form.Item>
         <Form.Item name="botProfileDisplayName" label="Preset display name"><Input /></Form.Item>
-        <SharedProfileSettingsFields />
+        <SharedProfileSettingsFields transportProviders={props.transportProviders} />
         <Form.Item name="sessionIds" label="Attach existing WhatsApp accounts">
           <StringListInput
             mode="multiple"
@@ -1354,6 +1365,7 @@ function AttachSessionToProfileDrawer(props: {
   profile: BotProfileDetail | null;
   account: WhatsAppSessionSummary | null;
   profiles: BotProfileState[];
+  transportProviders: TransportProviderMetadata[];
   open: boolean;
   onClose: () => void;
   onCreated: () => void;
@@ -1406,7 +1418,7 @@ function AttachSessionToProfileDrawer(props: {
           <Form.Item name="runtimeBindingId" label="Bot ID"><Input /></Form.Item>
           <Form.Item name="runtimeBindingDisplayName" label="Bot display name"><Input /></Form.Item>
           <Form.Item name="appPort" label="App port" rules={[{ required: true }]}><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
-          <SharedProfileSettingsFields />
+          <SharedProfileSettingsFields transportProviders={props.transportProviders} />
           <Button type="primary" htmlType="submit">Attach bot</Button>
         </Form>
       ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No account selected" />}
@@ -1418,6 +1430,7 @@ function AttachProfileDrawer(props: {
   account: WhatsAppSessionGroup;
   profiles: BotProfileState[];
   profileTemplates: BotProfileTemplateSummary[];
+  transportProviders: TransportProviderMetadata[];
   open: boolean;
   onClose: () => void;
   onCreated: () => void;
@@ -1432,15 +1445,7 @@ function AttachProfileDrawer(props: {
           whatsAppSessionId: props.account.whatsAppSessionId,
           botProfileId: props.profileTemplates[0]?.botProfileId,
           appPort: nextAvailablePort(props.profiles),
-          settings: {
-            enableWhatsappRuntime: true,
-            startOnOperatorConsoleBoot: false,
-            waPrimaryTransportProvider: 'whatsmeow',
-            waLinkMethod: 'qr',
-            waPairingPhoneNumber: '',
-            waPairingCodeIntervalMs: 180000,
-            waPairingCodeShowNotification: true
-          }
+          settings: defaultSharedSettings()
         }}
         onFinish={async (values) => {
           try {
@@ -1530,7 +1535,7 @@ function ProfileIdentityForm(props: { profile: BotProfileState; onChanged: () =>
   );
 }
 
-function ProfileSettingsForm(props: { profile: BotProfileState; onChanged: () => void }): ReactElement {
+function ProfileSettingsForm(props: { profile: BotProfileState; transportProviders: TransportProviderMetadata[]; onChanged: () => void }): ReactElement {
   const { message } = App.useApp();
   return (
     <Form
@@ -1554,12 +1559,7 @@ function ProfileSettingsForm(props: { profile: BotProfileState; onChanged: () =>
       <Form.Item name="enableWhatsappRuntime" label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
       <Form.Item name="startOnOperatorConsoleBoot" label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
       <Form.Item name="waPrimaryTransportProvider" label="Primary socket provider">
-        <Select
-          options={[
-            { value: 'whatsmeow', label: 'whatsmeow' },
-            { value: 'baileys', label: 'Baileys' }
-          ]}
-        />
+        <Select showSearch optionFilterProp="label" options={primaryProviderOptions(props.transportProviders, props.profile.settings.waPrimaryTransportProvider)} />
       </Form.Item>
     </Form>
   );
@@ -1568,6 +1568,7 @@ function ProfileSettingsForm(props: { profile: BotProfileState; onChanged: () =>
 function SelectedProfileLinkPanel(props: {
   profile: BotProfileState | null;
   connectionState: AsyncState<WhatsappConnectionState>;
+  transportProviders: TransportProviderMetadata[];
   onRuntimeAction: () => void;
   onChanged: () => void;
 }): ReactElement {
@@ -1589,7 +1590,7 @@ function SelectedProfileLinkPanel(props: {
         onChanged={props.onChanged}
       />
       <Card title="Bot Settings" size="small">
-        <ProfileSettingsForm profile={props.profile} onChanged={props.onChanged} />
+        <ProfileSettingsForm profile={props.profile} transportProviders={props.transportProviders} onChanged={props.onChanged} />
       </Card>
     </Space>
   );
@@ -1725,21 +1726,40 @@ function TransportProviderStatusRow(props: {
   );
 }
 
-function transportProviderLabel(providerId: string): string {
-  if (providerId === 'web') {
-    return 'WhatsApp Web';
+function defaultTransportProviders(): TransportProviderMetadata[] {
+  return [
+    { id: 'whatsmeow', label: 'whatsmeow', kind: 'socket', primaryEligible: true, linkable: true, defaultOrder: 10 },
+    { id: 'baileys', label: 'Baileys', kind: 'socket', primaryEligible: true, linkable: true, defaultOrder: 20 },
+    { id: 'web', label: 'WhatsApp Web', kind: 'web', primaryEligible: false, linkable: true, defaultOrder: 100 },
+    { id: 'mock', label: 'Mock', kind: 'mock', primaryEligible: false, linkable: false, defaultOrder: 1000 }
+  ];
+}
+
+function transportProviderLabel(providerId: string, providers: TransportProviderMetadata[] = defaultTransportProviders()): string {
+  return providers.find((provider) => provider.id === providerId)?.label ?? providerId;
+}
+
+function normalizeProviderId(value: unknown, fallback = DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID): string {
+  const providerId = String(value ?? '').trim();
+  return providerId || fallback;
+}
+
+function primaryProviderOptions(providers: TransportProviderMetadata[], current?: string | undefined): Array<{ value: string; label: string }> {
+  const currentProviderId = current ? normalizeProviderId(current, '') : '';
+  const options = providers
+    .filter((provider) => provider.primaryEligible)
+    .sort((left, right) => (left.id === currentProviderId ? 0 : 1) - (right.id === currentProviderId ? 0 : 1) ||
+      left.defaultOrder - right.defaultOrder ||
+      left.label.localeCompare(right.label))
+    .map((provider) => ({ value: provider.id, label: provider.label }));
+  if (currentProviderId && !options.some((option) => option.value === currentProviderId)) {
+    options.unshift({ value: currentProviderId, label: currentProviderId });
   }
-  if (providerId === 'baileys') {
-    return 'Baileys';
-  }
-  if (providerId === 'whatsmeow') {
-    return 'whatsmeow';
-  }
-  return 'Mock';
+  return options;
 }
 
 function primarySocketProviderId(profile: BotProfileState | null): SocketTransportProviderId {
-  return profile?.settings.waPrimaryTransportProvider === 'baileys' ? 'baileys' : 'whatsmeow';
+  return normalizeProviderId(profile?.settings.waPrimaryTransportProvider);
 }
 
 function pairingCodeForProvider(
@@ -1764,40 +1784,90 @@ function qrCodeForProvider(
 
 function providerLinkRows(
   session: WhatsAppSessionLinkState['session'],
-  primaryProviderId: SocketTransportProviderId
+  primaryProviderId: SocketTransportProviderId,
+  transportProviders: TransportProviderMetadata[]
 ): WhatsAppSessionProviderLinkState[] {
   const sourceRows = session.providers?.length
     ? session.providers
-    : ORDERED_TRANSPORT_PROVIDER_IDS.map((providerId) => providerFallback(session, providerId, primaryProviderId));
+    : linkableProviderIds(primaryProviderId, transportProviders).map((providerId) => providerFallback(session, providerId, primaryProviderId, transportProviders));
   const sourceByProvider = new Map(sourceRows.map((provider) => [provider.providerId, provider]));
-  const providerOrder: LinkableTransportProviderId[] = [
-    primaryProviderId,
-    ...SOCKET_TRANSPORT_PROVIDER_IDS.filter((providerId) => providerId !== primaryProviderId),
-    'web'
-  ];
+  const providerOrder = linkableProviderIds(primaryProviderId, transportProviders, sourceRows.map((provider) => provider.providerId));
   return providerOrder.map((providerId) => decorateProviderRole(
-    sourceByProvider.get(providerId) ?? providerFallback(session, providerId, primaryProviderId),
-    primaryProviderId
+    sourceByProvider.get(providerId) ?? providerFallback(session, providerId, primaryProviderId, transportProviders),
+    primaryProviderId,
+    transportProviders
   ));
+}
+
+function linkableProviderIds(
+  primaryProviderId: string,
+  transportProviders: TransportProviderMetadata[],
+  extraProviderIds: readonly string[] = []
+): string[] {
+  const providerMap = new Map<string, TransportProviderMetadata>();
+  for (const provider of [
+    providerMetadataOrDefault(primaryProviderId, transportProviders),
+    ...transportProviders,
+    ...extraProviderIds.map((providerId) => providerMetadataOrDefault(providerId, transportProviders))
+  ]) {
+    if (provider.linkable && !providerMap.has(provider.id)) {
+      providerMap.set(provider.id, provider);
+    }
+  }
+  return [...providerMap.values()]
+    .sort((left, right) => compareProviderMetadataForRuntimeOrder(primaryProviderId, left, right))
+    .map((provider) => provider.id);
+}
+
+function providerMetadataOrDefault(providerId: string, providers: TransportProviderMetadata[]): TransportProviderMetadata {
+  return providers.find((provider) => provider.id === providerId) ?? {
+    id: providerId,
+    label: providerId,
+    kind: providerId === 'web' ? 'web' : 'socket',
+    primaryEligible: providerId !== 'mock' && providerId !== 'web',
+    linkable: providerId !== 'mock',
+    defaultOrder: 500
+  };
+}
+
+function compareProviderMetadataForRuntimeOrder(
+  primaryProviderId: string,
+  left: TransportProviderMetadata,
+  right: TransportProviderMetadata
+): number {
+  return providerRuntimeTier(primaryProviderId, left) - providerRuntimeTier(primaryProviderId, right) ||
+    left.defaultOrder - right.defaultOrder ||
+    left.label.localeCompare(right.label) ||
+    left.id.localeCompare(right.id);
+}
+
+function providerRuntimeTier(primaryProviderId: string, provider: TransportProviderMetadata): number {
+  if (provider.id === primaryProviderId) return 0;
+  if (provider.kind === 'socket' || provider.primaryEligible) return 1;
+  if (provider.kind === 'web') return 2;
+  if (provider.kind === 'feature') return 3;
+  return 4;
 }
 
 function providerFallback(
   session: WhatsAppSessionLinkState['session'],
   providerId: LinkableTransportProviderId,
-  primaryProviderId: SocketTransportProviderId
+  primaryProviderId: SocketTransportProviderId,
+  transportProviders: TransportProviderMetadata[]
 ): WhatsAppSessionProviderLinkState {
   if (providerId === primaryProviderId) {
-    return primaryProviderFallback(session, primaryProviderId);
+    return primaryProviderFallback(session, primaryProviderId, transportProviders);
   }
-  return featureProviderFallback(session, providerId);
+  return featureProviderFallback(session, providerId, transportProviders);
 }
 
 function primaryProviderFallback(
   session: WhatsAppSessionLinkState['session'],
-  providerId: SocketTransportProviderId
+  providerId: SocketTransportProviderId,
+  transportProviders: TransportProviderMetadata[]
 ): WhatsAppSessionProviderLinkState {
   const linked = Boolean(session.wid);
-  const providerLabel = transportProviderLabel(providerId);
+  const providerLabel = transportProviderLabel(providerId, transportProviders);
   return {
     providerId,
     role: 'primary',
@@ -1814,7 +1884,8 @@ function primaryProviderFallback(
 
 function featureProviderFallback(
   session: WhatsAppSessionLinkState['session'],
-  providerId: LinkableTransportProviderId
+  providerId: LinkableTransportProviderId,
+  transportProviders: TransportProviderMetadata[]
 ): WhatsAppSessionProviderLinkState {
   const linked = providerId === 'whatsmeow' ? Boolean(session.wid) : false;
   return {
@@ -1827,28 +1898,30 @@ function featureProviderFallback(
     canRequestPairingCode: true,
     canUnlink: linked,
     ...(linked && session.wid ? { userWid: session.wid } : {}),
-    message: providerCredentialsMessage(providerId, linked, 'feature')
+    message: providerCredentialsMessage(providerId, linked, 'feature', transportProviders)
   };
 }
 
 function decorateProviderRole(
   provider: WhatsAppSessionProviderLinkState,
-  primaryProviderId: SocketTransportProviderId
+  primaryProviderId: SocketTransportProviderId,
+  transportProviders: TransportProviderMetadata[]
 ): WhatsAppSessionProviderLinkState {
   const role = provider.providerId === primaryProviderId ? 'primary' : 'feature';
   return {
     ...provider,
     role,
-    message: providerCredentialsMessage(provider.providerId, provider.linked, role)
+    message: providerCredentialsMessage(provider.providerId, provider.linked, role, transportProviders)
   };
 }
 
 function providerCredentialsMessage(
   providerId: LinkableTransportProviderId,
   linked: boolean,
-  role: WhatsAppSessionProviderLinkState['role']
+  role: WhatsAppSessionProviderLinkState['role'],
+  transportProviders: TransportProviderMetadata[] = defaultTransportProviders()
 ): string {
-  const providerLabel = transportProviderLabel(providerId);
+  const providerLabel = transportProviderLabel(providerId, transportProviders);
   if (role === 'primary') {
     return linked
       ? `Primary ${providerLabel} transport is linked.`
@@ -1932,17 +2005,16 @@ function providerStatusLabel(status: WhatsAppSessionProviderLinkState['status'])
   return status;
 }
 
-function SharedProfileSettingsFields(): ReactElement {
+function SharedProfileSettingsFields(props: { transportProviders: TransportProviderMetadata[] }): ReactElement {
   return (
     <>
       <Form.Item name={['settings', 'enableWhatsappRuntime']} label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
       <Form.Item name={['settings', 'startOnOperatorConsoleBoot']} label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
       <Form.Item name={['settings', 'waPrimaryTransportProvider']} label="Primary socket provider">
         <Select
-          options={[
-            { value: 'whatsmeow', label: 'whatsmeow' },
-            { value: 'baileys', label: 'Baileys' }
-          ]}
+          showSearch
+          optionFilterProp="label"
+          options={primaryProviderOptions(props.transportProviders)}
         />
       </Form.Item>
       <Form.Item name={['settings', 'waPairingCodeShowNotification']} label="Show pairing-code notification" valuePropName="checked"><Switch /></Form.Item>
@@ -1957,7 +2029,7 @@ function defaultSharedSettings(): Omit<BotProfileState['settings'], 'envExists'>
   return {
     enableWhatsappRuntime: true,
     startOnOperatorConsoleBoot: false,
-    waPrimaryTransportProvider: 'whatsmeow',
+    waPrimaryTransportProvider: DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID,
     waLinkMethod: 'qr',
     waPairingPhoneNumber: '',
     waPairingCodeShowNotification: true,
@@ -1970,7 +2042,7 @@ function normalizedSharedSettings(settings: Partial<BotProfileState['settings']>
   return {
     enableWhatsappRuntime: settings?.enableWhatsappRuntime === true,
     startOnOperatorConsoleBoot: settings?.startOnOperatorConsoleBoot === true,
-    waPrimaryTransportProvider: settings?.waPrimaryTransportProvider === 'baileys' ? 'baileys' : 'whatsmeow',
+    waPrimaryTransportProvider: normalizeProviderId(settings?.waPrimaryTransportProvider),
     waLinkMethod: 'qr',
     waPairingPhoneNumber: '',
     waPairingCodeShowNotification: settings?.waPairingCodeShowNotification !== false,

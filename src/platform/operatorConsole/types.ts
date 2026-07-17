@@ -28,7 +28,7 @@ export type ComposeInfraMode = 'local' | 'external';
 export interface BotProfileSettings {
   enableWhatsappRuntime: boolean;
   startOnOperatorConsoleBoot: boolean;
-  waPrimaryTransportProvider: 'whatsmeow' | 'baileys';
+  waPrimaryTransportProvider: string;
   waLinkMethod: 'pairing_code' | 'qr';
   waPairingPhoneNumber: string;
   waPairingCodeShowNotification: boolean;
@@ -185,6 +185,7 @@ export interface LauncherState {
   profiles: BotProfileState[];
   sessions: WhatsAppSessionSummary[];
   profileTemplates: BotProfileTemplateSummary[];
+  transportProviders: TransportProviderMetadata[];
   launcher: {
     host: string;
     port: number;
@@ -193,6 +194,15 @@ export interface LauncherState {
     requireAuth: boolean;
     logs: string;
   };
+}
+
+export interface TransportProviderMetadata {
+  id: string;
+  label: string;
+  kind: 'mock' | 'socket' | 'web' | 'feature';
+  primaryEligible: boolean;
+  linkable: boolean;
+  defaultOrder: number;
 }
 
 export interface RuntimeContextBot {
@@ -247,7 +257,7 @@ export interface RuntimeQrCodeStatus {
 }
 
 export type TransportRuntimeMode = 'mock' | 'hybrid';
-export type TransportProviderRuntimeId = 'mock' | 'web' | 'baileys' | 'whatsmeow';
+export type TransportProviderRuntimeId = string;
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
 export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected' | 'mock';
 

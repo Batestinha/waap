@@ -57,6 +57,22 @@ describe('runtime env loading', () => {
     expect(config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS).toBe(300000);
   });
 
+  it('accepts a custom primary WhatsApp socket provider id', () => {
+    const config = loadConfig({
+      ...baseEnv(),
+      WA_PRIMARY_TRANSPORT_PROVIDER: 'wppconnect'
+    });
+
+    expect(config.WA_PRIMARY_TRANSPORT_PROVIDER).toBe('wppconnect');
+  });
+
+  it('rejects WhatsApp Web as the primary socket provider', () => {
+    expect(() => loadConfig({
+      ...baseEnv(),
+      WA_PRIMARY_TRANSPORT_PROVIDER: 'web'
+    })).toThrow();
+  });
+
   it('loads the WhatsApp Web feature idle timeout from env', () => {
     const config = loadConfig({
       ...baseEnv(),

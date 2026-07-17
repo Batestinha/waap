@@ -1,6 +1,6 @@
 import type { TransportAdapter } from './transportTypes';
 
-export type TransportProviderId = 'mock' | 'web' | 'baileys' | 'whatsmeow';
+export type TransportProviderId = string;
 
 export type TransportMethodName = {
   [K in keyof TransportAdapter]-?: NonNullable<TransportAdapter[K]> extends (...args: never[]) => unknown ? K : never;

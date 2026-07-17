@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { loadRuntimeEnv } from './env';
+import { DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID, isPrimaryEligibleTransportProviderId } from '../transport/providerRegistry';
 
 const booleanValue = (defaultValue: boolean) => z
   .preprocess((value) => {
@@ -44,6 +45,15 @@ const optionalCommaSeparatedList = z
     return String(value).split(',').map((entry) => entry.trim()).filter(Boolean);
   }, z.array(z.string()).optional());
 
+const providerIdString = (defaultValue: string) => z
+  .preprocess((value) => {
+    if (value === undefined || value === null || value === '') {
+      return defaultValue;
+    }
+    return value;
+  }, z.string().trim().min(1).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/, 'Invalid provider id'))
+  .refine(isPrimaryEligibleTransportProviderId, 'Provider is not primary-eligible');
+
 export const appConfigSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().url(),
@@ -57,7 +67,7 @@ export const appConfigSchema = z.object({
   WA_PAIRING_PHONE_NUMBER: z.string().optional().default(''),
   WA_PAIRING_CODE_SHOW_NOTIFICATION: booleanValue(true),
   WA_PAIRING_CODE_INTERVAL_MS: z.coerce.number().int().positive().default(180000),
-  WA_PRIMARY_TRANSPORT_PROVIDER: z.enum(['whatsmeow', 'baileys']).default('whatsmeow'),
+  WA_PRIMARY_TRANSPORT_PROVIDER: providerIdString(DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID),
   WA_WHATSMEOW_DAEMON_URL: z.string().url().default('http://127.0.0.1:32145'),
   WA_WHATSMEOW_DAEMON_COMMAND: z.string().min(1).default('/usr/local/bin/wabp-whatsmeow-daemon'),
   WA_WHATSMEOW_STORE_DSN: z.string().optional().default(''),

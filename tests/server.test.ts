@@ -179,7 +179,7 @@ describe('app server runtime admin actions', () => {
             ready: false,
             connected: false,
             state: 'idle',
-            message: 'baileys feature provider is idle and starts on demand.'
+            message: 'Baileys feature provider is idle and starts on demand.'
           },
           {
             providerId: 'web',
@@ -187,7 +187,7 @@ describe('app server runtime admin actions', () => {
             ready: false,
             connected: false,
             state: 'idle',
-            message: 'web feature provider is idle and starts on demand.'
+            message: 'WhatsApp Web feature provider is idle and starts on demand.'
           }
         ]
       }
@@ -212,6 +212,42 @@ describe('app server runtime admin actions', () => {
           },
           {
             providerId: 'whatsmeow',
+            role: 'feature',
+            state: 'idle'
+          },
+          {
+            providerId: 'web',
+            role: 'feature',
+            state: 'idle'
+          }
+        ]
+      }
+    });
+  });
+
+  it('describes a custom provider id as primary when configured as the socket owner', () => {
+    const status = defaultRuntimeStatus(config({
+      ENABLE_WHATSAPP_RUNTIME: true,
+      WA_PRIMARY_TRANSPORT_PROVIDER: 'wppconnect'
+    }));
+
+    expect(status).toMatchObject({
+      runtime: 'hybrid',
+      transport: {
+        mode: 'hybrid',
+        components: [
+          {
+            providerId: 'wppconnect',
+            role: 'primary',
+            state: 'starting'
+          },
+          {
+            providerId: 'whatsmeow',
+            role: 'feature',
+            state: 'idle'
+          },
+          {
+            providerId: 'baileys',
             role: 'feature',
             state: 'idle'
           },

@@ -354,10 +354,82 @@ describe('createTransportRouter', () => {
       mode: 'hybrid',
       activeProviderId: 'baileys',
       components: [
-        { providerId: 'whatsmeow', role: 'feature', ready: true },
-        { providerId: 'baileys', role: 'primary', ready: true }
+        { providerId: 'baileys', role: 'primary', ready: true },
+        { providerId: 'whatsmeow', role: 'feature', ready: true }
       ]
     });
+  });
+
+  it('accepts a future socket provider binding as primary', async () => {
+    const futurePrimary = new RecordingTransport('future@mock', {
+      statusProviderId: 'wppconnect',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const secondarySocket = new RecordingTransport('secondary@mock', {
+      statusProviderId: 'whatsapp-rust',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const webFeatures = new RecordingTransport('web@mock', {
+      statusProviderId: 'web',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'wppconnect',
+        adapter: futurePrimary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText'])
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        kind: 'web',
+        primaryEligible: false,
+        eventMode: 'silent'
+      },
+      {
+        id: 'whatsapp-rust',
+        adapter: secondarySocket,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        kind: 'socket',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid', primaryProviderId: 'wppconnect' });
+
+    await transport.start({});
+    await transport.sendText('chat@g.us', 'hello');
+    await transport.setGroupMemberTag('chat@g.us', 'speaker');
+    const status = await transport.getTransportStatus?.();
+
+    expect(futurePrimary.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
+    expect(secondarySocket.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
+    expect(webFeatures.calls).toEqual([]);
+    expect(status).toMatchObject({
+      mode: 'hybrid',
+      activeProviderId: 'wppconnect',
+      components: [
+        { providerId: 'wppconnect', role: 'primary', ready: true },
+        { providerId: 'whatsapp-rust', role: 'feature', ready: true },
+        { providerId: 'web', role: 'feature', ready: false, state: 'idle' }
+      ]
+    });
+  });
+
+  it('rejects non-primary-eligible providers as primary', () => {
+    expect(() => createTransportRouter([
+      {
+        id: 'web',
+        adapter: new RecordingTransport('web@mock'),
+        capabilities: transportCapabilitySet(['start', 'stop']),
+        primaryEligible: false
+      }
+    ], { mode: 'hybrid', primaryProviderId: 'web' })).toThrow('Primary transport provider web is not primary-eligible.');
   });
 
   it('stops a lazy Web feature provider after the configured idle timeout and restarts it on demand', async () => {

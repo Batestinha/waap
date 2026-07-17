@@ -210,6 +210,58 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     });
   });
 
+  it('passes through future socket provider ids for external pairing code requests', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.requestPairingCode('session-a', {
+      primaryProviderId: 'wppconnect',
+      phoneNumber: '+351 912 345 678'
+    })).resolves.toMatchObject({
+      session: {
+        activeProviderId: 'wppconnect',
+        providers: [
+          expect.objectContaining({ providerId: 'wppconnect', role: 'primary', active: true }),
+          expect.objectContaining({ providerId: 'whatsmeow', role: 'feature' }),
+          expect.objectContaining({ providerId: 'baileys', role: 'feature' }),
+          expect.objectContaining({ providerId: 'web', role: 'feature' })
+        ]
+      }
+    });
+
+    expect(vi.mocked(fork)).toHaveBeenCalledWith(
+      expect.any(String),
+      [],
+      expect.objectContaining({
+        env: expect.objectContaining({
+          SESSION_LINKER_PROVIDER_ID: 'wppconnect',
+          SESSION_LINKER_EXIT_ON_READY: 'true'
+        })
+      })
+    );
+    expect(child.send).toHaveBeenCalledWith({
+      type: 'requestPairingCode',
+      providerId: 'wppconnect',
+      phoneNumber: '351912345678',
+      showNotification: true,
+      intervalMs: 180000
+    });
+  });
+
   it('starts the provider linker automatically before requesting a pairing code', async () => {
     vi.mocked(fork).mockClear();
     const child = new EventEmitter() as EventEmitter & {

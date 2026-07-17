@@ -10,14 +10,21 @@ import type { OperatorConsoleProfileService } from './profileService';
 import { ensureLocalAuthPathWritable, runtimeUserChildEnvironment, runtimeUserChildOptions } from './localAuthPermissions';
 import { ensureWhatsAppAccountForWid } from '../whatsapp/accountService';
 import type { TransportProviderRuntimeId } from '../transport/transportTypes';
+import {
+  BUILTIN_TRANSPORT_PROVIDERS,
+  DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID,
+  isLinkableTransportProviderId as providerMetadataAllowsLink,
+  isPrimaryEligibleTransportProviderId,
+  normalizeTransportProviderId,
+  orderedRuntimeTransportProviders,
+  transportProviderMetadataOrDefault,
+  transportProviderLabel
+} from '../transport/providerRegistry';
 
 const PAIRING_CODE_INTERVAL_MS = 180000;
 const LOG_LIMIT_CHARS = 20000;
-const DEFAULT_PRIMARY_PROVIDER_ID: PrimaryTransportProviderId = 'whatsmeow';
-const LINKABLE_TRANSPORT_PROVIDER_IDS = ['whatsmeow', 'baileys', 'web'] as const satisfies readonly TransportProviderRuntimeId[];
-const PRIMARY_TRANSPORT_PROVIDER_IDS = ['whatsmeow', 'baileys'] as const satisfies readonly TransportProviderRuntimeId[];
-
-type PrimaryTransportProviderId = Extract<TransportProviderRuntimeId, 'whatsmeow' | 'baileys'>;
+const DEFAULT_PRIMARY_PROVIDER_ID = DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID;
+type PrimaryTransportProviderId = string;
 
 type LinkerChildMessage = {
   type: 'started';
@@ -757,23 +764,22 @@ function normalizeProviderUnlinkInput(rawInput: unknown): { providerId: Transpor
 }
 
 function normalizePairingProviderId(raw: unknown, defaultProviderId: PrimaryTransportProviderId): TransportProviderRuntimeId {
-  if (isLinkableTransportProviderId(raw)) {
-    return raw;
-  }
   if (raw === undefined || raw === null || raw === '') {
     return defaultProviderId;
   }
-  throw new Error(`Unsupported WhatsApp pairing provider: ${String(raw)}.`);
+  const providerId = normalizeTransportProviderId(raw);
+  if (!isLinkableTransportProviderId(providerId)) {
+    throw new Error(`Unsupported WhatsApp pairing provider: ${providerId}.`);
+  }
+  return providerId;
 }
 
 function normalizePrimaryProviderId(raw: unknown): PrimaryTransportProviderId {
-  if (isPrimaryTransportProviderId(raw)) {
-    return raw;
+  const providerId = normalizeTransportProviderId(raw, DEFAULT_PRIMARY_PROVIDER_ID);
+  if (!isPrimaryEligibleTransportProviderId(providerId)) {
+    throw new Error(`Unsupported primary WhatsApp transport provider: ${providerId}.`);
   }
-  if (raw === undefined || raw === null || raw === '') {
-    return DEFAULT_PRIMARY_PROVIDER_ID;
-  }
-  throw new Error(`Unsupported primary WhatsApp transport provider: ${String(raw)}.`);
+  return providerId;
 }
 
 function sessionView(session: {
@@ -832,8 +838,8 @@ function sessionProviderViews(
   const baileysSavedCredentials = localAuthHasAnySavedCredentials(baileysAuthPath);
   const webAuthPath = session.localAuthPath || whatsappSessionLocalAuthPath(session.id);
   const webSavedCredentials = localAuthHasSavedCredentials(webAuthPath, session.id);
-  const providerRows = [
-    providerView({
+  const providerRows = new Map<string, Record<string, unknown>>([
+    ['whatsmeow', providerView({
       providerId: 'whatsmeow',
       primaryProviderId,
       status: providerLinkStatus(Boolean(session.wid), whatsmeowActive, managed?.mode),
@@ -843,8 +849,8 @@ function sessionProviderViews(
       canRequestPairingCode: true,
       canUnlink: Boolean(session.wid),
       ...(session.wid ? { userWid: session.wid } : {})
-    }),
-    providerView({
+    })],
+    ['baileys', providerView({
       providerId: 'baileys',
       primaryProviderId,
       status: providerLinkStatus(baileysSavedCredentials, baileysActive, managed?.mode, 'saved_credentials'),
@@ -855,8 +861,8 @@ function sessionProviderViews(
       canUnlink: baileysSavedCredentials,
       authPath: baileysAuthPath,
       ...(baileysSavedCredentials && session.wid ? { userWid: session.wid } : {})
-    }),
-    providerView({
+    })],
+    ['web', providerView({
       providerId: 'web',
       primaryProviderId,
       status: providerLinkStatus(webSavedCredentials, webActive, managed?.mode, 'saved_credentials'),
@@ -867,12 +873,35 @@ function sessionProviderViews(
       canUnlink: webSavedCredentials,
       authPath: path.join(webAuthPath, `session-${session.id}`),
       ...(webSavedCredentials && session.wid ? { userWid: session.wid } : {})
-    })
-  ];
-  return [
-    providerRows.find((provider) => provider.providerId === primaryProviderId),
-    ...providerRows.filter((provider) => provider.providerId !== primaryProviderId)
-  ].filter((provider): provider is Record<string, unknown> => Boolean(provider));
+    })]
+  ]);
+  for (const providerId of providerIdsForSessionView(primaryProviderId, managed?.providerId)) {
+    if (!providerRows.has(providerId)) {
+      const active = providerIsActive(managed, providerId);
+      providerRows.set(providerId, providerView({
+        providerId,
+        primaryProviderId,
+        status: providerLinkStatus(false, active, managed?.mode),
+        linked: false,
+        active,
+        canLink: true,
+        canRequestPairingCode: true,
+        canUnlink: false
+      }));
+    }
+  }
+  return providerIdsForSessionView(primaryProviderId, managed?.providerId)
+    .map((providerId) => providerRows.get(providerId))
+    .filter((provider): provider is Record<string, unknown> => Boolean(provider));
+}
+
+function providerIdsForSessionView(primaryProviderId: string, activeProviderId: string | undefined): string[] {
+  return orderedRuntimeTransportProviders(primaryProviderId, [
+    transportProviderMetadataOrDefault(primaryProviderId),
+    ...BUILTIN_TRANSPORT_PROVIDERS,
+    ...(activeProviderId ? [transportProviderMetadataOrDefault(activeProviderId)] : [])
+  ]).map((provider) => provider.id)
+    .filter((providerId, index, all) => providerId && all.indexOf(providerId) === index);
 }
 
 function providerIsActive(managed: ManagedSessionLink | undefined, providerId: TransportProviderRuntimeId): boolean {
@@ -885,12 +914,8 @@ function providerIsActive(managed: ManagedSessionLink | undefined, providerId: T
   return providerId === managed.primaryProviderId;
 }
 
-function isLinkableTransportProviderId(raw: unknown): raw is TransportProviderRuntimeId {
-  return typeof raw === 'string' && (LINKABLE_TRANSPORT_PROVIDER_IDS as readonly string[]).includes(raw);
-}
-
-function isPrimaryTransportProviderId(raw: unknown): raw is PrimaryTransportProviderId {
-  return typeof raw === 'string' && (PRIMARY_TRANSPORT_PROVIDER_IDS as readonly string[]).includes(raw);
+function isLinkableTransportProviderId(providerId: string): boolean {
+  return providerMetadataAllowsLink(providerId);
 }
 
 function providerView(input: {
@@ -931,19 +956,6 @@ function providerCredentialsMessage(providerId: TransportProviderRuntimeId, link
   return linked
     ? `Saved ${providerLabel} feature-provider credentials are present.`
     : `No saved ${providerLabel} feature-provider credentials were found.`;
-}
-
-function transportProviderLabel(providerId: TransportProviderRuntimeId): string {
-  if (providerId === 'web') {
-    return 'WhatsApp Web';
-  }
-  if (providerId === 'baileys') {
-    return 'Baileys';
-  }
-  if (providerId === 'whatsmeow') {
-    return 'whatsmeow';
-  }
-  return 'Mock';
 }
 
 function providerLinkStatus(

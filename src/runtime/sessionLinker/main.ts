@@ -234,5 +234,6 @@ function errorMessage(error: unknown): string {
 }
 
 function normalizeProviderId(raw: unknown): TransportProviderRuntimeId | undefined {
-  return raw === 'web' || raw === 'baileys' || raw === 'whatsmeow' ? raw : undefined;
+  const providerId = String(raw ?? '').trim();
+  return providerId || undefined;
 }

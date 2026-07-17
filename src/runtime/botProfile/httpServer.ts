@@ -3,6 +3,12 @@ import fastify, { type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
 import type { TransportProviderRuntimeId, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
+import {
+  BUILTIN_TRANSPORT_PROVIDERS,
+  orderedRuntimeTransportProviders,
+  transportProviderLabel,
+  transportProviderMetadataOrDefault
+} from '../../platform/transport/providerRegistry';
 
 const runtimeActionParamsSchema = z.object({
   actionId: z.string().min(1)
@@ -133,11 +139,7 @@ export function defaultTransportStatus(config: AppConfig): TransportStatusSnapsh
   const mode = config.ENABLE_WHATSAPP_RUNTIME ? 'hybrid' : 'mock';
   if (mode === 'hybrid') {
     const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
-    const providers = [
-      primaryProviderId,
-      ...(['whatsmeow', 'baileys'] as const).filter((providerId) => providerId !== primaryProviderId),
-      'web' as const
-    ];
+    const providers = defaultProviderOrder(primaryProviderId);
     return {
       mode,
       fallbackActive: false,
@@ -149,7 +151,7 @@ export function defaultTransportStatus(config: AppConfig): TransportStatusSnapsh
           ready: false,
           connected: false,
           state: primary ? 'starting' as const : 'idle' as const,
-          ...(primary ? {} : { message: `${providerId} feature provider is idle and starts on demand.` })
+          ...(primary ? {} : { message: `${transportProviderLabel(providerId)} feature provider is idle and starts on demand.` })
         };
       })
     };
@@ -168,6 +170,14 @@ export function defaultTransportStatus(config: AppConfig): TransportStatusSnapsh
       }
     ]
   };
+}
+
+function defaultProviderOrder(primaryProviderId: string): string[] {
+  return orderedRuntimeTransportProviders(primaryProviderId, [
+    transportProviderMetadataOrDefault(primaryProviderId),
+    ...BUILTIN_TRANSPORT_PROVIDERS
+  ]).map((provider) => provider.id)
+    .filter((providerId, index, all) => all.indexOf(providerId) === index);
 }
 
 function assertInternalAdminRequest(request: FastifyRequest, config: AppConfig): void {

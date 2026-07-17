@@ -14,6 +14,15 @@ import {
   type TransportMethodName,
   type TransportProviderId
 } from './capabilities';
+import {
+  compareTransportProvidersForRuntimeOrder,
+  isPrimaryEligibleTransportProviderId,
+  transportProviderDefaultOrder,
+  transportProviderKind,
+  transportProviderLabel,
+  type TransportProviderKind,
+  type TransportProviderMetadata
+} from './providerRegistry';
 import { isTransportProviderUnavailableError } from './transportErrors';
 import { logger } from '../logging/logger';
 
@@ -23,12 +32,17 @@ export interface TransportProviderBinding {
   id: TransportProviderId;
   adapter: TransportAdapter;
   capabilities: ReadonlySet<TransportMethodName>;
+  label?: string | undefined;
+  kind?: TransportProviderKind | undefined;
+  primaryEligible?: boolean | undefined;
+  linkable?: boolean | undefined;
+  defaultOrder?: number | undefined;
   eventMode?: TransportProviderEventMode | undefined;
 }
 
 export interface TransportRouterOptions {
   mode?: TransportRuntimeMode | undefined;
-  primaryProviderId?: Exclude<TransportProviderId, 'mock' | 'web'> | undefined;
+  primaryProviderId?: TransportProviderId | undefined;
   lazyProviderIdleTimeoutMs?: number | undefined;
 }
 
@@ -90,7 +104,7 @@ class TransportRouterCore {
   async start(handlers: TransportEventHandlers): Promise<void> {
     const started: TransportProviderBinding[] = [];
     try {
-      for (const [index, provider] of this.providers.entries()) {
+      for (const { provider, index } of this.orderedProviderEntries()) {
         if (!provider.capabilities.has('start')) {
           continue;
         }
@@ -124,9 +138,13 @@ class TransportRouterCore {
   }
 
   async getTransportStatus(): Promise<TransportStatusSnapshot> {
-    const components = await Promise.all(
+    const unorderedComponents = await Promise.all(
       this.providers.map((provider, index) => this.providerStatus(provider, index))
     );
+    const components = unorderedComponents
+      .map((component, index) => ({ component, provider: this.providers[index]!, index }))
+      .sort((left, right) => this.compareProviderEntries(left, right))
+      .map(({ component }) => component);
     const activeProvider = this.mode === 'hybrid'
       ? components.find((component) => component.role === 'primary' && component.ready)
       : components.find((component) => component.ready);
@@ -214,6 +232,7 @@ class TransportRouterCore {
     const primaryCanHandle = capable.some(({ provider, index }) => this.providerRole(provider, index) !== 'feature');
     return capable
       .filter(({ provider, index }) => !primaryCanHandle || this.providerRole(provider, index) !== 'feature')
+      .sort((left, right) => this.compareProviderEntries(left, right))
       .map(({ provider }) => provider);
   }
 
@@ -287,7 +306,7 @@ class TransportRouterCore {
     index: number,
     handlers: TransportEventHandlers
   ): TransportEventHandlers {
-    if (provider.eventMode === 'silent' || (index > 0 && provider.eventMode !== 'full')) {
+    if (provider.eventMode === 'silent' || (this.providerRole(provider, index) !== 'primary' && provider.eventMode !== 'full')) {
       return {};
     }
     const providerId = provider.id as TransportProviderRuntimeId;
@@ -432,16 +451,31 @@ class TransportRouterCore {
       this.clearLazyProviderIdleTimer(provider);
     }
   }
+
+  private orderedProviderEntries(): Array<{ provider: TransportProviderBinding; index: number }> {
+    return this.providers
+      .map((provider, index) => ({ provider, index }))
+      .sort((left, right) => this.compareProviderEntries(left, right));
+  }
+
+  private compareProviderEntries(
+    left: { provider: TransportProviderBinding; index: number },
+    right: { provider: TransportProviderBinding; index: number }
+  ): number {
+    const primaryProviderId = this.primaryProviderId ?? this.providers.find((provider) => providerPrimaryEligible(provider))?.id ?? '';
+    return compareTransportProvidersForRuntimeOrder(
+      primaryProviderId,
+      providerMetadataForBinding(left.provider),
+      providerMetadataForBinding(right.provider)
+    ) || left.index - right.index;
+  }
 }
 
 function inferTransportRuntimeMode(providers: readonly TransportProviderBinding[]): TransportRuntimeMode {
   if (providers.some((provider) => provider.id === 'mock')) {
     return 'mock';
   }
-  const hasWeb = providers.some((provider) => provider.id === 'web');
-  const hasBaileys = providers.some((provider) => provider.id === 'baileys');
-  const hasWhatsmeow = providers.some((provider) => provider.id === 'whatsmeow');
-  if (hasWeb || hasBaileys || hasWhatsmeow) {
+  if (providers.some((provider) => providerPrimaryEligible(provider))) {
     return 'hybrid';
   }
   throw new Error('At least one socket WhatsApp transport provider is required.');
@@ -449,17 +483,43 @@ function inferTransportRuntimeMode(providers: readonly TransportProviderBinding[
 
 function normalizePrimaryProviderId(
   providers: readonly TransportProviderBinding[],
-  requested: Exclude<TransportProviderId, 'mock' | 'web'> | undefined
+  requested: TransportProviderId | undefined
 ): TransportProviderId {
   if (requested) {
-    if (!providers.some((provider) => provider.id === requested)) {
+    const provider = providers.find((entry) => entry.id === requested);
+    if (!provider) {
       throw new Error(`Primary transport provider ${requested} is not configured.`);
+    }
+    if (!providerPrimaryEligible(provider)) {
+      throw new Error(`Primary transport provider ${requested} is not primary-eligible.`);
     }
     return requested;
   }
-  const provider = providers.find((entry) => entry.id !== 'mock' && entry.id !== 'web');
+  const provider = providers.find((entry) => providerPrimaryEligible(entry));
   if (!provider) {
     throw new Error('A non-Web socket transport provider is required as primary.');
   }
   return provider.id;
+}
+
+function providerPrimaryEligible(provider: TransportProviderBinding): boolean {
+  if (provider.primaryEligible !== undefined) {
+    return provider.primaryEligible;
+  }
+  if (provider.kind) {
+    return provider.kind === 'socket';
+  }
+  return isPrimaryEligibleTransportProviderId(provider.id);
+}
+
+function providerMetadataForBinding(provider: TransportProviderBinding): TransportProviderMetadata {
+  const kind = provider.kind ?? transportProviderKind(provider.id);
+  return {
+    id: provider.id,
+    label: provider.label ?? transportProviderLabel(provider.id),
+    kind,
+    primaryEligible: providerPrimaryEligible(provider),
+    linkable: provider.linkable ?? provider.id !== 'mock',
+    defaultOrder: provider.defaultOrder ?? transportProviderDefaultOrder(provider.id)
+  };
 }

@@ -64,6 +64,12 @@ import {
 import { ensureLocalAuthPathWritable } from './localAuthPermissions';
 import { setOperatorConsoleBootServiceEnabled } from './bootService';
 import { BotSettingsService, OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY } from '../settings';
+import {
+  BUILTIN_TRANSPORT_PROVIDERS,
+  DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID,
+  isPrimaryEligibleTransportProviderId,
+  normalizeTransportProviderId
+} from '../transport/providerRegistry';
 
 const START_ON_OPERATOR_CONSOLE_BOOT_KEY = 'START_ON_OPERATOR_CONSOLE_BOOT';
 const SHARED_INFRA_COMPOSE_MODE = 'external';
@@ -142,6 +148,7 @@ export class OperatorConsoleProfileService {
       profiles,
       sessions,
       profileTemplates,
+      transportProviders: [...BUILTIN_TRANSPORT_PROVIDERS],
       launcher: {
         host: this.config.host,
         port: this.config.port,
@@ -2075,8 +2082,12 @@ function positiveIntegerValue(value: unknown, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function normalizePrimaryTransportProvider(value: unknown): 'whatsmeow' | 'baileys' {
-  return value === 'baileys' ? 'baileys' : 'whatsmeow';
+function normalizePrimaryTransportProvider(value: unknown): string {
+  const providerId = normalizeTransportProviderId(value);
+  if (!isPrimaryEligibleTransportProviderId(providerId)) {
+    throw new Error(`Unsupported primary WhatsApp transport provider: ${providerId}.`);
+  }
+  return providerId;
 }
 
 function normalizeRouteKind(value: unknown): WhatsAppAccountRouteKind {
@@ -2139,7 +2150,7 @@ function defaultProfileSettings(): Omit<BotProfileSettings, 'envExists'> {
   return {
     enableWhatsappRuntime: true,
     startOnOperatorConsoleBoot: false,
-    waPrimaryTransportProvider: 'whatsmeow',
+    waPrimaryTransportProvider: DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID,
     waLinkMethod: 'qr',
     waPairingPhoneNumber: '',
     waPairingCodeShowNotification: true,

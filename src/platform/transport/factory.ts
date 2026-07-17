@@ -11,12 +11,13 @@ import { MockTransportAdapter, type KnownGroup, type TransportAdapter } from './
 import { BaileysAdapter } from './baileysAdapter';
 import { WhatsappWebJsAdapter } from './whatsappAdapter';
 import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
+import { transportProviderDefaultOrder, transportProviderKind, transportProviderLabel } from './providerRegistry';
 
 export interface CreateRuntimeTransportOptions {
   mockBotWid?: string | undefined;
   mockGroups?: KnownGroup[] | undefined;
   webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
-  providerEventModes?: Partial<Record<'baileys' | 'web', TransportProviderBinding['eventMode']>> | undefined;
+  providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
 }
 
 export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions = {}): TransportAdapter {
@@ -56,6 +57,11 @@ export function createBaileysFeatureTransportProvider(
     id: 'baileys',
     adapter,
     capabilities: transportCapabilitySet(BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES),
+    label: transportProviderLabel('baileys'),
+    kind: transportProviderKind('baileys'),
+    primaryEligible: true,
+    linkable: true,
+    defaultOrder: transportProviderDefaultOrder('baileys'),
     eventMode
   };
 }
@@ -68,6 +74,11 @@ export function createWebFeatureTransportProvider(
     id: 'web',
     adapter,
     capabilities: transportCapabilitySet(WEB_FEATURE_TRANSPORT_METHOD_NAMES),
+    label: transportProviderLabel('web'),
+    kind: transportProviderKind('web'),
+    primaryEligible: false,
+    linkable: true,
+    defaultOrder: transportProviderDefaultOrder('web'),
     eventMode
   };
 }
@@ -85,6 +96,11 @@ export function createWhatsmeowTransportProvider(
         ? WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES
         : WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES
     ),
+    label: transportProviderLabel('whatsmeow'),
+    kind: transportProviderKind('whatsmeow'),
+    primaryEligible: true,
+    linkable: true,
+    defaultOrder: transportProviderDefaultOrder('whatsmeow'),
     eventMode
   };
 }

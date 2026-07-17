@@ -1694,6 +1694,7 @@ function isWhatsappWebFeatureProviderNavigationRace(error: unknown): boolean {
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
 const LIVE_DETAIL_TIMEOUT_MS = 8000;
 const runtimeGroupChatIdSchema = z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase());
+const runtimeTransportProviderIdSchema = z.string().trim().min(1);
 const runtimeActionSchemas = {
   groupChat: z.object({
     chatId: runtimeGroupChatIdSchema
@@ -1767,13 +1768,13 @@ const runtimeActionSchemas = {
     fromMe: z.boolean().optional()
   }).strict(),
   transportPairingCode: z.object({
-    providerId: z.enum(['web', 'baileys', 'whatsmeow']),
+    providerId: runtimeTransportProviderIdSchema,
     phoneNumber: z.string().trim().optional(),
     showNotification: z.boolean().optional(),
     intervalMs: z.number().int().positive().optional()
   }).strict(),
   transportProvider: z.object({
-    providerId: z.enum(['web', 'baileys', 'whatsmeow'])
+    providerId: runtimeTransportProviderIdSchema
   }).strict(),
   officialEventsAdopt: z.object({
     scopeId: z.string().trim().min(1),
