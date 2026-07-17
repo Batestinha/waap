@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import pino from 'pino';
 import type {
   AnyMessageContent,
@@ -175,9 +176,26 @@ export class BaileysAdapter implements TransportAdapter {
       if (!isConnectionClosedError(error)) {
         throw error;
       }
+      const recoveredCode = await this.pendingPairingCode();
+      if (recoveredCode) {
+        code = recoveredCode;
+        await this.handlers.onPairingCode?.(code, 'baileys');
+        return code;
+      }
       await this.restartSocketForPairing();
       socket = this.requireSocket();
-      code = await socket.requestPairingCode(normalizedPhoneNumber);
+      try {
+        code = await socket.requestPairingCode(normalizedPhoneNumber);
+      } catch (retryError) {
+        if (!isConnectionClosedError(retryError)) {
+          throw retryError;
+        }
+        const retryRecoveredCode = await this.pendingPairingCode();
+        if (!retryRecoveredCode) {
+          throw retryError;
+        }
+        code = retryRecoveredCode;
+      }
     }
     await this.handlers.onPairingCode?.(code, 'baileys');
     return code;
@@ -605,7 +623,21 @@ export class BaileysAdapter implements TransportAdapter {
     } catch (error) {
       logger.warn({ error }, 'Unable to stop closed Baileys socket before pairing restart');
     }
+    await this.resetUnregisteredAuthForPairing();
     await this.start(this.handlers);
+  }
+
+  private async resetUnregisteredAuthForPairing(): Promise<void> {
+    const registration = await baileysAuthRegistrationStatus(this.authPath);
+    if (registration === 'registered' || registration === 'missing') {
+      return;
+    }
+    await rm(this.authPath, { recursive: true, force: true });
+    await mkdir(this.authPath, { recursive: true });
+  }
+
+  private async pendingPairingCode(): Promise<string | undefined> {
+    return baileysPendingPairingCode(this.authPath);
   }
 
   private async requireReadySocket(): Promise<WASocket> {
@@ -1048,8 +1080,49 @@ function toBaileysJid(wid: string): string {
   return normalized;
 }
 
+async function baileysAuthRegistrationStatus(authPath: string): Promise<'registered' | 'unregistered' | 'missing' | 'invalid'> {
+  try {
+    const creds = JSON.parse(await readFile(join(authPath, 'creds.json'), 'utf8')) as unknown;
+    if (!isRecord(creds)) {
+      return 'invalid';
+    }
+    return creds.registered === true ? 'registered' : 'unregistered';
+  } catch (error) {
+    if (isNodeError(error) && error.code === 'ENOENT') {
+      return 'missing';
+    }
+    return 'invalid';
+  }
+}
+
+async function baileysPendingPairingCode(authPath: string): Promise<string | undefined> {
+  try {
+    const creds = JSON.parse(await readFile(join(authPath, 'creds.json'), 'utf8')) as unknown;
+    if (!isRecord(creds) || creds.registered === true || typeof creds.pairingCode !== 'string') {
+      return undefined;
+    }
+    const pairingCode = creds.pairingCode.trim();
+    return pairingCode || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function isConnectionClosedError(error: unknown): boolean {
-  return error instanceof Error && /connection closed/i.test(error.message);
+  const message = error instanceof Error
+    ? error.message
+    : isRecord(error) && typeof error.message === 'string'
+      ? error.message
+      : String(error);
+  return /connection closed/i.test(message);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error;
 }
 
 function numberPollOptions(options: string[]): string[] {
