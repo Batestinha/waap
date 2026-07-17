@@ -209,6 +209,10 @@ export interface TransportProviderStatus {
   ready: boolean;
   connected: boolean;
   state: TransportProviderState;
+  capabilities?: string[] | undefined;
+  features?: string[] | undefined;
+  effectiveFeatures?: string[] | undefined;
+  coveredByHigherPriorityFeatures?: string[] | undefined;
   userWid?: string | undefined;
   message?: string | undefined;
 }

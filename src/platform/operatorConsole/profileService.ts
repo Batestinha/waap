@@ -148,7 +148,10 @@ export class OperatorConsoleProfileService {
       profiles,
       sessions,
       profileTemplates,
-      transportProviders: [...BUILTIN_TRANSPORT_PROVIDERS],
+      transportProviders: BUILTIN_TRANSPORT_PROVIDERS.map((provider) => ({
+        ...provider,
+        capabilities: [...provider.capabilities]
+      })),
       launcher: {
         host: this.config.host,
         port: this.config.port,
@@ -2170,6 +2173,10 @@ function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
+function isRuntimeProviderId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
 function isHttpStatus(error: unknown, statusCode: number): boolean {
   return isRecord(error) && error.statusCode === statusCode;
 }
@@ -2193,7 +2200,7 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
 function isTransportStatusSnapshot(value: unknown): boolean {
   return isRecord(value) &&
     ['mock', 'whatsmeow', 'hybrid'].includes(String(value.mode)) &&
-    (value.activeProviderId === undefined || ['mock', 'web', 'baileys', 'whatsmeow'].includes(String(value.activeProviderId))) &&
+    (value.activeProviderId === undefined || isRuntimeProviderId(value.activeProviderId)) &&
     typeof value.fallbackActive === 'boolean' &&
     (value.fallbackReason === undefined || typeof value.fallbackReason === 'string') &&
     Array.isArray(value.components) &&
@@ -2203,7 +2210,7 @@ function isTransportStatusSnapshot(value: unknown): boolean {
 
 function isTransportProviderStatus(value: unknown): boolean {
   return isRecord(value) &&
-    ['mock', 'web', 'baileys', 'whatsmeow'].includes(String(value.providerId)) &&
+    isRuntimeProviderId(value.providerId) &&
     ['primary', 'fallback', 'feature', 'mock'].includes(String(value.role)) &&
     typeof value.ready === 'boolean' &&
     typeof value.connected === 'boolean' &&

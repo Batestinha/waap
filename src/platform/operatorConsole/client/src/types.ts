@@ -67,6 +67,7 @@ export interface TransportProviderMetadata {
   primaryEligible: boolean;
   linkable: boolean;
   defaultOrder: number;
+  capabilities?: string[] | undefined;
 }
 
 export interface RuntimeContextBot {
@@ -242,6 +243,10 @@ export interface WhatsAppSessionProviderLinkState {
   canLink: boolean;
   canRequestPairingCode: boolean;
   canUnlink: boolean;
+  capabilities?: string[] | undefined;
+  features?: string[] | undefined;
+  effectiveFeatures?: string[] | undefined;
+  coveredByHigherPriorityFeatures?: string[] | undefined;
   userWid?: string | undefined;
   authPath?: string | undefined;
   message?: string | undefined;
@@ -259,6 +264,10 @@ export interface TransportProviderStatus {
   ready: boolean;
   connected: boolean;
   state: TransportProviderState;
+  capabilities?: string[];
+  features?: string[];
+  effectiveFeatures?: string[];
+  coveredByHigherPriorityFeatures?: string[];
   userWid?: string;
   message?: string;
 }

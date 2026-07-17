@@ -333,12 +333,14 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
             providerId: 'baileys',
             status: 'unlinked',
             linked: false,
+            effectiveFeatures: expect.arrayContaining(['setGroupMemberTag', 'deleteChat']),
             authPath: '/app/data/baileys_auth/sessions/session-a'
           }),
           expect.objectContaining({
             providerId: 'web',
             status: 'saved_credentials',
             linked: true,
+            effectiveFeatures: expect.not.arrayContaining(['setGroupMemberTag', 'deleteChat', 'pinMessage', 'unpinMessage']),
             authPath: sessionDir
           })
         ]

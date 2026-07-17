@@ -49,6 +49,7 @@ interface WhatsAppSessionGroup {
 type SocketTransportProviderId = string;
 
 const DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID = 'whatsmeow';
+const TRANSPORT_LIFECYCLE_METHOD_NAMES = new Set(['start', 'stop']);
 
 export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const { message, modal } = App.useApp();
@@ -639,6 +640,8 @@ function SessionLinkingPanel(props: {
 }): ReactElement {
   const { message, modal } = App.useApp();
   const [featureSetupOpen, setFeatureSetupOpen] = useState<Record<string, boolean>>({});
+  const selectedProfilePrimaryProviderId = primarySocketProviderId(props.selectedProfile);
+  const [primaryProviderDraft, setPrimaryProviderDraft] = useState(selectedProfilePrimaryProviderId);
   const runtimeConnection = useOptionalPageData<WhatsappConnectionState>(
     props.selectedProfile ? `/api/v1/profiles/${encodeURIComponent(props.selectedProfile.envFile)}/whatsapp-connection` : null,
     props.refreshKey,
@@ -655,6 +658,10 @@ function SessionLinkingPanel(props: {
   useEffect(() => {
     setFeatureSetupOpen({});
   }, [props.account.whatsAppSessionId]);
+
+  useEffect(() => {
+    setPrimaryProviderDraft(selectedProfilePrimaryProviderId);
+  }, [props.selectedProfile?.envFile, selectedProfilePrimaryProviderId]);
 
   useEffect(() => {
     if (!props.selectedProfile?.bot.running) {
@@ -675,9 +682,34 @@ function SessionLinkingPanel(props: {
     runtimeConnection.data?.bridge.liveWhatsappActionsAvailable
   );
   const runtimeBridgeChecking = Boolean(props.selectedProfile?.bot.running && runtimeConnection.loading && !runtimeConnection.data);
-  const primaryProviderId = primarySocketProviderId(props.selectedProfile);
+  const primaryProviderId = normalizeProviderId(primaryProviderDraft, selectedProfilePrimaryProviderId);
   const primaryProviderLabel = transportProviderLabel(primaryProviderId, props.transportProviders);
   const isPrimaryProvider = (providerId: LinkableTransportProviderId) => providerId === primaryProviderId;
+
+  const savePrimaryProvider = async (providerId: string) => {
+    if (!props.selectedProfile) {
+      return;
+    }
+    const normalizedProviderId = normalizeProviderId(providerId);
+    setPrimaryProviderDraft(normalizedProviderId);
+    try {
+      await api(`/api/v1/profiles/${encodeURIComponent(props.selectedProfile.envFile)}/settings`, {
+        method: 'POST',
+        bodyJson: {
+          ...props.selectedProfile.settings,
+          waPrimaryTransportProvider: normalizedProviderId,
+          waLinkMethod: 'qr'
+        }
+      });
+      message.success(`Primary provider set to ${transportProviderLabel(normalizedProviderId, props.transportProviders)}.`);
+      props.linkState.reload();
+      runtimeConnection.reload();
+      props.onChanged();
+    } catch (error) {
+      setPrimaryProviderDraft(selectedProfilePrimaryProviderId);
+      message.error(errorMessage(error));
+    }
+  };
 
   const confirmExternalLinkerRuntimeStop = (providerId: LinkableTransportProviderId, action: string): Promise<boolean> => new Promise((resolve) => {
     const reason = isPrimaryProvider(providerId)
@@ -818,8 +850,9 @@ function SessionLinkingPanel(props: {
     <AsyncBoundary state={props.linkState}>
       {(data) => {
         const providers = providerLinkRows(data.session, primaryProviderId, props.transportProviders);
-        const primaryProvider = providers.find((provider) => provider.providerId === primaryProviderId) ?? primaryProviderFallback(data.session, primaryProviderId, props.transportProviders);
-        const featureProviders = providers.filter((provider) => provider.providerId !== primaryProvider.providerId);
+        const primaryProvider = providers.find((provider) => provider.providerId === primaryProviderId) ??
+          decorateProviderRole(primaryProviderFallback(data.session, primaryProviderId, props.transportProviders), primaryProviderId, props.transportProviders);
+        const featureProviders = providers.filter((provider) => provider.providerId !== primaryProvider.providerId && providerShouldRenderAsFeature(provider));
         const linked = primaryProvider.linked || Boolean(primaryProvider.userWid);
         const stale = !linked && isStaleLinkSession(data.session);
         const canCancel = data.session?.active && data.session.state !== 'UNLINKING';
@@ -831,9 +864,16 @@ function SessionLinkingPanel(props: {
               connection={runtimeConnection}
               runtimeBridgeAvailable={runtimeBridgeAvailable}
             />
+            <PrimaryProviderRoutingPanel
+              profile={props.selectedProfile}
+              primaryProviderId={primaryProviderId}
+              transportProviders={props.transportProviders}
+              onChange={(providerId) => void savePrimaryProvider(providerId)}
+            />
             <PrimaryWhatsAppLinkPanel
               session={data}
               provider={primaryProvider}
+              transportProviders={props.transportProviders}
               stale={stale}
               canCancel={canCancel}
               onCancelLinking={cancelLinking}
@@ -847,6 +887,7 @@ function SessionLinkingPanel(props: {
                 key={provider.providerId}
                 session={data}
                 provider={provider}
+                transportProviders={props.transportProviders}
                 stale={stale}
                 setupOpen={featureSetupOpen[provider.providerId] === true}
                 runtimeBridgeAvailable={runtimeBridgeAvailable}
@@ -875,6 +916,32 @@ function SessionLinkingPanel(props: {
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+function PrimaryProviderRoutingPanel(props: {
+  profile: BotProfileState | null;
+  primaryProviderId: string;
+  transportProviders: TransportProviderMetadata[];
+  onChange: (providerId: string) => void;
+}): ReactElement {
+  return (
+    <Card title="Provider Routing" size="small">
+      <Descriptions bordered size="small" column={1}>
+        <Descriptions.Item label="Bot">{props.profile?.runtimeBindingDisplayName ?? props.profile?.runtimeBindingId ?? 'No bot attached'}</Descriptions.Item>
+        <Descriptions.Item label="Primary socket provider">
+          <Select
+            className="full-width"
+            disabled={!props.profile}
+            showSearch
+            optionFilterProp="label"
+            value={props.primaryProviderId}
+            options={primaryProviderOptions(props.transportProviders, props.primaryProviderId)}
+            onChange={props.onChange}
+          />
+        </Descriptions.Item>
+      </Descriptions>
+    </Card>
   );
 }
 
@@ -914,6 +981,7 @@ function RuntimeOwnershipNotice(props: {
 function PrimaryWhatsAppLinkPanel(props: {
   session: WhatsAppSessionLinkState;
   provider: WhatsAppSessionProviderLinkState;
+  transportProviders: TransportProviderMetadata[];
   stale: boolean;
   canCancel: boolean;
   onCancelLinking: () => Promise<void>;
@@ -925,14 +993,17 @@ function PrimaryWhatsAppLinkPanel(props: {
   const linked = props.provider.linked || Boolean(props.provider.userWid);
   const providerActive = props.provider.active;
   const providerWid = props.provider.userWid ?? props.session.session.wid;
+  const providerLabel = transportProviderLabel(props.provider.providerId, props.transportProviders);
   return (
     <Card
-      title="WhatsApp Account"
+      title={`${providerLabel} Primary Provider`}
       size="small"
       extra={<StatusTag value={providerStatusLabel(props.provider.status)} positive={['linked', 'saved auth']} negative={['unlinked', 'unlinking']} />}
     >
       <Space direction="vertical" size="middle" className="full-width">
         <Descriptions bordered size="small" column={1}>
+          <Descriptions.Item label="Provider status">{providerStatusLabel(props.provider.status)}</Descriptions.Item>
+          <Descriptions.Item label="Role">primary</Descriptions.Item>
           <Descriptions.Item label="Account">{props.session.session.displayName ?? props.session.session.whatsAppSessionId}</Descriptions.Item>
           <Descriptions.Item label="WhatsApp WID">{linked && providerWid ? providerWid : 'Not linked'}</Descriptions.Item>
           <Descriptions.Item label="Last ready">{props.session.session.readyAt ?? 'Never'}</Descriptions.Item>
@@ -974,7 +1045,7 @@ function PrimaryWhatsAppLinkPanel(props: {
             stale={props.stale}
             canCancel={props.canCancel}
             qrEmptyDescription="Waiting for WhatsApp QR update"
-            successMessage={`${transportProviderLabel(props.provider.providerId)} pairing code requested.`}
+            successMessage={`${providerLabel} pairing code requested.`}
             onCancelLinking={props.onCancelLinking}
             onRefresh={props.onRefresh}
             onRequestPairingCode={props.onRequestPairingCode}
@@ -988,6 +1059,7 @@ function PrimaryWhatsAppLinkPanel(props: {
 function WebFeatureProviderPanel(props: {
   session: WhatsAppSessionLinkState;
   provider: WhatsAppSessionProviderLinkState;
+  transportProviders: TransportProviderMetadata[];
   stale: boolean;
   setupOpen: boolean;
   runtimeBridgeAvailable: boolean;
@@ -1001,7 +1073,8 @@ function WebFeatureProviderPanel(props: {
   onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
 }): ReactElement {
   const provider = props.provider;
-  const providerLabel = transportProviderLabel(provider.providerId);
+  const providerLabel = transportProviderLabel(provider.providerId, props.transportProviders);
+  const effectiveFeatures = provider.effectiveFeatures ?? [];
   return (
     <Card
       title={`${providerLabel} Feature Provider`}
@@ -1011,6 +1084,7 @@ function WebFeatureProviderPanel(props: {
       <Space direction="vertical" size="middle" className="full-width">
         <Descriptions bordered size="small" column={1}>
           <Descriptions.Item label="Provider status">{providerStatusLabel(provider.status)}</Descriptions.Item>
+          <Descriptions.Item label="Routing features">{featureListLabel(effectiveFeatures)}</Descriptions.Item>
           {provider.userWid ? <Descriptions.Item label="WhatsApp WID"><Typography.Text copyable>{provider.userWid}</Typography.Text></Descriptions.Item> : null}
           {provider.authPath ? <Descriptions.Item label="Credential path"><Typography.Text copyable>{provider.authPath}</Typography.Text></Descriptions.Item> : null}
           {provider.message ? <Descriptions.Item label="Detail">{provider.message}</Descriptions.Item> : null}
@@ -1034,7 +1108,7 @@ function WebFeatureProviderPanel(props: {
             <PairingCodeRequestForm
               id={`session:${props.session.session.whatsAppSessionId}:${provider.providerId}:setup`}
               pairingCode={pairingCodeForProvider(props.session.session.pairingCode, provider.providerId)}
-              successMessage={`${transportProviderLabel(provider.providerId)} pairing code requested.`}
+              successMessage={`${transportProviderLabel(provider.providerId, props.transportProviders)} pairing code requested.`}
               onRequestPairingCode={props.onRequestPairingCode}
             />
             <Space wrap>
@@ -1056,7 +1130,7 @@ function WebFeatureProviderPanel(props: {
             stale={props.stale}
             canCancel={props.canCancel}
             qrEmptyDescription="Waiting for WhatsApp QR update"
-            successMessage={`${transportProviderLabel(provider.providerId)} pairing code requested.`}
+            successMessage={`${transportProviderLabel(provider.providerId, props.transportProviders)} pairing code requested.`}
             onCancelLinking={props.onCancelLinking}
             onRefresh={props.onRefresh}
             onRequestPairingCode={props.onRequestPairingCode}
@@ -1710,6 +1784,9 @@ function TransportProviderStatusRow(props: {
   const connectionLabel = component.state === 'idle'
     ? 'on demand'
     : component.connected ? 'connected' : 'not connected';
+  const renderedFeatures = component.role === 'feature' || component.role === 'fallback'
+    ? component.effectiveFeatures ?? []
+    : [];
   return (
     <div className="transport-provider-row">
       <Space direction="vertical" size={2} className="full-width">
@@ -1719,6 +1796,11 @@ function TransportProviderStatusRow(props: {
           <StatusTag value={component.state} positive={['ready', 'mock', 'idle']} negative={['unavailable', 'disconnected']} />
           <StatusTag value={connectionLabel} positive={['connected', 'on demand']} negative={['not connected']} />
         </Space>
+        {renderedFeatures.length ? (
+          <Typography.Text type="secondary">
+            Routing features: {featureListLabel(renderedFeatures)}
+          </Typography.Text>
+        ) : null}
         {component.userWid ? <Typography.Text type="secondary" copyable>{component.userWid}</Typography.Text> : null}
         {component.message ? <Typography.Text type="secondary">{component.message}</Typography.Text> : null}
       </Space>
@@ -1728,10 +1810,38 @@ function TransportProviderStatusRow(props: {
 
 function defaultTransportProviders(): TransportProviderMetadata[] {
   return [
-    { id: 'whatsmeow', label: 'whatsmeow', kind: 'socket', primaryEligible: true, linkable: true, defaultOrder: 10 },
-    { id: 'baileys', label: 'Baileys', kind: 'socket', primaryEligible: true, linkable: true, defaultOrder: 20 },
-    { id: 'web', label: 'WhatsApp Web', kind: 'web', primaryEligible: false, linkable: true, defaultOrder: 100 },
-    { id: 'mock', label: 'Mock', kind: 'mock', primaryEligible: false, linkable: false, defaultOrder: 1000 }
+    {
+      id: 'whatsmeow',
+      label: 'whatsmeow',
+      kind: 'socket',
+      primaryEligible: true,
+      linkable: true,
+      defaultOrder: 10
+    },
+    {
+      id: 'baileys',
+      label: 'Baileys',
+      kind: 'socket',
+      primaryEligible: true,
+      linkable: true,
+      defaultOrder: 20
+    },
+    {
+      id: 'web',
+      label: 'WhatsApp Web',
+      kind: 'web',
+      primaryEligible: false,
+      linkable: true,
+      defaultOrder: 100
+    },
+    {
+      id: 'mock',
+      label: 'Mock',
+      kind: 'mock',
+      primaryEligible: false,
+      linkable: false,
+      defaultOrder: 1000
+    }
   ];
 }
 
@@ -1804,6 +1914,21 @@ function linkableProviderIds(
   transportProviders: TransportProviderMetadata[],
   extraProviderIds: readonly string[] = []
 ): string[] {
+  const extraProviderSet = new Set(extraProviderIds);
+  const providers = orderedLinkableProviderMetadata(primaryProviderId, transportProviders, extraProviderIds);
+  const catalogs = providerCapabilityViews(primaryProviderId, providers);
+  return providers
+    .filter((provider) => provider.id === primaryProviderId ||
+      extraProviderSet.has(provider.id) ||
+      (catalogs.get(provider.id)?.effectiveFeatures?.length ?? 0) > 0)
+    .map((provider) => provider.id);
+}
+
+function orderedLinkableProviderMetadata(
+  primaryProviderId: string,
+  transportProviders: TransportProviderMetadata[],
+  extraProviderIds: readonly string[] = []
+): TransportProviderMetadata[] {
   const providerMap = new Map<string, TransportProviderMetadata>();
   for (const provider of [
     providerMetadataOrDefault(primaryProviderId, transportProviders),
@@ -1815,8 +1940,7 @@ function linkableProviderIds(
     }
   }
   return [...providerMap.values()]
-    .sort((left, right) => compareProviderMetadataForRuntimeOrder(primaryProviderId, left, right))
-    .map((provider) => provider.id);
+    .sort((left, right) => compareProviderMetadataForRuntimeOrder(primaryProviderId, left, right));
 }
 
 function providerMetadataOrDefault(providerId: string, providers: TransportProviderMetadata[]): TransportProviderMetadata {
@@ -1828,6 +1952,82 @@ function providerMetadataOrDefault(providerId: string, providers: TransportProvi
     linkable: providerId !== 'mock',
     defaultOrder: 500
   };
+}
+
+function providerCapabilityView(
+  providerId: string,
+  primaryProviderId: string,
+  role: WhatsAppSessionProviderLinkState['role'],
+  transportProviders: TransportProviderMetadata[]
+): Pick<WhatsAppSessionProviderLinkState, 'capabilities' | 'features' | 'effectiveFeatures' | 'coveredByHigherPriorityFeatures'> {
+  const providers = orderedLinkableProviderMetadata(primaryProviderId, transportProviders, [providerId]);
+  const catalog = providerCapabilityViews(primaryProviderId, providers).get(providerId);
+  if (catalog) {
+    return catalog;
+  }
+  const metadata = providerMetadataOrDefault(providerId, transportProviders);
+  const capabilities = uniqueStrings(metadata.capabilities ?? []);
+  const features = uniqueTransportFeatures(metadata.capabilities ?? []);
+  return {
+    capabilities,
+    features,
+    effectiveFeatures: role === 'primary' ? features : []
+  };
+}
+
+function providerCapabilityViews(
+  primaryProviderId: string,
+  providers: readonly TransportProviderMetadata[]
+): Map<string, Pick<WhatsAppSessionProviderLinkState, 'capabilities' | 'features' | 'effectiveFeatures' | 'coveredByHigherPriorityFeatures'>> {
+  const catalogs = new Map<string, Pick<WhatsAppSessionProviderLinkState, 'capabilities' | 'features' | 'effectiveFeatures' | 'coveredByHigherPriorityFeatures'>>();
+  const coveredFeatures = new Set<string>();
+  for (const provider of providers) {
+    const capabilities = uniqueStrings(provider.capabilities ?? []);
+    const features = uniqueTransportFeatures(provider.capabilities ?? []);
+    if (provider.id === primaryProviderId || provider.kind === 'mock') {
+      catalogs.set(provider.id, {
+        capabilities,
+        features,
+        effectiveFeatures: features
+      });
+    } else {
+      const effectiveFeatures = features.filter((feature) => !coveredFeatures.has(feature));
+      const effectiveSet = new Set(effectiveFeatures);
+      const coveredByHigherPriorityFeatures = features.filter((feature) => !effectiveSet.has(feature));
+      catalogs.set(provider.id, {
+        capabilities,
+        features,
+        effectiveFeatures,
+        coveredByHigherPriorityFeatures
+      });
+    }
+    for (const feature of features) {
+      coveredFeatures.add(feature);
+    }
+  }
+  return catalogs;
+}
+
+function providerShouldRenderAsFeature(provider: WhatsAppSessionProviderLinkState): boolean {
+  return provider.active || Boolean(provider.effectiveFeatures?.length);
+}
+
+function uniqueTransportFeatures(capabilities: readonly string[]): string[] {
+  return uniqueStrings(capabilities).filter((methodName) => !TRANSPORT_LIFECYCLE_METHOD_NAMES.has(methodName));
+}
+
+function uniqueStrings(values: readonly string[]): string[] {
+  return values.filter((value, index, all) => value && all.indexOf(value) === index);
+}
+
+function featureListLabel(features: readonly string[]): string {
+  return features.length ? features.map(featureLabel).join(', ') : 'None';
+}
+
+function featureLabel(methodName: string): string {
+  return methodName
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/^./, (letter) => letter.toUpperCase());
 }
 
 function compareProviderMetadataForRuntimeOrder(
@@ -1908,9 +2108,11 @@ function decorateProviderRole(
   transportProviders: TransportProviderMetadata[]
 ): WhatsAppSessionProviderLinkState {
   const role = provider.providerId === primaryProviderId ? 'primary' : 'feature';
+  const catalog = providerCapabilityView(provider.providerId, primaryProviderId, role, transportProviders);
   return {
     ...provider,
     role,
+    ...catalog,
     message: providerCredentialsMessage(provider.providerId, provider.linked, role, transportProviders)
   };
 }

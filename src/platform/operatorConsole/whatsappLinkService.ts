@@ -18,8 +18,10 @@ import {
   normalizeTransportProviderId,
   orderedRuntimeTransportProviders,
   transportProviderMetadataOrDefault,
-  transportProviderLabel
+  transportProviderLabel,
+  type TransportProviderMetadata
 } from '../transport/providerRegistry';
+import { transportFeatureMethodNames } from '../transport/capabilities';
 
 const PAIRING_CODE_INTERVAL_MS = 180000;
 const LOG_LIMIT_CHARS = 20000;
@@ -896,12 +898,22 @@ function sessionProviderViews(
 }
 
 function providerIdsForSessionView(primaryProviderId: string, activeProviderId: string | undefined): string[] {
+  const catalogs = providerViewCapabilityCatalogs(primaryProviderId, activeProviderId);
+  return orderedProvidersForSessionView(primaryProviderId, activeProviderId).filter((provider) => {
+    if (provider.id === primaryProviderId || provider.id === activeProviderId) {
+      return true;
+    }
+    return (catalogs.get(provider.id)?.effectiveFeatures.length ?? 0) > 0;
+  }).map((provider) => provider.id)
+    .filter((providerId, index, all) => providerId && all.indexOf(providerId) === index);
+}
+
+function orderedProvidersForSessionView(primaryProviderId: string, activeProviderId: string | undefined): TransportProviderMetadata[] {
   return orderedRuntimeTransportProviders(primaryProviderId, [
     transportProviderMetadataOrDefault(primaryProviderId),
     ...BUILTIN_TRANSPORT_PROVIDERS,
     ...(activeProviderId ? [transportProviderMetadataOrDefault(activeProviderId)] : [])
-  ]).map((provider) => provider.id)
-    .filter((providerId, index, all) => providerId && all.indexOf(providerId) === index);
+  ]).filter((provider, index, all) => all.findIndex((entry) => entry.id === provider.id) === index);
 }
 
 function providerIsActive(managed: ManagedSessionLink | undefined, providerId: TransportProviderRuntimeId): boolean {
@@ -931,6 +943,7 @@ function providerView(input: {
   userWid?: string | undefined;
 }): Record<string, unknown> {
   const role = input.providerId === input.primaryProviderId ? 'primary' : 'feature';
+  const catalog = providerViewCapabilityCatalog(input.providerId, input.primaryProviderId, role);
   return {
     providerId: input.providerId,
     role,
@@ -940,10 +953,67 @@ function providerView(input: {
     canLink: input.canLink,
     canRequestPairingCode: input.canRequestPairingCode,
     canUnlink: input.canUnlink,
+    ...catalog,
     ...(input.authPath ? { authPath: input.authPath } : {}),
     ...(input.userWid ? { userWid: input.userWid } : {}),
     message: providerCredentialsMessage(input.providerId, input.linked, role)
   };
+}
+
+function providerViewCapabilityCatalog(
+  providerId: TransportProviderRuntimeId,
+  primaryProviderId: PrimaryTransportProviderId,
+  role: 'primary' | 'feature'
+): {
+  capabilities: string[];
+  features: string[];
+  effectiveFeatures: string[];
+  coveredByHigherPriorityFeatures?: string[] | undefined;
+} {
+  return providerViewCapabilityCatalogs(primaryProviderId, providerId).get(providerId) ?? {
+    capabilities: [],
+    features: [],
+    effectiveFeatures: role === 'primary' ? transportFeatureMethodNames(transportProviderMetadataOrDefault(providerId).capabilities) : []
+  };
+}
+
+function providerViewCapabilityCatalogs(
+  primaryProviderId: PrimaryTransportProviderId,
+  activeProviderId: TransportProviderRuntimeId | undefined
+): Map<string, {
+  capabilities: string[];
+  features: string[];
+  effectiveFeatures: string[];
+  coveredByHigherPriorityFeatures?: string[] | undefined;
+}> {
+  const catalogs = new Map<string, {
+    capabilities: string[];
+    features: string[];
+    effectiveFeatures: string[];
+    coveredByHigherPriorityFeatures?: string[] | undefined;
+  }>();
+  const coveredFeatures = new Set<string>();
+  for (const provider of orderedProvidersForSessionView(primaryProviderId, activeProviderId)) {
+    const capabilities = [...provider.capabilities];
+    const features = transportFeatureMethodNames(provider.capabilities);
+    if (provider.id === primaryProviderId || provider.kind === 'mock') {
+      catalogs.set(provider.id, { capabilities, features, effectiveFeatures: features });
+    } else {
+      const effectiveFeatures = features.filter((methodName) => !coveredFeatures.has(methodName));
+      const effectiveSet = new Set(effectiveFeatures);
+      const coveredByHigherPriorityFeatures = features.filter((methodName) => !effectiveSet.has(methodName));
+      catalogs.set(provider.id, {
+        capabilities,
+        features,
+        effectiveFeatures,
+        ...(coveredByHigherPriorityFeatures.length ? { coveredByHigherPriorityFeatures } : {})
+      });
+    }
+    for (const feature of features) {
+      coveredFeatures.add(feature);
+    }
+  }
+  return catalogs;
 }
 
 function providerCredentialsMessage(providerId: TransportProviderRuntimeId, linked: boolean, role: 'primary' | 'feature'): string {

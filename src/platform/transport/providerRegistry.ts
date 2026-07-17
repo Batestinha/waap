@@ -1,3 +1,11 @@
+import {
+  BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES,
+  TRANSPORT_METHOD_NAMES,
+  WEB_FEATURE_TRANSPORT_METHOD_NAMES,
+  WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES,
+  type TransportMethodName
+} from './capabilities';
+
 export type TransportProviderKind = 'mock' | 'socket' | 'web' | 'feature';
 
 export interface TransportProviderMetadata {
@@ -7,6 +15,7 @@ export interface TransportProviderMetadata {
   primaryEligible: boolean;
   linkable: boolean;
   defaultOrder: number;
+  capabilities: readonly TransportMethodName[];
 }
 
 export const DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID = 'whatsmeow';
@@ -18,7 +27,8 @@ export const BUILTIN_TRANSPORT_PROVIDERS = [
     kind: 'socket',
     primaryEligible: true,
     linkable: true,
-    defaultOrder: 10
+    defaultOrder: 10,
+    capabilities: WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES
   },
   {
     id: 'baileys',
@@ -26,7 +36,8 @@ export const BUILTIN_TRANSPORT_PROVIDERS = [
     kind: 'socket',
     primaryEligible: true,
     linkable: true,
-    defaultOrder: 20
+    defaultOrder: 20,
+    capabilities: BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES
   },
   {
     id: 'web',
@@ -34,7 +45,8 @@ export const BUILTIN_TRANSPORT_PROVIDERS = [
     kind: 'web',
     primaryEligible: false,
     linkable: true,
-    defaultOrder: 100
+    defaultOrder: 100,
+    capabilities: WEB_FEATURE_TRANSPORT_METHOD_NAMES
   },
   {
     id: 'mock',
@@ -42,7 +54,8 @@ export const BUILTIN_TRANSPORT_PROVIDERS = [
     kind: 'mock',
     primaryEligible: false,
     linkable: false,
-    defaultOrder: 1000
+    defaultOrder: 1000,
+    capabilities: TRANSPORT_METHOD_NAMES
   }
 ] as const satisfies readonly TransportProviderMetadata[];
 
@@ -57,8 +70,13 @@ export function transportProviderMetadataOrDefault(providerId: string): Transpor
     kind: isPrimaryEligibleTransportProviderId(providerId) ? 'socket' : 'feature',
     primaryEligible: isPrimaryEligibleTransportProviderId(providerId),
     linkable: true,
-    defaultOrder: 500
+    defaultOrder: 500,
+    capabilities: []
   };
+}
+
+export function transportProviderCapabilities(providerId: string): readonly TransportMethodName[] {
+  return transportProviderMetadata(providerId)?.capabilities ?? [];
 }
 
 export function transportProviderLabel(providerId: string): string {

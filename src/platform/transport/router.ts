@@ -11,6 +11,8 @@ import type {
 import {
   OPTIONAL_TRANSPORT_METHOD_NAME_SET,
   TRANSPORT_METHOD_NAME_SET,
+  sortedTransportMethodNames,
+  transportFeatureMethodNames,
   type TransportMethodName,
   type TransportProviderId
 } from './capabilities';
@@ -23,7 +25,6 @@ import {
   type TransportProviderKind,
   type TransportProviderMetadata
 } from './providerRegistry';
-import { isTransportProviderUnavailableError } from './transportErrors';
 import { logger } from '../logging/logger';
 
 export type TransportProviderEventMode = 'full' | 'silent';
@@ -138,8 +139,9 @@ class TransportRouterCore {
   }
 
   async getTransportStatus(): Promise<TransportStatusSnapshot> {
+    const catalogs = this.providerStatusCatalogs();
     const unorderedComponents = await Promise.all(
-      this.providers.map((provider, index) => this.providerStatus(provider, index))
+      this.providers.map((provider, index) => this.providerStatus(provider, index, catalogs.get(provider)))
     );
     const components = unorderedComponents
       .map((component, index) => ({ component, provider: this.providers[index]!, index }))
@@ -186,30 +188,12 @@ class TransportRouterCore {
     if (methodName === 'stop') {
       return this.stop();
     }
-    const providers = this.providersFor(methodName);
-    if (providers.length === 0) {
+    const provider = this.providerFor(methodName);
+    if (!provider) {
       throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
     }
-    let unavailableError: unknown;
-    for (const provider of providers) {
-      const method = provider.adapter[methodName];
-      if (typeof method !== 'function') {
-        continue;
-      }
-      try {
-        const index = this.providers.indexOf(provider);
-        return await this.invokeProviderMethod(provider, index, methodName, args);
-      } catch (error) {
-        if (!isTransportProviderUnavailableError(error)) {
-          throw error;
-        }
-        unavailableError = error;
-      }
-    }
-    if (unavailableError) {
-      throw unavailableError;
-    }
-    throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
+    const index = this.providers.indexOf(provider);
+    return this.invokeProviderMethod(provider, index, methodName, args);
   }
 
   private providerFor(methodName: TransportMethodName): TransportProviderBinding | undefined {
@@ -236,8 +220,17 @@ class TransportRouterCore {
       .map(({ provider }) => provider);
   }
 
-  private async providerStatus(provider: TransportProviderBinding, index: number): Promise<TransportProviderStatus> {
+  private async providerStatus(
+    provider: TransportProviderBinding,
+    index: number,
+    catalog: Pick<TransportProviderStatus, 'capabilities' | 'features' | 'effectiveFeatures' | 'coveredByHigherPriorityFeatures'> | undefined
+  ): Promise<TransportProviderStatus> {
     const role = this.providerRole(provider, index);
+    const providerCatalog = catalog ?? {
+      capabilities: sortedTransportMethodNames(provider.capabilities),
+      features: transportFeatureMethodNames(provider.capabilities),
+      effectiveFeatures: transportFeatureMethodNames(provider.capabilities)
+    };
     if (this.shouldStartLazily(provider, index) && !this.startedProviders.includes(provider)) {
       return {
         providerId: provider.id as TransportProviderRuntimeId,
@@ -245,6 +238,7 @@ class TransportRouterCore {
         ready: false,
         connected: false,
         state: 'idle',
+        ...providerCatalog,
         message: `${provider.id} feature provider is idle and starts on demand.`
       };
     }
@@ -255,7 +249,8 @@ class TransportRouterCore {
         return {
           ...component,
           providerId: provider.id as TransportProviderRuntimeId,
-          role
+          role,
+          ...providerCatalog
         };
       }
     } catch (error) {
@@ -265,6 +260,7 @@ class TransportRouterCore {
         ready: false,
         connected: false,
         state: 'unavailable',
+        ...providerCatalog,
         message: error instanceof Error ? error.message : String(error)
       };
     }
@@ -274,8 +270,58 @@ class TransportRouterCore {
       ready: false,
       connected: this.startedProviders.includes(provider),
       state: this.startedProviders.includes(provider) ? 'starting' : 'disconnected',
+      ...providerCatalog,
       message: `${provider.id} transport status is not available.`
     };
+  }
+
+  private providerStatusCatalogs(): Map<
+    TransportProviderBinding,
+    Pick<TransportProviderStatus, 'capabilities' | 'features' | 'effectiveFeatures' | 'coveredByHigherPriorityFeatures'>
+  > {
+    const catalogs = new Map<
+      TransportProviderBinding,
+      Pick<TransportProviderStatus, 'capabilities' | 'features' | 'effectiveFeatures' | 'coveredByHigherPriorityFeatures'>
+    >();
+    if (this.mode !== 'hybrid') {
+      for (const provider of this.providers) {
+        const capabilities = sortedTransportMethodNames(provider.capabilities);
+        const features = transportFeatureMethodNames(capabilities);
+        catalogs.set(provider, {
+          capabilities,
+          features,
+          effectiveFeatures: features
+        });
+      }
+      return catalogs;
+    }
+    const coveredFeatures = new Set<TransportMethodName>();
+    for (const { provider, index } of this.orderedProviderEntries()) {
+      const role = this.providerRole(provider, index);
+      const capabilities = sortedTransportMethodNames(provider.capabilities);
+      const features = transportFeatureMethodNames(capabilities);
+      if (role === 'primary' || role === 'mock') {
+        catalogs.set(provider, {
+          capabilities,
+          features,
+          effectiveFeatures: features
+        });
+      } else {
+        const effectiveFeatures = features.filter((methodName) => !coveredFeatures.has(methodName));
+        const effectiveSet = new Set(effectiveFeatures);
+        const coveredByHigherPriorityFeatures = features.filter((methodName) => !effectiveSet.has(methodName));
+        catalogs.set(provider, {
+          capabilities,
+          features,
+          effectiveFeatures,
+          coveredByHigherPriorityFeatures
+        });
+      }
+      for (const methodName of features) {
+        coveredFeatures.add(methodName);
+      }
+    }
+    return catalogs;
   }
 
   private providerRole(provider: TransportProviderBinding, index: number): TransportProviderRole {
@@ -520,6 +566,7 @@ function providerMetadataForBinding(provider: TransportProviderBinding): Transpo
     kind,
     primaryEligible: providerPrimaryEligible(provider),
     linkable: provider.linkable ?? provider.id !== 'mock',
-    defaultOrder: provider.defaultOrder ?? transportProviderDefaultOrder(provider.id)
+    defaultOrder: provider.defaultOrder ?? transportProviderDefaultOrder(provider.id),
+    capabilities: sortedTransportMethodNames(provider.capabilities)
   };
 }

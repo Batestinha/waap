@@ -7,8 +7,10 @@ import {
   BUILTIN_TRANSPORT_PROVIDERS,
   orderedRuntimeTransportProviders,
   transportProviderLabel,
-  transportProviderMetadataOrDefault
+  transportProviderMetadataOrDefault,
+  type TransportProviderMetadata
 } from '../../platform/transport/providerRegistry';
+import { transportFeatureMethodNames } from '../../platform/transport/capabilities';
 
 const runtimeActionParamsSchema = z.object({
   actionId: z.string().min(1)
@@ -140,18 +142,21 @@ export function defaultTransportStatus(config: AppConfig): TransportStatusSnapsh
   if (mode === 'hybrid') {
     const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
     const providers = defaultProviderOrder(primaryProviderId);
+    const catalogs = defaultProviderStatusCatalogs(providers, primaryProviderId);
     return {
       mode,
       fallbackActive: false,
-      components: providers.map((providerId) => {
-        const primary = providerId === primaryProviderId;
+      components: providers.map((provider) => {
+        const primary = provider.id === primaryProviderId;
+        const catalog = catalogs.get(provider.id) ?? defaultProviderStatusCatalog(provider);
         return {
-          providerId,
+          providerId: provider.id,
           role: primary ? 'primary' as const : 'feature' as const,
           ready: false,
           connected: false,
           state: primary ? 'starting' as const : 'idle' as const,
-          ...(primary ? {} : { message: `${transportProviderLabel(providerId)} feature provider is idle and starts on demand.` })
+          ...catalog,
+          ...(primary ? {} : { message: `${transportProviderLabel(provider.id)} feature provider is idle and starts on demand.` })
         };
       })
     };
@@ -166,18 +171,62 @@ export function defaultTransportStatus(config: AppConfig): TransportStatusSnapsh
         role: 'mock',
         ready: true,
         connected: true,
-        state: 'mock'
+        state: 'mock',
+        capabilities: [...transportProviderMetadataOrDefault('mock').capabilities],
+        features: transportFeatureMethodNames(transportProviderMetadataOrDefault('mock').capabilities),
+        effectiveFeatures: transportFeatureMethodNames(transportProviderMetadataOrDefault('mock').capabilities)
       }
     ]
   };
 }
 
-function defaultProviderOrder(primaryProviderId: string): string[] {
+function defaultProviderOrder(primaryProviderId: string): TransportProviderMetadata[] {
   return orderedRuntimeTransportProviders(primaryProviderId, [
     transportProviderMetadataOrDefault(primaryProviderId),
     ...BUILTIN_TRANSPORT_PROVIDERS
-  ]).map((provider) => provider.id)
-    .filter((providerId, index, all) => all.indexOf(providerId) === index);
+  ]).filter((provider, index, all) => all.findIndex((entry) => entry.id === provider.id) === index);
+}
+
+function defaultProviderStatusCatalog(
+  provider: TransportProviderMetadata
+): {
+  capabilities: string[];
+  features: string[];
+  effectiveFeatures: string[];
+  coveredByHigherPriorityFeatures?: string[] | undefined;
+} {
+  const capabilities = [...provider.capabilities];
+  const features = transportFeatureMethodNames(provider.capabilities);
+  return { capabilities, features, effectiveFeatures: features };
+}
+
+function defaultProviderStatusCatalogs(
+  providers: readonly TransportProviderMetadata[],
+  primaryProviderId: string
+): Map<string, ReturnType<typeof defaultProviderStatusCatalog>> {
+  const catalogs = new Map<string, ReturnType<typeof defaultProviderStatusCatalog>>();
+  const coveredFeatures = new Set<string>();
+  for (const provider of providers) {
+    const capabilities = [...provider.capabilities];
+    const features = transportFeatureMethodNames(provider.capabilities);
+    if (provider.id === primaryProviderId || provider.kind === 'mock') {
+      catalogs.set(provider.id, { capabilities, features, effectiveFeatures: features });
+    } else {
+      const effectiveFeatures = features.filter((methodName) => !coveredFeatures.has(methodName));
+      const effectiveSet = new Set(effectiveFeatures);
+      const coveredByHigherPriorityFeatures = features.filter((methodName) => !effectiveSet.has(methodName));
+      catalogs.set(provider.id, {
+        capabilities,
+        features,
+        effectiveFeatures,
+        ...(coveredByHigherPriorityFeatures.length ? { coveredByHigherPriorityFeatures } : {})
+      });
+    }
+    for (const feature of features) {
+      coveredFeatures.add(feature);
+    }
+  }
+  return catalogs;
 }
 
 function assertInternalAdminRequest(request: FastifyRequest, config: AppConfig): void {

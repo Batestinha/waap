@@ -192,6 +192,16 @@ describe('app server runtime admin actions', () => {
         ]
       }
     });
+    const baileys = status.transport.components.find((component) => component.providerId === 'baileys');
+    const web = status.transport.components.find((component) => component.providerId === 'web');
+    expect(baileys?.features).toContain('sendText');
+    expect(baileys?.effectiveFeatures).toContain('setGroupMemberTag');
+    expect(baileys?.effectiveFeatures).not.toContain('sendText');
+    expect(web?.effectiveFeatures).toContain('canSendGroupHistoryBundle');
+    expect(web?.effectiveFeatures).toContain('getPrivateProbeStatuses');
+    expect(web?.effectiveFeatures).not.toContain('setGroupMemberTag');
+    expect(web?.effectiveFeatures).not.toContain('pinMessage');
+    expect(web?.effectiveFeatures).not.toContain('getPollVotes');
   });
 
   it('describes Baileys as primary when configured as the socket owner', () => {
@@ -223,6 +233,11 @@ describe('app server runtime admin actions', () => {
         ]
       }
     });
+    const whatsmeow = status.transport.components.find((component) => component.providerId === 'whatsmeow');
+    const web = status.transport.components.find((component) => component.providerId === 'web');
+    expect(whatsmeow?.effectiveFeatures).toContain('syncChatHistory');
+    expect(whatsmeow?.effectiveFeatures).not.toContain('sendText');
+    expect(web?.effectiveFeatures).toContain('getPrivateProbeStatuses');
   });
 
   it('describes a custom provider id as primary when configured as the socket owner', () => {

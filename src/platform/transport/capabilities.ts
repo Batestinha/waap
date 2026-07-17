@@ -74,6 +74,11 @@ export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
   'getQuotedMessageChain'
 ] as const satisfies readonly TransportMethodName[];
 
+export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
+  'start',
+  'stop'
+] as const satisfies readonly TransportMethodName[];
+
 export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'start',
   'stop',
@@ -302,6 +307,7 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
 
 export const TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(TRANSPORT_METHOD_NAMES);
 export const OPTIONAL_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(OPTIONAL_TRANSPORT_METHOD_NAMES);
+export const TRANSPORT_LIFECYCLE_METHOD_NAME_SET = new Set<TransportMethodName>(TRANSPORT_LIFECYCLE_METHOD_NAMES);
 export const WEB_FEATURE_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WEB_FEATURE_TRANSPORT_METHOD_NAMES);
 export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES);
@@ -311,4 +317,23 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAME_SET = new Set<TransportMetho
 
 export function transportCapabilitySet(methods: readonly TransportMethodName[]): ReadonlySet<TransportMethodName> {
   return new Set(methods);
+}
+
+export function sortedTransportMethodNames(methods: Iterable<TransportMethodName>): TransportMethodName[] {
+  const methodSet = new Set(methods);
+  return TRANSPORT_METHOD_NAMES.filter((methodName) => methodSet.has(methodName));
+}
+
+export function transportFeatureMethodNames(methods: Iterable<TransportMethodName>): TransportMethodName[] {
+  return sortedTransportMethodNames(methods)
+    .filter((methodName) => !TRANSPORT_LIFECYCLE_METHOD_NAME_SET.has(methodName));
+}
+
+export function transportCapabilityGap(
+  methods: Iterable<TransportMethodName>,
+  coveredMethods: Iterable<TransportMethodName>
+): TransportMethodName[] {
+  const coveredSet = new Set(coveredMethods);
+  return transportFeatureMethodNames(methods)
+    .filter((methodName) => !coveredSet.has(methodName));
 }

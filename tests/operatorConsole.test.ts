@@ -1082,7 +1082,9 @@ describe('operator console', () => {
     expect(app).toContain('saved auth');
     expect(app).toContain('/providers/${providerId}');
     expect(app).toContain('No WhatsApp WID is bound, so deletion happens immediately.');
-    expect(app).toContain('waiting for scan');
+    expect(app).toContain('Provider Routing');
+    expect(app).toContain('Primary socket provider');
+    expect(app).toContain('Waiting for WhatsApp QR update');
     expect(app).not.toContain("data.account.wid ?? 'Unlinked'");
     expect(app).toContain('Request code');
     expect(app).toContain('Forget account');
@@ -3452,6 +3454,14 @@ function hybridFeatureTransportStatus() {
         connected: false,
         state: 'idle' as const,
         message: 'web feature provider is idle and starts on demand.'
+      },
+      {
+        providerId: 'whatsapp-rust' as const,
+        role: 'feature' as const,
+        ready: false,
+        connected: false,
+        state: 'idle' as const,
+        message: 'whatsapp-rust feature provider is idle and starts on demand.'
       }
     ]
   };

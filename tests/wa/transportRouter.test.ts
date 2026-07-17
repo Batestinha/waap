@@ -191,6 +191,42 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
+  it('does not try lower-ranked providers after selecting a catalogued feature provider', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const secondarySocket = new RecordingTransport('secondary@mock', { unavailableSetGroupMemberTag: true });
+    const webFeatures = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        kind: 'web',
+        primaryEligible: false,
+        eventMode: 'silent'
+      },
+      {
+        id: 'whatsapp-rust',
+        adapter: secondarySocket,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
+        kind: 'socket',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await expect(transport.setGroupMemberTag('chat@g.us', 'speaker')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+
+    expect(primary.calls).toEqual([]);
+    expect(secondarySocket.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
+    expect(webFeatures.calls).toEqual([]);
+  });
+
+
   it('does not fall back from real provider operation errors', async () => {
     const primary = new RecordingTransport('primary@mock', { sendTextError: new Error('send failed') });
     const webFeatures = new RecordingTransport('web@mock');
@@ -295,8 +331,8 @@ describe('createTransportRouter', () => {
       activeProviderId: 'whatsmeow',
       fallbackActive: false,
       components: [
-        { providerId: 'whatsmeow', role: 'primary', ready: true, connected: true },
-        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'idle' }
+        { providerId: 'whatsmeow', role: 'primary', ready: true, connected: true, features: ['sendText'], effectiveFeatures: ['sendText'] },
+        { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'idle', features: ['setGroupMemberTag'], effectiveFeatures: ['setGroupMemberTag'] }
       ]
     });
 
@@ -309,8 +345,8 @@ describe('createTransportRouter', () => {
       activeProviderId: 'whatsmeow',
       fallbackActive: false,
       components: [
-        { providerId: 'whatsmeow', role: 'primary', ready: true, connected: true },
-        { providerId: 'web', role: 'feature', ready: true, connected: true }
+        { providerId: 'whatsmeow', role: 'primary', ready: true, connected: true, features: ['sendText'], effectiveFeatures: ['sendText'] },
+        { providerId: 'web', role: 'feature', ready: true, connected: true, features: ['setGroupMemberTag'], effectiveFeatures: ['setGroupMemberTag'] }
       ]
     });
   });
@@ -415,8 +451,8 @@ describe('createTransportRouter', () => {
       activeProviderId: 'wppconnect',
       components: [
         { providerId: 'wppconnect', role: 'primary', ready: true },
-        { providerId: 'whatsapp-rust', role: 'feature', ready: true },
-        { providerId: 'web', role: 'feature', ready: false, state: 'idle' }
+        { providerId: 'whatsapp-rust', role: 'feature', ready: true, effectiveFeatures: ['setGroupMemberTag'] },
+        { providerId: 'web', role: 'feature', ready: false, state: 'idle', effectiveFeatures: [] }
       ]
     });
   });
@@ -582,6 +618,7 @@ describe('createTransportRouter', () => {
 
 interface RecordingTransportOptions {
   unavailableSendText?: boolean | undefined;
+  unavailableSetGroupMemberTag?: boolean | undefined;
   sendTextError?: Error | undefined;
   statusProviderId?: TransportProviderRuntimeId | undefined;
   transportReady?: boolean | undefined;
@@ -657,6 +694,9 @@ class RecordingTransport extends MockTransportAdapter {
 
   override async setGroupMemberTag(chatId: string, tag: string): Promise<void> {
     this.calls.push(`setGroupMemberTag:${chatId}:${tag}`);
+    if (this.options.unavailableSetGroupMemberTag) {
+      throw new TransportProviderUnavailableError('whatsapp-rust', 'not paired');
+    }
     return super.setGroupMemberTag(chatId, tag);
   }
 }
