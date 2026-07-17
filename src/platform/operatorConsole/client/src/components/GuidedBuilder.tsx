@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, ReactElement, ReactNode } from 'react';
+import type { ClipboardEvent, KeyboardEvent, MouseEvent, ReactElement, ReactNode } from 'react';
 import { useLayoutEffect, useRef } from 'react';
 import { Button, Typography } from 'antd';
 
@@ -113,6 +113,16 @@ export function BuilderTokenTemplateInput(props: {
     removeTokenChip(chip);
   };
   const onEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const editor = editorRef.current;
+      if (editor && props.multiline) {
+        insertLineBreak(editor, currentEditorRange(editor) ?? rangeRef.current);
+        props.onChange(templateStringFromEditor(editor));
+        rememberSelection();
+      }
+      return;
+    }
     if (event.key !== 'Backspace' && event.key !== 'Delete') {
       return;
     }
@@ -122,6 +132,16 @@ export function BuilderTokenTemplateInput(props: {
     }
     event.preventDefault();
     removeTokenChip(chip);
+  };
+  const onEditorPaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    const editor = editorRef.current;
+    if (!editor) {
+      return;
+    }
+    event.preventDefault();
+    insertPlainText(editor, event.clipboardData.getData('text/plain'), currentEditorRange(editor) ?? rangeRef.current);
+    props.onChange(templateStringFromEditor(editor));
+    rememberSelection();
   };
 
   const insertToken = (token: string) => {
@@ -165,6 +185,7 @@ export function BuilderTokenTemplateInput(props: {
         onKeyDown={onEditorKeyDown}
         onKeyUp={rememberSelection}
         onMouseUp={rememberSelection}
+        onPaste={onEditorPaste}
       />
       <div className="guided-token-palette">
         {props.variables.map((variable) => (
@@ -191,15 +212,15 @@ function renderTemplateEditorHtml(value: string, variables: BuilderTemplateVaria
   for (const match of value.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
     const start = match.index ?? 0;
     const token = match[1] ?? '';
-    parts.push(escapeHtml(value.slice(index, start)));
+    appendEscapedTemplateText(parts, value.slice(index, start));
     if (known.has(token)) {
       parts.push(`<span class="guided-template-chip" contenteditable="false" data-token="${escapeHtml(token)}" title="Remove token">{${escapeHtml(token)}}</span>${TOKEN_CARET_BOUNDARY}`);
     } else {
-      parts.push(escapeHtml(match[0]));
+      appendEscapedTemplateText(parts, match[0]);
     }
     index = start + match[0].length;
   }
-  parts.push(escapeHtml(value.slice(index)));
+  appendEscapedTemplateText(parts, value.slice(index));
   return parts.join('') || '<br>';
 }
 
@@ -238,13 +259,7 @@ function currentEditorRange(editor: HTMLElement): Range | null {
 
 function insertTokenChip(editor: HTMLElement, token: string, savedRange: Range | null): void {
   const selection = window.getSelection();
-  const range = savedRange && editor.contains(savedRange.commonAncestorContainer)
-    ? savedRange.cloneRange()
-    : document.createRange();
-  if (!savedRange || !editor.contains(savedRange.commonAncestorContainer)) {
-    range.selectNodeContents(editor);
-    range.collapse(false);
-  }
+  const range = editorRangeOrEnd(editor, savedRange);
   const chip = document.createElement('span');
   chip.className = 'guided-template-chip';
   chip.contentEditable = 'false';
@@ -260,6 +275,44 @@ function insertTokenChip(editor: HTMLElement, token: string, savedRange: Range |
   range.collapse(true);
   selection?.removeAllRanges();
   selection?.addRange(range);
+}
+
+function insertPlainText(editor: HTMLElement, text: string, savedRange: Range | null): void {
+  const selection = window.getSelection();
+  const range = editorRangeOrEnd(editor, savedRange);
+  range.deleteContents();
+  const node = document.createTextNode(text.replace(/\r\n?/g, '\n'));
+  range.insertNode(node);
+  range.setStart(node, node.data.length);
+  range.collapse(true);
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function insertLineBreak(editor: HTMLElement, savedRange: Range | null): void {
+  const selection = window.getSelection();
+  const range = editorRangeOrEnd(editor, savedRange);
+  range.deleteContents();
+  const br = document.createElement('br');
+  const marker = document.createTextNode('');
+  const fragment = document.createDocumentFragment();
+  fragment.append(br, marker);
+  range.insertNode(fragment);
+  range.setStart(marker, 0);
+  range.collapse(true);
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function editorRangeOrEnd(editor: HTMLElement, savedRange: Range | null): Range {
+  const range = savedRange && editor.contains(savedRange.commonAncestorContainer)
+    ? savedRange.cloneRange()
+    : document.createRange();
+  if (!savedRange || !editor.contains(savedRange.commonAncestorContainer)) {
+    range.selectNodeContents(editor);
+    range.collapse(false);
+  }
+  return range;
 }
 
 function adjacentTokenChip(editor: HTMLElement | null, key: 'Backspace' | 'Delete'): HTMLElement | undefined {
@@ -346,6 +399,18 @@ function isOnlyTokenCaretBoundaries(value: string): boolean {
 
 function stripTokenCaretBoundaries(value: string): string {
   return value.replaceAll(TOKEN_CARET_BOUNDARY, '');
+}
+
+function appendEscapedTemplateText(parts: string[], value: string): void {
+  const lines = value.split('\n');
+  lines.forEach((line, index) => {
+    if (index > 0) {
+      parts.push('<br>');
+    }
+    if (line) {
+      parts.push(escapeHtml(line));
+    }
+  });
 }
 
 function escapeHtml(value: string): string {
