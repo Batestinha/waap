@@ -171,30 +171,21 @@ export class BaileysAdapter implements TransportAdapter {
     let socket = await this.requirePairingSocket();
     let code: string;
     try {
-      code = await socket.requestPairingCode(normalizedPhoneNumber);
+      code = await this.requestPairingCodeOnSocket(socket, normalizedPhoneNumber);
     } catch (error) {
       if (!isConnectionClosedError(error)) {
         throw error;
       }
-      const recoveredCode = await this.pendingPairingCode();
-      if (recoveredCode) {
-        code = recoveredCode;
-        await this.handlers.onPairingCode?.(code, 'baileys');
-        return code;
-      }
       await this.restartSocketForPairing();
       socket = this.requireSocket();
       try {
-        code = await socket.requestPairingCode(normalizedPhoneNumber);
+        code = await this.requestPairingCodeOnSocket(socket, normalizedPhoneNumber);
       } catch (retryError) {
         if (!isConnectionClosedError(retryError)) {
           throw retryError;
         }
-        const retryRecoveredCode = await this.pendingPairingCode();
-        if (!retryRecoveredCode) {
-          throw retryError;
-        }
-        code = retryRecoveredCode;
+        await this.resetUnregisteredAuthForPairing();
+        throw new Error('Baileys connection closed before WhatsApp accepted the pairing code. Try requesting a new code.');
       }
     }
     await this.handlers.onPairingCode?.(code, 'baileys');
@@ -617,6 +608,11 @@ export class BaileysAdapter implements TransportAdapter {
     return this.requireSocket();
   }
 
+  private async requestPairingCodeOnSocket(socket: WASocket, phoneNumber: string): Promise<string> {
+    await socket.waitForSocketOpen();
+    return socket.requestPairingCode(phoneNumber);
+  }
+
   private async restartSocketForPairing(): Promise<void> {
     try {
       await this.stop();
@@ -634,10 +630,6 @@ export class BaileysAdapter implements TransportAdapter {
     }
     await rm(this.authPath, { recursive: true, force: true });
     await mkdir(this.authPath, { recursive: true });
-  }
-
-  private async pendingPairingCode(): Promise<string | undefined> {
-    return baileysPendingPairingCode(this.authPath);
   }
 
   private async requireReadySocket(): Promise<WASocket> {
@@ -1092,19 +1084,6 @@ async function baileysAuthRegistrationStatus(authPath: string): Promise<'registe
       return 'missing';
     }
     return 'invalid';
-  }
-}
-
-async function baileysPendingPairingCode(authPath: string): Promise<string | undefined> {
-  try {
-    const creds = JSON.parse(await readFile(join(authPath, 'creds.json'), 'utf8')) as unknown;
-    if (!isRecord(creds) || creds.registered === true || typeof creds.pairingCode !== 'string') {
-      return undefined;
-    }
-    const pairingCode = creds.pairingCode.trim();
-    return pairingCode || undefined;
-  } catch {
-    return undefined;
   }
 }
 

@@ -46,7 +46,7 @@ describe('BaileysAdapter', () => {
     });
   });
 
-  it('returns a pairing code persisted before a Baileys connection-closed error', async () => {
+  it('does not return a locally persisted code after a Baileys connection-closed error', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const seenAuthState: Array<{ exists: boolean; registered?: unknown }> = [];
     const baileys = fakeBaileysModule(seenAuthState, {
@@ -65,9 +65,12 @@ describe('BaileysAdapter', () => {
     const onPairingCode = vi.fn();
     await adapter.start({ onPairingCode });
 
-    await expect(adapter.requestPairingCode('+351 912 345 678')).resolves.toBe('WXYZ1234');
+    await expect(adapter.requestPairingCode('+351 912 345 678')).rejects.toThrow(
+      'Baileys connection closed before WhatsApp accepted the pairing code'
+    );
 
-    expect(onPairingCode).toHaveBeenCalledWith('WXYZ1234', 'baileys');
+    expect(onPairingCode).not.toHaveBeenCalled();
+    expect(existsSync(path.join(authPath, 'creds.json'))).toBe(false);
   });
 });
 
@@ -93,6 +96,7 @@ function fakeBaileysModule(
     makeWASocket: vi.fn(() => ({
       ev: { on: vi.fn() },
       end: vi.fn(async () => undefined),
+      waitForSocketOpen: vi.fn(async () => undefined),
       requestPairingCode: vi.fn(options.requestPairingCode ?? (async () => 'ABCD1234'))
     }))
   } as never;
