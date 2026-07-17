@@ -2097,6 +2097,10 @@ describe('operator console', () => {
     expect(guidedBuilder).toContain('setSelectionRange');
     expect(builderHost).toContain('Response Classes');
     expect(builderHost).toContain('Poll Options');
+    expect(builderHost).toContain('Poll Vote Counting');
+    expect(builderHost).toContain('Counts as going');
+    expect(builderHost).toContain('Counts as not going');
+    expect(builderHost).toContain('eventPollOptionSelectOptions');
     expect(app).not.toContain("props.pluginId === 'official.community-events'");
     expect(app).not.toContain("props.pluginId === 'official.nl-assistant'");
     expect(eventsControls).toContain("builderId: 'official.community-events.event-profiles.v1'");

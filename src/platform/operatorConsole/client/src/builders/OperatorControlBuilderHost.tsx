@@ -10,7 +10,7 @@ import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
-import { SchemaForm, StringListInput } from '../components/SchemaForm';
+import { SchemaForm, StringListInput, type StringListInputOption } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
@@ -1594,6 +1594,7 @@ function OfficialEventsProfileBuilder(props: {
               options={draft.poll.options}
               responseClasses={draft.poll.responseClasses}
               onChange={(options) => updatePoll({ options })}
+              onCountingChange={(options, responseClasses) => updatePoll({ options, responseClasses })}
             />
 
             <BuilderSection title="Unplanned Events">
@@ -2172,6 +2173,7 @@ function EventsOptionBuilder(props: {
   options: EventsOptionDraft[];
   responseClasses: EventsResponseClassDraft[];
   onChange: (options: EventsOptionDraft[]) => void;
+  onCountingChange: (options: EventsOptionDraft[], responseClasses: EventsResponseClassDraft[]) => void;
 }): ReactElement {
   const responseClassOptions = props.responseClasses.map((responseClass) => ({ value: responseClass.id, label: responseClass.label || responseClass.id }));
   const defaultResponseClassId = props.responseClasses[0]?.id ?? '';
@@ -2179,42 +2181,102 @@ function EventsOptionBuilder(props: {
     props.onChange(props.options.map((option, optionIndex) => optionIndex === index ? { ...option, ...patch } : option));
   };
   return (
-    <BuilderSection
-      title="Poll Options"
-      extra={
-        <Button
-          icon={<Plus size={15} />}
-          onClick={() => props.onChange([...props.options, {
-            id: uniqueDraftId(props.options, 'option', 'id'),
-            label: 'Option',
-            responseClassId: defaultResponseClassId
-          }])}
-        >
-          Add option
-        </Button>
+    <>
+      <BuilderSection
+        title="Poll Options"
+        extra={
+          <Button
+            icon={<Plus size={15} />}
+            onClick={() => props.onChange([...props.options, {
+              id: uniqueDraftId(props.options, 'option', 'id'),
+              label: 'Option',
+              responseClassId: defaultResponseClassId
+            }])}
+          >
+            Add option
+          </Button>
+        }
+      >
+        <BuilderItemList>
+          {props.options.map((option, index) => (
+            <BuilderItemCard key={`${index}-${option.id}`}>
+              <div className="guided-builder-grid events-row-grid">
+                <label className="events-field">
+                  <span>ID</span>
+                  <Input value={option.id} onChange={(event) => update(index, { id: event.target.value })} />
+                </label>
+                <label className="events-field">
+                  <span>Label</span>
+                  <Input value={option.label} onChange={(event) => update(index, { label: event.target.value })} />
+                </label>
+                <label className="events-field">
+                  <span>Response class</span>
+                  <Select value={option.responseClassId || undefined} options={responseClassOptions} onChange={(value) => update(index, { responseClassId: value ?? '' })} />
+                </label>
+                <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => props.onChange(props.options.filter((_, optionIndex) => optionIndex !== index))}>Remove</Button>
+              </div>
+            </BuilderItemCard>
+          ))}
+        </BuilderItemList>
+      </BuilderSection>
+      <EventsPollCountingBuilder
+        options={props.options}
+        responseClasses={props.responseClasses}
+        onChange={props.onCountingChange}
+      />
+    </>
+  );
+}
+
+function EventsPollCountingBuilder(props: {
+  options: EventsOptionDraft[];
+  responseClasses: EventsResponseClassDraft[];
+  onChange: (options: EventsOptionDraft[], responseClasses: EventsResponseClassDraft[]) => void;
+}): ReactElement {
+  const optionSelectOptions = eventPollOptionSelectOptions(props.options);
+  const goingIds = eventPollCountingSelection(props.options, props.responseClasses, 'going');
+  const notGoingIds = eventPollCountingSelection(props.options, props.responseClasses, 'not-going');
+  const applyCounting = (nextGoingIds: string[], nextNotGoingIds: string[]) => {
+    const { responseClasses, goingClassId, notGoingClassId } = ensureEventCountingResponseClasses(props.responseClasses);
+    const going = new Set(nextGoingIds);
+    const notGoing = new Set(nextNotGoingIds.filter((id) => !going.has(id)));
+    props.onChange(props.options.map((option) => {
+      const optionId = option.id.trim();
+      if (going.has(optionId)) {
+        return { ...option, responseClassId: goingClassId };
       }
-    >
-      <BuilderItemList>
-        {props.options.map((option, index) => (
-          <BuilderItemCard key={`${index}-${option.id}`}>
-            <div className="guided-builder-grid events-row-grid">
-              <label className="events-field">
-                <span>ID</span>
-                <Input value={option.id} onChange={(event) => update(index, { id: event.target.value })} />
-              </label>
-              <label className="events-field">
-                <span>Label</span>
-                <Input value={option.label} onChange={(event) => update(index, { label: event.target.value })} />
-              </label>
-              <label className="events-field">
-                <span>Response class</span>
-                <Select value={option.responseClassId || undefined} options={responseClassOptions} onChange={(value) => update(index, { responseClassId: value ?? '' })} />
-              </label>
-              <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => props.onChange(props.options.filter((_, optionIndex) => optionIndex !== index))}>Remove</Button>
-            </div>
-          </BuilderItemCard>
-        ))}
-      </BuilderItemList>
+      if (notGoing.has(optionId)) {
+        return { ...option, responseClassId: notGoingClassId };
+      }
+      return option;
+    }), responseClasses);
+  };
+  return (
+    <BuilderSection title="Poll Vote Counting">
+      <div className="page-grid two-column">
+        <label className="events-field">
+          <span>Counts as going</span>
+          <StringListInput
+            mode="multiple"
+            allowClear
+            value={goingIds}
+            options={optionSelectOptions.map((option) => ({ ...option, disabled: notGoingIds.includes(option.value) }))}
+            placeholder="Select option IDs"
+            onChange={(values) => applyCounting(values, notGoingIds)}
+          />
+        </label>
+        <label className="events-field">
+          <span>Counts as not going</span>
+          <StringListInput
+            mode="multiple"
+            allowClear
+            value={notGoingIds}
+            options={optionSelectOptions.map((option) => ({ ...option, disabled: goingIds.includes(option.value) }))}
+            placeholder="Select option IDs"
+            onChange={(values) => applyCounting(goingIds, values)}
+          />
+        </label>
+      </div>
     </BuilderSection>
   );
 }
@@ -3045,6 +3107,91 @@ function eventPreviewDateTokens(locale: string): Record<'weekday' | 'dd' | 'mm' 
     hour: value('hour'),
     minute: value('minute')
   };
+}
+
+function eventPollOptionSelectOptions(options: EventsOptionDraft[]): StringListInputOption[] {
+  const seen = new Set<string>();
+  return options.flatMap((option) => {
+    const value = option.id.trim();
+    if (!value || seen.has(value)) {
+      return [];
+    }
+    seen.add(value);
+    const label = option.label.trim();
+    return [{
+      value,
+      label: value,
+      ...(label && label !== value ? { reference: label } : {}),
+      searchText: `${value} ${label}`.trim()
+    }];
+  });
+}
+
+function eventPollCountingSelection(
+  options: EventsOptionDraft[],
+  responseClasses: EventsResponseClassDraft[],
+  mode: 'going' | 'not-going'
+): string[] {
+  const responseClassById = new Map(responseClasses.map((responseClass) => [responseClass.id.trim(), responseClass]));
+  return options.flatMap((option) => {
+    const optionId = option.id.trim();
+    const responseClass = responseClassById.get(option.responseClassId.trim());
+    if (!optionId || !responseClass) {
+      return [];
+    }
+    const matches = mode === 'going'
+      ? responseClass.includeInEventGroup === true
+      : responseClass.includeInEventGroup !== true && responseClass.includeInAttendanceCount !== true;
+    return matches ? [optionId] : [];
+  });
+}
+
+function ensureEventCountingResponseClasses(responseClasses: EventsResponseClassDraft[]): {
+  responseClasses: EventsResponseClassDraft[];
+  goingClassId: string;
+  notGoingClassId: string;
+} {
+  const next = responseClasses.map((responseClass) => ({ ...responseClass }));
+  let goingClass = next.find((responseClass) =>
+    responseClass.id.trim() && responseClass.includeInEventGroup === true && responseClass.includeInAttendanceCount === true
+  ) ?? next.find((responseClass) => responseClass.id.trim() && responseClass.includeInEventGroup === true);
+  if (!goingClass) {
+    goingClass = {
+      id: uniqueResponseClassId(next, 'event_group_member'),
+      label: 'Event group member',
+      includeInEventGroup: true,
+      includeInAttendanceCount: true
+    };
+    next.push(goingClass);
+  }
+  let notGoingClass = next.find((responseClass) =>
+    responseClass.id.trim() && responseClass.includeInEventGroup !== true && responseClass.includeInAttendanceCount !== true
+  );
+  if (!notGoingClass) {
+    notGoingClass = {
+      id: uniqueResponseClassId(next, 'non_event_group_member'),
+      label: 'Non event group member',
+      includeInEventGroup: false,
+      includeInAttendanceCount: false
+    };
+    next.push(notGoingClass);
+  }
+  return {
+    responseClasses: next,
+    goingClassId: goingClass.id.trim(),
+    notGoingClassId: notGoingClass.id.trim()
+  };
+}
+
+function uniqueResponseClassId(responseClasses: EventsResponseClassDraft[], preferred: string): string {
+  const used = new Set(responseClasses.map((responseClass) => responseClass.id.trim()).filter(Boolean));
+  let candidate = preferred;
+  let index = 2;
+  while (used.has(candidate)) {
+    candidate = `${preferred}_${index}`;
+    index += 1;
+  }
+  return candidate;
 }
 
 function uniqueDraftId<T>(items: T[], base: string, key: keyof T): string {
