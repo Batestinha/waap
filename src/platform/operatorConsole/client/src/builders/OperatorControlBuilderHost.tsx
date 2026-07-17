@@ -1238,13 +1238,24 @@ function OfficialEventsProfileBuilder(props: {
   const selected = profiles.find((profile) => stringValue(profile.id) === selectedId) ?? profiles[0] ?? defaultEventProfile('event');
   const selectedProfileId = stringValue(selected.id, 'event');
   const [draft, setDraft] = useState<EventsProfileDraft>(() => eventProfileDraftFromRecord(selected));
+  const draftRef = useRef(draft);
   const profileBaselineJson = useRef('');
   const profileBaselineId = useRef(selectedProfileId);
+  const profileSaveSequence = useRef(0);
   const selectedProfileJson = useMemo(() => JSON.stringify(selected), [selected]);
+  const calendarIdSet = useMemo(() => new Set(calendars.map((calendar) => calendar.id)), [calendars]);
+  const serializeProfileDraft = useCallback(
+    (candidate: EventsProfileDraft) => JSON.stringify(eventProfileRecordFromDraft(candidate, calendarIdSet)),
+    [calendarIdSet]
+  );
   const optionsPath = props.control.descriptor.ui.builderEndpoints?.options
     ? withQueryParams(builderEndpoint(props.control, 'options', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
   const profileOptions = useOptionalPageData<JsonRecord>(optionsPath, props.refreshKey, props.onAuthLost);
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
 
   useEffect(() => {
     setProfiles(eventProfiles(props.config));
@@ -1258,18 +1269,25 @@ function OfficialEventsProfileBuilder(props: {
 
   useEffect(() => {
     const nextDraft = eventProfileDraftFromRecord(selected);
+    const selectedChanged = profileBaselineId.current !== selectedProfileId;
+    if (!selectedChanged && profileBaselineJson.current) {
+      try {
+        if (serializeProfileDraft(draftRef.current) !== profileBaselineJson.current) {
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
     setDraft(nextDraft);
     profileBaselineId.current = selectedProfileId;
     try {
-      profileBaselineJson.current = JSON.stringify(eventProfileRecordFromDraft(
-        nextDraft,
-        new Set(eventCalendarDrafts(props.config).map((calendar) => calendar.id))
-      ));
+      profileBaselineJson.current = serializeProfileDraft(nextDraft);
       setProfileSaveError('');
     } catch {
       profileBaselineJson.current = selectedProfileJson;
     }
-  }, [props.config, selectedProfileId, selectedProfileJson]);
+  }, [props.config, selectedProfileId, selectedProfileJson, serializeProfileDraft]);
 
   useEffect(() => {
     setCalendars(eventCalendarDrafts(props.config));
@@ -1337,6 +1355,7 @@ function OfficialEventsProfileBuilder(props: {
     nextDraft: EventsProfileDraft = draft,
     successMessage = ''
   ): Promise<boolean> => {
+    let sequence = 0;
     try {
       const profile = eventProfileRecordFromDraft(nextDraft, new Set(calendars.map((calendar) => calendar.id)));
       const serialized = JSON.stringify(profile);
@@ -1345,29 +1364,48 @@ function OfficialEventsProfileBuilder(props: {
         return true;
       }
       const nextProfiles = upsertProfile(profiles, profileBaselineId.current || stringValue(selected.id), profile);
+      sequence = profileSaveSequence.current + 1;
+      profileSaveSequence.current = sequence;
       setSavingProfile(true);
       await props.onSaved(
         { ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles },
         successMessage,
         { reloadControls: successMessage !== '' }
       );
-      setProfiles(nextProfiles);
-      setSelectedId(stringValue(profile.id));
-      profileBaselineId.current = stringValue(profile.id);
-      profileBaselineJson.current = serialized;
-      setProfileSaveError('');
+      const latestSave = sequence === profileSaveSequence.current;
+      const activeDraftMatchesSaved = latestSave && (() => {
+        try {
+          return serializeProfileDraft(draftRef.current) === serialized;
+        } catch {
+          return false;
+        }
+      })();
+      if (latestSave) {
+        profileBaselineJson.current = serialized;
+        setProfileSaveError('');
+      }
+      if (activeDraftMatchesSaved) {
+        setProfiles(nextProfiles);
+        setSelectedId(stringValue(profile.id));
+        profileBaselineId.current = stringValue(profile.id);
+      }
       return true;
     } catch (error) {
       const text = errorMessage(error);
-      setProfileSaveError(text);
-      if (successMessage) {
+      const latestSave = sequence === 0 || sequence === profileSaveSequence.current;
+      if (latestSave) {
+        setProfileSaveError(text);
+      }
+      if (successMessage && latestSave) {
         message.error(text);
       }
       return false;
     } finally {
-      setSavingProfile(false);
+      if (sequence === 0 || sequence === profileSaveSequence.current) {
+        setSavingProfile(false);
+      }
     }
-  }, [calendars, draft, message, profiles, props.config, props.onSaved, selected.id]);
+  }, [calendars, draft, message, profiles, props.config, props.onSaved, selected.id, serializeProfileDraft]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
