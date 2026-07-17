@@ -25,6 +25,7 @@ import {
   type TransportProviderKind,
   type TransportProviderMetadata
 } from './providerRegistry';
+import { isTransportProviderUnavailableError } from './transportErrors';
 import { logger } from '../logging/logger';
 
 export type TransportProviderEventMode = 'full' | 'silent';
@@ -135,7 +136,7 @@ class TransportRouterCore {
   }
 
   hasProviderFor(methodName: TransportMethodName): boolean {
-    return this.providerFor(methodName) !== undefined;
+    return this.providersFor(methodName).length > 0;
   }
 
   async getTransportStatus(): Promise<TransportStatusSnapshot> {
@@ -188,16 +189,26 @@ class TransportRouterCore {
     if (methodName === 'stop') {
       return this.stop();
     }
-    const provider = this.providerFor(methodName);
-    if (!provider) {
+    const providers = this.providersFor(methodName);
+    if (providers.length === 0) {
       throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
     }
-    const index = this.providers.indexOf(provider);
-    return this.invokeProviderMethod(provider, index, methodName, args);
-  }
-
-  private providerFor(methodName: TransportMethodName): TransportProviderBinding | undefined {
-    return this.providersFor(methodName)[0];
+    let unavailableError: unknown;
+    for (const provider of providers) {
+      const index = this.providers.indexOf(provider);
+      try {
+        return await this.invokeProviderMethod(provider, index, methodName, args);
+      } catch (error) {
+        if (!isTransportProviderUnavailableError(error)) {
+          throw error;
+        }
+        unavailableError = error;
+      }
+    }
+    if (unavailableError) {
+      throw unavailableError;
+    }
+    throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
   }
 
   private providersFor(methodName: TransportMethodName): TransportProviderBinding[] {
@@ -213,9 +224,7 @@ class TransportRouterCore {
     if (this.mode !== 'hybrid') {
       return capable.map(({ provider }) => provider);
     }
-    const primaryCanHandle = capable.some(({ provider, index }) => this.providerRole(provider, index) !== 'feature');
     return capable
-      .filter(({ provider, index }) => !primaryCanHandle || this.providerRole(provider, index) !== 'feature')
       .sort((left, right) => this.compareProviderEntries(left, right))
       .map(({ provider }) => provider);
   }

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { type ChildProcess, fork } from 'node:child_process';
-import { readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { Prisma, type PrismaClient, WhatsAppSessionState } from '@prisma/client';
 import { prisma } from '../db/prisma';
@@ -837,7 +837,7 @@ function sessionProviderViews(
   const baileysActive = providerIsActive(managed, 'baileys');
   const webActive = providerIsActive(managed, 'web');
   const baileysAuthPath = whatsappSessionBaileysAuthPath(session.id);
-  const baileysSavedCredentials = localAuthHasAnySavedCredentials(baileysAuthPath);
+  const baileysSavedCredentials = baileysAuthHasRegisteredCredentials(baileysAuthPath);
   const webAuthPath = session.localAuthPath || whatsappSessionLocalAuthPath(session.id);
   const webSavedCredentials = localAuthHasSavedCredentials(webAuthPath, session.id);
   const providerRows = new Map<string, Record<string, unknown>>([
@@ -1055,12 +1055,13 @@ function localAuthHasSavedCredentials(localAuthPath: string, sessionId: string):
   }
 }
 
-function localAuthHasAnySavedCredentials(authPath: string): boolean {
+export function baileysAuthHasRegisteredCredentials(authPath: string): boolean {
   try {
     if (!statSync(authPath).isDirectory()) {
       return false;
     }
-    return readdirSync(authPath).length > 0;
+    const creds = JSON.parse(readFileSync(path.join(authPath, 'creds.json'), 'utf8')) as unknown;
+    return isRecord(creds) && creds.registered === true;
   } catch {
     return false;
   }

@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { WhatsAppSessionState } from '@prisma/client';
-import { OperatorConsoleWhatsAppLinkService } from '../src/platform/operatorConsole/whatsappLinkService';
+import {
+  baileysAuthHasRegisteredCredentials,
+  OperatorConsoleWhatsAppLinkService
+} from '../src/platform/operatorConsole/whatsappLinkService';
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -346,6 +349,23 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
         ]
       }
     });
+  });
+
+  it('does not treat an unregistered Baileys creds file as linked auth', () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: false
+    }));
+
+    expect(baileysAuthHasRegisteredCredentials(authPath)).toBe(false);
+
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+
+    expect(baileysAuthHasRegisteredCredentials(authPath)).toBe(true);
   });
 
   it('unlinks only the requested Web provider without clearing the account WID', async () => {

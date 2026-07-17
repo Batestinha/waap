@@ -167,7 +167,7 @@ describe('createTransportRouter', () => {
     await expect(transport.setGroupMemberTag('chat@g.us', 'speaker')).rejects.toBeInstanceOf(TransportCapabilityError);
   });
 
-  it('does not route stable methods to a Web feature provider when whatsmeow is unavailable', async () => {
+  it('falls back to a lower-ranked catalogued provider when the primary provider is unavailable', async () => {
     const primary = new RecordingTransport('primary@mock', { unavailableSendText: true });
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
@@ -181,17 +181,19 @@ describe('createTransportRouter', () => {
         id: 'web',
         adapter: webFeatures,
         capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
-        eventMode: 'full'
+        eventMode: 'silent'
       }
     ], { mode: 'hybrid' });
 
-    await expect(transport.sendText('chat@g.us', 'hello')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+    await expect(transport.sendText('chat@g.us', 'hello')).resolves.toMatchObject({
+      messageId: 'true_chat@g.us_mock-text-1_web@mock'
+    });
 
     expect(primary.calls).toEqual(['sendText:chat@g.us:hello']);
-    expect(webFeatures.calls).toEqual([]);
+    expect(webFeatures.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
   });
 
-  it('does not try lower-ranked providers after selecting a catalogued feature provider', async () => {
+  it('tries the next catalogued provider when a higher-ranked feature provider is unavailable', async () => {
     const primary = new RecordingTransport('primary@mock');
     const secondarySocket = new RecordingTransport('secondary@mock', { unavailableSetGroupMemberTag: true });
     const webFeatures = new RecordingTransport('web@mock');
@@ -219,11 +221,11 @@ describe('createTransportRouter', () => {
       }
     ], { mode: 'hybrid' });
 
-    await expect(transport.setGroupMemberTag('chat@g.us', 'speaker')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+    await expect(transport.setGroupMemberTag('chat@g.us', 'speaker')).resolves.toBeUndefined();
 
     expect(primary.calls).toEqual([]);
     expect(secondarySocket.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
-    expect(webFeatures.calls).toEqual([]);
+    expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
   });
 
 
