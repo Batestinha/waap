@@ -78,6 +78,7 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'start',
   'stop',
   'getPrivateProbeStatuses',
+  'getPollVotes',
   'canSendGroupHistoryBundle',
   'addParticipantsWithHistory',
   'setGroupMemberTag',
@@ -85,6 +86,7 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'unpinMessage',
   'setGroupReportToAdminMode',
   'setCommunityGroupAddEveryoneAllowed',
+  'setGroupPicture',
   'deleteChat',
   'sendScheduledEvent'
 ] as const satisfies readonly TransportMethodName[];
