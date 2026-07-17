@@ -1090,6 +1090,19 @@ describe('official.community-events', () => {
           runAt: new Date('2026-07-11T00:30:00.000Z')
         });
 
+        expect(context.pollVotesFor).toHaveBeenCalledWith('poll-1');
+        expect(listVotes(db, eventId)).toEqual([
+          expect.objectContaining({
+            voterWid: 'bob@c.us',
+            selectedOptionNames: ["I'm going ✅"],
+            selectedOptionNumbers: [1]
+          }),
+          expect.objectContaining({
+            voterWid: 'carol@c.us',
+            selectedOptionNames: ["I can't go"],
+            selectedOptionNumbers: [3]
+          })
+        ]);
         expect(createManagedCommunitySubgroup).toHaveBeenCalledWith(expect.objectContaining({
           scopeId: 'scope-1',
           actorWid: 'alice@c.us',
@@ -1113,6 +1126,11 @@ describe('official.community-events', () => {
         expect(closeActions).toContainEqual(expect.objectContaining({
           type: 'plugin.enqueueJob',
           jobName: EVENTS_JOBS.cleanup
+        }));
+        expect(closeActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.closed',
+          metadataJson: expect.objectContaining({ attendeeCount: 1 })
         }));
         const calendarPath = path.join(rootDir, 'profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
         expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra: Saturday\\, 11-07-26');
