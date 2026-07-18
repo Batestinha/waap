@@ -2062,6 +2062,12 @@ function createRuntimeAdminActions(input: {
           const participantCount = await input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport).catch(() => undefined);
           return { chatId: parsed.chatId, participantWid: parsed.participantWid, demoted: true, participantCount };
         }
+        case 'community.linkGroup': {
+          const parsed = runtimeActionSchemas.communityLink.parse(body);
+          await input.transport.linkCommunityGroup(parsed.childChatId, parsed.communityChatId);
+          const metadata = await input.groups.syncGroupCommunityMetadata(parsed.childChatId, input.transport);
+          return { communityChatId: parsed.communityChatId, childChatId: parsed.childChatId, linked: true, metadata };
+        }
         case 'community.unlinkGroup': {
           const parsed = runtimeActionSchemas.communityLink.parse(body);
           await input.transport.unlinkCommunityGroup(parsed.childChatId, parsed.communityChatId);
