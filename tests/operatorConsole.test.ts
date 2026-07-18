@@ -1083,6 +1083,8 @@ describe('operator console', () => {
     expect(app).toContain('ActiveLinkingPanel');
     expect(app).not.toContain('ProviderLinkCredentialPanel');
     expect(app).toContain('providerLinkRows');
+    expect(app).toContain('runtimeConnection.data?.runtimeStatus?.transport');
+    expect(app).toContain('live runtime provider is connected');
     expect(app).toContain('Cancel linking');
     expect(app).toContain('Set up {providerLabel}');
     expect(app).toContain('Stop ${botText} for ${action}?');

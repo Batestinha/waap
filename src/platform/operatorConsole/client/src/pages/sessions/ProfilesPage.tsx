@@ -867,7 +867,12 @@ function SessionLinkingPanel(props: {
   return (
     <AsyncBoundary state={props.linkState}>
       {(data) => {
-        const providers = providerLinkRows(data.session, primaryProviderId, props.transportProviders);
+        const providers = providerLinkRows(
+          data.session,
+          primaryProviderId,
+          props.transportProviders,
+          runtimeConnection.data?.runtimeStatus?.transport ?? null
+        );
         const primaryProvider = providers.find((provider) => provider.providerId === primaryProviderId) ??
           decorateProviderRole(primaryProviderFallback(data.session, primaryProviderId, props.transportProviders), primaryProviderId, props.transportProviders);
         const featureProviders = providers.filter((provider) => provider.providerId !== primaryProvider.providerId && providerShouldRenderAsFeature(provider));
@@ -1935,18 +1940,52 @@ function qrCodeForProvider(
 function providerLinkRows(
   session: WhatsAppSessionLinkState['session'],
   primaryProviderId: SocketTransportProviderId,
-  transportProviders: TransportProviderMetadata[]
+  transportProviders: TransportProviderMetadata[],
+  runtimeTransportStatus?: TransportStatusSnapshot | null | undefined
 ): WhatsAppSessionProviderLinkState[] {
   const sourceRows = session.providers?.length
     ? session.providers
     : linkableProviderIds(primaryProviderId, transportProviders).map((providerId) => providerFallback(session, providerId, primaryProviderId, transportProviders));
   const sourceByProvider = new Map(sourceRows.map((provider) => [provider.providerId, provider]));
   const providerOrder = linkableProviderIds(primaryProviderId, transportProviders, sourceRows.map((provider) => provider.providerId));
-  return providerOrder.map((providerId) => decorateProviderRole(
-    sourceByProvider.get(providerId) ?? providerFallback(session, providerId, primaryProviderId, transportProviders),
-    primaryProviderId,
+  return providerOrder.map((providerId) => mergeLiveProviderStatus(
+    decorateProviderRole(
+      sourceByProvider.get(providerId) ?? providerFallback(session, providerId, primaryProviderId, transportProviders),
+      primaryProviderId,
+      transportProviders
+    ),
+    runtimeTransportStatus,
     transportProviders
   ));
+}
+
+function mergeLiveProviderStatus(
+  provider: WhatsAppSessionProviderLinkState,
+  runtimeTransportStatus: TransportStatusSnapshot | null | undefined,
+  transportProviders: TransportProviderMetadata[]
+): WhatsAppSessionProviderLinkState {
+  const runtimeProvider = runtimeTransportStatus?.components.find((component) => component.providerId === provider.providerId);
+  if (!runtimeProvider?.ready) {
+    return provider;
+  }
+  const providerLabel = transportProviderLabel(provider.providerId, transportProviders);
+  return {
+    ...provider,
+    status: 'linked',
+    linked: true,
+    // A ready runtime component is the live provider state; do not keep showing setup/linking controls from persisted linker rows.
+    active: false,
+    canLink: false,
+    canUnlink: true,
+    ...(runtimeProvider.userWid ? { userWid: runtimeProvider.userWid } : {}),
+    ...(runtimeProvider.capabilities ? { capabilities: runtimeProvider.capabilities } : {}),
+    ...(runtimeProvider.features ? { features: runtimeProvider.features } : {}),
+    ...(runtimeProvider.effectiveFeatures ? { effectiveFeatures: runtimeProvider.effectiveFeatures } : {}),
+    ...(runtimeProvider.coveredByHigherPriorityFeatures ? { coveredByHigherPriorityFeatures: runtimeProvider.coveredByHigherPriorityFeatures } : {}),
+    message: runtimeProvider.userWid
+      ? `${providerLabel} live runtime provider is connected as ${runtimeProvider.userWid}.`
+      : `${providerLabel} live runtime provider is connected.`
+  };
 }
 
 function linkableProviderIds(
