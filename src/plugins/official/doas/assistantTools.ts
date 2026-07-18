@@ -28,9 +28,8 @@ const groupActionSchema = z.enum([
   'leave',
   'delete-chat',
   'community-group-add',
-  'decommission-group',
-  'decommission-community',
-  'decommission-community-children',
+  'dismantle-group',
+  'dismantle-community',
   'subject',
   'description'
 ]);
@@ -42,8 +41,7 @@ const destructiveBotTargetParticipantActions = new Set<z.infer<typeof participan
 const groupToolFanoutUnsupportedActions = new Set<z.infer<typeof groupActionSchema>>([
   'delete-chat',
   'community-group-add',
-  'decommission-community',
-  'decommission-community-children'
+  'dismantle-community'
 ]);
 
 const exclusionsSchema = z.object({
@@ -649,9 +647,8 @@ function permissionForGroupAction(action: z.infer<typeof groupActionSchema>): st
       return DOAS_PERMISSIONS.messageSend;
     case 'unlink-community':
     case 'leave':
-    case 'decommission-group':
-    case 'decommission-community':
-    case 'decommission-community-children':
+    case 'dismantle-group':
+    case 'dismantle-community':
       return DOAS_PERMISSIONS.admin;
     case 'subject':
     case 'description':
@@ -709,12 +706,10 @@ function groupAction(input: GroupExecuteInput, groupWid: string, parentCommunity
       return { type: 'chat.delete', chatId: groupWid, reason };
     case 'community-group-add':
       return { type: 'community.setGroupAddEveryoneAllowed', communityWid: groupWid, enabled: input.enabled!, reason };
-    case 'decommission-group':
-      return { type: 'group.decommission', groupWid, reason };
-    case 'decommission-community':
-      return { type: 'community.decommission', groupWid, reason };
-    case 'decommission-community-children':
-      return { type: 'community.decommissionWithChildren', groupWid, reason };
+    case 'dismantle-group':
+      return { type: 'group.dismantle', groupWid, reason };
+    case 'dismantle-community':
+      return { type: 'community.dismantle', groupWid, reason };
     case 'unlink-community':
       if (!parentCommunityWid) {
         throw new Error('Action unlink-community needs a community parent target.');
@@ -853,7 +848,7 @@ function participantExecuteInputJsonSchema(): Record<string, unknown> {
 
 function groupExecuteInputJsonSchema(): Record<string, unknown> {
   return jsonSchemaForZodObject({
-    action: { enum: ['lock', 'unlock', 'info-lock', 'info-unlock', 'revoke-invite', 'unlink-community', 'leave', 'decommission-group', 'decommission-community', 'decommission-community-children', 'subject', 'description'] },
+    action: { enum: ['lock', 'unlock', 'info-lock', 'info-unlock', 'revoke-invite', 'unlink-community', 'leave', 'dismantle-group', 'dismantle-community', 'subject', 'description'] },
     fanout: { enum: ['none', 'children', 'all'] },
     groupWids: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 3, maxLength: 160 } },
     text: { type: 'string', minLength: 1, maxLength: 500 },

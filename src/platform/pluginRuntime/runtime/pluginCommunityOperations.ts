@@ -3,8 +3,8 @@ import { EnrollmentStatus } from '@prisma/client';
 import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
-import { decommissionManagedGroupWithArchiveReplay } from '../../governance/groups/groupDecommissionRunner';
-import type { DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
+import { dismantleManagedGroupWithArchiveReplay } from '../../governance/groups/groupDismantleRunner';
+import type { DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type { CreatedGroup, TransportAdapter } from '../../transport/transportTypes';
 
@@ -54,7 +54,7 @@ export interface PluginCommunityOperations {
   }): Promise<void>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
-  decommissionManagedGroup(input: {
+  dismantleManagedGroup(input: {
     scopeId: string;
     chatId: string;
     reason?: string | undefined;
@@ -63,7 +63,7 @@ export interface PluginCommunityOperations {
     removedWids: string[];
     failedRemovals: Array<{ wid: string; reason: string }>;
     archiveReplay: ChatArchiveReplayResult;
-    steps: DecommissionManagedGroupResult['steps'];
+    steps: DismantleManagedGroupResult['steps'];
     linkedParentChatId?: string | undefined;
     communityUnlinked: boolean;
     communityUnlinkFailed?: string | undefined;
@@ -71,6 +71,8 @@ export interface PluginCommunityOperations {
     leaveFailed?: string | undefined;
     chatDeleted: boolean;
     chatDeleteFailed?: string | undefined;
+    communityDeactivated?: boolean | undefined;
+    communityDeactivateFailed?: string | undefined;
     managementMarkedLeft: boolean;
     managementMarkLeftFailed?: string | undefined;
   }>;
@@ -280,8 +282,8 @@ export function createPluginCommunityOperations(
       return deps.transport.leaveGroup(chatId);
     },
 
-    async decommissionManagedGroup(input) {
-      const lifecycle = await decommissionManagedGroupWithArchiveReplay({
+    async dismantleManagedGroup(input) {
+      const lifecycle = await dismantleManagedGroupWithArchiveReplay({
         config: deps.config,
         runtimeConfig: deps.runtimeConfig,
         chatArchive: deps.chatArchive,
@@ -307,6 +309,8 @@ export function createPluginCommunityOperations(
         ...(lifecycle.leaveFailed ? { leaveFailed: lifecycle.leaveFailed } : {}),
         chatDeleted: lifecycle.chatDeleted,
         ...(lifecycle.chatDeleteFailed ? { chatDeleteFailed: lifecycle.chatDeleteFailed } : {}),
+        ...(lifecycle.communityDeactivated !== undefined ? { communityDeactivated: lifecycle.communityDeactivated } : {}),
+        ...(lifecycle.communityDeactivateFailed ? { communityDeactivateFailed: lifecycle.communityDeactivateFailed } : {}),
         managementMarkedLeft,
         ...(lifecycle.managementMarkLeftFailed ? { managementMarkLeftFailed: lifecycle.managementMarkLeftFailed } : {}),
       };

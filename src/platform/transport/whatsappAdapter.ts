@@ -960,6 +960,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     };
   }
 
+  deactivateCommunity(_chatId: string): Promise<void> {
+    return Promise.reject(new Error('WhatsApp Web transport does not support deactivateCommunity yet.'));
+  }
+
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
     const snapshots: GroupMetadataSnapshot[] = [];
     const client = this.requireClient();

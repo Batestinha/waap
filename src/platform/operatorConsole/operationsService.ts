@@ -437,9 +437,7 @@ const groupParticipantInputSchema = groupRuntimeInputSchema.extend({
 
 const communityChildCreateInputSchema = groupCreateInputSchema.omit({ parentCommunityChatId: true });
 
-const communityDecommissionInputSchema = groupRuntimeInputSchema.extend({
-  decommissionChildren: z.boolean().optional()
-}).strict();
+const communityDismantleInputSchema = groupRuntimeInputSchema.strict();
 
 const nativeControlMutationInputSchema = groupRuntimeInputSchema.extend({
   controlId: z.string().trim().min(1),
@@ -791,9 +789,9 @@ export class OperatorConsoleOperationsService {
     return this.executeRuntimeBridgeActionForBinding('group.leaveLive', { chatId: parsed.chatId }, parsed.runtimeBindingId);
   }
 
-  async decommissionWhatsappGroup(input: unknown = {}) {
+  async dismantleWhatsappGroup(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeActionForBinding('group.decommission', { chatId: parsed.chatId }, parsed.runtimeBindingId);
+    return this.executeRuntimeBridgeActionForBinding('group.dismantle', { chatId: parsed.chatId }, parsed.runtimeBindingId);
   }
 
   async createWhatsappCommunityChildGroup(input: unknown = {}) {
@@ -821,11 +819,10 @@ export class OperatorConsoleOperationsService {
     }, parsed.runtimeBindingId);
   }
 
-  async decommissionWhatsappCommunity(input: unknown = {}) {
-    const parsed = actionSchemas.groupChat.merge(communityDecommissionInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeActionForBinding('community.decommission', {
-      chatId: parsed.chatId,
-      decommissionChildren: parsed.decommissionChildren === true
+  async dismantleWhatsappCommunity(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.merge(communityDismantleInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeActionForBinding('community.dismantle', {
+      chatId: parsed.chatId
     }, parsed.runtimeBindingId);
   }
 

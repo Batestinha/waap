@@ -787,10 +787,10 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('resolves /event cancel inside an event subgroup and decommissions it before marking cancelled', async () => {
+  it('resolves /event cancel inside an event subgroup and dismantles it before marking cancelled', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
-      const decommissionManagedGroup = vi.fn(async () => ({
+      const dismantleManagedGroup = vi.fn(async () => ({
         chatId: 'event-group@g.us',
         removedWids: ['creator@c.us'],
         failedRemovals: [],
@@ -808,7 +808,7 @@ describe('official.community-events command flow startup', () => {
         chatDeleted: true,
         managementMarkedLeft: true
       }));
-      const harness = await createCancellationHarness(rootDir, { decommissionManagedGroup });
+      const harness = await createCancellationHarness(rootDir, { dismantleManagedGroup });
       try {
         const eventId = insertEventFixture(harness.db, {
           actorWid: 'creator@c.us',
@@ -826,7 +826,7 @@ describe('official.community-events command flow startup', () => {
         });
         await completeCancelFlow(harness);
 
-        expect(decommissionManagedGroup).toHaveBeenCalledWith({
+        expect(dismantleManagedGroup).toHaveBeenCalledWith({
           scopeId: 'scope-1',
           chatId: 'event-group@g.us',
           reason: 'event cancellation'
@@ -1031,7 +1031,7 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
 
 async function createCancellationHarness(rootDir: string, overrides: {
   explainPermission?: ReturnType<typeof vi.fn> | undefined;
-  decommissionManagedGroup?: ReturnType<typeof vi.fn> | undefined;
+  dismantleManagedGroup?: ReturnType<typeof vi.fn> | undefined;
 } = {}) {
   await migratePluginDatabases({
     rootDir,
@@ -1088,7 +1088,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
     communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
     explainPermission,
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined),
-    ...(overrides.decommissionManagedGroup ? { decommissionManagedGroup: overrides.decommissionManagedGroup } : {})
+    ...(overrides.dismantleManagedGroup ? { dismantleManagedGroup: overrides.dismantleManagedGroup } : {})
   });
 
   return {

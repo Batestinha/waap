@@ -12,7 +12,7 @@ describe('operator console native control status', () => {
     const operations = new OperatorConsoleOperationsService({} as never, {} as never);
     const privateOverrides = operations as unknown as PrivateOperationOverrides;
     const result = {
-      controlId: 'group.decommission',
+      controlId: 'group.dismantle',
       chatId: 'group@g.us',
       steps: [
         { name: 'leaveGroup', status: 'succeeded' },
@@ -33,11 +33,11 @@ describe('operator console native control status', () => {
     await expect(operations.mutateNativeControl({
       runtimeBindingId: 'runtime-1',
       chatId: 'group@g.us',
-      controlId: 'group.decommission',
+      controlId: 'group.dismantle',
       value: {},
       confirm: true
     })).resolves.toMatchObject({
-      controlId: 'group.decommission',
+      controlId: 'group.dismantle',
       chatId: 'group@g.us',
       status: 'partial',
       result

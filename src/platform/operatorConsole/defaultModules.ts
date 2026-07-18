@@ -1030,8 +1030,8 @@ function groupsModule(): OperatorConsoleModule {
           ...(request.body as Record<string, unknown> | undefined)
         })
       );
-      server.post('/api/v1/groups/:chatId/decommission', async (request) =>
-        deps.operations.decommissionWhatsappGroup({
+      server.post('/api/v1/groups/:chatId/dismantle', async (request) =>
+        deps.operations.dismantleWhatsappGroup({
           ...(request.params as { chatId: string }),
           ...(request.body as Record<string, unknown> | undefined)
         })
@@ -1048,8 +1048,8 @@ function groupsModule(): OperatorConsoleModule {
           ...(request.query as { runtimeBindingId?: string | undefined })
         })
       );
-      server.post('/api/v1/communities/:chatId/decommission', async (request) =>
-        deps.operations.decommissionWhatsappCommunity({
+      server.post('/api/v1/communities/:chatId/dismantle', async (request) =>
+        deps.operations.dismantleWhatsappCommunity({
           ...(request.params as { chatId: string }),
           ...(request.body as Record<string, unknown> | undefined)
         })

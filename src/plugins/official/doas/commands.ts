@@ -55,9 +55,8 @@ const DOAS_ACTIONS = [
   'create-community',
   'create-child-group',
   'community-group-add',
-  'decommission-group',
-  'decommission-community',
-  'decommission-community-children'
+  'dismantle-group',
+  'dismantle-community'
 ] as const satisfies readonly DoasActionName[];
 
 const MEMBERSHIP_ACTIONS = new Set<DoasActionName>(['approve', 'reject', 'add', 'add-history', 'remove', 'member-add', 'join-approval']);
@@ -71,10 +70,9 @@ const MEDIA_PROFILE_ACTIONS = new Set<DoasActionName>(['picture', 'picture-clear
 const COMMUNITY_ACTIONS = new Set<DoasActionName>([
   'unlink-community',
   'community-group-add',
-  'decommission-community',
-  'decommission-community-children'
+  'dismantle-community'
 ]);
-const ADMIN_LIFECYCLE_ACTIONS = new Set<DoasActionName>(['leave', 'decommission-group', 'delete-chat']);
+const ADMIN_LIFECYCLE_ACTIONS = new Set<DoasActionName>(['leave', 'dismantle-group', 'delete-chat']);
 
 interface ParsedDoasArgs {
   args: string[];
@@ -252,7 +250,7 @@ function doasCommand(permission: string, input: {
     help: {
       familyKey: 'official.doas.help.family',
       descriptionKey: 'official.doas.help.command',
-      usage: '/doas status|lock|unlock|delete|pin|unpin|send|send-media|send-document|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-add|decommission-group|decommission-community|decommission-community-children'
+      usage: '/doas status|lock|unlock|delete|pin|unpin|send|send-media|send-document|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-add|dismantle-group|dismantle-community'
     }
   };
 }

@@ -13,11 +13,11 @@ import {
   type QuotePolicy,
   type TransportAdapter
 } from '../../transport/transportTypes';
-import { decommissionManagedGroup, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
+import { dismantleCommunity, dismantleManagedGroup, type DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
 import type { PluginManifest } from '../manifest';
-import type { PluginGroupDecommissionSource } from '../types';
+import type { PluginGroupDismantleSource } from '../types';
 import { isAssistantCancellation, throwIfAborted } from '../../nlAssistant/cancellation';
 import {
   isDangerousPluginActionType,
@@ -37,13 +37,17 @@ export interface PluginActionExecutorDeps {
   outbox?: OutboxService | undefined;
   groups: Pick<GroupManager, 'registerLinkedCommunityChild'>;
   privateRecipientResolver?: { resolve(wid: string): Promise<PrivateRecipientResolution> } | undefined;
-  decommissionManagedGroup?: ((input: {
+  dismantleManagedGroup?: ((input: {
     scopeId: string;
     chatId: string;
-    decommissionChildren?: boolean | undefined;
-    source: PluginGroupDecommissionSource;
-  }) => Promise<DecommissionManagedGroupResult>) | undefined;
-  afterGroupDecommission?: ((result: DecommissionManagedGroupResult, source: PluginGroupDecommissionSource) => Promise<void>) | undefined;
+    source: PluginGroupDismantleSource;
+  }) => Promise<DismantleManagedGroupResult>) | undefined;
+  dismantleCommunity?: ((input: {
+    scopeId: string;
+    chatId: string;
+    source: PluginGroupDismantleSource;
+  }) => Promise<DismantleManagedGroupResult>) | undefined;
+  afterGroupDismantle?: ((result: DismantleManagedGroupResult, source: PluginGroupDismantleSource) => Promise<void>) | undefined;
 }
 
 export interface ExecutePluginActionInput {
@@ -307,7 +311,7 @@ export class PluginActionExecutor {
     if (!groupWid) {
       return { ok: false, reason: `Action ${input.action.type} requires group context` };
     }
-    if (this.isGroupDecommissionAction(input.action.type)) {
+    if (this.isGroupDismantleAction(input.action.type)) {
       return { ok: true };
     }
     const capabilities = await this.deps.transport.getGroupCapabilities(groupWid);
@@ -358,10 +362,9 @@ export class PluginActionExecutor {
     }
   }
 
-  private isGroupDecommissionAction(actionType: PluginAction['type']): boolean {
-    return actionType === 'group.decommission' ||
-      actionType === 'community.decommission' ||
-      actionType === 'community.decommissionWithChildren';
+  private isGroupDismantleAction(actionType: PluginAction['type']): boolean {
+    return actionType === 'group.dismantle' ||
+      actionType === 'community.dismantle';
   }
 
   private async withResolvedPrivateRecipient(input: ExecutePluginActionInput): Promise<ResolvedExecutePluginActionInput> {
@@ -647,9 +650,8 @@ export class PluginActionExecutor {
       case 'community.setGroupAddEveryoneAllowed':
         await this.deps.transport.setCommunityGroupAddEveryoneAllowed(action.communityWid, action.enabled);
         return {};
-      case 'group.decommission':
-      case 'community.decommission':
-        await this.executeGroupDecommission({
+      case 'group.dismantle':
+        await this.executeGroupDismantle({
           scopeId: input.scopeId,
           chatId: action.groupWid,
           source: {
@@ -660,11 +662,10 @@ export class PluginActionExecutor {
           }
         });
         return {};
-      case 'community.decommissionWithChildren':
-        await this.executeGroupDecommission({
+      case 'community.dismantle':
+        await this.executeCommunityDismantle({
           scopeId: input.scopeId,
           chatId: action.groupWid,
-          decommissionChildren: true,
           source: {
             kind: 'plugin_action',
             pluginId: input.pluginId,
@@ -864,22 +865,36 @@ export class PluginActionExecutor {
     );
   }
 
-  private async executeGroupDecommission(input: {
+  private async executeGroupDismantle(input: {
     scopeId: string;
     chatId: string;
-    decommissionChildren?: boolean | undefined;
-    source: PluginGroupDecommissionSource;
+    source: PluginGroupDismantleSource;
   }): Promise<void> {
-    if (this.deps.decommissionManagedGroup) {
-      await this.deps.decommissionManagedGroup(input);
+    if (this.deps.dismantleManagedGroup) {
+      await this.deps.dismantleManagedGroup(input);
       return;
     }
-    const result = await decommissionManagedGroup({
+    const result = await dismantleManagedGroup({
       transport: this.deps.transport,
-      chatId: input.chatId,
-      ...(input.decommissionChildren !== undefined ? { decommissionChildren: input.decommissionChildren } : {})
+      chatId: input.chatId
     });
-    await this.deps.afterGroupDecommission?.(result, input.source);
+    await this.deps.afterGroupDismantle?.(result, input.source);
+  }
+
+  private async executeCommunityDismantle(input: {
+    scopeId: string;
+    chatId: string;
+    source: PluginGroupDismantleSource;
+  }): Promise<void> {
+    if (this.deps.dismantleCommunity) {
+      await this.deps.dismantleCommunity(input);
+      return;
+    }
+    const result = await dismantleCommunity({
+      transport: this.deps.transport,
+      chatId: input.chatId
+    });
+    await this.deps.afterGroupDismantle?.(result, input.source);
   }
 
   private actionGroupWid(action: PluginAction): string | undefined {

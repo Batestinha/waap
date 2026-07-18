@@ -519,6 +519,7 @@ export interface TransportAdapter {
   isKnownContact(wid: string): Promise<boolean>;
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
+  deactivateCommunity(chatId: string): Promise<void>;
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
@@ -861,6 +862,10 @@ export class MockTransportAdapter implements TransportAdapter {
       title,
       ...(options.description ? { description: options.description } : {})
     };
+  }
+
+  async deactivateCommunity(chatId: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'deactivateCommunity', payload: {} });
   }
 
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {

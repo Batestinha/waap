@@ -16,11 +16,11 @@ describe('native WhatsApp controls', () => {
     const ids = NATIVE_CONTROL_CATALOG.map((control) => control.id);
 
     expect(ids).toContain('community.owner.transfer');
-    expect(ids).toContain('community.deactivate');
+    expect(ids).toContain('community.dismantle');
     expect(ids).toContain('community.groupVisibility');
     expect(ids).toContain('group.disappearingMessages');
     expect(ids).toContain('group.advancedChatPrivacy');
-    expect(ids).toContain('group.decommission');
+    expect(ids).toContain('group.dismantle');
     expect(implementedNativeControlIds()).toEqual(expect.arrayContaining([
       'group.subject',
       'group.members.add',
@@ -38,7 +38,7 @@ describe('native WhatsApp controls', () => {
       'community.groupAddPermission',
       'community.memberAddPermission',
       'community.generalChat.admins',
-      'community.deactivate'
+      'community.dismantle'
     ]));
   });
 
@@ -92,7 +92,7 @@ describe('native WhatsApp controls', () => {
       participants: [participant('bot@c.us', true, false)],
       capabilities: capabilities()
     });
-    const descriptor = nativeControlById('community.deactivate');
+    const descriptor = nativeControlById('community.dismantle');
 
     expect(descriptor).toBeDefined();
     expect(nativeControlAvailability(descriptor!, {
@@ -113,7 +113,7 @@ describe('native WhatsApp controls', () => {
       participants: [participant('bot@c.us', true, true)],
       capabilities: capabilities()
     });
-    const descriptor = nativeControlById('community.deactivate');
+    const descriptor = nativeControlById('community.dismantle');
 
     expect(nativeControlAvailability(descriptor!, {
       targetKind: 'community',

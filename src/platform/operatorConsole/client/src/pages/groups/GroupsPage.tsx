@@ -975,7 +975,7 @@ function operationStepColor(status: string): string {
 function operationStepLabel(name: string): string {
   const labels: Record<string, string> = {
     listCommunityChildren: 'List community children',
-    decommissionCommunityChild: 'Decommission community child',
+    dismantleCommunityChild: 'Dismantle community child',
     readMetadata: 'Read metadata',
     checkCapabilities: 'Check capabilities',
     resolveBotIdentity: 'Resolve bot identity',

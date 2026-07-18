@@ -18,8 +18,8 @@ import { PrismaPluginDataStore, type PluginDataStore } from '../manager/pluginDa
 import type { PluginManager } from '../manager/pluginManager';
 import type {
   BotPlugin,
-  PluginGroupDecommissionedEvent,
-  PluginGroupDecommissionSource,
+  PluginGroupDismantledEvent,
+  PluginGroupDismantleSource,
   PluginGroupScopeCoveredEvent,
   PluginJobEvent,
   PluginMessageEvent,
@@ -45,7 +45,7 @@ import type {
   AssistantRunRegistry,
   AssistantTool
 } from '../../nlAssistant';
-import type { DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
+import type { DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
 
 type HookName = keyof PluginRuntimeHooks;
 
@@ -121,7 +121,7 @@ export interface PluginEventDispatcherDeps {
   }) => Promise<void>) | undefined;
   removeParticipant?: ((chatId: string, participantWid: string) => Promise<void>) | undefined;
   leaveGroup?: ((chatId: string) => Promise<void>) | undefined;
-  decommissionManagedGroup?: NonNullable<PluginRuntimeContext['decommissionManagedGroup']> | undefined;
+  dismantleManagedGroup?: NonNullable<PluginRuntimeContext['dismantleManagedGroup']> | undefined;
   explainPermission?: ((input: {
     actorWid: string;
     action: string;
@@ -184,9 +184,9 @@ export interface DispatchPluginJobInput {
   receivedAt?: Date | undefined;
 }
 
-export interface DispatchGroupDecommissionedInput {
-  result: DecommissionManagedGroupResult;
-  source?: PluginGroupDecommissionSource | undefined;
+export interface DispatchGroupDismantledInput {
+  result: DismantleManagedGroupResult;
+  source?: PluginGroupDismantleSource | undefined;
   receivedAt?: Date | undefined;
 }
 
@@ -350,15 +350,15 @@ export class PluginEventDispatcher {
     });
   }
 
-  async dispatchGroupDecommissioned(input: DispatchGroupDecommissionedInput): Promise<void> {
+  async dispatchGroupDismantled(input: DispatchGroupDismantledInput): Promise<void> {
     const receivedAt = input.receivedAt ?? new Date();
-    for (const result of flattenDecommissionResults(input.result)) {
+    for (const result of flattenDismantleResults(input.result)) {
       const scopes = await this.resolveGroupLifecycleScopes(result.chatId);
       await this.dispatchToPlugins({
-        subscription: 'group.decommissioned',
-        hookName: 'onGroupDecommissioned',
+        subscription: 'group.dismantled',
+        hookName: 'onGroupDismantled',
         scopes,
-        buildEvent: (plugin, scope): PluginGroupDecommissionedEvent => ({
+        buildEvent: (plugin, scope): PluginGroupDismantledEvent => ({
           pluginId: plugin.manifest.pluginId,
           scopeId: scope.scopeId,
           ...(scope.groupId ? { groupId: scope.groupId } : {}),
@@ -529,7 +529,7 @@ export class PluginEventDispatcher {
       ...(this.deps.detachManagedGroup ? { detachManagedGroup: this.deps.detachManagedGroup } : {}),
       ...(this.deps.removeParticipant ? { removeParticipant: this.deps.removeParticipant } : {}),
       ...(this.deps.leaveGroup ? { leaveGroup: this.deps.leaveGroup } : {}),
-      ...(this.deps.decommissionManagedGroup ? { decommissionManagedGroup: this.deps.decommissionManagedGroup } : {}),
+      ...(this.deps.dismantleManagedGroup ? { dismantleManagedGroup: this.deps.dismantleManagedGroup } : {}),
       ...(this.deps.explainPermission ? { explainPermission: this.deps.explainPermission } : {})
     };
   }
@@ -539,9 +539,9 @@ function normalizeActions(actions: PluginAction[] | void): PluginAction[] {
   return Array.isArray(actions) ? actions : [];
 }
 
-function flattenDecommissionResults(result: DecommissionManagedGroupResult): DecommissionManagedGroupResult[] {
+function flattenDismantleResults(result: DismantleManagedGroupResult): DismantleManagedGroupResult[] {
   return [
-    ...(result.childResults ?? []).flatMap((child) => flattenDecommissionResults(child)),
+    ...(result.childResults ?? []).flatMap((child) => flattenDismantleResults(child)),
     result
   ];
 }

@@ -34,10 +34,13 @@ import { AccountManager } from '../../platform/governance/accounts/accountManage
 import { registerAccountCommands } from '../../adminBot/commands/accountCommands';
 import { GroupManager, type GroupScopeCoveredEvent } from '../../platform/governance/groups/groupManager';
 import {
-  markDecommissionedGroupsLeftForArchiveLineage,
-  type DecommissionManagedGroupResult
+  markDismantledGroupsLeftForArchiveLineage,
+  type DismantleManagedGroupResult
 } from '../../platform/governance/groups/groupLifecycle';
-import { decommissionManagedGroupWithArchiveReplay } from '../../platform/governance/groups/groupDecommissionRunner';
+import {
+  dismantleCommunityWithArchiveReplay,
+  dismantleManagedGroupWithArchiveReplay
+} from '../../platform/governance/groups/groupDismantleRunner';
 import { registerGroupCommands } from '../../adminBot/commands/groupCommands';
 import { ScopeManager } from '../../platform/governance/scopes/scopeManager';
 import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
@@ -67,7 +70,7 @@ import { createRedisPluginEphemeralStoreFactory } from '../../platform/pluginRun
 import { migrateRuntimePluginDatabases } from '../../platform/pluginRuntime/runtime/pluginStartupMigrations';
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
-import type { PluginGroupDecommissionSource } from '../../platform/pluginRuntime/types';
+import type { PluginGroupDismantleSource } from '../../platform/pluginRuntime/types';
 import { FlowEngine, type FlowPromptLock } from '../../adminBot/flows/flowEngine';
 import { ContactCacheService } from '../../platform/governance/authz/contactCache';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
@@ -232,30 +235,45 @@ async function main(): Promise<void> {
       configFor: async (pluginId, scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
     }, input);
   const privateRecipientResolver = new PrivateRecipientResolver(prisma, transport, logger);
-  const finalizeGroupDecommission = async (
-    result: DecommissionManagedGroupResult,
-    source: PluginGroupDecommissionSource
+  const finalizeGroupDismantle = async (
+    result: DismantleManagedGroupResult,
+    source: PluginGroupDismantleSource
   ) => {
-    await markDecommissionedGroupsLeftForArchiveLineage({ groups: groupManager, transport, result });
-    await pluginEventDispatcher?.dispatchGroupDecommissioned({ result, source });
+    await markDismantledGroupsLeftForArchiveLineage({ groups: groupManager, transport, result });
+    await pluginEventDispatcher?.dispatchGroupDismantled({ result, source });
   };
-  const runGroupDecommission = async (input: {
+  const runGroupDismantle = async (input: {
     chatId: string;
     scopeId?: string | undefined;
-    decommissionChildren?: boolean | undefined;
-    source: PluginGroupDecommissionSource;
+    source: PluginGroupDismantleSource;
   }) => {
-    const result = await decommissionManagedGroupWithArchiveReplay({
+    const result = await dismantleManagedGroupWithArchiveReplay({
       config,
       runtimeConfig,
       chatArchive,
       groups: groupManager,
       transport,
       chatId: input.chatId,
-      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
-      ...(input.decommissionChildren !== undefined ? { decommissionChildren: input.decommissionChildren } : {})
+      ...(input.scopeId ? { scopeId: input.scopeId } : {})
     });
-    await pluginEventDispatcher?.dispatchGroupDecommissioned({ result, source: input.source });
+    await pluginEventDispatcher?.dispatchGroupDismantled({ result, source: input.source });
+    return result;
+  };
+  const runCommunityDismantle = async (input: {
+    chatId: string;
+    scopeId?: string | undefined;
+    source: PluginGroupDismantleSource;
+  }) => {
+    const result = await dismantleCommunityWithArchiveReplay({
+      config,
+      runtimeConfig,
+      chatArchive,
+      groups: groupManager,
+      transport,
+      chatId: input.chatId,
+      ...(input.scopeId ? { scopeId: input.scopeId } : {})
+    });
+    await pluginEventDispatcher?.dispatchGroupDismantled({ result, source: input.source });
     return result;
   };
   const pluginActionExecutor = new PluginActionExecutor({
@@ -265,8 +283,9 @@ async function main(): Promise<void> {
     outbox,
     groups: groupManager,
     privateRecipientResolver,
-    afterGroupDecommission: finalizeGroupDecommission,
-    decommissionManagedGroup: runGroupDecommission
+    afterGroupDismantle: finalizeGroupDismantle,
+    dismantleManagedGroup: runGroupDismantle,
+    dismantleCommunity: runCommunityDismantle
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const assistantThreadStore = new PrismaAssistantThreadStore(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
@@ -535,7 +554,8 @@ async function main(): Promise<void> {
       },
       piwigoConfigForScope: async (scopeId) => (await pluginManager.resolveConfig(PIWIGO_GALLERY_PLUGIN_ID, scopeId)).config,
       piwigoGroupBelongsToScope: (scopeId, groupWid) => groupBelongsToResolvedScope(pluginScopeResolver, scopeId, groupWid),
-      runGroupDecommission,
+      runGroupDismantle,
+      runCommunityDismantle,
       markWhatsappUnpaired: () => {
         currentBotWid = undefined;
         currentBotWids = undefined;
@@ -1248,7 +1268,7 @@ async function main(): Promise<void> {
       detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
       removeParticipant: pluginCommunityOperations.removeParticipant,
       leaveGroup: pluginCommunityOperations.leaveGroup,
-      decommissionManagedGroup: pluginCommunityOperations.decommissionManagedGroup,
+      dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
       doasPublishPoll,
       getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
       explainPermission: (input: {
@@ -1746,9 +1766,8 @@ const runtimeActionSchemas = {
     communityChatId: runtimeGroupChatIdSchema,
     childChatId: runtimeGroupChatIdSchema
   }).strict(),
-  communityDecommission: z.object({
-    chatId: runtimeGroupChatIdSchema,
-    decommissionChildren: z.boolean().optional()
+  communityDismantle: z.object({
+    chatId: runtimeGroupChatIdSchema
   }).strict(),
   nativeControlMutation: z.object({
     controlId: z.string().trim().min(1).optional(),
@@ -1824,12 +1843,16 @@ function createRuntimeAdminActions(input: {
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
   piwigoConfigForScope: (scopeId: string) => Promise<Record<string, unknown>>;
   piwigoGroupBelongsToScope: (scopeId: string, groupWid: string) => Promise<boolean>;
-  runGroupDecommission(input: {
+  runGroupDismantle(input: {
     chatId: string;
     scopeId?: string | undefined;
-    decommissionChildren?: boolean | undefined;
-    source: PluginGroupDecommissionSource;
-  }): Promise<DecommissionManagedGroupResult>;
+    source: PluginGroupDismantleSource;
+  }): Promise<DismantleManagedGroupResult>;
+  runCommunityDismantle(input: {
+    chatId: string;
+    scopeId?: string | undefined;
+    source: PluginGroupDismantleSource;
+  }): Promise<DismantleManagedGroupResult>;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
   const piwigoRuntimeActions = new PiwigoRuntimeActions({
@@ -2028,19 +2051,18 @@ function createRuntimeAdminActions(input: {
           await input.groups.markLeft(parsed.chatId);
           return { chatId: parsed.chatId, left: true };
         }
-        case 'group.decommission': {
+        case 'group.dismantle': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
-          return input.runGroupDecommission({
+          return input.runGroupDismantle({
             chatId: parsed.chatId,
-            source: { kind: 'runtime_action', actionId: 'group.decommission' }
+            source: { kind: 'runtime_action', actionId: 'group.dismantle' }
           });
         }
-        case 'community.decommission': {
-          const parsed = runtimeActionSchemas.communityDecommission.parse(body);
-          return input.runGroupDecommission({
+        case 'community.dismantle': {
+          const parsed = runtimeActionSchemas.communityDismantle.parse(body);
+          return input.runCommunityDismantle({
             chatId: parsed.chatId,
-            decommissionChildren: parsed.decommissionChildren === true,
-            source: { kind: 'runtime_action', actionId: 'community.decommission' }
+            source: { kind: 'runtime_action', actionId: 'community.dismantle' }
           });
         }
         case 'native.community.name.set':
@@ -2054,7 +2076,7 @@ function createRuntimeAdminActions(input: {
         case 'native.community.memberAddPermission.set':
         case 'native.community.members.remove':
         case 'native.community.generalChat.admins.set':
-        case 'native.community.deactivate':
+        case 'native.community.dismantle':
         case 'native.message.send':
         case 'native.message.delete':
         case 'native.group.subject.set':
@@ -2073,11 +2095,12 @@ function createRuntimeAdminActions(input: {
         case 'native.group.memberAddPermission.set':
         case 'native.group.disappearingMessages.set':
         case 'native.group.sendForAdminReview.set':
-        case 'native.group.decommission':
+        case 'native.group.dismantle':
           return executeNativeControlMutation(actionId, body, {
             transport: input.transport,
             groups: input.groups,
-            runGroupDecommission: input.runGroupDecommission
+            runGroupDismantle: input.runGroupDismantle,
+            runCommunityDismantle: input.runCommunityDismantle
           });
         case 'transport.privateProbes.status':
           if (!input.transport.getPrivateProbeStatuses) {
@@ -2583,12 +2606,16 @@ async function executeNativeControlMutation(
   deps: {
     transport: TransportAdapter;
     groups: GroupManager;
-    runGroupDecommission(input: {
+    runGroupDismantle(input: {
       chatId: string;
       scopeId?: string | undefined;
-      decommissionChildren?: boolean | undefined;
-      source: PluginGroupDecommissionSource;
-    }): Promise<DecommissionManagedGroupResult>;
+      source: PluginGroupDismantleSource;
+    }): Promise<DismantleManagedGroupResult>;
+    runCommunityDismantle(input: {
+      chatId: string;
+      scopeId?: string | undefined;
+      source: PluginGroupDismantleSource;
+    }): Promise<DismantleManagedGroupResult>;
   }
 ): Promise<unknown> {
   const parsed = runtimeActionSchemas.nativeControlMutation.parse(body);
@@ -2698,9 +2725,15 @@ async function executeNativeControlMutation(
         ...(participantCount !== undefined ? { participantCount } : {})
       };
     }
-    case 'native.community.deactivate':
-    case 'native.group.decommission': {
-      const result = await deps.runGroupDecommission({
+    case 'native.community.dismantle': {
+      const result = await deps.runCommunityDismantle({
+        chatId: parsed.chatId,
+        source: { kind: 'native_control', controlId: descriptor.id }
+      });
+      return { controlId: descriptor.id, ...result };
+    }
+    case 'native.group.dismantle': {
+      const result = await deps.runGroupDismantle({
         chatId: parsed.chatId,
         source: { kind: 'native_control', controlId: descriptor.id }
       });

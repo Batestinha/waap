@@ -122,22 +122,22 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
-  it('dispatches group decommission lifecycle events to subscribed plugins', async () => {
-    const onGroupDecommissioned = vi.fn();
+  it('dispatches group dismantle lifecycle events to subscribed plugins', async () => {
+    const onGroupDismantled = vi.fn();
     const skipped = vi.fn();
     const actionExecutor = actionExecutorMock();
     const dispatcher = dispatcherFor({
       plugins: [
-        plugin('events.plugin', ['group.decommissioned'], { onGroupDecommissioned }),
-        plugin('other.plugin', ['message'], { onGroupDecommissioned: skipped })
+        plugin('events.plugin', ['group.dismantled'], { onGroupDismantled }),
+        plugin('other.plugin', ['message'], { onGroupDismantled: skipped })
       ],
       manager: managerMock({ enabled: { 'events.plugin': true, 'other.plugin': true } }),
       actionExecutor
     });
 
-    await dispatcher.dispatchGroupDecommissioned({
+    await dispatcher.dispatchGroupDismantled({
       receivedAt: new Date('2026-07-12T00:00:00.000Z'),
-      source: { kind: 'native_control', controlId: 'group.decommission' },
+      source: { kind: 'native_control', controlId: 'group.dismantle' },
       result: {
         chatId: 'group@g.us',
         steps: [],
@@ -150,11 +150,11 @@ describe('PluginEventDispatcher', () => {
       }
     });
 
-    expect(onGroupDecommissioned).toHaveBeenCalledWith(expect.objectContaining({
+    expect(onGroupDismantled).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'events.plugin',
       scopeId: 'scope-1',
       chatId: 'group@g.us',
-      source: { kind: 'native_control', controlId: 'group.decommission' }
+      source: { kind: 'native_control', controlId: 'group.dismantle' }
     }));
     expect(skipped).not.toHaveBeenCalled();
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({

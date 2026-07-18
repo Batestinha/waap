@@ -693,27 +693,34 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
-  it('executes recursive community decommission actions through the shared lifecycle helper', async () => {
+  it('executes community dismantle actions through the shared lifecycle helper', async () => {
     const transport = new MockTransportAdapter(
       'bot@mock',
-      [{ chatId: 'child@g.us', displayName: 'Child' }],
+      [
+        { chatId: 'community@g.us', displayName: 'Community' },
+        { chatId: 'child@g.us', displayName: 'Child' }
+      ],
       [],
       {},
       {},
       {
         'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
         'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
+      },
+      {
+        ...capabilities(),
+        botIsSuperAdmin: true
       }
     );
     const audit = auditMock();
-    const afterGroupDecommission = vi.fn(async () => undefined);
-    const executor = executorFor({ transport, audit, afterGroupDecommission });
+    const afterGroupDismantle = vi.fn(async () => undefined);
+    const executor = executorFor({ transport, audit, afterGroupDismantle });
 
     await executor.execute({
-      ...baseInput(['community.decommissionWithChildren']),
+      ...baseInput(['community.dismantle']),
       managementMode: 'MANAGE',
       action: {
-        type: 'community.decommissionWithChildren',
+        type: 'community.dismantle',
         groupWid: 'community@g.us',
         reason: 'cleanup'
       }
@@ -722,10 +729,11 @@ describe('PluginActionExecutor', () => {
     expect(transport.sentMessages).toEqual(expect.arrayContaining([
       expect.objectContaining({ chatId: 'child@g.us', kind: 'leaveGroup' }),
       expect.objectContaining({ chatId: 'child@g.us', kind: 'deleteChat' }),
+      expect.objectContaining({ chatId: 'community@g.us', kind: 'deactivateCommunity' }),
       expect.objectContaining({ chatId: 'community@g.us', kind: 'leaveGroup' }),
       expect.objectContaining({ chatId: 'community@g.us', kind: 'deleteChat' })
     ]));
-    expect(afterGroupDecommission).toHaveBeenCalledWith(
+    expect(afterGroupDismantle).toHaveBeenCalledWith(
       expect.objectContaining({
         chatId: 'community@g.us',
         childResults: [expect.objectContaining({ chatId: 'child@g.us', chatDeleted: true })]
@@ -733,7 +741,7 @@ describe('PluginActionExecutor', () => {
       {
         kind: 'plugin_action',
         pluginId: 'test.plugin',
-        actionType: 'community.decommissionWithChildren',
+        actionType: 'community.dismantle',
         reason: 'cleanup'
       }
     );
@@ -776,7 +784,7 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
-  it('allows decommission actions without group admin or remove-member capability', async () => {
+  it('records lifecycle preflight failure when dismantle is requested without group admin authority', async () => {
     const transport = new MockTransportAdapter('bot@mock', [
       { chatId: 'group@g.us', displayName: 'Group' }
     ], [], {}, {}, {}, {
@@ -785,41 +793,29 @@ describe('PluginActionExecutor', () => {
       canRemoveMembers: false
     });
     const audit = auditMock();
-    const afterGroupDecommission = vi.fn(async () => undefined);
-    const executor = executorFor({ transport, audit, afterGroupDecommission });
+    const afterGroupDismantle = vi.fn(async () => undefined);
+    const executor = executorFor({ transport, audit, afterGroupDismantle });
 
     await executor.execute({
-      ...baseInput(['group.decommission']),
+      ...baseInput(['group.dismantle']),
       managementMode: 'MANAGE',
-      action: { type: 'group.decommission', groupWid: 'group@g.us', reason: 'cleanup' }
+      action: { type: 'group.dismantle', groupWid: 'group@g.us', reason: 'cleanup' }
     });
 
-    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
-      'leaveGroup',
-      'deleteChat'
-    ]);
-    expect(afterGroupDecommission).toHaveBeenCalledWith(
-      expect.objectContaining({
-        chatId: 'group@g.us',
-        participantRemovalSkippedReason: 'Bot cannot remove group members.',
-        chatDeleted: true
-      }),
-      {
-        kind: 'plugin_action',
-        pluginId: 'test.plugin',
-        actionType: 'group.decommission',
-        reason: 'cleanup'
-      }
-    );
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+    expect(transport.sentMessages).toEqual([]);
+    expect(afterGroupDismantle).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'Bot is not a group admin for group@g.us.' }
+    }));
   });
 
-  it('uses the injected decommission runner for plugin decommission actions', async () => {
+  it('uses the injected dismantle runner for plugin dismantle actions', async () => {
     const transport = new MockTransportAdapter('bot@mock', [
       { chatId: 'group@g.us', displayName: 'Group' }
     ]);
     const audit = auditMock();
-    const decommissionManagedGroup = vi.fn(async () => ({
+    const dismantleManagedGroup = vi.fn(async () => ({
       chatId: 'group@g.us',
       steps: [],
       removedParticipantWids: [],
@@ -828,23 +824,61 @@ describe('PluginActionExecutor', () => {
       left: true,
       chatDeleted: true
     }));
-    const executor = executorFor({ transport, audit, decommissionManagedGroup });
+    const executor = executorFor({ transport, audit, dismantleManagedGroup });
 
     await executor.execute({
-      ...baseInput(['group.decommission']),
+      ...baseInput(['group.dismantle']),
       scopeId: 'scope-1',
       managementMode: 'MANAGE',
-      action: { type: 'group.decommission', groupWid: 'group@g.us', reason: 'cleanup' }
+      action: { type: 'group.dismantle', groupWid: 'group@g.us', reason: 'cleanup' }
     });
 
     expect(transport.sentMessages).toEqual([]);
-    expect(decommissionManagedGroup).toHaveBeenCalledWith({
+    expect(dismantleManagedGroup).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       chatId: 'group@g.us',
       source: {
         kind: 'plugin_action',
         pluginId: 'test.plugin',
-        actionType: 'group.decommission',
+        actionType: 'group.dismantle',
+        reason: 'cleanup'
+      }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('uses the injected community dismantle runner for plugin community dismantle actions', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [
+      { chatId: 'community@g.us', displayName: 'Community' }
+    ]);
+    const audit = auditMock();
+    const dismantleCommunity = vi.fn(async () => ({
+      chatId: 'community@g.us',
+      steps: [],
+      removedParticipantWids: [],
+      failedParticipantRemovals: [],
+      communityUnlinked: false,
+      communityDeactivated: true,
+      left: true,
+      chatDeleted: true
+    }));
+    const executor = executorFor({ transport, audit, dismantleCommunity });
+
+    await executor.execute({
+      ...baseInput(['community.dismantle']),
+      scopeId: 'scope-1',
+      managementMode: 'MANAGE',
+      action: { type: 'community.dismantle', groupWid: 'community@g.us', reason: 'cleanup' }
+    });
+
+    expect(transport.sentMessages).toEqual([]);
+    expect(dismantleCommunity).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      chatId: 'community@g.us',
+      source: {
+        kind: 'plugin_action',
+        pluginId: 'test.plugin',
+        actionType: 'community.dismantle',
         reason: 'cleanup'
       }
     });
@@ -1255,8 +1289,9 @@ function executorFor(input: {
   queue?: { add: ReturnType<typeof vi.fn> } | undefined;
   outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
   privateRecipientResolver?: ConstructorParameters<typeof PluginActionExecutor>[0]['privateRecipientResolver'] | undefined;
-  afterGroupDecommission?: ReturnType<typeof vi.fn> | undefined;
-  decommissionManagedGroup?: ConstructorParameters<typeof PluginActionExecutor>[0]['decommissionManagedGroup'] | undefined;
+  afterGroupDismantle?: ReturnType<typeof vi.fn> | undefined;
+  dismantleManagedGroup?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleManagedGroup'] | undefined;
+  dismantleCommunity?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleCommunity'] | undefined;
   groups?: ReturnType<typeof groupsMock> | undefined;
 }): PluginActionExecutor {
   return new PluginActionExecutor({
@@ -1266,8 +1301,9 @@ function executorFor(input: {
     ...(input.outbox ? { outbox: input.outbox as never } : {}),
     ...(input.privateRecipientResolver ? { privateRecipientResolver: input.privateRecipientResolver } : {}),
     groups: input.groups ?? groupsMock(),
-    ...(input.decommissionManagedGroup ? { decommissionManagedGroup: input.decommissionManagedGroup } : {}),
-    ...(input.afterGroupDecommission ? { afterGroupDecommission: input.afterGroupDecommission } : {})
+    ...(input.dismantleManagedGroup ? { dismantleManagedGroup: input.dismantleManagedGroup } : {}),
+    ...(input.dismantleCommunity ? { dismantleCommunity: input.dismantleCommunity } : {}),
+    ...(input.afterGroupDismantle ? { afterGroupDismantle: input.afterGroupDismantle } : {})
   });
 }
 

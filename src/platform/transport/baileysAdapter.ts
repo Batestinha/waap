@@ -430,6 +430,10 @@ export class BaileysAdapter implements TransportAdapter {
     };
   }
 
+  deactivateCommunity(_chatId: string): Promise<void> {
+    return this.unsupported('deactivateCommunity');
+  }
+
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
     const metadata = await this.groupMetadata(chatId);
     return {

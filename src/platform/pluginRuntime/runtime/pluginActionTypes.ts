@@ -241,17 +241,12 @@ export type PluginAction =
       reason: string;
     }
   | {
-      type: 'group.decommission';
+      type: 'group.dismantle';
       groupWid: string;
       reason: string;
     }
   | {
-      type: 'community.decommission';
-      groupWid: string;
-      reason: string;
-    }
-  | {
-      type: 'community.decommissionWithChildren';
+      type: 'community.dismantle';
       groupWid: string;
       reason: string;
     }
@@ -307,9 +302,8 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'community.create',
   'community.createChildGroup',
   'community.setGroupAddEveryoneAllowed',
-  'group.decommission',
-  'community.decommission',
-  'community.decommissionWithChildren',
+  'group.dismantle',
+  'community.dismantle',
   'chat.delete'
 ] as const satisfies readonly PluginAction['type'][];
 
@@ -350,9 +344,8 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'community.create',
   'community.createChildGroup',
   'community.setGroupAddEveryoneAllowed',
-  'group.decommission',
-  'community.decommission',
-  'community.decommissionWithChildren',
+  'group.dismantle',
+  'community.dismantle',
   'chat.delete',
   'plugin.enqueueJob',
   'audit.record'

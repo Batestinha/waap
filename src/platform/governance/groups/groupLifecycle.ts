@@ -1,8 +1,12 @@
-import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
+import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, TransportAdapter } from '../../transport/transportTypes';
 
-export type DecommissionManagedGroupStepName =
+export type DismantleManagedGroupStepName =
   | 'listCommunityChildren'
-  | 'decommissionCommunityChild'
+  | 'dismantleCommunityChild'
+  | 'preflightGroupDismantle'
+  | 'preflightCommunityDismantle'
+  | 'deactivateCommunity'
+  | 'dismantleCommunityRootGroup'
   | 'readMetadata'
   | 'checkCapabilities'
   | 'resolveBotIdentity'
@@ -13,18 +17,18 @@ export type DecommissionManagedGroupStepName =
   | 'deleteChat'
   | 'managementCleanup';
 
-export type DecommissionManagedGroupStepStatus = 'succeeded' | 'failed' | 'skipped' | 'partial';
+export type DismantleManagedGroupStepStatus = 'succeeded' | 'failed' | 'skipped' | 'partial';
 
-export interface DecommissionManagedGroupStep {
-  name: DecommissionManagedGroupStepName;
-  status: DecommissionManagedGroupStepStatus;
+export interface DismantleManagedGroupStep {
+  name: DismantleManagedGroupStepName;
+  status: DismantleManagedGroupStepStatus;
   message?: string | undefined;
   details?: Record<string, unknown> | undefined;
 }
 
-export interface DecommissionManagedGroupResult {
+export interface DismantleManagedGroupResult {
   chatId: string;
-  steps: DecommissionManagedGroupStep[];
+  steps: DismantleManagedGroupStep[];
   removedParticipantWids: string[];
   failedParticipantRemovals: Array<{ wid: string; message: string }>;
   capabilityCheckFailed?: string | undefined;
@@ -39,58 +43,23 @@ export interface DecommissionManagedGroupResult {
   chatDeleted: boolean;
   chatDeleteFailed?: string | undefined;
   chatDeleteSkippedReason?: string | undefined;
+  communityDeactivated?: boolean | undefined;
+  communityDeactivateFailed?: string | undefined;
   managementMarkedLeft?: boolean | undefined;
   managementMarkLeftFailed?: string | undefined;
-  childResults?: DecommissionManagedGroupResult[] | undefined;
+  childResults?: DismantleManagedGroupResult[] | undefined;
 }
 
-export interface DecommissionGroupManagementRegistry {
+export interface DismantleGroupManagementRegistry {
   markLeft(chatId: string): Promise<number | void>;
 }
 
-export async function decommissionManagedGroup(input: {
+export async function dismantleManagedGroup(input: {
   transport: TransportAdapter;
   chatId: string;
-  decommissionChildren?: boolean | undefined;
-  beforeGroupDecommission?: ((chatId: string) => Promise<void>) | undefined;
-}): Promise<DecommissionManagedGroupResult> {
-  const steps: DecommissionManagedGroupStep[] = [];
-  const childResults: DecommissionManagedGroupResult[] = [];
-  if (input.decommissionChildren) {
-    const children = await input.transport.getCommunityLinkedGroups(input.chatId).then((linkedGroups) => {
-      steps.push({
-        name: 'listCommunityChildren',
-        status: 'succeeded',
-        details: { count: linkedGroups.length }
-      });
-      return linkedGroups;
-    }).catch((error) => {
-      steps.push({
-        name: 'listCommunityChildren',
-        status: 'failed',
-        message: errorMessage(error)
-      });
-      return [];
-    });
-    for (const child of children) {
-      if (child.chatId && child.chatId !== input.chatId) {
-        const childResult = await decommissionManagedGroup({
-          transport: input.transport,
-          chatId: child.chatId,
-          decommissionChildren: false,
-          ...(input.beforeGroupDecommission ? { beforeGroupDecommission: input.beforeGroupDecommission } : {})
-        });
-        childResults.push(childResult);
-        steps.push({
-          name: 'decommissionCommunityChild',
-          status: childResult.steps.some((step) => step.status === 'failed' || step.status === 'partial') ? 'partial' : 'succeeded',
-          details: { chatId: child.chatId }
-        });
-      }
-    }
-  }
-
-  await input.beforeGroupDecommission?.(input.chatId);
+  beforeGroupDismantle?: ((chatId: string) => Promise<void>) | undefined;
+}): Promise<DismantleManagedGroupResult> {
+  const steps: DismantleManagedGroupStep[] = [];
 
   const metadata = await input.transport.getGroupMetadataSnapshot(input.chatId).then((snapshot) => {
     steps.push({ name: 'readMetadata', status: 'succeeded', details: { source: snapshot.source } });
@@ -111,6 +80,15 @@ export async function decommissionManagedGroup(input: {
     steps.push({ name: 'checkCapabilities', status: 'failed', message: capabilityCheckFailed });
     return null;
   });
+  assertGroupDismantlePreflight({
+    chatId: input.chatId,
+    capabilities,
+    capabilityCheckFailed,
+    steps
+  });
+
+  await input.beforeGroupDismantle?.(input.chatId);
+
   let botWidLookupFailed: string | undefined;
   const botWid = await input.transport.getCurrentBotWid().then((wid) => {
     if (!wid) {
@@ -245,42 +223,173 @@ export async function decommissionManagedGroup(input: {
     ...(leaveFailed ? { leaveFailed } : {}),
     chatDeleted,
     ...(chatDeleteFailed ? { chatDeleteFailed } : {}),
-    ...(chatDeleteSkippedReason ? { chatDeleteSkippedReason } : {}),
-    ...(childResults.length ? { childResults } : {})
+    ...(chatDeleteSkippedReason ? { chatDeleteSkippedReason } : {})
   };
 }
 
-export async function markDecommissionedGroupsLeftForArchiveLineage(input: {
-  groups: DecommissionGroupManagementRegistry;
+export class GroupDismantlePreflightError extends Error {
+  constructor(
+    message: string,
+    readonly steps: DismantleManagedGroupStep[]
+  ) {
+    super(message);
+    this.name = 'GroupDismantlePreflightError';
+  }
+}
+
+export class CommunityDismantlePreflightError extends Error {
+  constructor(
+    message: string,
+    readonly steps: DismantleManagedGroupStep[]
+  ) {
+    super(message);
+    this.name = 'CommunityDismantlePreflightError';
+  }
+}
+
+export async function dismantleCommunity(input: {
   transport: TransportAdapter;
-  result: DecommissionManagedGroupResult;
+  chatId: string;
+  beforeGroupDismantle?: ((chatId: string) => Promise<void>) | undefined;
+}): Promise<DismantleManagedGroupResult> {
+  const steps: DismantleManagedGroupStep[] = [];
+  const metadata = await input.transport.getGroupMetadataSnapshot(input.chatId).then((snapshot) => {
+    steps.push({ name: 'readMetadata', status: 'succeeded', details: { source: snapshot.source } });
+    return snapshot;
+  }).catch((error) => {
+    steps.push({ name: 'readMetadata', status: 'failed', message: errorMessage(error) });
+    throw new CommunityDismantlePreflightError(`Community metadata could not be read for ${input.chatId}: ${errorMessage(error)}`, steps);
+  });
+
+  const children = await input.transport.getCommunityLinkedGroups(input.chatId).then((linkedGroups) => {
+    const normalized = uniqueLinkedChildren(input.chatId, linkedGroups);
+    steps.push({
+      name: 'listCommunityChildren',
+      status: 'succeeded',
+      details: { count: normalized.length }
+    });
+    return normalized;
+  }).catch((error) => {
+    steps.push({
+      name: 'listCommunityChildren',
+      status: 'failed',
+      message: errorMessage(error)
+    });
+    throw new CommunityDismantlePreflightError(`Community child groups could not be listed for ${input.chatId}: ${errorMessage(error)}`, steps);
+  });
+
+  await assertCommunityDismantlePreflight({
+    transport: input.transport,
+    chatId: input.chatId,
+    metadata,
+    children,
+    steps
+  });
+
+  await input.beforeGroupDismantle?.(input.chatId);
+
+  const childResults: DismantleManagedGroupResult[] = [];
+  for (const child of children) {
+    const childResult = await dismantleManagedGroup({
+      transport: input.transport,
+      chatId: child.chatId,
+      ...(input.beforeGroupDismantle ? { beforeGroupDismantle: input.beforeGroupDismantle } : {})
+    });
+    childResults.push(childResult);
+    const completed = groupDismantleCompleted(childResult);
+    steps.push({
+      name: 'dismantleCommunityChild',
+      status: completed ? 'succeeded' : 'failed',
+      ...(completed ? {} : { message: 'Community child group dismantle did not leave or delete the chat.' }),
+      details: { chatId: child.chatId }
+    });
+  }
+
+  const incompleteChildren = childResults.filter((result) => !groupDismantleCompleted(result));
+  if (incompleteChildren.length > 0) {
+    const message = 'Community deactivation skipped because one or more child groups were not dismantled.';
+    steps.push({
+      name: 'deactivateCommunity',
+      status: 'skipped',
+      message,
+      details: { failedChildChatIds: incompleteChildren.map((result) => result.chatId) }
+    });
+    return emptyCommunityDismantleResult(input.chatId, steps, childResults, {
+      communityDeactivateFailed: message
+    });
+  }
+
+  let communityDeactivated = false;
+  let communityDeactivateFailed: string | undefined;
+  try {
+    await input.transport.deactivateCommunity(input.chatId);
+    communityDeactivated = true;
+  } catch (error) {
+    communityDeactivateFailed = errorMessage(error);
+  }
+  steps.push({
+    name: 'deactivateCommunity',
+    status: communityDeactivated ? 'succeeded' : 'failed',
+    ...(communityDeactivateFailed ? { message: communityDeactivateFailed } : {})
+  });
+  if (!communityDeactivated) {
+    return emptyCommunityDismantleResult(input.chatId, steps, childResults, {
+      communityDeactivated,
+      ...(communityDeactivateFailed ? { communityDeactivateFailed } : {})
+    });
+  }
+
+  const rootResult = await dismantleManagedGroup({
+    transport: input.transport,
+    chatId: input.chatId
+  });
+  const rootCompleted = groupDismantleCompleted(rootResult);
+  steps.push({
+    name: 'dismantleCommunityRootGroup',
+    status: rootCompleted ? 'succeeded' : 'failed',
+    ...(rootCompleted ? {} : { message: 'Leftover CommunityRootGroup dismantle did not leave or delete the chat.' }),
+    details: { chatId: input.chatId }
+  });
+
+  return {
+    ...rootResult,
+    steps: [...steps, ...rootResult.steps],
+    communityDeactivated,
+    childResults
+  };
+}
+
+export async function markDismantledGroupsLeftForArchiveLineage(input: {
+  groups: DismantleGroupManagementRegistry;
+  transport: TransportAdapter;
+  result: DismantleManagedGroupResult;
 }): Promise<void> {
   const liveGroups = await input.transport.getKnownGroups().catch((error) => {
-    appendManagementCleanupFailure(input.result, `Live group listing failed after decommission flow: ${errorMessage(error)}`);
+    appendManagementCleanupFailure(input.result, `Live group listing failed after dismantle flow: ${errorMessage(error)}`);
     return null;
   });
   if (!liveGroups) {
     return;
   }
   const liveChatIds = new Set(liveGroups.map((group) => group.chatId));
-  await markDecommissionedGroupResultLeftForArchiveLineage(input.groups, input.result, liveChatIds);
+  await markDismantledGroupResultLeftForArchiveLineage(input.groups, input.result, liveChatIds);
 }
 
-async function markDecommissionedGroupResultLeftForArchiveLineage(
-  groups: DecommissionGroupManagementRegistry,
-  result: DecommissionManagedGroupResult,
+async function markDismantledGroupResultLeftForArchiveLineage(
+  groups: DismantleGroupManagementRegistry,
+  result: DismantleManagedGroupResult,
   liveChatIds: Set<string>
 ): Promise<void> {
   for (const child of result.childResults ?? []) {
-    await markDecommissionedGroupResultLeftForArchiveLineage(groups, child, liveChatIds);
+    await markDismantledGroupResultLeftForArchiveLineage(groups, child, liveChatIds);
   }
   const absentFromLiveGroups = !liveChatIds.has(result.chatId);
   if (absentFromLiveGroups || result.left) {
     const reason = absentFromLiveGroups && result.chatDeleted
-      ? 'WhatsApp chat absent from live discovery after decommission'
+      ? 'WhatsApp chat absent from live discovery after dismantle'
       : result.left
-        ? 'bot left WhatsApp chat after decommission flow'
-        : 'group absent from live discovery after decommission flow';
+        ? 'bot left WhatsApp chat after dismantle flow'
+        : 'group absent from live discovery after dismantle flow';
     try {
       const markedRows = await groups.markLeft(result.chatId);
       const markedLeft = markedRows === undefined || markedRows > 0;
@@ -321,7 +430,7 @@ async function markDecommissionedGroupResultLeftForArchiveLineage(
   });
 }
 
-function appendManagementCleanupFailure(result: DecommissionManagedGroupResult, message: string): void {
+function appendManagementCleanupFailure(result: DismantleManagedGroupResult, message: string): void {
   for (const child of result.childResults ?? []) {
     appendManagementCleanupFailure(child, message);
   }
@@ -341,11 +450,154 @@ function canRemoveParticipants(capabilities: GroupCapabilities | null): boolean 
 function participantRemovalStatus(
   removedCount: number,
   failedCount: number
-): DecommissionManagedGroupStepStatus {
+): DismantleManagedGroupStepStatus {
   if (failedCount === 0) {
     return 'succeeded';
   }
   return removedCount > 0 ? 'partial' : 'failed';
+}
+
+function assertGroupDismantlePreflight(input: {
+  chatId: string;
+  capabilities: GroupCapabilities | null;
+  capabilityCheckFailed?: string | undefined;
+  steps: DismantleManagedGroupStep[];
+}): void {
+  if (!input.capabilities) {
+    const message = input.capabilityCheckFailed
+      ? `Group capabilities could not be checked for ${input.chatId}: ${input.capabilityCheckFailed}`
+      : `Group capabilities could not be checked for ${input.chatId}.`;
+    input.steps.push({
+      name: 'preflightGroupDismantle',
+      status: 'failed',
+      message,
+      details: { groupChatId: input.chatId }
+    });
+    throw new GroupDismantlePreflightError(message, input.steps);
+  }
+
+  if (input.capabilities.botIsAdmin !== true) {
+    const message = `Bot is not a group admin for ${input.chatId}.`;
+    input.steps.push({
+      name: 'preflightGroupDismantle',
+      status: 'failed',
+      message,
+      details: {
+        groupChatId: input.chatId,
+        botIsMember: input.capabilities.botIsMember,
+        botIsAdmin: input.capabilities.botIsAdmin,
+        botIsSuperAdmin: input.capabilities.botIsSuperAdmin
+      }
+    });
+    throw new GroupDismantlePreflightError(message, input.steps);
+  }
+
+  input.steps.push({
+    name: 'preflightGroupDismantle',
+    status: 'succeeded',
+    details: {
+      groupChatId: input.chatId,
+      botIsMember: input.capabilities.botIsMember,
+      botIsAdmin: input.capabilities.botIsAdmin,
+      botIsSuperAdmin: input.capabilities.botIsSuperAdmin
+    }
+  });
+}
+
+async function assertCommunityDismantlePreflight(input: {
+  transport: TransportAdapter;
+  chatId: string;
+  metadata: GroupMetadataSnapshot;
+  children: CommunityLinkedGroup[];
+  steps: DismantleManagedGroupStep[];
+}): Promise<void> {
+  const failures: string[] = [];
+  if (input.metadata.isCommunity !== true) {
+    failures.push(`${input.chatId} is not marked as a community root group.`);
+  }
+
+  const rootCapabilities = await input.transport.getGroupCapabilities(input.chatId).catch((error) => {
+    failures.push(`Unable to check community owner capability for ${input.chatId}: ${errorMessage(error)}`);
+    return null;
+  });
+  if (rootCapabilities && rootCapabilities.botIsSuperAdmin !== true) {
+    failures.push(`Bot is not the community owner for ${input.chatId}.`);
+  }
+
+  const nonAdminChildren: string[] = [];
+  for (const child of input.children) {
+    const capabilities = await input.transport.getGroupCapabilities(child.chatId).catch((error) => {
+      failures.push(`Unable to check child group admin capability for ${child.chatId}: ${errorMessage(error)}`);
+      return null;
+    });
+    if (capabilities && capabilities.botIsAdmin !== true) {
+      nonAdminChildren.push(child.chatId);
+    }
+  }
+  if (nonAdminChildren.length > 0) {
+    failures.push(`Bot is not an admin of child group(s): ${nonAdminChildren.join(', ')}.`);
+  }
+
+  if (failures.length > 0) {
+    const message = failures.join(' ');
+    input.steps.push({
+      name: 'preflightCommunityDismantle',
+      status: 'failed',
+      message,
+      details: {
+        communityChatId: input.chatId,
+        childChatIds: input.children.map((child) => child.chatId)
+      }
+    });
+    throw new CommunityDismantlePreflightError(message, input.steps);
+  }
+
+  input.steps.push({
+    name: 'preflightCommunityDismantle',
+    status: 'succeeded',
+    details: {
+      communityChatId: input.chatId,
+      childChatIds: input.children.map((child) => child.chatId)
+    }
+  });
+}
+
+function emptyCommunityDismantleResult(
+  chatId: string,
+  steps: DismantleManagedGroupStep[],
+  childResults: DismantleManagedGroupResult[],
+  extras: {
+    communityDeactivated?: boolean | undefined;
+    communityDeactivateFailed?: string | undefined;
+  } = {}
+): DismantleManagedGroupResult {
+  return {
+    chatId,
+    steps,
+    removedParticipantWids: [],
+    failedParticipantRemovals: [],
+    communityUnlinked: false,
+    left: false,
+    chatDeleted: false,
+    ...(extras.communityDeactivated !== undefined ? { communityDeactivated: extras.communityDeactivated } : {}),
+    ...(extras.communityDeactivateFailed ? { communityDeactivateFailed: extras.communityDeactivateFailed } : {}),
+    ...(childResults.length ? { childResults } : {})
+  };
+}
+
+function groupDismantleCompleted(result: DismantleManagedGroupResult): boolean {
+  return result.left || result.chatDeleted || result.managementMarkedLeft === true;
+}
+
+function uniqueLinkedChildren(parentChatId: string, children: CommunityLinkedGroup[]): CommunityLinkedGroup[] {
+  const byChatId = new Map<string, CommunityLinkedGroup>();
+  for (const child of children) {
+    if (!child.chatId || child.chatId === parentChatId) {
+      continue;
+    }
+    byChatId.set(child.chatId, child);
+  }
+  return [...byChatId.values()].sort((left, right) => left.chatId.localeCompare(right.chatId));
 }
 
 function errorMessage(error: unknown): string {

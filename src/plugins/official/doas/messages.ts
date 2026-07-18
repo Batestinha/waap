@@ -25,7 +25,7 @@ export const doasMessages: MessageCatalog = {
   'official.doas.fanoutUnsupported': 'This action cannot be fanned out.',
   'official.doas.botTargetProtected': 'Refusing to demote, remove, or otherwise destructively target the WhatsApp session.',
   'official.doas.linkedParentRequired': 'This action needs a community-inherited child group target.',
-  'official.doas.usage': 'Usage: /doas status|lock|unlock|delete|pin|unpin|send|send-media|send-document|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-add|decommission-group|decommission-community|decommission-community-children [--chat name-or-id] [--fanout children|all] [--confirm] ...',
+  'official.doas.usage': 'Usage: /doas status|lock|unlock|delete|pin|unpin|send|send-media|send-document|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-add|dismantle-group|dismantle-community [--chat name-or-id] [--fanout children|all] [--confirm] ...',
   'official.doas.planned': 'Queued {action} for {count} group(s).',
   'official.doas.toolPermissionDenied': 'Permission denied for {action}: {reasons}',
   'official.doas.toolDisabled': 'DoAS is disabled for scope {scopeId}.',

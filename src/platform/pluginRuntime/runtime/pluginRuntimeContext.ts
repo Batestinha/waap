@@ -7,7 +7,7 @@ import type {
   ChatArchiveReplayResult
 } from '../../chatArchive';
 import type { AppConfig } from '../../config/runtimeConfig';
-import type { DecommissionManagedGroupStep } from '../../governance/groups/groupLifecycle';
+import type { DismantleManagedGroupStep } from '../../governance/groups/groupLifecycle';
 import type { MessageActor } from '../../identity/messageActor';
 import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
 import type { I18nService } from '../../i18n';
@@ -158,11 +158,11 @@ export interface PluginRuntimeContext {
   }): Promise<void>;
   removeParticipant?(chatId: string, participantWid: string): Promise<void>;
   leaveGroup?(chatId: string): Promise<void>;
-  decommissionManagedGroup?(input: {
+  dismantleManagedGroup?(input: {
     scopeId: string;
     chatId: string;
     reason?: string | undefined;
-  }): Promise<PluginGroupDecommissionResult>;
+  }): Promise<PluginGroupDismantleResult>;
   explainPermission?(input: {
     actorWid: string;
     action: string;
@@ -225,12 +225,12 @@ export interface DoasPollPublishInput {
   sourcePluginId?: string | undefined;
 }
 
-export interface PluginGroupDecommissionResult {
+export interface PluginGroupDismantleResult {
   chatId: string;
   removedWids: string[];
   failedRemovals: Array<{ wid: string; reason: string }>;
   archiveReplay: ChatArchiveReplayResult;
-  steps: DecommissionManagedGroupStep[];
+  steps: DismantleManagedGroupStep[];
   linkedParentChatId?: string | undefined;
   communityUnlinked: boolean;
   communityUnlinkFailed?: string | undefined;
@@ -238,6 +238,8 @@ export interface PluginGroupDecommissionResult {
   leaveFailed?: string | undefined;
   chatDeleted: boolean;
   chatDeleteFailed?: string | undefined;
+  communityDeactivated?: boolean | undefined;
+  communityDeactivateFailed?: string | undefined;
   managementMarkedLeft: boolean;
   managementMarkLeftFailed?: string | undefined;
 }

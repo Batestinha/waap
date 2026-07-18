@@ -69,17 +69,13 @@ describe('official.doas', () => {
       text: 'Queued leave for 1 group(s).',
       pluginActions: [expect.objectContaining({ type: 'group.leave', groupWid: 'group@g.us' })]
     });
-    await expect(harness.run('/doas decommission-group --confirm')).resolves.toMatchObject({
-      text: 'Queued decommission-group for 1 group(s).',
-      pluginActions: [expect.objectContaining({ type: 'group.decommission', groupWid: 'group@g.us' })]
+    await expect(harness.run('/doas dismantle-group --confirm')).resolves.toMatchObject({
+      text: 'Queued dismantle-group for 1 group(s).',
+      pluginActions: [expect.objectContaining({ type: 'group.dismantle', groupWid: 'group@g.us' })]
     });
-    await expect(harness.run('/doas decommission-community --confirm')).resolves.toMatchObject({
-      text: 'Queued decommission-community for 1 group(s).',
-      pluginActions: [expect.objectContaining({ type: 'community.decommission', groupWid: 'group@g.us' })]
-    });
-    await expect(harness.run('/doas decommission-community-children --confirm')).resolves.toMatchObject({
-      text: 'Queued decommission-community-children for 1 group(s).',
-      pluginActions: [expect.objectContaining({ type: 'community.decommissionWithChildren', groupWid: 'group@g.us' })]
+    await expect(harness.run('/doas dismantle-community --confirm')).resolves.toMatchObject({
+      text: 'Queued dismantle-community for 1 group(s).',
+      pluginActions: [expect.objectContaining({ type: 'community.dismantle', groupWid: 'group@g.us' })]
     });
   });
 

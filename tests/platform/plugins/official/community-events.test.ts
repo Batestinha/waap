@@ -1002,7 +1002,7 @@ describe('official.community-events', () => {
           },
           participantCount: input.participantWids.length
         }));
-        const decommissionManagedGroup = vi.fn(async () => ({
+        const dismantleManagedGroup = vi.fn(async () => ({
           chatId: 'event-group@g.us',
           removedWids: ['bob@c.us'],
           failedRemovals: [],
@@ -1076,7 +1076,7 @@ describe('official.community-events', () => {
           ensureChatArchivePolicyForScope,
           createManagedCommunitySubgroup,
           setConfig,
-          decommissionManagedGroup
+          dismantleManagedGroup
         };
         const hooks = createEventsHooks(context);
         const closeActions = await hooks.onPluginJob?.({
@@ -1146,7 +1146,7 @@ describe('official.community-events', () => {
           runAt: new Date('2026-07-13T08:30:00.000Z')
         });
 
-        expect(decommissionManagedGroup).toHaveBeenCalledWith({
+        expect(dismantleManagedGroup).toHaveBeenCalledWith({
           scopeId: 'scope-1',
           chatId: 'event-group@g.us',
           reason: 'event cleanup'
@@ -1173,7 +1173,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('marks closed event subgroups cleaned when they are externally decommissioned', async () => {
+  it('marks closed event subgroups cleaned when they are externally dismantled', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -1221,7 +1221,7 @@ describe('official.community-events', () => {
         };
         const hooks = createEventsHooks(context);
 
-        await hooks.onGroupDecommissioned?.({
+        await hooks.onGroupDismantled?.({
           pluginId: EVENTS_PLUGIN_ID,
           scopeId: 'scope-1',
           groupId: 'group-1',
@@ -1229,7 +1229,7 @@ describe('official.community-events', () => {
           managementMode: 'MANAGE',
           receivedAt: new Date('2026-07-12T00:00:00.000Z'),
           chatId: 'event-group@g.us',
-          source: { kind: 'native_control', controlId: 'group.decommission' },
+          source: { kind: 'native_control', controlId: 'group.dismantle' },
           result: {
             chatId: 'event-group@g.us',
             steps: [],
@@ -1734,7 +1734,7 @@ describe('official.community-events', () => {
           closedAt: '2026-07-11T00:30:00.000Z'
         });
 
-        const decommissionManagedGroup = vi.fn(async () => {
+        const dismantleManagedGroup = vi.fn(async () => {
           throw new Error('archive unavailable');
         });
         const setConfig = vi.fn(async () => undefined);
@@ -1755,7 +1755,7 @@ describe('official.community-events', () => {
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig,
-          decommissionManagedGroup
+          dismantleManagedGroup
         };
         const hooks = createEventsHooks(context);
 
@@ -1770,7 +1770,7 @@ describe('official.community-events', () => {
           runAt: new Date('2026-07-13T08:30:00.000Z')
         });
 
-        expect(decommissionManagedGroup).toHaveBeenCalledWith({
+        expect(dismantleManagedGroup).toHaveBeenCalledWith({
           scopeId: 'scope-1',
           chatId: 'event-group@g.us',
           reason: 'event cleanup'
@@ -1802,7 +1802,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('marks cleanup complete when decommission leaves the subgroup despite participant removal failures', async () => {
+  it('marks cleanup complete when dismantle leaves the subgroup despite participant removal failures', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -1831,7 +1831,7 @@ describe('official.community-events', () => {
           error: 'previous cleanup failure'
         }));
 
-        const decommissionManagedGroup = vi.fn().mockResolvedValue({
+        const dismantleManagedGroup = vi.fn().mockResolvedValue({
           chatId: 'event-group@g.us',
           removedWids: ['bob@c.us'],
           failedRemovals: [{ wid: 'carol@c.us', reason: 'forbidden' }],
@@ -1871,7 +1871,7 @@ describe('official.community-events', () => {
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig,
-          decommissionManagedGroup
+          dismantleManagedGroup
         };
         const hooks = createEventsHooks(context);
 
@@ -1973,7 +1973,7 @@ describe('official.community-events', () => {
         });
 
         const pollVotesFor = vi.fn().mockResolvedValue([]);
-        const decommissionManagedGroup = vi.fn().mockResolvedValue({
+        const dismantleManagedGroup = vi.fn().mockResolvedValue({
           chatId: 'event-group@g.us',
           removedWids: [],
           failedRemovals: [],
@@ -2008,7 +2008,7 @@ describe('official.community-events', () => {
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true),
           pollVotesFor,
-          decommissionManagedGroup
+          dismantleManagedGroup
         });
 
         const closeActions = await hooks.onPluginJob?.({
@@ -2041,7 +2041,7 @@ describe('official.community-events', () => {
           action: 'events.job.skipped'
         }));
         expect(pollVotesFor).not.toHaveBeenCalled();
-        expect(decommissionManagedGroup).not.toHaveBeenCalled();
+        expect(dismantleManagedGroup).not.toHaveBeenCalled();
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'cancelled',
           calendarStatus: 'cancelled'

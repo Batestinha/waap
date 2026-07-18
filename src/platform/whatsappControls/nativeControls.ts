@@ -279,8 +279,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     dangerous: true,
     unsupportedReason: 'No implemented transport method for community ownership transfer.'
   }),
-  control('community.deactivate', 'Owner-only destructive action', 'Deactivate community', 'Deactivate the community and unlink groups.', 'Danger Zone', 160, ['community'], 'community_owner', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
-    runtimeActionId: 'native.community.deactivate',
+  control('community.dismantle', 'Owner-only destructive action', 'Dismantle community', 'Require community ownership and child-group admin rights, dismantle all child groups, deactivate the community, then dismantle the leftover CommunityRootGroup.', 'Danger Zone', 160, ['community'], 'community_owner', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
+    runtimeActionId: 'native.community.dismantle',
     dangerous: true,
     bulkSupported: false
   }),
@@ -339,7 +339,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     requiredCapabilities: ['canManageInvite'],
     runtimeActionId: 'native.group.inviteLink.view'
   }),
-  control('group.inviteLink.reset', 'Invites', 'Reset/deactivate invite link', 'Invalidate the previous invite link and create a new one.', 'Invites', 360, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
+  control('group.inviteLink.reset', 'Invites', 'Reset/revoke invite link', 'Invalidate the previous invite link and create a new one.', 'Invites', 360, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.group.inviteLink.reset',
     privateProbeId: 'group.invite.reset',
     requiredCapabilities: ['canManageInvite'],
@@ -461,8 +461,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     dangerous: true,
     unsupportedReason: 'Meta AI participant detection/removal is not implemented yet.'
   }),
-  control('group.decommission', 'Lifecycle', 'Decommission group', 'Archive recent history, remove members when permitted, unlink from any parent community, leave, mark LEFT, and delete the local chat when supported.', 'Danger Zone', 510, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
-    runtimeActionId: 'native.group.decommission',
+  control('group.dismantle', 'Lifecycle', 'Dismantle group', 'Require bot group admin rights, archive recent history, remove members when permitted, unlink from any parent community, leave, mark LEFT, and delete the local chat when supported.', 'Danger Zone', 510, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
+    runtimeActionId: 'native.group.dismantle',
     dangerous: true,
     bulkSupported: true
   })

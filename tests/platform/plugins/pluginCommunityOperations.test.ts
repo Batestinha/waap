@@ -509,7 +509,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.decommissionManagedGroup({
+    await expect(ops.dismantleManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us',
       reason: 'event cleanup'
@@ -523,7 +523,7 @@ describe('PluginCommunityOperations', () => {
       chatDeleted: true,
       managementMarkedLeft: true,
     });
-    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'leave', 'deleteChat', 'knownGroups', 'markLeft']);
+    expect(calls).toEqual(['metadata', 'archive', 'participants', 'remove', 'leave', 'deleteChat', 'knownGroups', 'markLeft']);
   });
 
   it('marks management left after leaving even when the live group list still returns the chat', async () => {
@@ -560,7 +560,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.decommissionManagedGroup({
+    await expect(ops.dismantleManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
@@ -572,7 +572,7 @@ describe('PluginCommunityOperations', () => {
           name: 'managementCleanup',
           status: 'succeeded',
           details: expect.objectContaining({
-            reason: 'bot left WhatsApp chat after decommission flow',
+            reason: 'bot left WhatsApp chat after dismantle flow',
             absentFromLiveGroups: false,
             retainedForArchiveLineage: true
           })
@@ -645,7 +645,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.decommissionManagedGroup({
+    await expect(ops.dismantleManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
@@ -664,7 +664,7 @@ describe('PluginCommunityOperations', () => {
         })
       ])
     });
-    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'unlink', 'leave', 'deleteChat', 'knownGroups', 'markLeft']);
+    expect(calls).toEqual(['metadata', 'archive', 'participants', 'remove', 'unlink', 'leave', 'deleteChat', 'knownGroups', 'markLeft']);
   });
 
   it('does not mutate group membership when archive replay fails', async () => {
@@ -685,8 +685,9 @@ describe('PluginCommunityOperations', () => {
       } as never,
       transport: {
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
+        getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupParticipants,
-        getGroupMetadataSnapshot: vi.fn(),
+        getGroupMetadataSnapshot: vi.fn(async () => ({ chatId: 'event-group@g.us', metadataKeys: [], source: 'not-found' })),
         removeParticipant,
         unlinkCommunityGroup: vi.fn(),
         leaveGroup
@@ -698,7 +699,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.decommissionManagedGroup({
+    await expect(ops.dismantleManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).rejects.toThrow('archive unavailable');
@@ -707,7 +708,7 @@ describe('PluginCommunityOperations', () => {
     expect(leaveGroup).not.toHaveBeenCalled();
   });
 
-  it('reports participant removal failures while continuing the decommission flow', async () => {
+  it('reports participant removal failures while continuing the dismantle flow', async () => {
     const leaveGroup = vi.fn();
     const deleteChat = vi.fn(async () => true);
     const markLeft = vi.fn(async () => 1);
@@ -758,7 +759,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.decommissionManagedGroup({
+    await expect(ops.dismantleManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
@@ -778,7 +779,7 @@ describe('PluginCommunityOperations', () => {
     expect(markLeft).toHaveBeenCalledWith('event-group@g.us');
   });
 
-  it('reports community unlink failure while continuing the decommission flow', async () => {
+  it('reports community unlink failure while continuing the dismantle flow', async () => {
     const leaveGroup = vi.fn();
     const deleteChat = vi.fn(async () => true);
     const markLeft = vi.fn(async () => 1);
@@ -825,7 +826,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.decommissionManagedGroup({
+    await expect(ops.dismantleManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({

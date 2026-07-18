@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { decommissionManagedGroup, markDecommissionedGroupsLeftForArchiveLineage } from '../../../src/platform/governance/groups/groupLifecycle';
+import {
+  CommunityDismantlePreflightError,
+  GroupDismantlePreflightError,
+  dismantleCommunity,
+  dismantleManagedGroup,
+  markDismantledGroupsLeftForArchiveLineage
+} from '../../../src/platform/governance/groups/groupLifecycle';
 import { TransportCapabilityError } from '../../../src/platform/transport/router';
 import { MockTransportAdapter, type GroupCapabilities } from '../../../src/platform/transport/transportTypes';
 
-describe('decommissionManagedGroup', () => {
+describe('dismantleManagedGroup', () => {
   it('leaves the group and deletes the chat from the bot client', async () => {
     const transport = new MockTransportAdapter('bot@mock', [
       { chatId: 'group@g.us', displayName: 'Managed Group' }
     ]);
 
-    await expect(decommissionManagedGroup({
+    await expect(dismantleManagedGroup({
       transport,
       chatId: 'group@g.us'
     })).resolves.toMatchObject({
@@ -25,10 +31,10 @@ describe('decommissionManagedGroup', () => {
     await expect(transport.getKnownGroups()).resolves.toEqual([]);
   });
 
-  it('deletes a transport-visible left group from the bot client', async () => {
+  it('fails explicitly before mutations when the bot is not a group admin', async () => {
     const transport = new MockTransportAdapter(
       'bot@mock',
-      [{ chatId: 'left-group@g.us', displayName: 'Left Group' }],
+      [{ chatId: 'group@g.us', displayName: 'Managed Group' }],
       [],
       {},
       {},
@@ -49,18 +55,28 @@ describe('decommissionManagedGroup', () => {
       })
     );
 
-    await expect(decommissionManagedGroup({
-      transport,
-      chatId: 'left-group@g.us'
-    })).resolves.toMatchObject({
-      chatId: 'left-group@g.us',
-      participantRemovalSkippedReason: 'Bot cannot remove group members.',
-      left: true,
-      chatDeleted: true
-    });
+    let error: unknown;
+    try {
+      await dismantleManagedGroup({
+        transport,
+        chatId: 'group@g.us'
+      });
+    } catch (caught) {
+      error = caught;
+    }
 
-    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual(['deleteChat']);
-    await expect(transport.getKnownGroups()).resolves.toEqual([]);
+    expect(error).toBeInstanceOf(GroupDismantlePreflightError);
+    expect(error).toMatchObject({
+      message: 'Bot is not a group admin for group@g.us.',
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'preflightGroupDismantle',
+          status: 'failed',
+          message: 'Bot is not a group admin for group@g.us.'
+        })
+      ])
+    });
+    expect(transport.sentMessages).toEqual([]);
   });
 
   it('continues to delete the chat when leaving fails', async () => {
@@ -74,7 +90,7 @@ describe('decommissionManagedGroup', () => {
       { chatId: 'stale-left-group@g.us', displayName: 'Stale Left Group' }
     ]);
 
-    await expect(decommissionManagedGroup({
+    await expect(dismantleManagedGroup({
       transport,
       chatId: 'stale-left-group@g.us'
     })).resolves.toMatchObject({
@@ -101,7 +117,7 @@ describe('decommissionManagedGroup', () => {
       { chatId: 'group@g.us', displayName: 'Managed Group' }
     ]);
 
-    await expect(decommissionManagedGroup({
+    await expect(dismantleManagedGroup({
       transport,
       chatId: 'group@g.us'
     })).resolves.toMatchObject({
@@ -138,7 +154,7 @@ describe('decommissionManagedGroup', () => {
       }
     );
 
-    await expect(decommissionManagedGroup({
+    await expect(dismantleManagedGroup({
       transport,
       chatId: 'child@g.us'
     })).resolves.toMatchObject({
@@ -182,7 +198,7 @@ describe('decommissionManagedGroup', () => {
       { chatId: 'group@g.us', displayName: 'Managed Group' }
     ]);
 
-    await expect(decommissionManagedGroup({
+    await expect(dismantleManagedGroup({
       transport,
       chatId: 'group@g.us'
     })).resolves.toMatchObject({
@@ -204,7 +220,7 @@ describe('decommissionManagedGroup', () => {
     ]);
   });
 
-  it('runs the pre-decommission hook before mutating each child and parent group', async () => {
+  it('runs the pre-dismantle hook before mutating each child and the community root group', async () => {
     const calls: string[] = [];
     class RecordingTransport extends MockTransportAdapter {
       override async getCommunityLinkedGroups(parentCommunityJid: string) {
@@ -221,6 +237,11 @@ describe('decommissionManagedGroup', () => {
         calls.push(`leave:${chatId}`);
         return super.leaveGroup(chatId);
       }
+
+      override async deactivateCommunity(chatId: string): Promise<void> {
+        calls.push(`deactivate:${chatId}`);
+        return super.deactivateCommunity(chatId);
+      }
     }
     const transport = new RecordingTransport(
       'bot@mock',
@@ -234,27 +255,188 @@ describe('decommissionManagedGroup', () => {
       {
         'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
         'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
-      }
+      },
+      capabilities({ botIsSuperAdmin: true })
     );
 
-    await decommissionManagedGroup({
+    await dismantleCommunity({
       transport,
       chatId: 'community@g.us',
-      decommissionChildren: true,
-      beforeGroupDecommission: async (chatId) => {
+      beforeGroupDismantle: async (chatId) => {
         calls.push(`archive:${chatId}`);
       }
     });
 
-    expect(calls.indexOf('archive:child@g.us')).toBeLessThan(calls.indexOf('metadata:child@g.us'));
-    expect(calls.indexOf('archive:community@g.us')).toBeLessThan(calls.indexOf('metadata:community@g.us'));
+    expect(calls.indexOf('archive:child@g.us')).toBeLessThan(calls.indexOf('leave:child@g.us'));
+    expect(calls.indexOf('archive:community@g.us')).toBeLessThan(calls.indexOf('leave:child@g.us'));
+    expect(calls.indexOf('archive:community@g.us')).toBeLessThan(calls.indexOf('deactivate:community@g.us'));
+    expect(calls.indexOf('archive:community@g.us')).toBeLessThan(calls.indexOf('leave:community@g.us'));
     expect(calls).toEqual(expect.arrayContaining([
       'list:community@g.us',
+      'archive:community@g.us',
       'archive:child@g.us',
       'leave:child@g.us',
-      'archive:community@g.us',
+      'deactivate:community@g.us',
       'leave:community@g.us'
     ]));
+  });
+
+  it('fails community dismantle before mutations when the bot lacks community owner or child admin authority', async () => {
+    class PerChatCapabilitiesTransport extends MockTransportAdapter {
+      constructor(private readonly byChatId: Record<string, GroupCapabilities>) {
+        super(
+          'bot@mock',
+          [
+            { chatId: 'community@g.us', displayName: 'Community' },
+            { chatId: 'child-a@g.us', displayName: 'Child A' },
+            { chatId: 'child-b@g.us', displayName: 'Child B' }
+          ],
+          [],
+          {},
+          {},
+          {
+            'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
+            'child-a@g.us': { chatId: 'child-a@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' },
+            'child-b@g.us': { chatId: 'child-b@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
+          }
+        );
+      }
+
+      override async getGroupCapabilities(chatId?: string): Promise<GroupCapabilities> {
+        return chatId ? this.byChatId[chatId] ?? super.getGroupCapabilities() : super.getGroupCapabilities();
+      }
+    }
+    const transport = new PerChatCapabilitiesTransport({
+      'community@g.us': capabilities({ botIsSuperAdmin: false }),
+      'child-a@g.us': capabilities(),
+      'child-b@g.us': capabilities({ botIsAdmin: false })
+    });
+
+    let error: unknown;
+    try {
+      await dismantleCommunity({
+        transport,
+        chatId: 'community@g.us'
+      });
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toBeInstanceOf(CommunityDismantlePreflightError);
+    expect(error).toMatchObject({
+      message: expect.stringContaining('Bot is not the community owner for community@g.us.')
+    });
+    expect(error).toMatchObject({
+      message: expect.stringContaining('Bot is not an admin of child group(s): child-b@g.us.')
+    });
+    expect(error).toMatchObject({
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'preflightCommunityDismantle',
+          status: 'failed',
+          message: expect.stringContaining('child-b@g.us')
+        })
+      ])
+    });
+    expect(transport.sentMessages).toEqual([]);
+  });
+
+  it('dismantles every child, deactivates the community, then dismantles the leftover root group', async () => {
+    const transport = new MockTransportAdapter(
+      'bot@mock',
+      [
+        { chatId: 'community@g.us', displayName: 'Community' },
+        { chatId: 'child@g.us', displayName: 'Child' }
+      ],
+      [],
+      {},
+      {},
+      {
+        'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
+        'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
+      },
+      capabilities({ botIsSuperAdmin: true })
+    );
+
+    await expect(dismantleCommunity({
+      transport,
+      chatId: 'community@g.us'
+    })).resolves.toMatchObject({
+      chatId: 'community@g.us',
+      communityDeactivated: true,
+      left: true,
+      chatDeleted: true,
+      childResults: [expect.objectContaining({
+        chatId: 'child@g.us',
+        left: true,
+        chatDeleted: true
+      })],
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'preflightCommunityDismantle', status: 'succeeded' }),
+        expect.objectContaining({ name: 'dismantleCommunityChild', status: 'succeeded', details: { chatId: 'child@g.us' } }),
+        expect.objectContaining({ name: 'deactivateCommunity', status: 'succeeded' }),
+        expect.objectContaining({ name: 'dismantleCommunityRootGroup', status: 'succeeded', details: { chatId: 'community@g.us' } })
+      ])
+    });
+
+    expect(transport.sentMessages.map((entry) => `${entry.kind}:${entry.chatId}`)).toEqual([
+      'unlinkCommunityGroup:community@g.us',
+      'leaveGroup:child@g.us',
+      'deleteChat:child@g.us',
+      'deactivateCommunity:community@g.us',
+      'leaveGroup:community@g.us',
+      'deleteChat:community@g.us'
+    ]);
+  });
+
+  it('does not dismantle the leftover root group when community deactivation fails', async () => {
+    class DeactivateFailsTransport extends MockTransportAdapter {
+      override async deactivateCommunity(chatId: string): Promise<void> {
+        await super.deactivateCommunity(chatId);
+        throw new Error('community deactivate unsupported');
+      }
+    }
+    const transport = new DeactivateFailsTransport(
+      'bot@mock',
+      [
+        { chatId: 'community@g.us', displayName: 'Community' },
+        { chatId: 'child@g.us', displayName: 'Child' }
+      ],
+      [],
+      {},
+      {},
+      {
+        'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
+        'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
+      },
+      capabilities({ botIsSuperAdmin: true })
+    );
+
+    await expect(dismantleCommunity({
+      transport,
+      chatId: 'community@g.us'
+    })).resolves.toMatchObject({
+      chatId: 'community@g.us',
+      communityDeactivated: false,
+      communityDeactivateFailed: 'community deactivate unsupported',
+      left: false,
+      chatDeleted: false,
+      childResults: [expect.objectContaining({
+        chatId: 'child@g.us',
+        left: true,
+        chatDeleted: true
+      })],
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'deactivateCommunity', status: 'failed', message: 'community deactivate unsupported' })
+      ])
+    });
+
+    expect(transport.sentMessages.map((entry) => `${entry.kind}:${entry.chatId}`)).toEqual([
+      'unlinkCommunityGroup:community@g.us',
+      'leaveGroup:child@g.us',
+      'deleteChat:child@g.us',
+      'deactivateCommunity:community@g.us'
+    ]);
   });
 
   it('marks deleted community children left while retaining pre-unlink archive lineage', async () => {
@@ -275,11 +457,11 @@ describe('decommissionManagedGroup', () => {
       }
     );
 
-    const result = await decommissionManagedGroup({
+    const result = await dismantleManagedGroup({
       transport,
       chatId: 'child@g.us'
     });
-    await markDecommissionedGroupsLeftForArchiveLineage({
+    await markDismantledGroupsLeftForArchiveLineage({
       groups: {
         markLeft: async (chatId) => {
           markedLeftChatIds.push(chatId);
@@ -307,7 +489,7 @@ describe('decommissionManagedGroup', () => {
           status: 'succeeded',
           message: 'Group marked left; retained management metadata for archive lineage.',
           details: expect.objectContaining({
-            reason: 'WhatsApp chat absent from live discovery after decommission',
+            reason: 'WhatsApp chat absent from live discovery after dismantle',
             absentFromLiveGroups: true,
             retainedForArchiveLineage: true,
             markedRows: 1
@@ -333,7 +515,7 @@ describe('decommissionManagedGroup', () => {
       chatDeleted: false
     };
 
-    await markDecommissionedGroupsLeftForArchiveLineage({
+    await markDismantledGroupsLeftForArchiveLineage({
       groups: {
         markLeft: async (chatId) => {
           markedLeftChatIds.push(chatId);

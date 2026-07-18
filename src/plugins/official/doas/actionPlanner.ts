@@ -37,9 +37,8 @@ export type DoasActionName =
   | 'create-community'
   | 'create-child-group'
   | 'community-group-add'
-  | 'decommission-group'
-  | 'decommission-community'
-  | 'decommission-community-children';
+  | 'dismantle-group'
+  | 'dismantle-community';
 
 export interface DoasExecutionTarget {
   groupWid: string;
@@ -106,9 +105,8 @@ const HIGH_RISK_ACTIONS = new Set<DoasActionName>([
   'create-community',
   'create-child-group',
   'community-group-add',
-  'decommission-group',
-  'decommission-community',
-  'decommission-community-children'
+  'dismantle-group',
+  'dismantle-community'
 ]);
 
 const FANOUT_UNSUPPORTED_ACTIONS = new Set<DoasActionName>([
@@ -124,8 +122,7 @@ const FANOUT_UNSUPPORTED_ACTIONS = new Set<DoasActionName>([
   'create-community',
   'create-child-group',
   'community-group-add',
-  'decommission-community',
-  'decommission-community-children'
+  'dismantle-community'
 ]);
 
 const DESTRUCTIVE_BOT_TARGET_ACTIONS = new Set<DoasActionName>([
@@ -325,9 +322,8 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
         return { ok: false, reason: 'linked-parent-required' };
       }
       return planGroupActions(input, (target) => communityUnlinkAction(input, target, input.parentCommunityWid!));
-    case 'decommission-community':
-    case 'decommission-community-children':
-      return planGroupActions(input, (target) => communityDecommissionAction(input, target));
+    case 'dismantle-community':
+      return planGroupActions(input, (target) => communityDismantleAction(input, target));
     default:
       return planGroupActions(input, (target) => groupAction(input, target));
   }
@@ -381,8 +377,8 @@ function groupAction(input: DoasPlanInput, target: DoasExecutionTarget): PluginA
       return { type: 'group.revokeInvite', groupWid: target.groupWid, reason };
     case 'leave':
       return { type: 'group.leave', groupWid: target.groupWid, reason };
-    case 'decommission-group':
-      return { type: 'group.decommission', groupWid: target.groupWid, reason };
+    case 'dismantle-group':
+      return { type: 'group.dismantle', groupWid: target.groupWid, reason };
     default:
       throw new Error(`Unsupported doas group action: ${input.actionName}`);
   }
@@ -401,15 +397,13 @@ function communityUnlinkAction(
   };
 }
 
-function communityDecommissionAction(input: DoasPlanInput, target: DoasExecutionTarget): PluginAction {
+function communityDismantleAction(input: DoasPlanInput, target: DoasExecutionTarget): PluginAction {
   const reason = input.text || `doas ${input.actionName}`;
   switch (input.actionName) {
-    case 'decommission-community':
-      return { type: 'community.decommission', groupWid: target.groupWid, reason };
-    case 'decommission-community-children':
-      return { type: 'community.decommissionWithChildren', groupWid: target.groupWid, reason };
+    case 'dismantle-community':
+      return { type: 'community.dismantle', groupWid: target.groupWid, reason };
     default:
-      throw new Error(`Unsupported doas community decommission action: ${input.actionName}`);
+      throw new Error(`Unsupported doas community dismantle action: ${input.actionName}`);
   }
 }
 

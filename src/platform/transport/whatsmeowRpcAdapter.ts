@@ -544,6 +544,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     });
   }
 
+  deactivateCommunity(_chatId: string): Promise<void> {
+    return this.unsupported('deactivateCommunity');
+  }
+
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
     return this.request<GroupMetadataSnapshot>('GET', `/v1/groups/${encodeURIComponent(chatId)}/metadata`);
   }

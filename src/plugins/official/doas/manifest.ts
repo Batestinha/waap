@@ -68,9 +68,8 @@ export const doasManifest: PluginManifest = {
     '/doas create-community',
     '/doas create-child-group',
     '/doas community-group-add',
-    '/doas decommission-group',
-    '/doas decommission-community',
-    '/doas decommission-community-children'
+    '/doas dismantle-group',
+    '/doas dismantle-community'
   ],
   requiredPermissions: [
     DOAS_PERMISSIONS.inspect,
@@ -123,9 +122,8 @@ export const doasManifest: PluginManifest = {
     'community.create',
     'community.createChildGroup',
     'community.setGroupAddEveryoneAllowed',
-    'group.decommission',
-    'community.decommission',
-    'community.decommissionWithChildren',
+    'group.dismantle',
+    'community.dismantle',
     'chat.delete'
   ],
   backgroundJobs: [],
@@ -157,7 +155,7 @@ export const doasManifest: PluginManifest = {
       {
         intent: 'doas_moderate',
         description: 'Lock or unlock messaging, delete a replied-to message, or revoke the invite link.',
-        commands: ['/doas lock', '/doas unlock', '/doas delete', '/doas pin', '/doas unpin', '/doas send', '/doas send-media', '/doas send-document', '/doas revoke-invite', '/doas unlink-community', '/doas leave', '/doas delete-chat', '/doas decommission-group', '/doas decommission-community', '/doas decommission-community-children']
+        commands: ['/doas lock', '/doas unlock', '/doas delete', '/doas pin', '/doas unpin', '/doas send', '/doas send-media', '/doas send-document', '/doas revoke-invite', '/doas unlink-community', '/doas leave', '/doas delete-chat', '/doas dismantle-group', '/doas dismantle-community']
       },
       {
         intent: 'doas_membership',

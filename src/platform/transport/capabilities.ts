@@ -34,6 +34,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'isKnownContact',
   'createGroup',
   'createCommunity',
+  'deactivateCommunity',
   'getGroupMetadataSnapshot',
   'getGroupParticipants',
   'getGroupCapabilities',
