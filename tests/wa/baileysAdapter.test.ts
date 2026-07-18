@@ -29,7 +29,7 @@ describe('BaileysAdapter', () => {
     expect(existsSync(authPath)).toBe(true);
   });
 
-  it('preserves registered auth state before pairing-code requests', async () => {
+  it('clears registered Baileys auth when explicitly relinking a non-ready provider', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
       me: { id: '351111111111@s.whatsapp.net' },
@@ -48,10 +48,10 @@ describe('BaileysAdapter', () => {
       acceptanceReference: 'ref-1'
     });
 
-    expect(seenAuthState).toEqual([{ exists: true, registered: true }]);
-    expect(JSON.parse(readFileSync(path.join(authPath, 'creds.json'), 'utf8'))).toMatchObject({
-      registered: true
-    });
+    expect(seenAuthState).toEqual([{ exists: false }]);
+    const savedCreds = JSON.parse(readFileSync(path.join(authPath, 'creds.json'), 'utf8')) as Record<string, unknown>;
+    expect(savedCreds.registered).not.toBe(true);
+    expect(savedCreds).toMatchObject({ pairingCode: 'ABCD1234' });
   });
 
   it('does not return a locally persisted code after a Baileys connection-closed error', async () => {

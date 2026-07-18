@@ -998,7 +998,7 @@ function PrimaryWhatsAppLinkPanel(props: {
     <Card
       title={`${providerLabel} Primary Provider`}
       size="small"
-      extra={<StatusTag value={providerStatusLabel(props.provider.status)} positive={['linked', 'saved auth']} negative={['unlinked', 'unlinking']} />}
+      extra={<StatusTag value={providerStatusLabel(props.provider.status)} positive={['linked']} negative={['unlinked', 'unlinking']} />}
     >
       <Space direction="vertical" size="middle" className="full-width">
         <Descriptions bordered size="small" column={1}>
@@ -1015,6 +1015,14 @@ function PrimaryWhatsAppLinkPanel(props: {
             showIcon
             message="This account link is not running."
             description={props.session.session.lastError ?? 'Start linking again to request a fresh WhatsApp QR code.'}
+          />
+        ) : null}
+        {props.provider.status === 'saved_credentials' && !linked ? (
+          <Alert
+            type="warning"
+            showIcon
+            message={`${providerLabel} has saved credentials but is not confirmed connected.`}
+            description="The live runtime provider must be ready before this provider is treated as linked. Request a new pairing code to replace stale credentials."
           />
         ) : null}
         {linked && !providerActive ? (
@@ -1079,7 +1087,7 @@ function WebFeatureProviderPanel(props: {
     <Card
       title={`${providerLabel} Feature Provider`}
       size="small"
-      extra={<StatusTag value={providerStatusLabel(provider.status)} positive={['saved auth', 'linked']} negative={['unlinked', 'unlinking']} />}
+      extra={<StatusTag value={providerStatusLabel(provider.status)} positive={['linked']} negative={['unlinked', 'unlinking']} />}
     >
       <Space direction="vertical" size="middle" className="full-width">
         <Descriptions bordered size="small" column={1}>
@@ -1089,6 +1097,14 @@ function WebFeatureProviderPanel(props: {
           {provider.authPath ? <Descriptions.Item label="Credential path"><Typography.Text copyable>{provider.authPath}</Typography.Text></Descriptions.Item> : null}
           {provider.message ? <Descriptions.Item label="Detail">{provider.message}</Descriptions.Item> : null}
         </Descriptions>
+        {provider.status === 'saved_credentials' && !provider.linked ? (
+          <Alert
+            type="warning"
+            showIcon
+            message={`${providerLabel} has saved credentials but is not confirmed connected.`}
+            description="The live runtime provider must be ready before this provider is treated as linked. Request a new pairing code to replace stale credentials."
+          />
+        ) : null}
         {provider.linked && !provider.active ? (
           <Space wrap>
             <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>

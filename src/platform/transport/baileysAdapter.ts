@@ -184,7 +184,7 @@ export class BaileysAdapter implements TransportAdapter {
     if (!normalizedPhoneNumber) {
       throw new Error('A pairing phone number is required before requesting a Baileys pairing code.');
     }
-    let socket = await this.requirePairingSocket();
+    let socket = await this.requirePairingSocket({ clearRegisteredAuth: !this.ready });
     let code: TransportPairingCode;
     const shouldShowNotification = showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION ?? true;
     try {
@@ -193,7 +193,7 @@ export class BaileysAdapter implements TransportAdapter {
       if (!isConnectionClosedError(error)) {
         throw error;
       }
-      await this.restartSocketForPairing();
+      await this.restartSocketForPairing({ clearRegisteredAuth: true });
       socket = this.requireSocket();
       try {
         code = await this.requestPairingCodeOnSocket(socket, normalizedPhoneNumber, shouldShowNotification);
@@ -201,7 +201,7 @@ export class BaileysAdapter implements TransportAdapter {
         if (!isConnectionClosedError(retryError)) {
           throw retryError;
         }
-        await this.resetUnregisteredAuthForPairing();
+        await this.resetAuthForPairing(true);
         throw new Error('Baileys connection closed before WhatsApp accepted the pairing code. Try requesting a new code.');
       }
     }
@@ -618,9 +618,9 @@ export class BaileysAdapter implements TransportAdapter {
     return this.socket;
   }
 
-  private async requirePairingSocket(): Promise<WASocket> {
+  private async requirePairingSocket(options: { clearRegisteredAuth?: boolean | undefined } = {}): Promise<WASocket> {
     if (!this.socket || (!this.connected && !this.ready)) {
-      await this.restartSocketForPairing();
+      await this.restartSocketForPairing(options);
     }
     return this.requireSocket();
   }
@@ -632,19 +632,19 @@ export class BaileysAdapter implements TransportAdapter {
     return requestAcceptedBaileysPairingCode(socket, baileys, phoneNumber, showNotification, this.saveCreds);
   }
 
-  private async restartSocketForPairing(): Promise<void> {
+  private async restartSocketForPairing(options: { clearRegisteredAuth?: boolean | undefined } = {}): Promise<void> {
     try {
       await this.stop();
     } catch (error) {
       logger.warn({ error }, 'Unable to stop closed Baileys socket before pairing restart');
     }
-    await this.resetUnregisteredAuthForPairing();
+    await this.resetAuthForPairing(options.clearRegisteredAuth === true);
     await this.start(this.handlers);
   }
 
-  private async resetUnregisteredAuthForPairing(): Promise<void> {
+  private async resetAuthForPairing(clearRegisteredAuth: boolean): Promise<void> {
     const registration = await baileysAuthRegistrationStatus(this.authPath);
-    if (registration === 'registered' || registration === 'missing') {
+    if (registration === 'missing' || (registration === 'registered' && !clearRegisteredAuth)) {
       return;
     }
     await rm(this.authPath, { recursive: true, force: true });

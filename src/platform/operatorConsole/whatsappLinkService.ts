@@ -838,6 +838,7 @@ function sessionProviderViews(
   const webActive = providerIsActive(managed, 'web');
   const baileysAuthPath = whatsappSessionBaileysAuthPath(session.id);
   const baileysSavedCredentials = baileysAuthHasRegisteredCredentials(baileysAuthPath);
+  const baileysStatus = providerSavedCredentialStatus(baileysSavedCredentials, baileysActive, managed?.mode);
   const webAuthPath = session.localAuthPath || whatsappSessionLocalAuthPath(session.id);
   const webSavedCredentials = localAuthHasSavedCredentials(webAuthPath, session.id);
   const providerRows = new Map<string, Record<string, unknown>>([
@@ -855,14 +856,16 @@ function sessionProviderViews(
     ['baileys', providerView({
       providerId: 'baileys',
       primaryProviderId,
-      status: providerLinkStatus(baileysSavedCredentials, baileysActive, managed?.mode, 'saved_credentials'),
-      linked: baileysSavedCredentials,
+      status: baileysStatus,
+      linked: false,
       active: baileysActive,
-      canLink: !baileysSavedCredentials,
+      canLink: true,
       canRequestPairingCode: true,
       canUnlink: baileysSavedCredentials,
       authPath: baileysAuthPath,
-      ...(baileysSavedCredentials && session.wid ? { userWid: session.wid } : {})
+      ...(baileysSavedCredentials
+        ? { message: 'Saved Baileys credentials are present, but Baileys is only linked when the live runtime provider is ready. Request a new pairing code to replace stale credentials.' }
+        : {})
     })],
     ['web', providerView({
       providerId: 'web',
@@ -941,6 +944,7 @@ function providerView(input: {
   canUnlink: boolean;
   authPath?: string | undefined;
   userWid?: string | undefined;
+  message?: string | undefined;
 }): Record<string, unknown> {
   const role = input.providerId === input.primaryProviderId ? 'primary' : 'feature';
   const catalog = providerViewCapabilityCatalog(input.providerId, input.primaryProviderId, role);
@@ -956,7 +960,7 @@ function providerView(input: {
     ...catalog,
     ...(input.authPath ? { authPath: input.authPath } : {}),
     ...(input.userWid ? { userWid: input.userWid } : {}),
-    message: providerCredentialsMessage(input.providerId, input.linked, role)
+    message: input.message ?? providerCredentialsMessage(input.providerId, input.linked, role)
   };
 }
 
@@ -1041,6 +1045,20 @@ function providerLinkStatus(
     return linked ? linkedStatus : 'linking';
   }
   return linked ? linkedStatus : 'unlinked';
+}
+
+function providerSavedCredentialStatus(
+  savedCredentials: boolean,
+  active: boolean,
+  mode: ManagedSessionLink['mode'] | undefined
+): string {
+  if (active && mode === 'unlink') {
+    return 'unlinking';
+  }
+  if (active && mode === 'link') {
+    return 'linking';
+  }
+  return savedCredentials ? 'saved_credentials' : 'unlinked';
 }
 
 function localAuthHasSavedCredentials(localAuthPath: string, sessionId: string): boolean {
