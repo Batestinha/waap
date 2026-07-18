@@ -320,15 +320,23 @@ describe('PluginCommunityOperations', () => {
     ]);
   });
 
-  it('does not fallback when multi-participant subgroup creation fails', async () => {
+  it('falls back to standalone group creation plus community-link when multi-participant parent creation fails', async () => {
+    const calls: string[] = [];
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
       setCommunityGroupAddEveryoneAllowed: vi.fn(async () => undefined),
       setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
-      createGroup: vi.fn(async () => {
-        throw new Error('parent create failed');
+      createGroup: vi.fn(async (_title: string, _participants: string[], options?: { parentGroupId?: string }) => {
+        if (options?.parentGroupId) {
+          calls.push('create-parent');
+          throw new Error('parent create failed');
+        }
+        calls.push('create-standalone');
+        return { chatId: 'child@g.us', title: 'Launch Crew', participants: {} };
       }),
-      linkCommunityGroup: vi.fn(async () => undefined),
+      linkCommunityGroup: vi.fn(async () => {
+        calls.push('link');
+      }),
       setGroupDescription: vi.fn(async () => undefined),
       setGroupDisappearingMessages: vi.fn(async () => undefined),
       setGroupInfoAdminsOnly: vi.fn(async () => undefined),
@@ -359,11 +367,37 @@ describe('PluginCommunityOperations', () => {
       participantWids: ['creator@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: defaultCommunitySubgroupCreationPolicy
-    })).rejects.toThrow('parent create failed');
+    })).resolves.toMatchObject({
+      created: { chatId: 'child@g.us', title: 'Launch Crew' }
+    });
 
-    expect(transport.createGroup).toHaveBeenCalledTimes(1);
-    expect(transport.linkCommunityGroup).not.toHaveBeenCalled();
-    expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
+    expect(transport.createGroup).toHaveBeenNthCalledWith(1, 'Launch Crew', ['creator@lid', 'friend@lid'], {
+      parentGroupId: 'community@g.us',
+      messageTimer: 0,
+      autoSendInviteV4: true,
+      memberAddMode: false,
+      membershipApprovalMode: false,
+      isRestrict: true,
+      isAnnounce: false
+    });
+    expect(transport.createGroup).toHaveBeenNthCalledWith(2, 'Launch Crew', ['creator@lid', 'friend@lid'], {
+      messageTimer: 0,
+      autoSendInviteV4: true,
+      memberAddMode: false,
+      membershipApprovalMode: false,
+      isRestrict: true,
+      isAnnounce: false
+    });
+    expect(transport.linkCommunityGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
+      childChatId: 'child@g.us',
+      parentCommunityChatId: 'community@g.us',
+      displayName: 'Launch Crew',
+      scopeId: 'scope-1',
+      metadataSource: 'plugin.communitySubgroup.create',
+      transport
+    });
+    expect(calls).toEqual(['create-parent', 'create-standalone', 'link']);
   });
 
   it('creates and links an invite-only subgroup before trying to reach the only attendee', async () => {

@@ -236,7 +236,15 @@ export function createPluginCommunityOperations(
           }
         }
       } else {
-        created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
+        try {
+          created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
+        } catch (error) {
+          if (isWhatsAppCreateGroupTemporaryBlock(error)) {
+            throw error;
+          }
+          created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
+          await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
+        }
       }
       await deps.groups.registerLinkedCommunityChild({
         childChatId: created.chatId,
