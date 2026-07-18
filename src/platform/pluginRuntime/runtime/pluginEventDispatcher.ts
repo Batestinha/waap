@@ -102,6 +102,7 @@ export interface PluginEventDispatcherDeps {
   communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
   doasPublishPoll?: NonNullable<PluginRuntimeContext['doasPublishPoll']> | undefined;
+  getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
   createGroup?: ((input: {
@@ -219,6 +220,14 @@ export class PluginEventDispatcher {
         });
       }
     }
+  }
+
+  runtimeContextForPlugin(pluginId: string): PluginRuntimeContext {
+    const plugin = this.deps.plugins.find((candidate) => candidate.manifest.pluginId === pluginId);
+    if (!plugin) {
+      throw new Error(`Plugin is not loaded in this runtime: ${pluginId}`);
+    }
+    return this.runtimeContext(plugin);
   }
 
   async dispatchMessage(input: DispatchPluginMessageInput): Promise<void> {
@@ -514,6 +523,7 @@ export class PluginEventDispatcher {
       ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
       ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
       ...(this.deps.doasPublishPoll ? { doasPublishPoll: this.deps.doasPublishPoll } : {}),
+      ...(this.deps.getGroupInviteCode ? { getGroupInviteCode: this.deps.getGroupInviteCode } : {}),
       ...(exportChatArchive ? {
         exportChatArchive: async (input: PluginChatArchiveExportInput) => {
           const scopes = await this.deps.scopeResolver.resolveGroupScopes(input.chatId);

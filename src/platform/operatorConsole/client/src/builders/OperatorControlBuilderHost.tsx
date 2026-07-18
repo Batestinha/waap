@@ -106,6 +106,7 @@ interface EventsProfileDraft {
   };
   unplanned: {
     announcementTemplate: string;
+    sendForPlannedEvents: boolean;
   };
   calendar: {
     calendarId: string;
@@ -1618,6 +1619,14 @@ function OfficialEventsProfileBuilder(props: {
                 extraVariables={EVENTS_UNPLANNED_TEMPLATE_TOKENS}
                 onChange={(announcementTemplate) => updateUnplanned({ announcementTemplate })}
               />
+              <Tooltip title="Send for planned events too">
+                <Checkbox
+                  checked={draft.unplanned.sendForPlannedEvents}
+                  onChange={(event) => updateUnplanned({ sendForPlannedEvents: event.target.checked })}
+                >
+                  Planned events
+                </Checkbox>
+              </Tooltip>
             </BuilderSection>
 
             <BuilderSection
@@ -2557,7 +2566,8 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
       cleanupOffsetHoursAfterStart: Number(group.cleanupOffsetHoursAfterStart ?? fallback.group.cleanupOffsetHoursAfterStart)
     },
     unplanned: {
-      announcementTemplate: stringValue(unplanned.announcementTemplate, fallback.unplanned.announcementTemplate)
+      announcementTemplate: stringValue(unplanned.announcementTemplate, fallback.unplanned.announcementTemplate),
+      sendForPlannedEvents: unplanned.sendForPlannedEvents === true
     },
     calendar: {
       calendarId: stringValue(calendar.calendarId, fallback.calendar.calendarId),
@@ -2634,7 +2644,8 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
     },
     unplanned: {
-      announcementTemplate: unplannedAnnouncementTemplate
+      announcementTemplate: unplannedAnnouncementTemplate,
+      sendForPlannedEvents: draft.unplanned.sendForPlannedEvents
     },
     calendar: {
       calendarId: draft.calendar.calendarId.trim(),
@@ -2685,7 +2696,8 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
     },
     unplanned: {
-      announcementTemplate: unplannedAnnouncementTemplate
+      announcementTemplate: unplannedAnnouncementTemplate,
+      sendForPlannedEvents: draft.unplanned.sendForPlannedEvents
     },
     calendar
   };
@@ -2723,7 +2735,8 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
       cleanupOffsetHoursAfterStart: 48
     },
     unplanned: {
-      announcementTemplate: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}'
+      announcementTemplate: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
+      sendForPlannedEvents: false
     },
     calendar: {
       calendarId: 'events',

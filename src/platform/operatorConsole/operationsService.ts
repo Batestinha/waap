@@ -1154,7 +1154,28 @@ export class OperatorConsoleOperationsService {
 
   async configurePluginScope(input: { pluginId: string; scopeId: string; config?: unknown; runtimeBindingId?: string | undefined }) {
     const context = await this.resolveRuntimeContext(input);
-    return this.pluginStore.configure(input.pluginId, input.scopeId, input.config ?? {}, context);
+    const result = await this.pluginStore.configure(input.pluginId, input.scopeId, input.config ?? {}, context);
+    if (input.pluginId !== EVENTS_PLUGIN_ID) {
+      return result;
+    }
+    try {
+      return {
+        ...result,
+        eventJobRecovery: await this.executeRuntimeBridgeActionForBinding(
+          'official.community-events.recoverJobs',
+          {},
+          context.runtimeBindingId
+        )
+      };
+    } catch (error) {
+      return {
+        ...result,
+        eventJobRecovery: {
+          ok: false,
+          warning: error instanceof Error ? error.message : String(error)
+        }
+      };
+    }
   }
 
   async executeOperatorConsoleAction(actionId: string, body: unknown) {

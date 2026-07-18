@@ -127,6 +127,7 @@ export interface PluginRuntimeContext {
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
   doasPublishPoll?(input: DoasPollPublishInput): Promise<OutboundSendResult>;
+  getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createManagedCommunitySubgroup?(input: {

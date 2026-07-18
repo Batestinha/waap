@@ -105,6 +105,7 @@ import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
+import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
 import { handleEventGroupTitleChangeIntent } from '../../plugins/official/community-events/commands';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
 import { COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID } from '../../plugins/official/community-permanent-member-tag/config';
@@ -451,6 +452,7 @@ async function main(): Promise<void> {
     resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     doasPublishPoll,
+    getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     ...pluginCommunityOperations,
     explainPermission: (input) => pluginPolicy.explain(input)
@@ -525,6 +527,7 @@ async function main(): Promise<void> {
   let participantRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let participantRefreshInFlight = false;
   let officialEventsAdopt: ((body: unknown) => Promise<unknown>) | undefined;
+  let officialEventsRecoverJobs: (() => Promise<unknown>) | undefined;
   const server = createServer({
     config,
     runtimeStatus: async () => ({
@@ -551,6 +554,12 @@ async function main(): Promise<void> {
           throw new Error('official.community-events adoption is not initialized.');
         }
         return officialEventsAdopt(body);
+      },
+      officialEventsRecoverJobs: async () => {
+        if (!officialEventsRecoverJobs) {
+          throw new Error('official.community-events job recovery is not initialized.');
+        }
+        return officialEventsRecoverJobs();
       },
       piwigoConfigForScope: async (scopeId) => (await pluginManager.resolveConfig(PIWIGO_GALLERY_PLUGIN_ID, scopeId)).config,
       piwigoGroupBelongsToScope: (scopeId, groupWid) => groupBelongsToResolvedScope(pluginScopeResolver, scopeId, groupWid),
@@ -1367,6 +1376,14 @@ async function main(): Promise<void> {
       }
     });
   };
+  officialEventsRecoverJobs = async (): Promise<unknown> => {
+    if (!pluginEventDispatcher) {
+      throw new Error('Plugin event dispatcher is not initialized.');
+    }
+    const context = pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID);
+    const enqueued = await recoverEventJobs(context);
+    return { enqueued };
+  };
   assistantTools.push(...loadedPlugins.flatMap((plugin) =>
     plugin.registerAssistantTools?.(pluginCommandContextFor(plugin, [])) ?? []
   ));
@@ -1841,6 +1858,7 @@ function createRuntimeAdminActions(input: {
   audit: PrismaAuditLogger;
   queue: ReturnType<typeof createJobQueue>;
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
+  officialEventsRecoverJobs: () => Promise<unknown>;
   piwigoConfigForScope: (scopeId: string) => Promise<Record<string, unknown>>;
   piwigoGroupBelongsToScope: (scopeId: string, groupWid: string) => Promise<boolean>;
   runGroupDismantle(input: {
@@ -1871,6 +1889,8 @@ function createRuntimeAdminActions(input: {
       switch (actionId) {
         case 'official.community-events.adopt':
           return input.officialEventsAdopt(body);
+        case 'official.community-events.recoverJobs':
+          return input.officialEventsRecoverJobs();
         case 'official.send-group-history.manualSend':
           return sendConfiguredGroupHistoryManually(body, input);
         case 'group.discover': {

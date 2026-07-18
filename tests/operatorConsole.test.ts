@@ -684,7 +684,8 @@ describe('operator console', () => {
         cleanupOffsetHoursAfterStart: 48
       },
       unplanned: {
-        announcementTemplate: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}'
+        announcementTemplate: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
+        sendForPlannedEvents: false
       },
       calendar: {
         calendarId: 'events',
