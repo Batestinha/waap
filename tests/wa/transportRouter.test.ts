@@ -376,6 +376,57 @@ describe('createTransportRouter', () => {
     expect(baileysFeatures.calls).toEqual(['start', 'createGroup:Event Crew:voter@lid']);
   });
 
+  it('falls back to Web when primary community link is not visible in readback', async () => {
+    vi.useFakeTimers();
+    const primary = new RecordingTransport('primary@mock', {
+      noopLinkCommunityGroup: true
+    });
+    const webFeatures = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    try {
+      await transport.start({});
+      const linked = transport.linkCommunityGroup('child@g.us', 'community@g.us');
+      await vi.advanceTimersByTimeAsync(4_000);
+      await expect(linked).resolves.toBeUndefined();
+      await expect(webFeatures.getGroupMetadataSnapshot('child@g.us')).resolves.toMatchObject({
+        linkedParent: 'community@g.us'
+      });
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
+
+    expect(primary.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(webFeatures.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
+  });
+
   it('tries the next catalogued provider when a higher-ranked feature provider is unavailable', async () => {
     const primary = new RecordingTransport('primary@mock');
     const secondarySocket = new RecordingTransport('secondary@mock', { unavailableSetGroupMemberTag: true });
@@ -806,6 +857,7 @@ interface RecordingTransportOptions {
   unavailableSetGroupMemberTag?: boolean | undefined;
   sendTextError?: Error | undefined;
   createGroupError?: Error | undefined;
+  noopLinkCommunityGroup?: boolean | undefined;
   pollVotes?: PollVoteUpdate[] | undefined;
   statusProviderId?: TransportProviderRuntimeId | undefined;
   transportReady?: boolean | undefined;
@@ -859,6 +911,15 @@ class RecordingTransport extends MockTransportAdapter {
       throw this.options.createGroupError;
     }
     return super.createGroup(...args);
+  }
+
+  override async linkCommunityGroup(...args: Parameters<MockTransportAdapter['linkCommunityGroup']>): ReturnType<MockTransportAdapter['linkCommunityGroup']> {
+    const [childGroupJid, parentCommunityJid] = args;
+    this.calls.push(`linkCommunityGroup:${childGroupJid}:${parentCommunityJid}`);
+    if (this.options.noopLinkCommunityGroup) {
+      return undefined;
+    }
+    return super.linkCommunityGroup(...args);
   }
 
   async requestPairingCode(phoneNumber?: string) {

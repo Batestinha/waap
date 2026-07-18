@@ -1007,6 +1007,16 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
     this.sent.push({ chatId: parentCommunityJid, kind: 'unlinkCommunityGroup', payload: { childGroupJid } });
+    const snapshot = this.groupMetadataSnapshots[childGroupJid];
+    if (snapshot?.linkedParent === parentCommunityJid) {
+      const metadataKeys = snapshot.metadataKeys.filter((key) => key !== 'linkedParent');
+      const withoutLinkedParent = { ...snapshot };
+      delete withoutLinkedParent.linkedParent;
+      this.groupMetadataSnapshots[childGroupJid] = {
+        ...withoutLinkedParent,
+        metadataKeys
+      };
+    }
   }
 
   async leaveGroup(chatId: string): Promise<void> {

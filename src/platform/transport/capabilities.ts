@@ -92,6 +92,8 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'unpinMessage',
   'setGroupReportToAdminMode',
   'setCommunityGroupAddEveryoneAllowed',
+  'linkCommunityGroup',
+  'unlinkCommunityGroup',
   'setGroupPicture',
   'deleteChat',
   'sendScheduledEvent'
