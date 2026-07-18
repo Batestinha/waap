@@ -1,4 +1,4 @@
-export type ArchiveGroupKind = 'Community' | 'Announcement' | 'Child group' | 'Group' | 'Orphan child' | 'Archived chat';
+export type ArchiveGroupKind = 'Announcement' | 'Child group' | 'Group' | 'Orphan child' | 'Private chat' | 'Archived chat';
 
 export interface GroupTreeState {
   groups?: GroupSummary[] | undefined;
@@ -66,7 +66,6 @@ export function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiv
 
   for (const node of tree.communities ?? []) {
     const communityName = displayNameForGroup(node.community);
-    add(node.community, 'Community', communityName);
     for (const group of node.announcementGroups ?? []) {
       add(group, 'Announcement', communityName);
     }
@@ -100,8 +99,10 @@ export function archiveChatSections(tree: GroupTreeState, chats: Array<Record<st
   const communitySections: ArchiveChatSection[] = [];
 
   for (const node of tree.communities ?? []) {
+    if (node.community.chatId) {
+      usedChatIds.add(node.community.chatId);
+    }
     const communityEntries = [
-      archiveEntryForGroup(node.community, 'Community', chatById, usedChatIds),
       ...(node.announcementGroups ?? []).map((group) => archiveEntryForGroup(group, 'Announcement', chatById, usedChatIds)),
       ...(node.childGroups ?? []).map((group) => archiveEntryForGroup(group, 'Child group', chatById, usedChatIds))
     ].filter((entry): entry is ArchiveChatEntry => Boolean(entry));
@@ -141,10 +142,23 @@ export function archiveChatSections(tree: GroupTreeState, chats: Array<Record<st
     sections.push({ key: 'retired-standalone', title: 'Retired Standalone Groups', entries: allRetiredStandaloneEntries });
   }
 
-  const unclassifiedEntries = [...chatById.entries()]
+  const unmatchedChats = [...chatById.entries()]
     .filter(([chatId]) => !usedChatIds.has(chatId))
-    .filter(([chatId, chat]) => isGroupArchiveChat(chatId, chat))
-    .map(([chatId, chat]) => archiveEntryForUnmatchedChat(chatId, chat))
+    .sort(([leftChatId, leftChat], [rightChatId, rightChat]) =>
+      displayNameForArchivedChat(leftChat, leftChatId).localeCompare(displayNameForArchivedChat(rightChat, rightChatId)) ||
+      leftChatId.localeCompare(rightChatId)
+    );
+  const privateEntries = unmatchedChats
+    .filter(([chatId, chat]) => isPrivateArchiveChat(chatId, chat))
+    .map(([chatId, chat]) => archiveEntryForUnmatchedChat(chatId, chat, 'Private chat'))
+    .sort(compareArchiveEntries);
+  if (privateEntries.length > 0) {
+    sections.push({ key: 'private', title: 'Private Messages', entries: privateEntries });
+  }
+
+  const unclassifiedEntries = unmatchedChats
+    .filter(([chatId, chat]) => !isPrivateArchiveChat(chatId, chat) && isGroupArchiveChat(chatId, chat))
+    .map(([chatId, chat]) => archiveEntryForUnmatchedChat(chatId, chat, 'Archived chat'))
     .sort(compareArchiveEntries);
   if (unclassifiedEntries.length > 0) {
     sections.push({ key: 'unclassified', title: 'Unclassified Archived Group Chats', entries: unclassifiedEntries });
@@ -202,12 +216,16 @@ function archiveEntryForGroup(
   };
 }
 
-function archiveEntryForUnmatchedChat(chatId: string, chat: Record<string, unknown>): ArchiveChatEntry {
+function archiveEntryForUnmatchedChat(
+  chatId: string,
+  chat: Record<string, unknown>,
+  kind: ArchiveGroupKind
+): ArchiveChatEntry {
   return {
     key: chatId,
     chatId,
     displayName: displayNameForArchivedChat(chat, chatId),
-    kind: 'Archived chat',
+    kind,
     chat,
     scopes: []
   };
@@ -220,6 +238,11 @@ function isRetiredEntry(entry: ArchiveChatEntry): boolean {
 function isGroupArchiveChat(chatId: string, chat: Record<string, unknown>): boolean {
   const context = stringFromUnknown(chat.context).trim().toLowerCase();
   return context === 'group' || chatId.endsWith('@g.us');
+}
+
+function isPrivateArchiveChat(chatId: string, chat: Record<string, unknown>): boolean {
+  const context = stringFromUnknown(chat.context).trim().toLowerCase();
+  return context === 'private' || (!chatId.endsWith('@g.us') && !isGroupArchiveChat(chatId, chat));
 }
 
 function indexedArchiveChats(chats: Array<Record<string, unknown>>): Map<string, Record<string, unknown>> {

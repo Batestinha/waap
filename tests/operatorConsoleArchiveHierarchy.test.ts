@@ -34,18 +34,21 @@ describe('operator console archive hierarchy', () => {
     };
 
     const sections = archiveChatSections(tree, [
+      chat('community@g.us', 'Archive Root Name', { context: 'group' }),
       chat('child@g.us', 'Archive Child Name'),
       chat('retired-child@g.us', 'Archive Retired Child Name', { retired: true }),
       chat('announce@g.us', 'Archive Announcement Name'),
       chat('standalone@g.us', 'Archive Standalone Name'),
       chat('retired-standalone@g.us', 'Archive Retired Standalone Name', { retired: true }),
-      chat('missing@g.us', 'Archive Missing Name', { context: 'group' })
+      chat('missing@g.us', 'Archive Missing Name', { context: 'group' }),
+      chat('alice@c.us', 'Alice Example', { context: 'private' })
     ]);
 
     expect(sections.map((section) => section.title)).toEqual([
       'Communities',
       'Standalone Groups',
       'Retired Standalone Groups',
+      'Private Messages',
       'Unclassified Archived Group Chats'
     ]);
     const community = sections[0]?.children?.[0];
@@ -61,6 +64,11 @@ describe('operator console archive hierarchy', () => {
       'Retired Standalone Ops'
     ]);
     expect(sections[3]?.entries?.[0]).toMatchObject({
+      kind: 'Private chat',
+      displayName: 'Alice Example',
+      chatId: 'alice@c.us'
+    });
+    expect(sections[4]?.entries?.[0]).toMatchObject({
       kind: 'Archived chat',
       displayName: 'Archive Missing Name',
       chatId: 'missing@g.us'
@@ -75,8 +83,10 @@ describe('operator console archive hierarchy', () => {
       'retired-child@g.us',
       'standalone@g.us',
       'retired-standalone@g.us',
+      'alice@c.us',
       'missing@g.us'
     ]);
+    expect(archiveChatSectionEntries(sections).map((entry) => entry.chatId)).not.toContain('community@g.us');
   });
 
   it('ignores archive-supplied community fields for matched group placement', () => {
@@ -128,7 +138,6 @@ describe('operator console archive hierarchy', () => {
 
     expect(rows.map((row) => [row.section, row.displayName, row.chatId])).toEqual([
       ['Community', 'Child', 'child@g.us'],
-      ['Community', 'Community', 'community@g.us'],
       ['Standalone Groups', 'Standalone', 'standalone@g.us']
     ]);
   });

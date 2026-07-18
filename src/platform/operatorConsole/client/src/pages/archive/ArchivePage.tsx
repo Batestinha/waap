@@ -488,7 +488,7 @@ function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilte
   const deleteArchive = (): void => {
     modal.confirm({
       title: 'Delete archived chat',
-      content: `Delete archived messages and media for ${displayName}? This does not delete the WhatsApp group.`,
+      content: deleteArchiveConfirmationText(props.entry, displayName),
       okText: 'Delete archive',
       okType: 'danger',
       async onOk() {
@@ -513,7 +513,7 @@ function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilte
       <div className="archive-chat-card-heading">
         <div className="archive-chat-title">
           <Space size={6} wrap>
-            <Typography.Text type="secondary">Groups & Communities</Typography.Text>
+            <Typography.Text type="secondary">{archiveChatCategoryLabel(props.entry)}</Typography.Text>
             <Tag>{props.entry.kind}</Tag>
             {props.entry.group?.enrollmentStatus ? <Tag>{props.entry.group.enrollmentStatus}</Tag> : null}
           </Space>
@@ -547,6 +547,17 @@ function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilte
       </dl>
     </article>
   );
+}
+
+function archiveChatCategoryLabel(entry: ArchiveChatEntry): string {
+  return entry.kind === 'Private chat' ? 'Private Messages' : 'Groups & Communities';
+}
+
+function deleteArchiveConfirmationText(entry: ArchiveChatEntry, displayName: string): string {
+  const suffix = entry.kind === 'Private chat'
+    ? 'This does not delete messages from WhatsApp.'
+    : 'This does not delete the WhatsApp group.';
+  return `Delete archived messages and media for ${displayName}? ${suffix}`;
 }
 
 function archiveChatFields(entry: ArchiveChatEntry): Array<{ label: string; value: ReactNode }> {

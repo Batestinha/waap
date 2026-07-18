@@ -13,6 +13,7 @@ export type ChatArchiveSkipReason =
   | 'bot-message'
   | 'command-message'
   | 'undecoded-placeholder'
+  | 'community-root-group'
   | 'unmanaged-group'
   | 'unbound-scope';
 
@@ -79,6 +80,7 @@ export interface ChatArchiveSearchInput {
   since?: Date | undefined;
   until?: Date | undefined;
   includeExpired?: boolean | undefined;
+  includeCommunityRootGroups?: boolean | undefined;
   limit?: number | undefined;
   now?: Date | undefined;
 }
@@ -91,6 +93,7 @@ export interface ChatArchiveListMessagesInput {
   since?: Date | undefined;
   until?: Date | undefined;
   includeExpired?: boolean | undefined;
+  includeCommunityRootGroups?: boolean | undefined;
   limit?: number | undefined;
   order?: 'asc' | 'desc' | undefined;
   now?: Date | undefined;
@@ -271,7 +274,7 @@ export class ChatArchiveService {
     const result = await this.archiveMessage(message, {
       ...options,
       groupId: groupContext?.groupId,
-      chatDisplayName: options.chatDisplayName ?? groupContext?.displayName,
+      chatDisplayName: options.chatDisplayName ?? groupContext?.displayName ?? privateChatDisplayName(message),
       retentionDays: policy.retentionDays
     });
     return result.archived
@@ -516,12 +519,14 @@ export class ChatArchiveService {
     if (chatIdFilter.kind === 'none') {
       return [];
     }
+    const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
 
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
       runtimeBindingId: this.runtimeBindingId,
       redactedAt: null,
       AND: [
         searchPredicate(query, input.mode ?? 'literal'),
+        communityRootExclusion,
         expirationPredicate(input),
         ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
         ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
@@ -549,16 +554,19 @@ export class ChatArchiveService {
       chatIds: [
         ...(input.chatId ? [input.chatId] : []),
         ...(input.chatIds ?? [])
-      ]
+      ],
+      includeCommunityRootGroups: input.includeCommunityRootGroups
     });
     if (chatIdFilter.kind === 'none') {
       return [];
     }
+    const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
 
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
       runtimeBindingId: this.runtimeBindingId,
       redactedAt: null,
       AND: [
+        communityRootExclusion,
         expirationPredicate(input),
         ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
         ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
@@ -586,16 +594,19 @@ export class ChatArchiveService {
       chatIds: [
         ...(input.chatId ? [input.chatId] : []),
         ...(input.chatIds ?? [])
-      ]
+      ],
+      includeCommunityRootGroups: input.includeCommunityRootGroups
     });
     if (chatIdFilter.kind === 'none') {
       return 0;
     }
+    const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
 
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
       runtimeBindingId: this.runtimeBindingId,
       redactedAt: null,
       AND: [
+        communityRootExclusion,
         expirationPredicate(input),
         ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
         ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
@@ -611,6 +622,7 @@ export class ChatArchiveService {
   async listChats(input: {
     chatIds?: string[] | undefined;
     includeExpired?: boolean | undefined;
+    includeCommunityRootGroups?: boolean | undefined;
     now?: Date | undefined;
   } = {}): Promise<ChatArchiveChatSummary[]> {
     const requestedChatIds = uniqueStrings(input.chatIds ?? []);
@@ -647,7 +659,10 @@ export class ChatArchiveService {
         }
       }
     });
-    const communityChatIds = uniqueStrings(chats
+    const visibleChats = input.includeCommunityRootGroups === true
+      ? chats
+      : await this.excludeCommunityRootGroupChats(chats);
+    const communityChatIds = uniqueStrings(visibleChats
       .map((chat) => chat.group?.communityMetadata?.linkedParentChatId ?? '')
       .filter(Boolean));
     const communities = communityChatIds.length > 0
@@ -660,15 +675,21 @@ export class ChatArchiveService {
       })
       : [];
     const communitiesByChatId = new Map(communities.map((group) => [group.chatId, group.displayName]));
-    return chats.map((chat) => {
+    const privateDisplayNames = await this.privateChatDisplayNames(visibleChats
+      .filter((chat) => chat.context === PrismaChatContext.PRIVATE)
+      .map((chat) => chat.chatId));
+    return visibleChats.map((chat) => {
       const count = counts.get(chat.chatId);
       const communityChatId = chat.group?.communityMetadata?.linkedParentChatId ?? null;
       const chatDisplayName = archiveChatDisplayName(chat.displayName, chat.chatId)
-        ?? archiveChatDisplayName(chat.group?.displayName, chat.chatId);
+        ?? archiveChatDisplayName(chat.group?.displayName, chat.chatId)
+        ?? privateDisplayNames.get(chat.chatId);
+      const context = (chat.context === PrismaChatContext.GROUP ? 'group' : 'private') as ChatContext;
       return {
         chatId: chat.chatId,
-        ...(chatDisplayName ? { chatDisplayName, groupDisplayName: chatDisplayName } : {}),
-        context: (chat.context === PrismaChatContext.GROUP ? 'group' : 'private') as ChatContext,
+        ...(chatDisplayName ? { chatDisplayName } : {}),
+        ...(context === 'group' && chatDisplayName ? { groupDisplayName: chatDisplayName } : {}),
+        context,
         groupId: chat.groupId,
         enrollmentStatus: chat.group?.enrollmentStatus ?? null,
         communityChatId,
@@ -697,7 +718,8 @@ export class ChatArchiveService {
         enrollmentStatus: true,
         communityMetadata: {
           select: {
-            linkedParentChatId: true
+            linkedParentChatId: true,
+            isCommunity: true
           }
         },
         scopes: {
@@ -734,7 +756,8 @@ export class ChatArchiveService {
         enrollmentStatus: true,
         communityMetadata: {
           select: {
-            linkedParentChatId: true
+            linkedParentChatId: true,
+            isCommunity: true
           }
         },
         scopes: {
@@ -996,7 +1019,8 @@ export class ChatArchiveService {
         enrollmentStatus: true,
         communityMetadata: {
           select: {
-            linkedParentChatId: true
+            linkedParentChatId: true,
+            isCommunity: true
           }
         },
         scopes: {
@@ -1011,6 +1035,9 @@ export class ChatArchiveService {
     }
     if (!group) {
       return { eligible: false, reason: 'unbound-scope' };
+    }
+    if (await this.isCommunityRootGroup(group.chatId, group.communityMetadata)) {
+      return { eligible: false, reason: 'community-root-group' };
     }
     const inheritedCommunityScopeId = await this.resolveCommunityInheritanceScopeForGroup(
       group.chatId,
@@ -1148,9 +1175,13 @@ export class ChatArchiveService {
       ...(input.scopeIds ?? [])
     ]);
     if (scopeIds.length === 0) {
-      return requestedChatIds.length > 0
-        ? { kind: 'some', chatIds: requestedChatIds }
-        : { kind: 'all' };
+      if (requestedChatIds.length === 0) {
+        return { kind: 'all' };
+      }
+      const chatIds = input.includeCommunityRootGroups === true
+        ? requestedChatIds
+        : await this.excludeCommunityRootGroupChatIds(requestedChatIds);
+      return chatIds.length > 0 ? { kind: 'some', chatIds } : { kind: 'none' };
     }
 
     const scopeGroups = await this.db.scopeGroup.findMany({
@@ -1177,7 +1208,105 @@ export class ChatArchiveService {
     const chatIds = requestedChatIds.length > 0
       ? scopedChatIds.filter((chatId) => requestedChatIds.includes(chatId))
       : scopedChatIds;
-    return chatIds.length > 0 ? { kind: 'some', chatIds } : { kind: 'none' };
+    const visibleChatIds = input.includeCommunityRootGroups === true
+      ? chatIds
+      : await this.excludeCommunityRootGroupChatIds(chatIds);
+    return visibleChatIds.length > 0 ? { kind: 'some', chatIds: visibleChatIds } : { kind: 'none' };
+  }
+
+  private async communityRootGroupSearchPredicate(input: { includeCommunityRootGroups?: boolean | undefined }): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
+    if (input.includeCommunityRootGroups === true) {
+      return {};
+    }
+    const chatIds = await this.communityRootGroupChatIds();
+    return chatIds.length > 0 ? { chatId: { notIn: chatIds } } : {};
+  }
+
+  private async excludeCommunityRootGroupChats<Chat extends { chatId: string; group?: { communityMetadata?: GroupCommunityMetadataShape | null } | null }>(
+    chats: Chat[]
+  ): Promise<Chat[]> {
+    if (chats.length === 0) {
+      return chats;
+    }
+    const rootChatIds = new Set(await this.communityRootGroupChatIds(chats.map((chat) => chat.chatId)));
+    return chats.filter((chat) => !isCommunityRootMetadata(chat.group?.communityMetadata) && !rootChatIds.has(chat.chatId));
+  }
+
+  private async excludeCommunityRootGroupChatIds(chatIds: string[]): Promise<string[]> {
+    if (chatIds.length === 0) {
+      return [];
+    }
+    const rootChatIds = new Set(await this.communityRootGroupChatIds(chatIds));
+    return chatIds.filter((chatId) => !rootChatIds.has(chatId));
+  }
+
+  private async isCommunityRootGroup(chatId: string, metadata?: GroupCommunityMetadataShape | null | undefined): Promise<boolean> {
+    if (isCommunityRootMetadata(metadata)) {
+      return true;
+    }
+    const rootChatIds = await this.communityRootGroupChatIds([chatId]);
+    return rootChatIds.includes(chatId);
+  }
+
+  private async communityRootGroupChatIds(candidateChatIds?: string[] | undefined): Promise<string[]> {
+    const candidates = candidateChatIds ? uniqueStrings(candidateChatIds) : [];
+    if (candidateChatIds && candidates.length === 0) {
+      return [];
+    }
+    const db = this.db as unknown as {
+      groupRegistry?: {
+        findMany(args: Prisma.GroupRegistryFindManyArgs): Promise<Array<{ chatId: string }>>;
+      };
+      groupCommunityMetadata?: {
+        findMany(args: Prisma.GroupCommunityMetadataFindManyArgs): Promise<Array<{ linkedParentChatId: string | null }>>;
+      };
+    };
+    const [explicitRoots, referencedParents] = await Promise.all([
+      db.groupRegistry?.findMany
+        ? db.groupRegistry.findMany({
+            where: {
+              runtimeBindingId: this.runtimeBindingId,
+              ...(candidates.length > 0 ? { chatId: { in: candidates } } : {}),
+              communityMetadata: {
+                is: {
+                  isCommunity: true
+                }
+              }
+            },
+            select: { chatId: true }
+          }).catch(() => [])
+        : Promise.resolve([]),
+      db.groupCommunityMetadata?.findMany
+        ? db.groupCommunityMetadata.findMany({
+            where: {
+              ...(candidates.length > 0
+                ? { linkedParentChatId: { in: candidates } }
+                : { linkedParentChatId: { not: null } }),
+              group: {
+                runtimeBindingId: this.runtimeBindingId
+              }
+            },
+            select: { linkedParentChatId: true }
+          }).catch(() => [])
+        : Promise.resolve([])
+    ]);
+    const candidateSet = candidates.length > 0 ? new Set(candidates) : null;
+    return uniqueStrings([
+      ...explicitRoots.map((group) => group.chatId),
+      ...referencedParents.flatMap((row) => row.linkedParentChatId ? [row.linkedParentChatId] : [])
+    ]).filter((chatId) => !candidateSet || candidateSet.has(chatId));
+  }
+
+  private async privateChatDisplayNames(chatIds: string[]): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    const identities = await this.authorIdentities(uniqueStrings(chatIds));
+    for (const chatId of chatIds) {
+      const displayName = identities.get(chatId)?.displayName;
+      if (displayName) {
+        names.set(chatId, displayName);
+      }
+    }
+    return names;
   }
 
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
@@ -1329,8 +1458,13 @@ interface GroupContextRecord {
   enrollmentStatus: EnrollmentStatus;
   communityMetadata?: {
     linkedParentChatId: string | null;
+    isCommunity?: boolean | null | undefined;
   } | null | undefined;
   scopes: Array<{ scopeId: string }>;
+}
+
+interface GroupCommunityMetadataShape {
+  isCommunity?: boolean | null | undefined;
 }
 
 interface EligibleGroupContext {
@@ -1345,7 +1479,7 @@ type EligibleGroupResolution =
   | EligibleGroupContext
   | {
       eligible: false;
-      reason: Extract<ChatArchiveSkipReason, 'unmanaged-group' | 'unbound-scope'>;
+      reason: Extract<ChatArchiveSkipReason, 'community-root-group' | 'unmanaged-group' | 'unbound-scope'>;
     };
 
 type SearchChatIdFilter =
@@ -1411,6 +1545,17 @@ function archiveChatDisplayName(displayName: string | null | undefined, chatId: 
     return undefined;
   }
   return normalized;
+}
+
+function privateChatDisplayName(message: NormalizedMessage): string | undefined {
+  if (message.context !== 'private' || message.fromMe) {
+    return undefined;
+  }
+  return archiveChatDisplayName(message.senderDisplayName, message.chatId);
+}
+
+function isCommunityRootMetadata(metadata?: GroupCommunityMetadataShape | null | undefined): boolean {
+  return metadata?.isCommunity === true;
 }
 
 function searchPredicate(query: string, mode: ChatArchiveSearchMode): Prisma.WaMessageSearchDocumentWhereInput {

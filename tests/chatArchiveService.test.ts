@@ -72,6 +72,30 @@ describe('ChatArchiveService', () => {
       .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
   });
 
+  it('skips CommunityRootGroup archive capture', async () => {
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'community-root',
+          chatId: 'community@g.us',
+          displayName: 'Launch Community',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: {
+            linkedParentChatId: null,
+            isCommunity: true
+          },
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      }
+    } as never);
+
+    await expect(service.archiveMessageIfEligible(message({
+      chatId: 'community@g.us',
+      body: 'root container message'
+    }), { scopeIds: ['scope-1'] }))
+      .resolves.toMatchObject({ archived: false, reason: 'community-root-group' });
+  });
+
   it('archives enrolled managed group messages by default without manual scope bindings', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({
@@ -732,6 +756,131 @@ describe('ChatArchiveService', () => {
         retired: true
       }
     ]);
+  });
+
+  it('lists private chats with contact names and omits CommunityRootGroup rows by default', async () => {
+    const firstMessageAt = new Date('2026-06-12T09:00:00.000Z');
+    const lastMessageAt = new Date('2026-06-12T10:00:00.000Z');
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: {
+        groupBy: vi.fn(async () => [
+          {
+            chatId: 'community@g.us',
+            _count: { _all: 2 },
+            _min: { timestamp: firstMessageAt },
+            _max: { timestamp: lastMessageAt }
+          },
+          {
+            chatId: 'child@g.us',
+            _count: { _all: 3 },
+            _min: { timestamp: firstMessageAt },
+            _max: { timestamp: lastMessageAt }
+          },
+          {
+            chatId: 'alice@c.us',
+            _count: { _all: 4 },
+            _min: { timestamp: firstMessageAt },
+            _max: { timestamp: lastMessageAt }
+          }
+        ])
+      },
+      waChat: {
+        findMany: vi.fn(async () => [
+          {
+            chatId: 'community@g.us',
+            displayName: 'Launch Community',
+            context: 'GROUP',
+            groupId: 'community-root',
+            group: {
+              displayName: 'Launch Community',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              communityMetadata: {
+                linkedParentChatId: null,
+                isCommunity: true
+              }
+            }
+          },
+          {
+            chatId: 'child@g.us',
+            displayName: 'Ops Group',
+            context: 'GROUP',
+            groupId: 'child-group',
+            group: {
+              displayName: 'Ops Group',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              communityMetadata: {
+                linkedParentChatId: 'community@g.us',
+                isCommunity: false
+              }
+            }
+          },
+          {
+            chatId: 'alice@c.us',
+            displayName: null,
+            context: 'PRIVATE',
+            groupId: null,
+            group: null
+          }
+        ])
+      },
+      groupRegistry: {
+        findMany: vi.fn(async (args: { select?: { displayName?: boolean } }) => args.select?.displayName
+          ? [{ chatId: 'community@g.us', displayName: 'Launch Community' }]
+          : [])
+      },
+      groupCommunityMetadata: {
+        findMany: vi.fn(async () => [{ linkedParentChatId: 'community@g.us' }])
+      },
+      waContactSnapshot: {
+        findMany: vi.fn(async () => [{ wid: 'alice@c.us', displayName: 'Alice Example' }])
+      }
+    } as never);
+
+    await expect(service.listChats()).resolves.toEqual([
+      {
+        chatId: 'alice@c.us',
+        chatDisplayName: 'Alice Example',
+        context: 'private',
+        groupId: null,
+        enrollmentStatus: null,
+        communityChatId: null,
+        communityDisplayName: null,
+        archivedMessageCount: 4,
+        firstMessageAt,
+        lastMessageAt,
+        retired: false
+      },
+      {
+        chatId: 'child@g.us',
+        chatDisplayName: 'Ops Group',
+        groupDisplayName: 'Ops Group',
+        context: 'group',
+        groupId: 'child-group',
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        communityChatId: 'community@g.us',
+        communityDisplayName: 'Launch Community',
+        archivedMessageCount: 3,
+        firstMessageAt,
+        lastMessageAt,
+        retired: false
+      }
+    ]);
+  });
+
+  it('excludes requested CommunityRootGroup message lists unless explicitly included', async () => {
+    const findMany = vi.fn(async () => []);
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findMany: vi.fn(async () => [{ chatId: 'community@g.us' }])
+      },
+      waMessageSearchDocument: { findMany }
+    } as never);
+
+    await expect(service.listMessages({ chatId: 'community@g.us' })).resolves.toEqual([]);
+    expect(findMany).not.toHaveBeenCalled();
+
+    await expect(service.listMessages({ chatId: 'community@g.us', includeCommunityRootGroups: true })).resolves.toEqual([]);
+    expect(findMany).toHaveBeenCalledTimes(1);
   });
 
   it('deletes archived chat rows and stored media for one chat', async () => {
