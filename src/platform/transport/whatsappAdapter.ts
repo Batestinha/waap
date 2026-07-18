@@ -6,6 +6,7 @@ import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFacto
 import { normalizeWhatsAppMessageId } from './messageIds';
 import { normalizeWhatsappWebMessage } from './whatsappWebNormalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
+import { acceptedPairingCode } from './pairingCode';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { recordTransportRawError } from './rawErrorLog';
 import { splitTransportText } from './textChunking';
@@ -70,6 +71,7 @@ import type {
   TransportAdapter,
   TransportEventHandlers,
   TransportFile,
+  TransportPairingCode,
   TransportPrivateProbeHealthReport,
   TransportQrCode,
   TransportStatusSnapshot
@@ -144,7 +146,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private pollCharacterLimits: PollCharacterLimits | undefined;
   private readonly messageCacheLimit: number;
   private readonly createClient: (config: AppConfig) => WhatsappClientLike;
-  private pairingCodeRequest: Promise<string | void> | undefined;
+  private pairingCodeRequest: Promise<TransportPairingCode | void> | undefined;
   private lastPairingCodeRequestAt = 0;
   private readonly privateProbeState = new Map<string, PrivateProbeState>();
   private readyDelivered = false;
@@ -300,7 +302,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
-  async requestPairingCode(phoneNumberInput?: string, showNotification?: boolean, intervalMs?: number): Promise<string | void> {
+  async requestPairingCode(phoneNumberInput?: string, showNotification?: boolean, intervalMs?: number): Promise<TransportPairingCode | void> {
     if (this.pairingCodeRequest) {
       return this.pairingCodeRequest;
     }
@@ -331,7 +333,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return this.pairingCodeRequest;
   }
 
-  private async requestPairingCodeOnce(phoneNumber: string, showNotification: boolean, intervalMs: number): Promise<string | void> {
+  private async requestPairingCodeOnce(phoneNumber: string, showNotification: boolean, intervalMs: number): Promise<TransportPairingCode | void> {
     const client = this.requireClient();
     try {
       if (client.requestPairingCode) {
@@ -340,14 +342,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           showNotification,
           intervalMs
         );
-        return code;
+        return acceptedPairingCode(code, 'whatsapp-web.js:Client.requestPairingCode');
       }
 
       if (client.pupPage?.evaluate) {
         const code = await this.requestPairingCodeFromPage(client, phoneNumber, showNotification);
         logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
         await this.handlers.onPairingCode?.(code);
-        return code;
+        return acceptedPairingCode(code, 'whatsapp-web.js:private-probe');
       }
 
       await this.reportPairingCodeRequestFailure(

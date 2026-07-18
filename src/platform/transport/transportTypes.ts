@@ -468,11 +468,19 @@ export interface TransportQrCode {
   providerId?: TransportProviderRuntimeId | undefined;
 }
 
+export interface TransportPairingCode {
+  code: string;
+  upstreamAccepted: true;
+  acceptedAt: string;
+  acceptanceSource: string;
+  acceptanceReference?: string | undefined;
+}
+
 export interface TransportAdapter {
   start(handlers: TransportEventHandlers): Promise<void>;
   stop(): Promise<void>;
   getTransportStatus?(): Promise<TransportStatusSnapshot>;
-  requestPairingCode?(phoneNumber?: string, showNotification?: boolean, intervalMs?: number): Promise<string | void>;
+  requestPairingCode?(phoneNumber?: string, showNotification?: boolean, intervalMs?: number): Promise<TransportPairingCode | void>;
   requestProviderPairingCode?(
     providerId: TransportProviderRuntimeId,
     phoneNumber?: string,

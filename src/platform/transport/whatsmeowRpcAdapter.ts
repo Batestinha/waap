@@ -5,6 +5,7 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { normalizePairingPhoneNumber } from './clientFactory';
 import { transportDecodeStatus } from './messageSemantics';
+import { acceptedPairingCode } from './pairingCode';
 import {
   formatPrivateDeliveryFallbackText,
   normalizePrivateDeliveryFallback
@@ -44,6 +45,7 @@ import type {
   TransportAdapter,
   TransportEventHandlers,
   TransportFile,
+  TransportPairingCode,
   TransportPrivateProbeHealthReport,
   TransportStatusSnapshot
 } from './transportTypes';
@@ -212,13 +214,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
   }
 
-  async requestPairingCode(phoneNumber?: string, showNotification?: boolean): Promise<string> {
+  async requestPairingCode(phoneNumber?: string, showNotification?: boolean): Promise<TransportPairingCode> {
     const code = await this.request<PairingCodeResponse>('POST', '/v1/pairing-code', {
       phoneNumber: normalizePairingPhoneNumber(phoneNumber || this.config.WA_PAIRING_PHONE_NUMBER),
       showNotification: showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION
     });
     await this.emitPairingCode(code.code);
-    return code.code;
+    return acceptedPairingCode(code.code, 'whatsmeow-rpc:/v1/pairing-code');
   }
 
   async unpair(): Promise<void> {

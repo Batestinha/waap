@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import pino from 'pino';
 import type {
   AnyMessageContent,
   BaileysEventMap,
+  BinaryNode,
   ConnectionState,
   GroupMetadata,
   WASocket,
@@ -17,6 +18,7 @@ import { logger } from '../logging/logger';
 import { normalizePairingPhoneNumber } from './clientFactory';
 import { extractMessageLinks, inferChatContext } from './whatsappWebNormalizer';
 import { serializeWhatsAppMessageKey } from './messageIds';
+import { acceptedPairingCode } from './pairingCode';
 import { splitTransportText } from './textChunking';
 import { TransportProviderUnavailableError } from './transportErrors';
 import type {
@@ -49,6 +51,7 @@ import type {
   TransportAdapter,
   TransportEventHandlers,
   TransportFile,
+  TransportPairingCode,
   TransportStatusSnapshot
 } from './transportTypes';
 import { quotedMessageIdFromQuotePolicy } from './transportTypes';
@@ -62,8 +65,16 @@ interface BaileysAdapterOptions {
 
 const nativeImport = new Function('specifier', 'return import(specifier)') as <T>(specifier: string) => Promise<T>;
 const pollOptionNumberPattern = /^\s*(\d+)[).:-]\s+/;
+const BAILEYS_PAIRING_QR_WAIT_TIMEOUT_MS = 30_000;
+const BAILEYS_PAIRING_QUERY_TIMEOUT_MS = 30_000;
 
 let loadedBaileys: Promise<BaileysModule> | undefined;
+
+interface PairingQrWaiter {
+  resolve(): void;
+  reject(error: Error): void;
+  timer: ReturnType<typeof setTimeout>;
+}
 
 export class BaileysAdapter implements TransportAdapter {
   private readonly authPath: string;
@@ -75,6 +86,8 @@ export class BaileysAdapter implements TransportAdapter {
   private connected = false;
   private currentWid: string | undefined;
   private lastStatusMessage: string | undefined;
+  private pairingQrReady = false;
+  private readonly pairingQrWaiters = new Set<PairingQrWaiter>();
   private readonly contacts = new Map<string, KnownContact>();
   private readonly groups = new Map<string, GroupMetadata>();
   private readonly messages = new Map<string, WAMessage>();
@@ -95,6 +108,7 @@ export class BaileysAdapter implements TransportAdapter {
       throw new TransportProviderUnavailableError('baileys', 'WA_BAILEYS_AUTH_PATH is not configured.');
     }
     await mkdir(this.authPath, { recursive: true });
+    this.pairingQrReady = false;
     const baileys = await this.importBaileys();
     const { state, saveCreds } = await baileys.useMultiFileAuthState(this.authPath);
     this.saveCreds = saveCreds;
@@ -137,6 +151,8 @@ export class BaileysAdapter implements TransportAdapter {
     this.socket = undefined;
     this.ready = false;
     this.connected = false;
+    this.pairingQrReady = false;
+    this.rejectPairingQrWaiters(new Error('Baileys connection closed before a login QR was received.'));
     if (socket) {
       await socket.end(undefined);
     }
@@ -163,15 +179,16 @@ export class BaileysAdapter implements TransportAdapter {
     };
   }
 
-  async requestPairingCode(phoneNumber?: string): Promise<string> {
+  async requestPairingCode(phoneNumber?: string, showNotification?: boolean): Promise<TransportPairingCode> {
     const normalizedPhoneNumber = normalizePairingPhoneNumber(phoneNumber || this.config.WA_PAIRING_PHONE_NUMBER);
     if (!normalizedPhoneNumber) {
       throw new Error('A pairing phone number is required before requesting a Baileys pairing code.');
     }
     let socket = await this.requirePairingSocket();
-    let code: string;
+    let code: TransportPairingCode;
+    const shouldShowNotification = showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION ?? true;
     try {
-      code = await this.requestPairingCodeOnSocket(socket, normalizedPhoneNumber);
+      code = await this.requestPairingCodeOnSocket(socket, normalizedPhoneNumber, shouldShowNotification);
     } catch (error) {
       if (!isConnectionClosedError(error)) {
         throw error;
@@ -179,7 +196,7 @@ export class BaileysAdapter implements TransportAdapter {
       await this.restartSocketForPairing();
       socket = this.requireSocket();
       try {
-        code = await this.requestPairingCodeOnSocket(socket, normalizedPhoneNumber);
+        code = await this.requestPairingCodeOnSocket(socket, normalizedPhoneNumber, shouldShowNotification);
       } catch (retryError) {
         if (!isConnectionClosedError(retryError)) {
           throw retryError;
@@ -188,7 +205,7 @@ export class BaileysAdapter implements TransportAdapter {
         throw new Error('Baileys connection closed before WhatsApp accepted the pairing code. Try requesting a new code.');
       }
     }
-    await this.handlers.onPairingCode?.(code, 'baileys');
+    await this.handlers.onPairingCode?.(code.code, 'baileys');
     return code;
   }
 
@@ -608,9 +625,11 @@ export class BaileysAdapter implements TransportAdapter {
     return this.requireSocket();
   }
 
-  private async requestPairingCodeOnSocket(socket: WASocket, phoneNumber: string): Promise<string> {
+  private async requestPairingCodeOnSocket(socket: WASocket, phoneNumber: string, showNotification: boolean): Promise<TransportPairingCode> {
     await socket.waitForSocketOpen();
-    return socket.requestPairingCode(phoneNumber);
+    await this.waitForPairingQr();
+    const baileys = await this.importBaileys();
+    return requestAcceptedBaileysPairingCode(socket, baileys, phoneNumber, showNotification, this.saveCreds);
   }
 
   private async restartSocketForPairing(): Promise<void> {
@@ -642,6 +661,8 @@ export class BaileysAdapter implements TransportAdapter {
 
   private async handleConnectionUpdate(update: Partial<ConnectionState>): Promise<void> {
     if (update.qr) {
+      this.pairingQrReady = true;
+      this.resolvePairingQrWaiters();
       await this.handlers.onQrCode?.({
         value: update.qr,
         receivedAt: new Date().toISOString(),
@@ -664,7 +685,45 @@ export class BaileysAdapter implements TransportAdapter {
       this.connected = false;
       this.ready = false;
       this.lastStatusMessage = update.lastDisconnect?.error?.message ?? 'Baileys connection closed.';
+      this.rejectPairingQrWaiters(new Error(`Baileys connection closed before a login QR was received: ${this.lastStatusMessage}`));
       await this.handlers.onDisconnected?.(this.lastStatusMessage);
+    }
+  }
+
+  private waitForPairingQr(): Promise<void> {
+    if (this.ready || this.pairingQrReady) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const waiter: PairingQrWaiter = {
+        resolve: () => {
+          clearTimeout(waiter.timer);
+          this.pairingQrWaiters.delete(waiter);
+          resolve();
+        },
+        reject: (error) => {
+          clearTimeout(waiter.timer);
+          this.pairingQrWaiters.delete(waiter);
+          reject(error);
+        },
+        timer: setTimeout(() => {
+          this.pairingQrWaiters.delete(waiter);
+          reject(new Error('Timed out waiting for Baileys login QR before requesting a pairing code.'));
+        }, BAILEYS_PAIRING_QR_WAIT_TIMEOUT_MS)
+      };
+      this.pairingQrWaiters.add(waiter);
+    });
+  }
+
+  private resolvePairingQrWaiters(): void {
+    for (const waiter of [...this.pairingQrWaiters]) {
+      waiter.resolve();
+    }
+  }
+
+  private rejectPairingQrWaiters(error: Error): void {
+    for (const waiter of [...this.pairingQrWaiters]) {
+      waiter.reject(error);
     }
   }
 
@@ -776,6 +835,113 @@ export class BaileysAdapter implements TransportAdapter {
 async function loadBaileys(): Promise<BaileysModule> {
   loadedBaileys ??= nativeImport<BaileysModule>('@whiskeysockets/baileys');
   return loadedBaileys;
+}
+
+async function requestAcceptedBaileysPairingCode(
+  socket: WASocket,
+  baileys: BaileysModule,
+  phoneNumber: string,
+  showNotification: boolean,
+  saveCreds?: (() => Promise<void>) | undefined
+): Promise<TransportPairingCode> {
+  const pairingCode = baileys.bytesToCrockford(randomBytes(5));
+  const browser = baileys.Browsers.ubuntu('Chrome');
+  socket.authState.creds.pairingCode = pairingCode;
+  socket.authState.creds.me = {
+    id: baileys.jidEncode(phoneNumber, 's.whatsapp.net'),
+    name: '~'
+  };
+  socket.ev.emit('creds.update', socket.authState.creds);
+  await saveCreds?.();
+
+  let response: BinaryNode | undefined;
+  try {
+    response = await socket.query({
+      tag: 'iq',
+      attrs: {
+        to: baileys.S_WHATSAPP_NET,
+        type: 'set',
+        id: socket.generateMessageTag(),
+        xmlns: 'md'
+      },
+      content: [
+        {
+          tag: 'link_code_companion_reg',
+          attrs: {
+            jid: socket.authState.creds.me.id,
+            stage: 'companion_hello',
+            should_show_push_notification: showNotification ? 'true' : 'false'
+          },
+          content: [
+            {
+              tag: 'link_code_pairing_wrapped_companion_ephemeral_pub',
+              attrs: {},
+              content: await baileysPairingKey(socket, baileys)
+            },
+            {
+              tag: 'companion_server_auth_key_pub',
+              attrs: {},
+              content: socket.authState.creds.noiseKey.public
+            },
+            {
+              tag: 'companion_platform_id',
+              attrs: {},
+              content: baileys.getCompanionPlatformId(browser)
+            },
+            {
+              tag: 'companion_platform_display',
+              attrs: {},
+              content: `${browser[1]} (${browser[0]})`
+            },
+            {
+              tag: 'link_code_pairing_nonce',
+              attrs: {},
+              content: Buffer.from([0])
+            }
+          ]
+        }
+      ]
+    }, BAILEYS_PAIRING_QUERY_TIMEOUT_MS) as BinaryNode | undefined;
+  } catch (error) {
+    throw new Error(`WhatsApp rejected Baileys pairing-code request: ${errorMessage(error)}`);
+  }
+
+  const pairingRef = baileysPairingReference(response, baileys);
+  return acceptedPairingCode(pairingCode, 'baileys:iq:link_code_companion_reg', pairingRef);
+}
+
+async function baileysPairingKey(socket: WASocket, baileys: BaileysModule): Promise<Buffer> {
+  const pairingEphemeralPublicKey = socket.authState.creds.pairingEphemeralKeyPair?.public;
+  if (!pairingEphemeralPublicKey) {
+    throw new Error('Baileys auth state is missing a pairing ephemeral public key.');
+  }
+  const pairingCode = socket.authState.creds.pairingCode;
+  if (!pairingCode) {
+    throw new Error('Baileys auth state is missing a pairing code.');
+  }
+  const salt = randomBytes(32);
+  const randomIv = randomBytes(16);
+  const key = await baileys.derivePairingCodeKey(pairingCode, salt);
+  const ciphered = baileys.aesEncryptCTR(pairingEphemeralPublicKey, key, randomIv);
+  return Buffer.concat([salt, randomIv, Buffer.from(ciphered)]);
+}
+
+function baileysPairingReference(response: BinaryNode | undefined, baileys: BaileysModule): string {
+  if (!response) {
+    throw new Error('WhatsApp did not acknowledge the Baileys pairing-code request.');
+  }
+  const registration = baileys.getBinaryNodeChild(response, 'link_code_companion_reg');
+  const referenceNode = registration ? baileys.getBinaryNodeChild(registration, 'link_code_pairing_ref') : undefined;
+  const reference = referenceNode?.content;
+  const referenceText = typeof reference === 'string'
+    ? reference
+    : reference instanceof Uint8Array
+      ? Buffer.from(reference).toString('utf8')
+      : '';
+  if (!referenceText) {
+    throw new Error('WhatsApp did not acknowledge the Baileys pairing-code request with a pairing reference.');
+  }
+  return referenceText;
 }
 
 function normalizeBaileysMessage(message: WAMessage, currentBotWid: string | undefined): NormalizedMessage {
@@ -1102,6 +1268,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && 'code' in error;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function numberPollOptions(options: string[]): string[] {

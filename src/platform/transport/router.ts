@@ -27,6 +27,7 @@ import {
 } from './providerRegistry';
 import { isTransportProviderUnavailableError } from './transportErrors';
 import { logger } from '../logging/logger';
+import { acknowledgedPairingCodeValue } from './pairingCode';
 
 export type TransportProviderEventMode = 'full' | 'silent';
 
@@ -170,7 +171,8 @@ class TransportRouterCore {
       throw new TransportCapabilityError('requestPairingCode', this.providers.map((entry) => entry.id));
     }
     const index = this.providers.indexOf(provider);
-    return this.invokeProviderMethod(provider, index, 'requestPairingCode', [phoneNumber, showNotification, intervalMs]);
+    const result = await this.invokeProviderMethod(provider, index, 'requestPairingCode', [phoneNumber, showNotification, intervalMs]);
+    return acknowledgedPairingCodeValue(provider.id, result);
   }
 
   async requestProviderUnpair(providerId: TransportProviderRuntimeId): Promise<void> {

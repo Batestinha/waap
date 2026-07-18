@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { transportCapabilitySet } from '../../src/platform/transport/capabilities';
+import { acceptedPairingCode } from '../../src/platform/transport/pairingCode';
 import { createTransportRouter, TransportCapabilityError } from '../../src/platform/transport/router';
-import { TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
+import { TransportPairingCodeNotAcknowledgedError, TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
 import {
   MockTransportAdapter,
   type SendTextOptions,
@@ -79,6 +80,22 @@ describe('createTransportRouter', () => {
     expect(code).toBe('PAIR1234');
     expect(primary.calls).toEqual(['requestPairingCode:+351 999 000 111']);
     expect(webFeatures.calls).toEqual([]);
+  });
+
+  it('rejects provider-specific pairing codes without upstream acceptance', async () => {
+    const unacknowledged = new UnacknowledgedPairingTransport('primary@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'baileys',
+        adapter: unacknowledged,
+        capabilities: transportCapabilitySet(['start', 'stop', 'requestPairingCode']),
+        eventMode: 'full'
+      }
+    ], { mode: 'hybrid', primaryProviderId: 'baileys' });
+
+    await expect(transport.requestProviderPairingCode?.('baileys', '+351 999 000 111')).rejects.toBeInstanceOf(
+      TransportPairingCodeNotAcknowledgedError
+    );
   });
 
   it('can request a provider-specific Web pairing code without exposing generic hybrid pairing', async () => {
@@ -662,9 +679,9 @@ class RecordingTransport extends MockTransportAdapter {
     return super.deleteChat(chatId);
   }
 
-  async requestPairingCode(phoneNumber?: string): Promise<string> {
+  async requestPairingCode(phoneNumber?: string) {
     this.calls.push(`requestPairingCode:${phoneNumber ?? ''}`);
-    return 'PAIR1234';
+    return acceptedPairingCode('PAIR1234', 'test:accepted');
   }
 
   async unpair(): Promise<void> {
@@ -700,6 +717,13 @@ class RecordingTransport extends MockTransportAdapter {
       throw new TransportProviderUnavailableError('whatsapp-rust', 'not paired');
     }
     return super.setGroupMemberTag(chatId, tag);
+  }
+}
+
+class UnacknowledgedPairingTransport extends RecordingTransport {
+  override async requestPairingCode(phoneNumber?: string): Promise<any> {
+    this.calls.push(`requestPairingCode:${phoneNumber ?? ''}`);
+    return 'PAIR1234';
   }
 }
 

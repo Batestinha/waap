@@ -98,7 +98,11 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ code: 'ABCD1234' }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.requestPairingCode('+351 999 000 111', true)).resolves.toBe('ABCD1234');
+    await expect(adapter.requestPairingCode('+351 999 000 111', true)).resolves.toMatchObject({
+      code: 'ABCD1234',
+      upstreamAccepted: true,
+      acceptanceSource: 'whatsmeow-rpc:/v1/pairing-code'
+    });
 
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/pairing-code', expect.objectContaining({
       method: 'POST',

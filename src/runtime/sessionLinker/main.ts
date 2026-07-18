@@ -1,6 +1,7 @@
 import { loadRuntimeEnv } from '../../platform/config/env';
 import { parseAppConfigInput } from '../../platform/config/runtimeConfig';
 import { createRuntimeTransport } from '../../platform/transport/factory';
+import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
 import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode } from '../../platform/transport/transportTypes';
 
 type ParentMessage = {
@@ -155,7 +156,10 @@ async function handleParentMessage(message: ParentMessage): Promise<void> {
     if (!currentTransport.requestPairingCode) {
       throw new Error('Current transport does not support pairing-code requests.');
     }
-    const code = await currentTransport.requestPairingCode(message.phoneNumber, message.showNotification, message.intervalMs);
+    const code = acknowledgedPairingCodeValue(
+      message.providerId ?? 'default',
+      await currentTransport.requestPairingCode(message.phoneNumber, message.showNotification, message.intervalMs)
+    );
     if (code) {
       sendPairingCode(code);
     }
