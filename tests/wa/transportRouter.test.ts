@@ -568,6 +568,48 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
   });
 
+  it('routes message pinning to Baileys before WhatsApp Web when both providers support it', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const baileysFeatures = new RecordingTransport('baileys@mock');
+    const webFeatures = new RecordingTransport('web@mock');
+    const messageId = 'false_group@g.us_message-1_user@lid';
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'pinMessage', 'unpinMessage']),
+        kind: 'web',
+        primaryEligible: false,
+        eventMode: 'silent'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'pinMessage', 'unpinMessage']),
+        kind: 'socket',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+    await expect(transport.pinMessage(messageId, 86400)).resolves.toBeUndefined();
+    await expect(transport.unpinMessage(messageId)).resolves.toBeUndefined();
+
+    expect(primary.calls).toEqual(['start']);
+    expect(baileysFeatures.calls).toEqual([
+      'start',
+      `pinMessage:${messageId}:86400`,
+      `unpinMessage:${messageId}`
+    ]);
+    expect(webFeatures.calls).toEqual([]);
+  });
+
 
   it('does not fall back from real provider operation errors', async () => {
     const primary = new RecordingTransport('primary@mock', { sendTextError: new Error('send failed') });
@@ -1070,6 +1112,16 @@ class RecordingTransport extends MockTransportAdapter {
       throw new TransportProviderUnavailableError('whatsapp-rust', 'not paired');
     }
     return super.setGroupMemberTag(chatId, tag);
+  }
+
+  override async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
+    this.calls.push(`pinMessage:${messageId}:${durationSeconds}`);
+    return super.pinMessage(messageId, durationSeconds);
+  }
+
+  override async unpinMessage(messageId: string): Promise<void> {
+    this.calls.push(`unpinMessage:${messageId}`);
+    return super.unpinMessage(messageId);
   }
 }
 

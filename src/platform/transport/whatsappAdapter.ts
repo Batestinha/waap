@@ -4,7 +4,7 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './chromiumProfileLock';
 import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFactory';
-import { normalizeWhatsAppMessageId, whatsAppMessageIdAliases } from './messageIds';
+import { equivalentWhatsAppMessageIds, normalizeWhatsAppMessageId, whatsAppMessageIdAliases } from './messageIds';
 import { normalizeWhatsappWebMessage } from './whatsappWebNormalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
 import { acceptedPairingCode } from './pairingCode';
@@ -94,6 +94,7 @@ type WhatsappClientLike = {
   getChatById(chatId: string): Promise<any>;
   getContactById?(contactId: string): Promise<any>;
   getPollVotes?(messageId: string): Promise<any[]>;
+  getMessageById?(messageId: string): Promise<any | null>;
   syncHistory?(chatId: string): Promise<boolean>;
   attachEventListeners?(): Promise<void>;
   pupPage?: {
@@ -751,7 +752,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async downloadMedia(messageId: string): Promise<DownloadedMedia | null> {
-    const message = this.messageCache.get(messageId);
+    const message = await this.resolveMessage(messageId);
     if (!message?.downloadMedia) {
       return null;
     }
@@ -767,7 +768,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async deleteMessage(messageId: string): Promise<void> {
-    const message = this.messageCache.get(messageId);
+    const message = await this.resolveMessage(messageId);
     if (!message) {
       throw new Error(`Transport cannot delete uncached message: ${messageId}`);
     }
@@ -778,7 +779,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
-    const message = this.messageCache.get(messageId);
+    const message = await this.resolveMessage(messageId);
     if (!message) {
       throw new Error(`Transport cannot pin uncached message: ${messageId}`);
     }
@@ -792,7 +793,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async unpinMessage(messageId: string): Promise<void> {
-    const message = this.messageCache.get(messageId);
+    const message = await this.resolveMessage(messageId);
     if (!message) {
       throw new Error(`Transport cannot unpin uncached message: ${messageId}`);
     }
@@ -1673,8 +1674,46 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   private cachedReplyTarget(messageId: string): { reply(content: unknown, chatId?: string, options?: Record<string, unknown>): Promise<any> } | undefined {
-    const message = this.messageCache.get(messageId);
+    const message = this.cachedMessage(messageId);
     return typeof message?.reply === 'function' ? message : undefined;
+  }
+
+  private cachedMessage(messageId: string): any | undefined {
+    for (const candidateMessageId of whatsAppMessageIdAliases(messageId)) {
+      const message = this.messageCache.get(candidateMessageId);
+      if (message) {
+        return message;
+      }
+    }
+    for (const [cachedMessageId, message] of this.messageCache) {
+      if (equivalentWhatsAppMessageIds(cachedMessageId, messageId)) {
+        return message;
+      }
+    }
+    return undefined;
+  }
+
+  private async resolveMessage(messageId: string): Promise<any | undefined> {
+    const cached = this.cachedMessage(messageId);
+    if (cached) {
+      return cached;
+    }
+    const client = this.client;
+    if (typeof client?.getMessageById !== 'function') {
+      return undefined;
+    }
+    for (const candidateMessageId of whatsAppMessageIdAliases(messageId)) {
+      try {
+        const message = await client.getMessageById(candidateMessageId);
+        if (message) {
+          this.cacheMessage(rawMessageId(message) ?? candidateMessageId, message);
+          return message;
+        }
+      } catch (error) {
+        logger.debug({ error, messageId: candidateMessageId }, 'Unable to fetch WhatsApp Web message by id');
+      }
+    }
+    return undefined;
   }
 
   private async sendPrivatePageMessage(
