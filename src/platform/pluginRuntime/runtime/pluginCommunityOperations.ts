@@ -202,15 +202,6 @@ export function createPluginCommunityOperations(
       );
 
       const participantWids = uniqueStrings(input.participantWids);
-      const parentGroupOptions = {
-        parentGroupId: input.parentCommunityWid,
-        messageTimer: disappearingSeconds,
-        autoSendInviteV4: policy.autoSendInviteV4,
-        memberAddMode: memberAddAdminsOnly,
-        membershipApprovalMode: policy.joinApproval,
-        isRestrict: infoAdminsOnly,
-        isAnnounce: messagesAdminsOnly
-      };
       const childGroupOptions = {
         messageTimer: disappearingSeconds,
         autoSendInviteV4: policy.autoSendInviteV4,
@@ -221,18 +212,14 @@ export function createPluginCommunityOperations(
       };
       let created: CreatedGroup;
       try {
-        created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
-      } catch {
-        try {
-          created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
-        } catch (standaloneCreateError) {
-          if (participantWids.length !== 1 || isWhatsAppCreateGroupTemporaryBlock(standaloneCreateError)) {
-            throw standaloneCreateError;
-          }
-          created = await deps.transport.createGroup(title, [], childGroupOptions);
+        created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
+      } catch (standaloneCreateError) {
+        if (participantWids.length !== 1 || isWhatsAppCreateGroupTemporaryBlock(standaloneCreateError)) {
+          throw standaloneCreateError;
         }
-        await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
+        created = await deps.transport.createGroup(title, [], childGroupOptions);
       }
+      await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
       await deps.groups.registerLinkedCommunityChild({
         childChatId: created.chatId,
         parentCommunityChatId: input.parentCommunityWid,
