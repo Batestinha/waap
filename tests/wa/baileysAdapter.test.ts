@@ -299,6 +299,23 @@ describe('BaileysAdapter', () => {
       expect.any(Object)
     );
   });
+
+  it('returns WIDs, not display names, as contact aliases', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    socket.ev.emit('contacts.upsert', [{ id: '351222222222@s.whatsapp.net', name: 'Alice Example' }]);
+
+    await expect(adapter.getContactAliases('351222222222@c.us')).resolves.toEqual(['351222222222@c.us']);
+  });
 });
 
 function fakeBaileysModule(

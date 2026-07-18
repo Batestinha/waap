@@ -54,6 +54,17 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('installs the esbuild name helper before serialized page probe execution', async () => {
+    await withPageGlobals({
+      Debug: { VERSION_STR: '2.3000.1' }
+    }, async () => {
+      await expect(detectPrivateProbe(serializingPage(), 'session.webVersion.read')).resolves.toMatchObject({
+        status: 'available',
+        detail: 'Detected WhatsApp Web build 2.3000.1.'
+      });
+    });
+  });
+
   it('reads poll vote rows directly from the WhatsApp Web vote table', async () => {
     const storedPollId = 'true_group@g.us_3EB0POLL_sender:25@lid';
     const webPollId = 'true_group@g.us_3EB0POLL_sender@lid';
@@ -562,6 +573,15 @@ function fakePage(): PrivateProbePage {
   return {
     evaluate: async <T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> =>
       pageFunction(...args)
+  };
+}
+
+function serializingPage(): PrivateProbePage {
+  return {
+    evaluate: async <T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> => {
+      const runner = (0, eval)(`(${pageFunction.toString()})`) as (...args: any[]) => T | Promise<T>;
+      return runner(...args);
+    }
   };
 }
 

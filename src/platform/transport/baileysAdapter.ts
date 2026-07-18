@@ -382,8 +382,8 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async getContactAliases(wid: string): Promise<string[]> {
-    const contact = this.contacts.get(platformWid(wid));
-    return contact?.displayName ? [contact.displayName] : [];
+    const normalized = platformWid(wid);
+    return normalized ? [normalized] : [];
   }
 
   async getKnownGroups(): Promise<KnownGroup[]> {

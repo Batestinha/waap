@@ -279,6 +279,89 @@ describe('PluginCommunityOperations', () => {
     ]);
   });
 
+  it('uses cached parent admin capability when live parent capability lookup is rate limited', async () => {
+    const calls: string[] = [];
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => {
+        calls.push('capability-failed');
+        throw new Error('info query returned status 429: rate-overlimit');
+      }),
+      setCommunityGroupAddEveryoneAllowed: vi.fn(async () => {
+        calls.push('parent-group-add-failed');
+        throw new Error('info query returned status 429: rate-overlimit');
+      }),
+      setGroupAddMembersAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
+        if (chatId === 'community@g.us') {
+          calls.push('parent-member-add-failed');
+          throw new Error('info query returned status 429: rate-overlimit');
+        }
+        calls.push(`member-add:${chatId}:${String(enabled)}`);
+      }),
+      createGroup: vi.fn(async () => {
+        calls.push('create');
+        return { chatId: 'child@g.us', title: 'Launch Crew', participants: {} };
+      }),
+      linkCommunityGroup: vi.fn(async () => {
+        calls.push('link');
+      }),
+      setGroupDescription: vi.fn(async () => undefined),
+      setGroupDisappearingMessages: vi.fn(async () => undefined),
+      setGroupInfoAdminsOnly: vi.fn(async () => undefined),
+      setGroupMessagesAdminsOnly: vi.fn(async () => undefined),
+      setGroupMembershipApprovalMode: vi.fn(async () => undefined)
+    };
+    const groups = {
+      getGroupStatus: vi.fn(async () => ({ latestCapability: { botIsAdmin: true } })),
+      registerLinkedCommunityChild: vi.fn(async () => {
+        calls.push('register');
+      }),
+      syncCurrentGroupMembers: vi.fn(async () => 2)
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      botProfileId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.createManagedCommunitySubgroup({
+      scopeId: 'scope-1',
+      actorWid: 'creator@c.us',
+      title: 'Launch Crew',
+      participantWids: ['creator@lid', 'friend@lid'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).resolves.toMatchObject({
+      created: { chatId: 'child@g.us', title: 'Launch Crew' },
+      participantCount: 2
+    });
+
+    expect(groups.getGroupStatus).toHaveBeenCalledWith('community@g.us');
+    expect(transport.createGroup).toHaveBeenCalledWith('Launch Crew', ['creator@lid', 'friend@lid'], {
+      messageTimer: 0,
+      autoSendInviteV4: true,
+      memberAddMode: false,
+      membershipApprovalMode: false,
+      isRestrict: true,
+      isAnnounce: false
+    });
+    expect(calls).toEqual([
+      'capability-failed',
+      'parent-group-add-failed',
+      'parent-member-add-failed',
+      'create',
+      'link',
+      'register',
+      'member-add:child@g.us:false'
+    ]);
+  });
+
   it('creates a standalone attendee group then links it to the community', async () => {
     const calls: string[] = [];
     const transport = {
@@ -441,6 +524,67 @@ describe('PluginCommunityOperations', () => {
       transport
     });
     expect(calls).toEqual(['create-standalone', 'link']);
+  });
+
+  it('prefers phone aliases when creating attendee groups from LID voters', async () => {
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => capabilities()),
+      getContactAliases: vi.fn(async (wid: string) => {
+        if (wid === 'creator@lid') {
+          return ['creator@lid', '351100000001@c.us'];
+        }
+        if (wid === 'friend@lid') {
+          return ['friend@lid', '351100000002@c.us'];
+        }
+        return [wid];
+      }),
+      setCommunityGroupAddEveryoneAllowed: vi.fn(async () => undefined),
+      setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
+      createGroup: vi.fn(async () => ({ chatId: 'child@g.us', title: 'Launch Crew', participants: {} })),
+      linkCommunityGroup: vi.fn(async () => undefined),
+      setGroupDescription: vi.fn(async () => undefined),
+      setGroupDisappearingMessages: vi.fn(async () => undefined),
+      setGroupInfoAdminsOnly: vi.fn(async () => undefined),
+      setGroupMessagesAdminsOnly: vi.fn(async () => undefined),
+      setGroupMembershipApprovalMode: vi.fn(async () => undefined)
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      botProfileId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: {
+        registerLinkedCommunityChild: vi.fn(async () => undefined),
+        syncCurrentGroupMembers: vi.fn(async () => undefined)
+      } as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.createManagedCommunitySubgroup({
+      scopeId: 'scope-1',
+      actorWid: 'creator@c.us',
+      title: 'Launch Crew',
+      participantWids: ['creator@lid', 'friend@lid', 'friend@lid'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).resolves.toMatchObject({
+      created: { chatId: 'child@g.us', title: 'Launch Crew' }
+    });
+
+    expect(transport.getContactAliases).toHaveBeenCalledWith('creator@lid');
+    expect(transport.getContactAliases).toHaveBeenCalledWith('friend@lid');
+    expect(transport.createGroup).toHaveBeenCalledWith('Launch Crew', ['351100000001@c.us', '351100000002@c.us'], {
+      messageTimer: 0,
+      autoSendInviteV4: true,
+      memberAddMode: false,
+      membershipApprovalMode: false,
+      isRestrict: true,
+      isAnnounce: false
+    });
   });
 
   it('uses an invite-only subgroup as the last resort for one attendee', async () => {

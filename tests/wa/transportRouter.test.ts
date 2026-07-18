@@ -340,6 +340,42 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
   });
 
+  it('falls back to Baileys for primary createGroup operation failures', async () => {
+    const primary = new RecordingTransport('primary@mock', {
+      createGroupError: new Error('info query returned status 400: bad-request')
+    });
+    const baileysFeatures = new RecordingTransport('baileys@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'createGroup']),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'createGroup']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await expect(transport.createGroup('Event Crew', ['voter@lid'], {
+      autoSendInviteV4: true
+    })).resolves.toMatchObject({
+      chatId: 'mock-created-group-1@g.us',
+      title: 'Event Crew',
+      participants: {
+        'voter@lid': {
+          statusCode: 200
+        }
+      }
+    });
+
+    expect(primary.calls).toEqual(['createGroup:Event Crew:voter@lid']);
+    expect(baileysFeatures.calls).toEqual(['start', 'createGroup:Event Crew:voter@lid']);
+  });
+
   it('tries the next catalogued provider when a higher-ranked feature provider is unavailable', async () => {
     const primary = new RecordingTransport('primary@mock');
     const secondarySocket = new RecordingTransport('secondary@mock', { unavailableSetGroupMemberTag: true });
@@ -769,6 +805,7 @@ interface RecordingTransportOptions {
   unavailableSendText?: boolean | undefined;
   unavailableSetGroupMemberTag?: boolean | undefined;
   sendTextError?: Error | undefined;
+  createGroupError?: Error | undefined;
   pollVotes?: PollVoteUpdate[] | undefined;
   statusProviderId?: TransportProviderRuntimeId | undefined;
   transportReady?: boolean | undefined;
@@ -813,6 +850,15 @@ class RecordingTransport extends MockTransportAdapter {
   override async deleteChat(chatId: string): Promise<boolean> {
     this.calls.push(`deleteChat:${chatId}`);
     return super.deleteChat(chatId);
+  }
+
+  override async createGroup(...args: Parameters<MockTransportAdapter['createGroup']>): ReturnType<MockTransportAdapter['createGroup']> {
+    const [title, participantWids] = args;
+    this.calls.push(`createGroup:${title}:${participantWids.join(',')}`);
+    if (this.options.createGroupError) {
+      throw this.options.createGroupError;
+    }
+    return super.createGroup(...args);
   }
 
   async requestPairingCode(phoneNumber?: string) {

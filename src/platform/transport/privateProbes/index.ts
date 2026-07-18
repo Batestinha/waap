@@ -305,7 +305,7 @@ export async function detectPrivateProbe(
   page: PrivateProbePage,
   probeId: PrivateProbeId
 ): Promise<PrivateProbeDetection> {
-  const result = await page.evaluate(runPrivateProbeInPage, {
+  const result = await evaluatePrivateProbeRequest(page, {
     probeId,
     mode: 'detect'
   }) as PrivateProbePageResult<PrivateProbeDetection>;
@@ -320,7 +320,7 @@ export async function executePrivateProbe<T>(
   probeId: PrivateProbeId,
   input?: unknown
 ): Promise<T> {
-  const result = await page.evaluate(runPrivateProbeInPage, {
+  const result = await evaluatePrivateProbeRequest(page, {
     probeId,
     mode: 'execute',
     input
@@ -438,6 +438,27 @@ function statusForDescriptor(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function privateProbePageBootstrap(
+  runnerSource: string,
+  request: PrivateProbePageRequest
+): Promise<PrivateProbePageResult<unknown>> {
+  const runtime = globalThis as Record<string, any>;
+  runtime.__name = runtime.__name || function<T>(target: T): T {
+    return target;
+  };
+  const runner = runtime.eval(`(${runnerSource})`) as (
+    request: PrivateProbePageRequest
+  ) => Promise<PrivateProbePageResult<unknown>>;
+  return runner(request);
+}
+
+async function evaluatePrivateProbeRequest(
+  page: PrivateProbePage,
+  request: PrivateProbePageRequest
+): Promise<PrivateProbePageResult<unknown>> {
+  return page.evaluate(privateProbePageBootstrap, runPrivateProbeInPage.toString(), request);
 }
 
 export async function runPrivateProbeInPage(

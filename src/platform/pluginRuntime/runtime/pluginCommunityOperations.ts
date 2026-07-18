@@ -164,8 +164,9 @@ export function createPluginCommunityOperations(
       return ensureChatArchivePolicyForScope(scopeId);
     },
 
-    createGroup(input) {
-      return deps.transport.createGroup(input.title, input.participantWids, {
+    async createGroup(input) {
+      const participantWids = await groupCreateParticipantWids(deps.transport, input.participantWids);
+      return deps.transport.createGroup(input.title, participantWids, {
         ...(input.parentGroupWid ? { parentGroupId: input.parentGroupWid } : {}),
         ...(input.autoSendInviteV4 !== undefined ? { autoSendInviteV4: input.autoSendInviteV4 } : {}),
         isRestrict: true
@@ -177,8 +178,11 @@ export function createPluginCommunityOperations(
       if (!title) {
         throw new Error('Subgroup title is required.');
       }
-      const parentCapabilities = await deps.transport.getGroupCapabilities(input.parentCommunityWid);
-      if (!parentCapabilities.botIsAdmin) {
+      const parentBotIsAdmin = await createSubgroupStage(
+        'checking parent community admin capability',
+        () => parentCommunityBotIsAdminForCreate(deps, input.parentCommunityWid)
+      );
+      if (!parentBotIsAdmin) {
         throw new Error('Bot must be a community admin before creating subgroups.');
       }
 
@@ -201,7 +205,7 @@ export function createPluginCommunityOperations(
         )
       );
 
-      const participantWids = uniqueStrings(input.participantWids);
+      const participantWids = await groupCreateParticipantWids(deps.transport, input.participantWids);
       const childGroupOptions = {
         messageTimer: disappearingSeconds,
         autoSendInviteV4: policy.autoSendInviteV4,
@@ -215,29 +219,53 @@ export function createPluginCommunityOperations(
         created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
       } catch (standaloneCreateError) {
         if (participantWids.length !== 1 || isWhatsAppCreateGroupTemporaryBlock(standaloneCreateError)) {
-          throw standaloneCreateError;
+          throw subgroupStageError('creating standalone attendee group', standaloneCreateError);
         }
-        created = await deps.transport.createGroup(title, [], childGroupOptions);
+        created = await createSubgroupStage(
+          'creating invite-only fallback group',
+          () => deps.transport.createGroup(title, [], childGroupOptions)
+        );
       }
-      await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
-      await deps.groups.registerLinkedCommunityChild({
+      await createSubgroupStage(
+        'linking standalone group to parent community',
+        () => deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid)
+      );
+      await createSubgroupStage('registering linked community child', () => deps.groups.registerLinkedCommunityChild({
         childChatId: created.chatId,
         parentCommunityChatId: input.parentCommunityWid,
         displayName: created.title,
         scopeId: input.scopeId,
         metadataSource: 'plugin.communitySubgroup.create',
         transport: deps.transport
-      });
+      }));
 
       const description = input.description?.trim();
       if (description) {
-        await deps.transport.setGroupDescription(created.chatId, description);
+        await createSubgroupStage(
+          'setting subgroup description',
+          () => deps.transport.setGroupDescription(created.chatId, description)
+        );
       }
-      await deps.transport.setGroupDisappearingMessages(created.chatId, disappearingSeconds);
-      await deps.transport.setGroupInfoAdminsOnly(created.chatId, infoAdminsOnly);
-      await deps.transport.setGroupMessagesAdminsOnly(created.chatId, messagesAdminsOnly);
-      await deps.transport.setGroupAddMembersAdminsOnly(created.chatId, memberAddAdminsOnly);
-      await deps.transport.setGroupMembershipApprovalMode(created.chatId, policy.joinApproval);
+      await createSubgroupStage(
+        'setting subgroup disappearing messages',
+        () => deps.transport.setGroupDisappearingMessages(created.chatId, disappearingSeconds)
+      );
+      await createSubgroupStage(
+        'setting subgroup info permission',
+        () => deps.transport.setGroupInfoAdminsOnly(created.chatId, infoAdminsOnly)
+      );
+      await createSubgroupStage(
+        'setting subgroup message permission',
+        () => deps.transport.setGroupMessagesAdminsOnly(created.chatId, messagesAdminsOnly)
+      );
+      await createSubgroupStage(
+        'setting subgroup member-add permission',
+        () => deps.transport.setGroupAddMembersAdminsOnly(created.chatId, memberAddAdminsOnly)
+      );
+      await createSubgroupStage(
+        'setting subgroup membership approval',
+        () => deps.transport.setGroupMembershipApprovalMode(created.chatId, policy.joinApproval)
+      );
 
       const participantCount = await deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined);
       return {
@@ -311,12 +339,70 @@ function sameStringSet(left: string[], right: string[]): boolean {
     normalizedLeft.every((value, index) => value === normalizedRight[index]);
 }
 
+async function groupCreateParticipantWids(
+  transport: Pick<TransportAdapter, 'getContactAliases'>,
+  participantWids: string[]
+): Promise<string[]> {
+  const requestedWids = uniqueStrings(participantWids);
+  if (requestedWids.length === 0 || requestedWids.every(isPhoneWid)) {
+    return requestedWids;
+  }
+  const getContactAliases = typeof transport.getContactAliases === 'function'
+    ? transport.getContactAliases.bind(transport)
+    : undefined;
+  if (!getContactAliases) {
+    return requestedWids;
+  }
+  const resolvedWids = await Promise.all(requestedWids.map(async (wid) => {
+    const aliases = await getContactAliases(wid).catch(() => [wid]);
+    return preferredGroupCreateWid([wid, ...aliases]);
+  }));
+  return uniqueStrings(resolvedWids);
+}
+
+function preferredGroupCreateWid(wids: string[]): string {
+  const normalized = uniqueStrings(wids);
+  return normalized.find(isPhoneWid) ?? normalized.find((wid) => wid.endsWith('@lid')) ?? normalized[0] ?? '';
+}
+
+function isPhoneWid(wid: string): boolean {
+  return wid.endsWith('@c.us');
+}
+
 async function bestEffortParentCommunityPolicyMutation(mutation: () => Promise<void>): Promise<void> {
   try {
     await mutation();
   } catch {
     // Parent community permission updates are policy sync, not a precondition for creating the event group.
   }
+}
+
+async function parentCommunityBotIsAdminForCreate(
+  deps: Pick<PluginCommunityOperationsDeps, 'groups' | 'transport'>,
+  parentCommunityWid: string
+): Promise<boolean> {
+  try {
+    return (await deps.transport.getGroupCapabilities(parentCommunityWid)).botIsAdmin;
+  } catch (error) {
+    const cached = await deps.groups.getGroupStatus(parentCommunityWid).catch(() => null);
+    if (cached?.latestCapability) {
+      return cached.latestCapability.botIsAdmin;
+    }
+    throw error;
+  }
+}
+
+async function createSubgroupStage<T>(stage: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw subgroupStageError(stage, error);
+  }
+}
+
+function subgroupStageError(stage: string, error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  return new Error(`Managed community subgroup failed while ${stage}: ${message}`);
 }
 
 function isWhatsAppCreateGroupTemporaryBlock(error: unknown): boolean {

@@ -225,6 +225,9 @@ class TransportRouterCore {
     if (methodName === 'getPollVotes') {
       return this.collectPollVotes(args);
     }
+    if (methodName === 'createGroup') {
+      return this.createGroupWithSocketFallback(args);
+    }
     let unavailableError: unknown;
     for (const provider of providers) {
       const index = this.providers.indexOf(provider);
@@ -277,6 +280,49 @@ class TransportRouterCore {
       throw unavailableError;
     }
     throw new TransportCapabilityError('getPollVotes', this.providers.map((entry) => entry.id));
+  }
+
+  private async createGroupWithSocketFallback(args: readonly unknown[]): Promise<unknown> {
+    const providers = this.mode === 'hybrid'
+      ? this.providersFor('createGroup').filter((provider) => providerPrimaryEligible(provider))
+      : this.providersFor('createGroup');
+    let unavailableError: unknown;
+    let operationError: unknown;
+    for (const provider of providers) {
+      const index = this.providers.indexOf(provider);
+      try {
+        return await this.invokeProviderMethod(provider, index, 'createGroup', args);
+      } catch (error) {
+        if (isTransportProviderUnavailableError(error)) {
+          unavailableError = error;
+          continue;
+        }
+        if (this.shouldFallbackCreateGroupProvider(provider, error)) {
+          operationError = error;
+          logger.warn({ error, providerId: provider.id }, 'WhatsApp createGroup failed on provider; trying next socket provider');
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (operationError) {
+      throw operationError;
+    }
+    if (unavailableError) {
+      throw unavailableError;
+    }
+    throw new TransportCapabilityError('createGroup', this.providers.map((entry) => entry.id));
+  }
+
+  private shouldFallbackCreateGroupProvider(provider: TransportProviderBinding, error: unknown): boolean {
+    if (this.mode !== 'hybrid' || !providerPrimaryEligible(provider)) {
+      return false;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return /\bcreateGroup\b/i.test(message) ||
+      /info query returned status (?:400|429): (?:bad-request|rate-overlimit)/i.test(message) ||
+      /CreateGroupError/i.test(message) ||
+      /account_reachout_restricted/i.test(message);
   }
 
   private pollVoteReadbackProviders(): TransportProviderBinding[] {
