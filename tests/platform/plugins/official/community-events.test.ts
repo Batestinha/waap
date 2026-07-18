@@ -584,7 +584,7 @@ describe('official.community-events', () => {
           configFor: vi.fn().mockResolvedValue({}),
           enabledFor: vi.fn().mockResolvedValue(true)
         };
-        const hooks = createEventsHooks(context);
+        const hooks = createEventsHooks(context, { recoverJobs: false });
 
         await hooks.onPollVote?.({
           pluginId: EVENTS_PLUGIN_ID,
@@ -1159,7 +1159,7 @@ describe('official.community-events', () => {
           setConfig,
           dismantleManagedGroup
         };
-        const hooks = createEventsHooks(context);
+        const hooks = createEventsHooks(context, { recoverJobs: false });
         const closeActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
           scopeId: 'scope-1',
@@ -1307,7 +1307,7 @@ describe('official.community-events', () => {
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig
         };
-        const hooks = createEventsHooks(context);
+        const hooks = createEventsHooks(context, { recoverJobs: false });
 
         await hooks.onGroupDismantled?.({
           pluginId: EVENTS_PLUGIN_ID,
@@ -1516,7 +1516,7 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(currentConfig),
           enabledFor: vi.fn().mockResolvedValue(true)
-        });
+        }, { now: new Date('2026-07-09T00:00:00.000Z') });
 
         expect(enqueued).toBe(1);
         expect(getEvent(db, 'evt-open-poll')).toMatchObject({
@@ -1533,8 +1533,170 @@ describe('official.community-events', () => {
             payload: { eventId: 'evt-open-poll' }
           })
         }, expect.objectContaining({
-          jobId: `${EVENTS_JOBS.close}%3Aevt-open-poll%3Astartup%3A2026-07-10T08%3A30%3A00.000Z`
+          jobId: `${EVENTS_JOBS.close}%3Aevt-open-poll%3Astartup%3A2026-07-10T08%3A30%3A00.000Z%3A2026-07-01T00%3A00%3A00.000Z`
         }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('recovers due open poll close jobs immediately before the event date has passed', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: 'evt-due-open-poll',
+          pollWaMsgId: 'poll-due',
+          startsAt: '2026-07-11T08:30:00.000Z',
+          startsAtUtc: '2026-07-11T08:30:00.000Z',
+          closeAt: '2026-07-10T08:30:00.000Z',
+          updatedAt: '2026-07-01T00:00:00.000Z'
+        }));
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const baseProfile = baseConfig.eventProfiles[0]!;
+        const currentConfig = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...baseProfile,
+            poll: {
+              ...baseProfile.poll,
+              closeOffsetHoursBeforeStart: 24
+            }
+          }]
+        });
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+
+        const enqueued = await recoverEventCloseJobs({
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: queueAdd } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(currentConfig),
+          enabledFor: vi.fn().mockResolvedValue(true)
+        }, { now: new Date('2026-07-10T12:00:00.000Z') });
+
+        expect(enqueued).toBe(1);
+        expect(getEvent(db, 'evt-due-open-poll')).toMatchObject({
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'poll_open',
+          closeAt: '2026-07-10T08:30:00.000Z'
+        });
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.close,
+            payload: { eventId: 'evt-due-open-poll' }
+          })
+        }, expect.not.objectContaining({
+          delay: expect.any(Number)
+        }));
+        expect(queueAdd.mock.calls[0]?.[2]).toMatchObject({
+          jobId: `${EVENTS_JOBS.close}%3Aevt-due-open-poll%3Astartup-due%3A2026-07-10T08%3A30%3A00.000Z%3A2026-07-01T00%3A00%3A00.000Z`
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('marks due open poll events missed on startup after the scheduled event date', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: 'evt-stale-open-poll',
+          pollWaMsgId: 'poll-stale',
+          startsAt: '2026-07-11T08:30:00.000Z',
+          startsAtUtc: '2026-07-11T08:30:00.000Z',
+          closeAt: '2026-07-10T08:30:00.000Z',
+          updatedAt: '2026-07-01T00:00:00.000Z'
+        }));
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const baseProfile = baseConfig.eventProfiles[0]!;
+        const currentConfig = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...baseProfile,
+            poll: {
+              ...baseProfile.poll,
+              closeOffsetHoursBeforeStart: 24
+            }
+          }]
+        });
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+
+        const enqueued = await recoverEventCloseJobs({
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: queueAdd } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(currentConfig),
+          enabledFor: vi.fn().mockResolvedValue(true)
+        }, { now: new Date('2026-07-12T00:00:00.000Z') });
+
+        expect(enqueued).toBe(0);
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(getEvent(db, 'evt-stale-open-poll')).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'missed',
+          calendarStatus: 'hidden',
+          error: expect.stringContaining('after the scheduled event date 2026-07-11')
+        });
+        expect(db.all('SELECT action FROM event_logs WHERE event_id = ? ORDER BY created_at ASC', 'evt-stale-open-poll')).toEqual([
+          expect.objectContaining({ action: 'events.close.missed' })
+        ]);
       } finally {
         registry.closeAll();
       }
@@ -1934,7 +2096,7 @@ describe('official.community-events', () => {
           setConfig,
           dismantleManagedGroup
         };
-        const hooks = createEventsHooks(context);
+        const hooks = createEventsHooks(context, { recoverJobs: false });
 
         const cleanupActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
@@ -2050,7 +2212,7 @@ describe('official.community-events', () => {
           setConfig,
           dismantleManagedGroup
         };
-        const hooks = createEventsHooks(context);
+        const hooks = createEventsHooks(context, { recoverJobs: false });
 
         const cleanupActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
@@ -2186,7 +2348,7 @@ describe('official.community-events', () => {
           enabledFor: vi.fn().mockResolvedValue(true),
           pollVotesFor,
           dismantleManagedGroup
-        });
+        }, { recoverJobs: false });
 
         const closeActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
