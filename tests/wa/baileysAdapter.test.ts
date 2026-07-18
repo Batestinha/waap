@@ -109,6 +109,40 @@ describe('BaileysAdapter', () => {
     }));
   });
 
+  it('restarts a registered Baileys socket after a restart-required close', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [
+        [{
+          connection: 'close',
+          lastDisconnect: {
+            error: Object.assign(new Error('Stream Errored (restart required)'), {
+              output: { statusCode: 515 }
+            })
+          }
+        }],
+        [{ connection: 'open' }]
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    const onDisconnected = vi.fn();
+    const onReady = vi.fn();
+
+    await adapter.start({ onDisconnected, onReady });
+    await waitUntil(() => onReady.mock.calls.length > 0);
+
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(2);
+    expect(onDisconnected).toHaveBeenCalledWith('Baileys requested a post-pairing socket restart.');
+    expect(onReady).toHaveBeenCalledWith('351111111111@c.us');
+  });
+
   it('clears registered auth before relinking a connected but non-ready provider', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
@@ -244,12 +278,13 @@ describe('BaileysAdapter', () => {
 function fakeBaileysModule(
   seenAuthState: Array<{ exists: boolean; registered?: unknown }>,
   options: {
-    connectionUpdates?: unknown[] | undefined;
+    connectionUpdates?: unknown[] | unknown[][] | undefined;
     query?: (node: unknown) => Promise<unknown>;
     fetchLatestWaWebVersion?: () => Promise<{ version: [number, number, number]; isLatest: boolean; error?: unknown }>;
   } = {}
 ) {
   const connectionUpdates = options.connectionUpdates ?? [{ qr: 'qr-for-pairing' }];
+  let socketStartCount = 0;
   return {
     Browsers: {
       ubuntu: vi.fn(() => ['Ubuntu', 'Chrome', '110'])
@@ -285,23 +320,27 @@ function fakeBaileysModule(
         })
       };
     }),
-    makeWASocket: vi.fn((config: { auth: { creds: Record<string, unknown> } }) => ({
-      authState: config.auth,
-      ev: {
-        on: vi.fn((event: string, listener: (value: unknown) => void) => {
-          if (event === 'connection.update') {
-            for (const update of connectionUpdates) {
-              listener(update);
+    makeWASocket: vi.fn((config: { auth: { creds: Record<string, unknown> } }) => {
+      const updates = connectionUpdatesForStart(connectionUpdates, socketStartCount++);
+      return {
+        authState: config.auth,
+        user: { id: '351111111111:1@s.whatsapp.net' },
+        ev: {
+          on: vi.fn((event: string, listener: (value: unknown) => void) => {
+            if (event === 'connection.update') {
+              for (const update of updates) {
+                listener(update);
+              }
             }
-          }
-        }),
-        emit: vi.fn()
-      },
-      end: vi.fn(async () => undefined),
-      waitForSocketOpen: vi.fn(async () => undefined),
-      generateMessageTag: vi.fn(() => 'tag-1'),
-      query: vi.fn(options.query ?? (async () => acknowledgedPairingResponse()))
-    })),
+          }),
+          emit: vi.fn()
+        },
+        end: vi.fn(async () => undefined),
+        waitForSocketOpen: vi.fn(async () => undefined),
+        generateMessageTag: vi.fn(() => 'tag-1'),
+        query: vi.fn(options.query ?? (async () => acknowledgedPairingResponse()))
+      };
+    }),
     fetchLatestWaWebVersion: vi.fn(options.fetchLatestWaWebVersion ?? (async () => ({
       version: [2, 3000, 1035194821],
       isLatest: true
@@ -318,6 +357,23 @@ function fakeBaileysModule(
         : undefined;
     })
   } as never;
+}
+
+function connectionUpdatesForStart(connectionUpdates: unknown[] | unknown[][], startIndex: number): unknown[] {
+  const first = connectionUpdates[0];
+  return Array.isArray(first)
+    ? (connectionUpdates as unknown[][])[startIndex] ?? []
+    : connectionUpdates as unknown[];
+}
+
+async function waitUntil(check: () => boolean, timeoutMs = 500): Promise<void> {
+  const start = Date.now();
+  while (!check()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error('Timed out waiting for condition.');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 }
 
 function acknowledgedPairingResponse() {

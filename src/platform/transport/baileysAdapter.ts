@@ -71,6 +71,7 @@ const pollOptionNumberPattern = /^\s*(\d+)[).:-]\s+/;
 const BAILEYS_PAIRING_QR_WAIT_TIMEOUT_MS = 30_000;
 const BAILEYS_PAIRING_QUERY_TIMEOUT_MS = 30_000;
 const BAILEYS_VERSION_FETCH_TIMEOUT_MS = 5_000;
+const BAILEYS_RESTART_REQUIRED_RECONNECT_LIMIT = 2;
 const BAILEYS_BROWSER_NAME = 'Chrome';
 
 let loadedBaileys: Promise<BaileysModule> | undefined;
@@ -91,6 +92,8 @@ export class BaileysAdapter implements TransportAdapter {
   private connected = false;
   private currentWid: string | undefined;
   private lastStatusMessage: string | undefined;
+  private restartRequiredReconnects = 0;
+  private restartRequiredReconnecting = false;
   private pairingQrReady = false;
   private readonly pairingQrWaiters = new Set<PairingQrWaiter>();
   private readonly contacts = new Map<string, KnownContact>();
@@ -696,6 +699,8 @@ export class BaileysAdapter implements TransportAdapter {
     if (update.connection === 'open') {
       this.connected = true;
       this.ready = true;
+      this.restartRequiredReconnects = 0;
+      this.restartRequiredReconnecting = false;
       this.currentWid = platformWid(this.socket?.user?.id ?? this.currentWid ?? '');
       this.lastStatusMessage = undefined;
       if (this.currentWid) {
@@ -710,8 +715,38 @@ export class BaileysAdapter implements TransportAdapter {
       this.ready = false;
       this.lastStatusMessage = update.lastDisconnect?.error?.message ?? 'Baileys connection closed.';
       this.rejectPairingQrWaiters(new Error(`Baileys connection closed before a login QR was received: ${this.lastStatusMessage}`));
+      if (this.shouldReconnectAfterRestartRequired(update.lastDisconnect?.error)) {
+        const message = 'Baileys requested a post-pairing socket restart.';
+        this.lastStatusMessage = message;
+        await this.handlers.onDisconnected?.(message);
+        this.restartAfterRequiredDisconnect();
+        return;
+      }
       await this.handlers.onDisconnected?.(this.lastStatusMessage);
     }
+  }
+
+  private shouldReconnectAfterRestartRequired(error: unknown): boolean {
+    if (this.restartRequiredReconnecting || this.restartRequiredReconnects >= BAILEYS_RESTART_REQUIRED_RECONNECT_LIMIT) {
+      return false;
+    }
+    if (!isBaileysRestartRequiredDisconnect(error)) {
+      return false;
+    }
+    return this.socket?.authState.creds.registered === true;
+  }
+
+  private restartAfterRequiredDisconnect(): void {
+    this.restartRequiredReconnecting = true;
+    this.restartRequiredReconnects += 1;
+    void this.restartSocketForPairing({ clearRegisteredAuth: false })
+      .catch((error) => {
+        this.lastStatusMessage = `Baileys post-pairing restart failed: ${errorMessage(error)}`;
+        logger.warn({ error }, 'Unable to restart Baileys after restart-required disconnect');
+      })
+      .finally(() => {
+        this.restartRequiredReconnecting = false;
+      });
   }
 
   private waitForPairingQr(): Promise<void> {
@@ -1317,6 +1352,26 @@ function isConnectionClosedError(error: unknown): boolean {
       ? error.message
       : String(error);
   return /connection closed/i.test(message);
+}
+
+function isBaileysRestartRequiredDisconnect(error: unknown): boolean {
+  if (!error) {
+    return false;
+  }
+  const statusCode = isRecord(error) && isRecord(error.output) && typeof error.output.statusCode === 'number'
+    ? error.output.statusCode
+    : isRecord(error) && typeof error.statusCode === 'number'
+      ? error.statusCode
+      : undefined;
+  if (statusCode === 515) {
+    return true;
+  }
+  const message = error instanceof Error
+    ? error.message
+    : isRecord(error) && typeof error.message === 'string'
+      ? error.message
+      : String(error);
+  return /stream errored/i.test(message) && /restart required/i.test(message);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
