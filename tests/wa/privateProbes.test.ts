@@ -54,6 +54,74 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('reads poll vote rows directly from the WhatsApp Web vote table', async () => {
+    const storedPollId = 'true_group@g.us_3EB0POLL_sender:25@lid';
+    const webPollId = 'true_group@g.us_3EB0POLL_sender@lid';
+    const pollMessage = {
+      id: { _serialized: webPollId },
+      pollOptions: [
+        { localId: 0, name: '1) Going' },
+        { localId: 1, name: '2) Need a ride' }
+      ]
+    };
+    const rowsByParent = new Map<string, unknown[]>([
+      [webPollId, [
+        {
+          sender: { user: 'voter', server: 'lid' },
+          senderTimestampMs: 1784233166156,
+          selectedOptionLocalIds: Uint8Array.from([1]).buffer
+        }
+      ]]
+    ]);
+
+    await withPageGlobals({
+      WWebJS: {
+        getMessageModel: (message: typeof pollMessage) => message
+      },
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebCollections':
+            return {
+              Msg: {
+                get: (messageId: string) => messageId === webPollId ? pollMessage : undefined,
+                getMessagesById: async (messageIds: string[]) => ({
+                  messages: messageIds.flatMap((messageId) => messageId === webPollId ? [pollMessage] : [])
+                })
+              }
+            };
+          case 'WAWebMsgKey':
+            return { fromString: (messageId: string) => ({ toString: () => messageId }) };
+          case 'WAWebPollsVotesSchema':
+            return {
+              getTable: () => ({
+                equals: async (_fields: string[], parentKey: string) => rowsByParent.get(parentKey) ?? []
+              })
+            };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'poll.votes.read')).resolves.toMatchObject({
+        status: 'available'
+      });
+      await expect(executePrivateProbe(fakePage(), 'poll.votes.read', {
+        pollWaMsgIds: [storedPollId, webPollId]
+      })).resolves.toEqual([
+        {
+          pollWaMsgId: webPollId,
+          pollChatId: 'group@g.us',
+          voterWid: 'voter@lid',
+          selectedOptions: [{ id: '1', name: '2) Need a ride', number: 2 }],
+          selectedOptionIds: ['1'],
+          selectedOptionNames: ['2) Need a ride'],
+          selectedOptionNumbers: [2],
+          interactedAt: '2026-07-16T20:19:26.156Z'
+        }
+      ]);
+    });
+  });
+
   it('links a group to a community through a WhatsApp community iq stanza', async () => {
     const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
     const wap = {

@@ -12,6 +12,7 @@ export type PrivateProbeId =
   | 'session.webVersion.read'
   | 'session.pairingCode.request'
   | 'poll.limits.detect'
+  | 'poll.votes.read'
   | 'message.quote.inspect'
   | 'message.private.send'
   | 'chat.historySync.request'
@@ -92,6 +93,21 @@ export interface PrivateProbeQuoteInspectResult {
   messageId?: string | undefined;
 }
 
+export interface PrivateProbePollVote {
+  pollWaMsgId: string;
+  pollChatId?: string | undefined;
+  voterWid: string;
+  selectedOptions: Array<{
+    id?: string | undefined;
+    name?: string | undefined;
+    number?: number | undefined;
+  }>;
+  selectedOptionIds: string[];
+  selectedOptionNames: string[];
+  selectedOptionNumbers: number[];
+  interactedAt?: string | undefined;
+}
+
 export interface SerializedPrivateProbeError {
   name?: string | undefined;
   message?: string | undefined;
@@ -139,6 +155,12 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'read-only',
     modules: ['Store', 'WWebJS'],
     fallback: 'Static platform defaults and server-side validation.'
+  },
+  {
+    id: 'poll.votes.read',
+    risk: 'read-only',
+    modules: ['WAWebCollections', 'WAWebMsgKey', 'WAWebPollsVotesSchema'],
+    fallback: 'whatsapp-web.js Client.getPollVotes when direct vote-table readback is unavailable.'
   },
   {
     id: 'message.quote.inspect',
@@ -462,6 +484,12 @@ export async function runPrivateProbeInPage(
         return ((globalThis as Record<string, any>).Store || (globalThis as Record<string, any>).WWebJS)
           ? { status: 'available' }
           : { status: 'degraded', detail: 'Poll limit roots are unavailable; static validation will be used.' };
+      case 'poll.votes.read':
+        return requireMethods([
+          ['WAWebCollections', []],
+          ['WAWebMsgKey', ['fromString']],
+          ['WAWebPollsVotesSchema', ['getTable']]
+        ]);
       case 'message.quote.inspect':
         if (!getRequire()) {
           return { status: 'unsupported', detail: 'WhatsApp runtime module loader is unavailable.' };
@@ -604,6 +632,8 @@ export async function runPrivateProbeInPage(
         return requestPairingCode(input);
       case 'poll.limits.detect':
         return detectPollLimits();
+      case 'poll.votes.read':
+        return readPollVotes(input);
       case 'message.quote.inspect':
         return inspectQuotedMessage(input);
       case 'message.private.send':
@@ -1722,6 +1752,119 @@ export async function runPrivateProbeInPage(
     }
     const msg = requireModule('WAWebCollections').Msg.get(newMsgKey._serialized);
     return msg ? wwebjs.getMessageModel(msg) : undefined;
+  }
+
+  async function readPollVotes(input: unknown): Promise<PrivateProbePollVote[]> {
+    const record = isRecord(input) ? input : {};
+    const pollWaMsgIds = stringArray(record.pollWaMsgIds);
+    const singlePollWaMsgId = typeof record.pollWaMsgId === 'string' && record.pollWaMsgId.trim()
+      ? [record.pollWaMsgId.trim()]
+      : [];
+    const candidatePollWaMsgIds = pollWaMsgIds.length > 0 ? pollWaMsgIds : singlePollWaMsgId;
+    if (candidatePollWaMsgIds.length === 0) {
+      throw new Error('poll.votes.read requires pollWaMsgId or pollWaMsgIds.');
+    }
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const collections = requireModule('WAWebCollections');
+    const msgKeyModule = requireModule('WAWebMsgKey');
+    const voteSchema = requireModule('WAWebPollsVotesSchema');
+    if (
+      !collections?.Msg ||
+      typeof msgKeyModule?.fromString !== 'function' ||
+      typeof voteSchema?.getTable !== 'function'
+    ) {
+      throw new Error('WhatsApp poll vote table modules are unavailable.');
+    }
+
+    const votesByVoter = new Map<string, PrivateProbePollVote>();
+    for (const pollWaMsgId of candidatePollWaMsgIds) {
+      const message = await findMessageById(collections, pollWaMsgId);
+      const pollOptions = pollOptionsForMessage(message);
+      const pollChatId = pollChatIdForMessageId(pollWaMsgId);
+      const rows = await voteSchema.getTable().equals(['parentMsgKey'], msgKeyModule.fromString(pollWaMsgId).toString());
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const voterWid = normalizeWid(row?.sender);
+        if (!voterWid) {
+          continue;
+        }
+        const selectedOptionLocalIds = optionLocalIds(row?.selectedOptionLocalIds);
+        const selectedOptions = selectedOptionLocalIds.map((localId) => {
+          const name = pollOptions.find((option) => option.localId === localId)?.name;
+          return {
+            id: String(localId),
+            ...(name ? { name } : {}),
+            number: name ? parsePollOptionNumber(name) ?? localId + 1 : localId + 1
+          };
+        });
+        votesByVoter.set(voterWid, {
+          pollWaMsgId,
+          ...(pollChatId ? { pollChatId } : {}),
+          voterWid,
+          selectedOptions,
+          selectedOptionIds: selectedOptions.flatMap((option) => option.id ? [option.id] : []),
+          selectedOptionNames: selectedOptions.flatMap((option) => option.name ? [option.name] : []),
+          selectedOptionNumbers: selectedOptions.flatMap((option) => typeof option.number === 'number' ? [option.number] : []),
+          ...(row?.senderTimestampMs ? { interactedAt: new Date(Number(row.senderTimestampMs)).toISOString() } : {})
+        });
+      }
+    }
+    return [...votesByVoter.values()];
+  }
+
+  async function findMessageById(collections: any, messageId: string): Promise<any | undefined> {
+    const cached = collections?.Msg?.get?.(messageId);
+    if (cached) {
+      return cached;
+    }
+    const messagesObject = await collections?.Msg?.getMessagesById?.([messageId]);
+    return messagesObject?.messages?.[0];
+  }
+
+  function pollOptionsForMessage(message: any): Array<{ localId: number; name: string }> {
+    let model: any;
+    try {
+      model = message && typeof (globalThis as Record<string, any>).WWebJS?.getMessageModel === 'function'
+        ? (globalThis as Record<string, any>).WWebJS.getMessageModel(message)
+        : undefined;
+    } catch {
+      model = undefined;
+    }
+    return (Array.isArray(model?.pollOptions) ? model.pollOptions : Array.isArray(message?.pollOptions) ? message.pollOptions : [])
+      .flatMap((option: any) => {
+        const localId = Number(option?.localId);
+        const name = typeof option?.name === 'string' ? option.name : undefined;
+        return Number.isSafeInteger(localId) && localId >= 0 && name ? [{ localId, name }] : [];
+      });
+  }
+
+  function optionLocalIds(value: unknown): number[] {
+    if (value instanceof ArrayBuffer) {
+      return [...new Uint8Array(value)];
+    }
+    if (ArrayBuffer.isView(value)) {
+      return [...new Uint8Array(value.buffer, value.byteOffset, value.byteLength)];
+    }
+    if (Array.isArray(value)) {
+      return value.flatMap((entry) => {
+        const parsed = Number(entry);
+        return Number.isSafeInteger(parsed) && parsed >= 0 ? [parsed] : [];
+      });
+    }
+    return [];
+  }
+
+  function pollChatIdForMessageId(messageId: string): string | undefined {
+    const parts = messageId.split('_');
+    return parts.length >= 3 && parts[1] ? parts[1] : undefined;
+  }
+
+  function parsePollOptionNumber(name: string): number | undefined {
+    const match = name.trim().match(/^(\d+)[).:-]\s+/);
+    const parsed = match?.[1] ? Number(match[1]) : NaN;
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
   }
 
   async function inspectQuotedMessage(input: unknown): Promise<PrivateProbeQuoteInspectResult> {

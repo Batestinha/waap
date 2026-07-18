@@ -29,6 +29,7 @@ import {
   type PrivateProbeHistoryBundleCheckResult,
   type PrivateProbeHistoryBundleResult,
   type PrivateProbeId,
+  type PrivateProbePollVote,
   type PrivateProbeQuoteInspectResult,
   type PrivateProbeState
 } from './privateProbes';
@@ -573,10 +574,36 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
     const client = this.requireClient();
+    const candidatePollWaMsgIds = whatsAppMessageIdAliases(pollWaMsgId);
     const votesByVoter = new Map<string, PollVoteUpdate>();
+    try {
+      const privateVotes = await this.executePrivateProbe<PrivateProbePollVote[]>('poll.votes.read', {
+        pollWaMsgIds: candidatePollWaMsgIds
+      });
+      if (Array.isArray(privateVotes)) {
+        for (const vote of privateVotes) {
+          const interactedAt = vote.interactedAt ? new Date(vote.interactedAt) : undefined;
+          votesByVoter.set(vote.voterWid, {
+            pollWaMsgId: vote.pollWaMsgId,
+            ...(vote.pollChatId ? { pollChatId: vote.pollChatId } : {}),
+            voterWid: vote.voterWid,
+            selectedOptions: vote.selectedOptions,
+            selectedOptionIds: vote.selectedOptionIds,
+            selectedOptionNames: vote.selectedOptionNames,
+            selectedOptionNumbers: vote.selectedOptionNumbers,
+            ...(interactedAt && !Number.isNaN(interactedAt.getTime()) ? { interactedAt } : {})
+          });
+        }
+      }
+      if (votesByVoter.size > 0) {
+        return [...votesByVoter.values()];
+      }
+    } catch (error) {
+      logger.debug({ error, pollWaMsgId }, 'Unable to read WhatsApp Web poll votes through private probe');
+    }
     let sawAliasResult = false;
     let lastError: unknown;
-    for (const candidatePollWaMsgId of whatsAppMessageIdAliases(pollWaMsgId)) {
+    for (const candidatePollWaMsgId of candidatePollWaMsgIds) {
       try {
         const votes = client.getPollVotes
           ? await client.getPollVotes(candidatePollWaMsgId)
