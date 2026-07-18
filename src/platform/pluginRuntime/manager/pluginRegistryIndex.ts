@@ -5,6 +5,7 @@ import {
   pluginDependencySchema,
   pluginCancellationManifestSchema,
   pluginDatabaseManifestSchema,
+  pluginServiceDeclarationSchema,
   pluginIdSchema,
   semverRangeSchema,
   semverSchema
@@ -45,6 +46,7 @@ export const registryPluginVersionSchema = z.object({
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
   cancellation: pluginCancellationManifestSchema,
+  services: z.array(pluginServiceDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   operatorConsole: pluginOperatorConsoleMetadataSchema.optional()

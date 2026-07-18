@@ -100,7 +100,7 @@ export const pluginDatabaseManifestSchema: z.ZodType<PluginDatabaseManifest> = z
   migrations: pluginEntrypointSchema
 });
 
-const pluginServiceMethodSchema = z.object({
+export const pluginServiceMethodSchema = z.object({
   name: z.string().regex(PLUGIN_SERVICE_METHOD_PATTERN, 'Invalid service method'),
   access: z.enum(PLUGIN_SERVICE_ACCESS),
   description: z.string().min(1).max(1000).optional(),
@@ -108,7 +108,7 @@ const pluginServiceMethodSchema = z.object({
   timeoutMs: z.number().int().min(1).max(300000).optional()
 }).strict();
 
-const pluginServiceDeclarationSchema = z.object({
+export const pluginServiceDeclarationSchema = z.object({
   serviceId: z.string().regex(PLUGIN_SERVICE_ID_PATTERN, 'Invalid service id'),
   description: z.string().min(1).max(1000).optional(),
   methods: z.array(pluginServiceMethodSchema).min(1)
@@ -318,7 +318,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
   compareArray('backgroundJobs', runtimeManifest.backgroundJobs, packageManifest.backgroundJobs);
   compareJson('cancellation', normalizeCancellationManifest(runtimeManifest.cancellation), packageManifest.cancellation);
-  compareJson('services', runtimeManifest.services ?? [], packageManifest.services);
+  compareJson('services', normalizeServiceDeclarations(runtimeManifest.services ?? []), normalizeServiceDeclarations(packageManifest.services));
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
@@ -331,6 +331,18 @@ export function normalizePluginDependency(dependency: PluginDependency): Require
     versionRange: dependency.versionRange,
     optional: dependency.optional ?? false
   };
+}
+
+function normalizeServiceDeclarations(
+  services: NonNullable<PluginManifest['services']> | PluginPackageManifest['services']
+) {
+  return services.map((service) => ({
+    ...service,
+    methods: service.methods.map((method) => ({
+      ...method,
+      requiredPermissions: method.requiredPermissions ?? []
+    }))
+  }));
 }
 
 function compareField(field: string, runtimeValue: string | PluginKind, packageValue: string | PluginKind): void {

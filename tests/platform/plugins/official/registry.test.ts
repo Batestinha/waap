@@ -29,7 +29,8 @@ const officialPluginIds = [
   'official.piwigo-gallery',
   'official.climbing-guide',
   'official.insights',
-  'official.nl-assistant'
+  'official.nl-assistant',
+  'official.weather'
 ];
 
 const bundledOfficialPluginIds = [
@@ -39,7 +40,8 @@ const bundledOfficialPluginIds = [
   'official.community-permanent-member-tag',
   'official.doas',
   'official.insights',
-  'official.nl-assistant'
+  'official.nl-assistant',
+  'official.weather'
 ];
 
 describe('official plugin registry', () => {

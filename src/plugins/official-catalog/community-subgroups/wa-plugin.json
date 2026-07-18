@@ -17,6 +17,17 @@
     "/unpin"
   ],
   "eventSubscriptions": [],
+  "services": [
+    {
+      "serviceId": "official.community-subgroups.v1",
+      "methods": [
+        {
+          "name": "createManagedSubgroup",
+          "access": "mutation"
+        }
+      ]
+    }
+  ],
   "requiredPermissions": [],
   "requiredBotCapabilities": [],
   "dangerousActions": [

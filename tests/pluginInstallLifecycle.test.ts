@@ -232,6 +232,7 @@ describe('plugin install lifecycle', () => {
             dangerousActions: [],
             backgroundJobs: [],
             cancellation: { workflows: [] },
+            services: [],
             dependencies: [],
             databases: []
           }]
@@ -350,6 +351,7 @@ function registryArchiveManager(input: {
           dangerousActions: [],
           backgroundJobs: [],
           cancellation: { workflows: [] },
+          services: [],
           dependencies: [],
           databases: []
         }]
