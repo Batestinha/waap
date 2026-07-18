@@ -858,7 +858,7 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runti
   };
   const saveScopeKey = (key: string, value: unknown) => {
     const nextPolicy = { ...props.policy, scopePolicies: { ...asRecord(props.policy.scopePolicies), [scopeId]: { ...scopePolicy, [key]: value } } };
-    if (['includeCommands', 'includeBotMessages', 'includePrivateChats', 'communityMemberAccess', 'historyFetchEnabled'].includes(key)) {
+    if (['includeCommands', 'includeBotMessages', 'communityMemberAccess', 'historyFetchEnabled'].includes(key)) {
       const isAccessChange = key === 'communityMemberAccess';
       const isHistoryFetchChange = key === 'historyFetchEnabled';
       modal.confirm({
@@ -902,7 +902,6 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runti
       {historyFetchAllGroups ? <Typography.Text type="secondary">Global toggle enabled: /history fetch is on for all archived groups.</Typography.Text> : null}
       <Checkbox checked={Boolean(scopePolicy.includeCommands)} onChange={(event) => saveScopeKey('includeCommands', event.target.checked)}>Include commands</Checkbox>
       <Checkbox checked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => saveScopeKey('includeBotMessages', event.target.checked)}>Include bot messages</Checkbox>
-      <Checkbox checked={Boolean(scopePolicy.includePrivateChats)} onChange={(event) => saveScopeKey('includePrivateChats', event.target.checked)}>Include private chats</Checkbox>
     </Space>
   );
 }

@@ -375,6 +375,7 @@ export interface WhatsappConnectionState {
 export interface ChatArchiveState {
   policy: unknown;
   chats: unknown[];
+  privateChatCandidates?: unknown[];
   results: unknown[];
   database?: unknown;
 }

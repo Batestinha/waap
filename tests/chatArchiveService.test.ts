@@ -4,7 +4,7 @@ import { ChatArchiveService, type ChatArchiveMediaStore } from '../src/platform/
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('ChatArchiveService', () => {
-  it('skips plaintext archive for private, bot, command, and unmanaged group messages by default', async () => {
+  it('skips plaintext archive for bot, command, placeholder, and unmanaged group messages by default', async () => {
     const service = new ChatArchiveService({
       groupRegistry: {
         findUnique: vi.fn(async () => ({
@@ -14,17 +14,9 @@ describe('ChatArchiveService', () => {
           communityMetadata: null,
           scopes: [{ scopeId: 'scope-1' }]
         }))
-      },
-      scope: {
-        findMany: vi.fn(async () => [{ id: 'global-scope' }])
       }
     } as never);
 
-    await expect(service.archiveMessageIfEligible(
-      message({ context: 'private', chatId: 'user@c.us', body: 'hello' }),
-      { scopeIds: ['global-scope'], scopePolicies: { 'global-scope': {} } }
-    ))
-      .resolves.toMatchObject({ archived: false, reason: 'private-chat' });
     await expect(service.archiveMessageIfEligible(
       message({ fromMe: true, body: 'hello' }),
       { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
@@ -48,6 +40,41 @@ describe('ChatArchiveService', () => {
     } as never);
     await expect(unmanagedService.archiveMessageIfEligible(message({ body: 'hello' }), { scopeIds: ['scope-1'] }))
       .resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
+  });
+
+  it('archives private chats by default without manual scope bindings', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessageIfEligible(message({
+      context: 'private',
+      chatId: 'alice@c.us',
+      senderDisplayName: 'Alice Example',
+      body: 'hello from dm'
+    }))).resolves.toMatchObject({
+      archived: true,
+      chatId: 'alice@c.us',
+      scopeIds: []
+    });
+    expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: 'alice@c.us' } },
+      create: expect.objectContaining({
+        context: 'PRIVATE',
+        displayName: 'Alice Example'
+      })
+    }));
+  });
+
+  it('skips private chats when private capture is explicitly disabled', async () => {
+    const service = new ChatArchiveService({} as never);
+
+    await expect(service.archiveMessageIfEligible(
+      message({ context: 'private', chatId: 'user@c.us', body: 'hello' }),
+      { archivePrivateChats: false }
+    ))
+      .resolves.toMatchObject({ archived: false, reason: 'private-chat' });
   });
 
   it('requires chat archive policy to be bound to a matching scope', async () => {

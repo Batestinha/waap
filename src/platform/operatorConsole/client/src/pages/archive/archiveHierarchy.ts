@@ -92,7 +92,11 @@ export function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiv
   );
 }
 
-export function archiveChatSections(tree: GroupTreeState, chats: Array<Record<string, unknown>>): ArchiveChatSection[] {
+export function archiveChatSections(
+  tree: GroupTreeState,
+  chats: Array<Record<string, unknown>>,
+  privateChatCandidates: Array<Record<string, unknown>> = []
+): ArchiveChatSection[] {
   const chatById = indexedArchiveChats(chats);
   const usedChatIds = new Set<string>();
   const sections: ArchiveChatSection[] = [];
@@ -152,9 +156,18 @@ export function archiveChatSections(tree: GroupTreeState, chats: Array<Record<st
     .filter(([chatId, chat]) => isPrivateArchiveChat(chatId, chat))
     .map(([chatId, chat]) => archiveEntryForUnmatchedChat(chatId, chat, 'Private chat'))
     .sort(compareArchiveEntries);
-  if (privateEntries.length > 0) {
-    sections.push({ key: 'private', title: 'Private Messages', entries: privateEntries });
-  }
+  const privateCandidateEntries = privateChatCandidates
+    .filter((chat) => {
+      const chatId = stringFromUnknown(chat.chatId).trim();
+      return chatId && !chatById.has(chatId) && !usedChatIds.has(chatId) && isPrivateArchiveChat(chatId, chat);
+    })
+    .map((chat) => archiveEntryForUnmatchedChat(stringFromUnknown(chat.chatId).trim(), chat, 'Private chat'))
+    .sort(compareArchiveEntries);
+  sections.push({
+    key: 'private',
+    title: 'Private Messages',
+    entries: [...privateEntries, ...privateCandidateEntries].sort(compareArchiveEntries)
+  });
 
   const unclassifiedEntries = unmatchedChats
     .filter(([chatId, chat]) => !isPrivateArchiveChat(chatId, chat) && isGroupArchiveChat(chatId, chat))

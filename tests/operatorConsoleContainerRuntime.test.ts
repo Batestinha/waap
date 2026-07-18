@@ -302,10 +302,12 @@ describe('operator console container runtime catalog', () => {
     await expect(service.controlValue('runtime.chatArchive.includePrivateChats')).rejects.toThrow('Unknown operator-console control');
     await expect(service.controlValue('runtime.chatArchive.requireScope')).rejects.toThrow('Unknown operator-console control');
     await expect(service.controlValue('runtime.chatArchive.requireManagedGroup')).rejects.toThrow('Unknown operator-console control');
+    await service.patchControl('runtime.chatArchive.archivePrivateChats', { ...SELECTED_RUNTIME, value: false });
     await service.patchControl('runtime.chatArchive.scopeIds', { ...SELECTED_RUNTIME, value: ['scope-1'] });
     await service.patchControl('runtime.chatArchive.retentionDays', { ...SELECTED_RUNTIME, value: 45 });
 
     expect(db.state.runtimeSetting?.valueJson).toMatchObject({
+      archivePrivateChats: false,
       scopeIds: ['scope-1'],
       retentionDays: 45
     });

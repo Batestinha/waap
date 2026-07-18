@@ -27,6 +27,7 @@ export interface ChatArchiveScopePolicy {
 
 export interface ChatArchivePolicy {
   archiveAllManagedGroups?: boolean | undefined;
+  archivePrivateChats?: boolean | undefined;
   communityMemberAccess?: boolean | undefined;
   historyFetchAllArchivedGroups?: boolean | undefined;
   scopeIds?: string[] | undefined;
@@ -233,7 +234,7 @@ export class ChatArchiveService {
     }
     const archiveAllManagedGroups = policy.archiveAllManagedGroups !== false;
     const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
-    if (boundScopeIds.length === 0 && !archiveAllManagedGroups) {
+    if (message.context === 'group' && boundScopeIds.length === 0 && !archiveAllManagedGroups) {
       return skipped(message, 'unbound-scope');
     }
 
@@ -252,14 +253,10 @@ export class ChatArchiveService {
       groupContext = groupResolution;
       matchedScopeIds = groupResolution.matchedScopeIds;
     } else {
-      if (boundScopeIds.length === 0) {
-        return skipped(message, 'unbound-scope');
-      }
-      matchedScopeIds = await this.privateChatMatchedScopeIds(boundScopeIds);
-      if (matchedScopeIds.length === 0) {
-        return skipped(message, 'unbound-scope');
-      }
-      if (!scopePolicyAllows(policy, matchedScopeIds, 'includePrivateChats')) {
+      matchedScopeIds = boundScopeIds.length > 0
+        ? await this.privateChatMatchedScopeIds(boundScopeIds)
+        : [];
+      if (policy.archivePrivateChats === false) {
         return skipped(message, 'private-chat');
       }
     }
@@ -357,7 +354,7 @@ export class ChatArchiveService {
     const bodyText = archiveDisplayText(message);
 
     const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);
-    const groupId = options.groupId ?? (await this.resolveGroupId(message.chatId));
+    const groupId = options.groupId ?? (message.context === 'group' ? await this.resolveGroupId(message.chatId) : undefined);
     const context = toPrismaChatContext(message.context);
     const mentionedWids = uniqueStrings(message.mentionedWids);
     const mediaPlan = await this.prepareMediaArchive(message, options.downloadMedia);

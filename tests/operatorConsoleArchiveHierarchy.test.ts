@@ -109,10 +109,10 @@ describe('operator console archive hierarchy', () => {
       communityId: 'legacy-community'
     }]);
 
-    expect(sections).toHaveLength(1);
-    expect(sections[0]?.title).toBe('Communities');
-    expect(sections[0]?.children?.[0]?.title).toBe('Groups Source Community');
-    expect(sections[0]?.children?.[0]?.children?.[0]?.entries?.[0]).toMatchObject({
+    const communitySection = sections.find((section) => section.key === 'communities');
+    expect(sections.map((section) => section.title)).toEqual(['Communities', 'Private Messages']);
+    expect(communitySection?.children?.[0]?.title).toBe('Groups Source Community');
+    expect(communitySection?.children?.[0]?.children?.[0]?.entries?.[0]).toMatchObject({
       kind: 'Child group',
       displayName: 'Groups Source Child',
       chatId: 'child@g.us'
@@ -125,6 +125,53 @@ describe('operator console archive hierarchy', () => {
         chatId: entry.chatId
       }))
     })))).not.toContain('Legacy Archive Community');
+  });
+
+  it('keeps private messages discoverable when no private chats are archived yet', () => {
+    const sections = archiveChatSections({
+      groups: [group('group@g.us', 'Ops Group', 'ENROLLED')],
+      standaloneGroups: [group('group@g.us', 'Ops Group', 'ENROLLED')]
+    }, [
+      chat('group@g.us', 'Ops Group', { context: 'group' })
+    ]);
+
+    expect(sections.map((section) => section.title)).toEqual([
+      'Standalone Groups',
+      'Private Messages'
+    ]);
+    expect(sections[1]).toMatchObject({
+      key: 'private',
+      entries: []
+    });
+  });
+
+  it('shows private message candidates discovered outside archive documents', () => {
+    const sections = archiveChatSections({
+      groups: [],
+      standaloneGroups: []
+    }, [], [
+      {
+        chatId: 'alice@c.us',
+        chatDisplayName: 'Alice Example',
+        context: 'private',
+        archivedMessageCount: 0,
+        ledgerMessageCount: 12
+      }
+    ]);
+
+    expect(sections).toHaveLength(1);
+    expect(sections[0]).toMatchObject({
+      key: 'private',
+      title: 'Private Messages',
+      entries: [{
+        kind: 'Private chat',
+        chatId: 'alice@c.us',
+        displayName: 'Alice Example',
+        chat: expect.objectContaining({
+          ledgerMessageCount: 12
+        })
+      }]
+    });
   });
 
   it('keeps backfill selections limited to enrolled groups from the same tree', () => {

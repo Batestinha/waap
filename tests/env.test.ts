@@ -287,6 +287,7 @@ describe('runtime env loading', () => {
 
     await expect(service.chatArchivePolicy(loadConfig(baseEnv()))).resolves.toEqual({
       archiveAllManagedGroups: false,
+      archivePrivateChats: true,
       communityMemberAccess: false,
       historyFetchAllArchivedGroups: false,
       scopeIds: [],
@@ -344,6 +345,7 @@ describe('runtime env loading', () => {
       update: { valueJson: Record<string, unknown> };
     } | undefined;
     expect(upsertInput?.create.valueJson).toMatchObject({
+      archivePrivateChats: true,
       scopeIds: ['scope-global'],
       scopePolicies: {
         'scope-global': {

@@ -1744,6 +1744,7 @@ function isWhatsappWebFeatureProviderNavigationRace(error: unknown): boolean {
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
 const LIVE_DETAIL_TIMEOUT_MS = 8000;
 const runtimeGroupChatIdSchema = z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase());
+const runtimeArchiveChatIdSchema = z.string().trim().regex(/^[^\s@]+@(g\.us|c\.us|lid|s\.whatsapp\.net)$/i).transform((value) => value.toLowerCase());
 const runtimeTransportProviderIdSchema = z.string().trim().min(1);
 const runtimeActionSchemas = {
   groupChat: z.object({
@@ -1810,8 +1811,8 @@ const runtimeActionSchemas = {
     scopeId: z.string().trim().min(1)
   }),
   chatArchiveReplay: z.object({
-    chatId: runtimeGroupChatIdSchema.optional(),
-    chatIds: z.array(runtimeGroupChatIdSchema).optional(),
+    chatId: runtimeArchiveChatIdSchema.optional(),
+    chatIds: z.array(runtimeArchiveChatIdSchema).optional(),
     limit: z.number().int().positive().max(5_000).optional(),
     since: z.string().trim().datetime().optional(),
     until: z.string().trim().datetime().optional(),

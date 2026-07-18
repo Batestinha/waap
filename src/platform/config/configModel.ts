@@ -73,6 +73,7 @@ const optionalRetentionDaysSchema = z.preprocess((value) => (
 
 const chatArchivePolicySchema = z.object({
   archiveAllManagedGroups: z.boolean().optional(),
+  archivePrivateChats: z.boolean().optional(),
   communityMemberAccess: z.boolean().optional(),
   historyFetchAllArchivedGroups: z.boolean().optional(),
   scopeIds: z.array(z.string().trim().min(1)).optional(),
@@ -131,6 +132,7 @@ export class RuntimeConfigService {
     }
     return normalizeChatArchivePolicy({
       archiveAllManagedGroups: true,
+      archivePrivateChats: true,
       communityMemberAccess: true,
       historyFetchAllArchivedGroups: false,
       scopeIds: [],
@@ -239,6 +241,7 @@ export function botProfileBootstrapConfigFromAppConfig(config: AppConfig): Recor
 export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePolicy {
   return {
     archiveAllManagedGroups: true,
+    archivePrivateChats: true,
     communityMemberAccess: true,
     historyFetchAllArchivedGroups: false,
     scopeIds: [],
@@ -250,6 +253,7 @@ export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePo
 function normalizeChatArchivePolicy(policy: ChatArchivePolicy): ChatArchivePolicy {
   return {
     archiveAllManagedGroups: policy.archiveAllManagedGroups !== false,
+    archivePrivateChats: policy.archivePrivateChats !== false,
     communityMemberAccess: policy.communityMemberAccess !== false,
     historyFetchAllArchivedGroups: policy.historyFetchAllArchivedGroups === true,
     scopeIds: uniqueStrings(policy.scopeIds ?? []),

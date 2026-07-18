@@ -44,6 +44,8 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     props.onAuthLost
   );
   const historyGroups = useMemo(() => managedArchiveGroups(groupTree.data), [groupTree.data]);
+  const privateHistoryChats = useMemo(() => privateArchiveHistoryCandidates(archive.data?.privateChatCandidates), [archive.data]);
+  const historyConversations = useMemo(() => [...historyGroups, ...privateHistoryChats], [historyGroups, privateHistoryChats]);
   const archiveActions = useOperatorActionRunner(() => {
     archive.reload();
   }, runtimeBindingId);
@@ -67,9 +69,9 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
   }, [runtimeBindingId]);
 
   useEffect(() => {
-    const available = new Set(historyGroups.map((group) => group.chatId));
+    const available = new Set(historyConversations.map((group) => group.chatId));
     setSelectedHistoryChatIds((current) => current.filter((chatId) => available.has(chatId)));
-  }, [historyGroups]);
+  }, [historyConversations]);
 
   const replaySelectedHistory = async (): Promise<void> => {
     if (!selectedHistoryChatIds.length) {
@@ -82,7 +84,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
         body: replayRequestBody(selectedHistoryChatIds, historyReplayOptions),
         confirm: true,
         confirmTitle: 'Fetch pre-enrollment history',
-        confirmContent: `Fetch eligible existing WhatsApp messages for ${selectedHistoryChatIds.length} selected managed group${selectedHistoryChatIds.length === 1 ? '' : 's'}?`,
+        confirmContent: `Fetch eligible existing WhatsApp messages for ${selectedHistoryChatIds.length} selected conversation${selectedHistoryChatIds.length === 1 ? '' : 's'}?`,
         successMessage: 'History fetch completed.'
       });
     } finally {
@@ -98,8 +100,9 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     <AsyncBoundary state={archive}>
       {(data) => {
         const chats = asArray(data.chats).map(asRecord);
+        const privateChatCandidates = asArray(data.privateChatCandidates).map(asRecord);
         const results = asArray(data.results);
-        const sections = groupTree.data ? archiveChatSections(groupTree.data, chats) : [];
+        const sections = groupTree.data ? archiveChatSections(groupTree.data, chats, privateChatCandidates) : [];
         const chatOptions = archiveChatSelectOptions(sections);
         return (
           <>
@@ -112,7 +115,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                     <Space direction="vertical" size="large" className="full-width">
                       <ArchiveSummary data={data} />
                       <ArchiveHistoryBackfillCard
-                        groups={historyGroups}
+                        groups={historyConversations}
                         loading={groupTree.loading}
                         error={groupTree.error}
                         selectedChatIds={selectedHistoryChatIds}
@@ -207,8 +210,8 @@ function ArchiveHistoryBackfillCard(props: {
 
   return (
     <Card
-      title="Managed Group History Backfill"
-      extra={<Button size="small" icon={<RefreshCw size={15} />} loading={props.loading} onClick={props.onReloadGroups}>Refresh groups</Button>}
+      title="Conversation History Backfill"
+      extra={<Button size="small" icon={<RefreshCw size={15} />} loading={props.loading} onClick={props.onReloadGroups}>Refresh</Button>}
     >
       <Space direction="vertical" size="middle" className="full-width">
         {props.error ? <Alert type="error" showIcon message={props.error} /> : null}
@@ -218,7 +221,7 @@ function ArchiveHistoryBackfillCard(props: {
             allowClear
             className="archive-history-backfill-select"
             disabled={!groupOptions.length}
-            placeholder="Select managed groups"
+            placeholder="Select conversations"
             value={props.selectedChatIds}
             options={groupOptions}
             optionFilterProp="searchText"
@@ -269,10 +272,10 @@ function ArchiveHistoryBackfillCard(props: {
         </Space>
 
         {props.loading && !props.groups.length ? (
-          <Typography.Text type="secondary">Loading managed groups...</Typography.Text>
+          <Typography.Text type="secondary">Loading conversations...</Typography.Text>
         ) : null}
         {!props.loading && !props.groups.length ? (
-          <Typography.Text type="secondary">No enrolled managed groups found.</Typography.Text>
+          <Typography.Text type="secondary">No conversations found.</Typography.Text>
         ) : null}
         <ArchiveReplaySummary result={props.replayResult} />
       </Space>
@@ -379,6 +382,24 @@ function archiveHistoryGroupOptions(groups: ManagedArchiveGroup[]): StringListIn
   });
 }
 
+function privateArchiveHistoryCandidates(value: unknown): ManagedArchiveGroup[] {
+  const candidates: ManagedArchiveGroup[] = [];
+  for (const candidate of asArray(value).map(asRecord)) {
+    const chatId = stringValue(candidate.chatId).trim();
+    if (!chatId) {
+      continue;
+    }
+    candidates.push({
+      chatId,
+      displayName: stringValue(candidate.chatDisplayName ?? candidate.displayName, chatId),
+      kind: 'Private chat',
+      section: 'Private Messages',
+      scopes: []
+    });
+  }
+  return candidates.sort((left, right) => left.displayName.localeCompare(right.displayName) || left.chatId.localeCompare(right.chatId));
+}
+
 function asArchiveReplayResult(value: unknown): ArchiveReplayResult | null {
   const record = asRecord(value);
   const totals = asRecord(record.totals);
@@ -475,6 +496,9 @@ function ArchiveChatSectionView(props: {
           ))}
         </div>
       ) : null}
+      {!props.section.children?.length && !props.section.entries?.length ? (
+        <Typography.Text type="secondary">No archived chats in this section yet.</Typography.Text>
+      ) : null}
     </section>
   );
 }
@@ -485,6 +509,8 @@ function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilte
   const chatId = props.entry.chatId;
   const displayName = props.entry.displayName;
   const fields = archiveChatFields(props.entry);
+  const archived = archivedMessageCount(props.entry) > 0;
+  const showExportButtons = archived || props.entry.kind === 'Private chat';
   const deleteArchive = (): void => {
     modal.confirm({
       title: 'Delete archived chat',
@@ -522,12 +548,19 @@ function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilte
         </div>
         <Space size={4} wrap>
           <Button size="small" type="text" icon={<Search size={15} />} onClick={() => props.onSelectChat(chatId)}>Search</Button>
-          <ArchiveExportButtons chatId={chatId} filters={props.filters} runtimeBindingId={props.runtimeBindingId} />
+          {showExportButtons ? (
+            <ArchiveExportButtons
+              chatId={chatId}
+              disabled={!archived}
+              filters={props.filters}
+              runtimeBindingId={props.runtimeBindingId}
+            />
+          ) : null}
           <Tooltip title="Delete archived chat">
             <Button
               aria-label="Delete archived chat"
               danger
-              disabled={!chatId}
+              disabled={!chatId || !archived}
               icon={<Trash2 size={15} />}
               loading={deleting}
               size="small"
@@ -565,6 +598,7 @@ function archiveChatFields(entry: ArchiveChatEntry): Array<{ label: string; valu
   const entries: Array<[string, unknown]> = [
     ['Chat ID', entry.chatId],
     ['Archived Messages', chat.archivedMessageCount ?? chat.messageCount],
+    ['Ledger Messages', chat.ledgerMessageCount],
     ['First Message', chat.firstMessageAt],
     ['Last Message', chat.lastMessageAt],
     ['Retired', chat.retired === true ? 'Yes' : 'No'],
@@ -578,7 +612,12 @@ function archiveChatFields(entry: ArchiveChatEntry): Array<{ label: string; valu
     .map(([label, value]) => ({ label, value: formatCell(value) }));
 }
 
-function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters; runtimeBindingId: string }): ReactElement {
+function archivedMessageCount(entry: ArchiveChatEntry): number {
+  return Number(entry.chat.archivedMessageCount ?? entry.chat.messageCount ?? 0);
+}
+
+function ArchiveExportButtons(props: { chatId: string; disabled?: boolean; filters: ArchiveFilters; runtimeBindingId: string }): ReactElement {
+  const disabled = props.disabled === true;
   const exportUrl = (format: string, disposition = 'attachment') => {
     const params = new URLSearchParams({ chatId: props.chatId, format });
     params.set('runtimeBindingId', props.runtimeBindingId);
@@ -589,11 +628,11 @@ function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters; 
   };
   return (
     <Space size={4}>
-      <Button aria-label="Download PDF export" size="small" type="text" icon={<FileText size={15} />} onClick={() => window.location.assign(exportUrl('pdf'))}>PDF</Button>
-      <Button aria-label="View HTML export" size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html', 'inline'), '_blank', 'noopener,noreferrer')} />
-      <Button aria-label="Download HTML export" size="small" type="text" icon={<Download size={15} />} onClick={() => window.location.assign(exportUrl('html'))} />
-      <Button size="small" type="text" icon={<FileText size={15} />} onClick={() => window.location.assign(exportUrl('txt'))}>TXT</Button>
-      <Button size="small" type="text" icon={<FileJson size={15} />} onClick={() => window.location.assign(exportUrl('json'))}>JSON</Button>
+      <Button aria-label="Download PDF export" disabled={disabled} size="small" type="text" icon={<FileText size={15} />} onClick={() => window.location.assign(exportUrl('pdf'))}>PDF</Button>
+      <Button aria-label="View HTML export" disabled={disabled} size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html', 'inline'), '_blank', 'noopener,noreferrer')} />
+      <Button aria-label="Download HTML export" disabled={disabled} size="small" type="text" icon={<Download size={15} />} onClick={() => window.location.assign(exportUrl('html'))} />
+      <Button disabled={disabled} size="small" type="text" icon={<FileText size={15} />} onClick={() => window.location.assign(exportUrl('txt'))}>TXT</Button>
+      <Button disabled={disabled} size="small" type="text" icon={<FileJson size={15} />} onClick={() => window.location.assign(exportUrl('json'))}>JSON</Button>
     </Space>
   );
 }
@@ -607,6 +646,7 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
         layout="vertical"
         initialValues={{
           archiveAllManagedGroups: record.archiveAllManagedGroups !== false,
+          archivePrivateChats: record.archivePrivateChats !== false,
           communityMemberAccess: record.communityMemberAccess !== false,
           historyFetchAllArchivedGroups: record.historyFetchAllArchivedGroups === true,
           retentionDays: typeof record.retentionDays === 'number' ? record.retentionDays : null,
@@ -619,6 +659,7 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
               method: 'POST',
               bodyJson: {
                 archiveAllManagedGroups: values.archiveAllManagedGroups,
+                archivePrivateChats: values.archivePrivateChats,
                 communityMemberAccess: values.communityMemberAccess,
                 historyFetchAllArchivedGroups: values.historyFetchAllArchivedGroups,
                 ...(typeof retentionDays === 'number' ? { retentionDays } : {}),
@@ -638,6 +679,14 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
           label="Turn on chat archiving for all group scopes"
           valuePropName="checked"
           extra="When enabled, every enrolled managed group is archived even if its scope is turned off below."
+        >
+          <Switch />
+        </Form.Item>
+        <Form.Item
+          name="archivePrivateChats"
+          label="Turn on chat archiving for private chats"
+          valuePropName="checked"
+          extra="When enabled, normal private messages with the bot are archived. Bot messages and commands still follow their separate include flags."
         >
           <Switch />
         </Form.Item>

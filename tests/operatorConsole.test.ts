@@ -2351,7 +2351,7 @@ describe('operator console', () => {
     expect(css).toContain('grid-template-columns: minmax(0, 1fr);');
   });
 
-  it('renders managed-group chat archive backfill controls without legacy replay paths', () => {
+  it('renders conversation chat archive backfill controls without legacy replay paths', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
     const actions = readFileSync(path.resolve('src/platform/operatorConsole/actionDefinitions.ts'), 'utf8');
@@ -2362,7 +2362,7 @@ describe('operator console', () => {
     expect(app).toContain('function ArchiveHistoryBackfillCard');
     expect(app).toContain('function SendGroupHistoryPreparePanel');
     expect(app).toContain("official.send-group-history.prepare-history.v1");
-    expect(app).toContain('Managed Group History Backfill');
+    expect(app).toContain('Conversation History Backfill');
     expect(app).toContain('Prepare History');
     expect(app).toContain('Delivery Settings');
     expect(app).toContain('PDF caption');
@@ -2389,7 +2389,7 @@ describe('operator console', () => {
     expect(app).toContain('archiveHistoryGroupOptions');
     expect(app).toContain('archive-history-backfill-select');
     expect(app).toContain('<StringListInput');
-    expect(app).toContain('archiveChatSections(groupTree.data, chats)');
+    expect(app).toContain('archiveChatSections(groupTree.data, chats, privateChatCandidates)');
     expect(app).toContain('archiveChatSelectOptions(sections)');
     expect(app).toContain('Retired Children Groups');
     expect(app).toContain('Retired Standalone Groups');
@@ -3111,7 +3111,7 @@ describe('operator console', () => {
       result: { attached: true, participantCount: 2 }
     });
     await expect(runtimeOperations.executeOperatorConsoleAction('chatArchive.replayNow', {
-      chatIds: ['120363427548927966@g.us'],
+      chatIds: ['120363427548927966@g.us', 'alice@c.us'],
       limit: 500,
       runtimeBindingId: 'docker-local',
       confirm: true
@@ -3145,7 +3145,7 @@ describe('operator console', () => {
     expect(fetchMock).toHaveBeenNthCalledWith(6, new URL('http://localhost:3000/internal/admin/actions/chatArchive.replayNow'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
-        chatIds: ['120363427548927966@g.us'],
+        chatIds: ['120363427548927966@g.us', 'alice@c.us'],
         limit: 500
       }),
       headers: expect.objectContaining({
