@@ -1,4 +1,4 @@
-import type { NormalizedMessage } from '../../platform/transport/transportTypes';
+import type { NormalizedMessage, SendTextOptions } from '../../platform/transport/transportTypes';
 import type { TranslateFn } from '../../platform/i18n';
 import type { FlowPromptPresentation } from './flowPromptManager';
 
@@ -24,6 +24,7 @@ export interface FlowStep {
   prompt: string;
   promptForState?: ((state: FlowState) => string) | undefined;
   mentionedWidsForState?: ((state: FlowState) => string[]) | undefined;
+  promptSendOptionsForState?: ((state: FlowState) => SendTextOptions | undefined) | undefined;
   resolveInput?: ((input: FlowStepInputResolutionInput) => FlowStepInputHandlerResult | undefined) | undefined;
   options?: FlowOption[] | undefined;
   minSelections?: number | undefined;
@@ -54,7 +55,7 @@ export interface FlowDefinition {
   initialStepId: string;
   context: FlowContextRequirement;
   timeoutMinutes: number;
-  completionReply?: string | undefined;
+  completionReply?: string | false | undefined;
   steps: Record<string, FlowStep>;
 }
 

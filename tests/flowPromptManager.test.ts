@@ -157,7 +157,7 @@ describe('FlowPromptManager', () => {
       chatId: '351920121402@c.us',
       kind: 'text',
       payload: {
-        text: 'Diogo Batista (351920121402@c.us) locked choice: Option 2, Option 7, Option 12.',
+        text: 'Diogo Batista locked choice: Option 2, Option 7, Option 12.',
         options: { quotedMessageId }
       }
     });
@@ -379,6 +379,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['group@g.us'],
+      questionSendOptions: { quotedMessageId: 'source-command-1' },
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -389,7 +390,10 @@ describe('FlowPromptManager', () => {
       {
         chatId: 'group@g.us',
         kind: 'text',
-        payload: { text: 'Choose one' }
+        payload: {
+          text: 'Choose one',
+          options: { quotedMessageId: 'source-command-1' }
+        }
       },
       {
         chatId: 'group@g.us',

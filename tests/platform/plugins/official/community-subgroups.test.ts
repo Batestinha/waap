@@ -79,8 +79,9 @@ describe('official.community-subgroups', () => {
 
   it('starts quoted pin as a text-only duration flow and applies the selected duration', async () => {
     const harness = createHarness();
-    const started = await harness.run('/pin', { quotedMsgId: 'message-to-pin' });
+    const started = await harness.run('/pin', { id: 'pin-command-1', quotedMsgId: 'message-to-pin' });
     expect(started.pluginActions).toBeUndefined();
+    expect(started.response).toBeUndefined();
     expect(harness.flowEngine.startFlow).toHaveBeenCalledTimes(1);
     const definition = startedDefinition(harness.flowEngine);
     const durationStep = definition.steps.duration;
@@ -88,7 +89,12 @@ describe('official.community-subgroups', () => {
       throw new Error('Expected duration flow step.');
     }
     expect(durationStep.presentation).toBe('text');
-    expect(durationStep.mentionedWidsForState?.({ currentStepId: 'duration', history: [], data: {} })).toEqual(['user@c.us']);
+    expect(durationStep.prompt).toBe('Choose pin duration.');
+    expect(durationStep.mentionedWidsForState).toBeUndefined();
+    expect(durationStep.promptSendOptionsForState?.({ currentStepId: 'duration', history: [], data: {} })).toEqual({
+      quotedMessageId: 'pin-command-1'
+    });
+    expect(definition.completionReply).toBe(false);
     expect(durationStep.options?.map((option) => option.value)).toEqual(PIN_DURATION_OPTIONS.map((option) => option.seconds));
 
     harness.flowEngine.getSessionSnapshot.mockResolvedValue({
@@ -122,6 +128,51 @@ describe('official.community-subgroups', () => {
       { kind: 'pinMessage', payload: { messageId: 'message-to-pin', durationSeconds: 604800 } },
       { kind: 'text', chatId: 'group@g.us', payload: { options: { quotedMessageId: 'message-to-pin' } } }
     ]);
+  });
+
+  it('uses localized pin failure reasons instead of raw transport errors', async () => {
+    const harness = createHarness();
+    await harness.run('/pin', { quotedMsgId: 'message-to-pin' });
+    const definition = startedDefinition(harness.flowEngine);
+    harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+      id: 'flow-1',
+      flowType: definition.flowType,
+      status: 'ACTIVE',
+      chatId: 'group@g.us',
+      identityId: 'user@c.us',
+      scopeId: 'scope-1',
+      state: {
+        currentStepId: 'duration',
+        history: ['duration'],
+        data: { duration: [604800] }
+      },
+      expiresAt: new Date('2026-07-07T12:00:00.000Z')
+    });
+    const handler = registeredPromptHandler(harness.flowEngine);
+    class FailingPinTransport extends MockTransportAdapter {
+      override async pinMessage(): Promise<void> {
+        throw new Error('Transport cannot pin uncached message: secret-message-id');
+      }
+    }
+    const transport = new FailingPinTransport();
+
+    await expect(handler({
+      flowPromptId: 'prompt-1',
+      purpose: 'flow.test.duration',
+      flowSessionId: 'flow-1',
+      stepId: 'duration',
+      voterWid: 'user@c.us',
+      selectedOptions: [],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport)).resolves.toBe(true);
+
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      kind: 'text',
+      chatId: 'group@g.us',
+      payload: {
+        text: 'Could not pin the message: WhatsApp did not accept the pin request'
+      }
+    });
   });
 
   it('creates managed subgroups from confirmed flow answers', async () => {
@@ -197,7 +248,13 @@ function createHarness(input: {
       managementMode: 'MANAGE'
     })
   };
-  const router = new CommandRouter(guard as never, undefined, false, new I18nService());
+  const i18n = new I18nService();
+  i18n.registerDefaultCatalog(
+    i18n.getDefaultLocale(),
+    communitySubgroupsPlugin.manifest.messageNamespace,
+    communitySubgroupsPlugin.manifest.defaultMessages
+  );
+  const router = new CommandRouter(guard as never, undefined, false, i18n);
   const dataStore = new MemoryPluginDataStore();
   const currentMetadata = () => input.metadata ?? defaultChildMetadata();
   const flowEngine = {
@@ -211,7 +268,7 @@ function createHarness(input: {
     config: {} as never,
     flowEngine: flowEngine as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
-    i18n: new I18nService(),
+    i18n,
     pluginId: communitySubgroupsPlugin.manifest.pluginId,
     manifest: communitySubgroupsPlugin.manifest,
     dataStore,

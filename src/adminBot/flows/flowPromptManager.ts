@@ -9,7 +9,7 @@ import {
 import { prisma } from '../../platform/db/prisma';
 import type { AuditLogger } from '../../platform/audit/auditLog';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
-import type { PollVoteUpdate, PrivateDeliveryFallback, PrivateDeliveryFallbackResult, TransportAdapter } from '../../platform/transport/transportTypes';
+import type { PollVoteUpdate, PrivateDeliveryFallback, PrivateDeliveryFallbackResult, SendTextOptions, TransportAdapter } from '../../platform/transport/transportTypes';
 import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
 import { UserLabelService } from '../../platform/identity/userLabel';
 import { resolveActorAliases } from '../../platform/identity/messageActor';
@@ -45,6 +45,7 @@ export interface FlowPromptPromptInput {
   options: FlowPromptOptionInput[];
   recipientWids: string[];
   mentionedWids?: string[] | undefined;
+  questionSendOptions?: SendTextOptions | undefined;
   privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
   eligibleVoterWids?: string[] | undefined;
   selectionRule?: PollSelectionRule | undefined;
@@ -97,6 +98,7 @@ interface NormalizedFlowPromptPromptInput {
   options: FlowPromptOption[];
   recipientWids: string[];
   mentionedWids: string[];
+  questionSendOptions?: SendTextOptions | undefined;
   privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
   eligibleVoterWids: string[];
   selectionRule: PollSelectionRule;
@@ -156,6 +158,7 @@ export class FlowPromptManager {
       const useTextEntries = entriesRequireText;
       if (promptRequiresText || useTextEntries) {
         const sent = await transport.sendText(recipientWid, normalized.question, {
+          ...(normalized.questionSendOptions ? normalized.questionSendOptions : {}),
           ...(normalized.mentionedWids.length ? { mentionedWids: normalized.mentionedWids } : {}),
           ...(normalized.privateDeliveryFallback ? { privateDeliveryFallback: normalized.privateDeliveryFallback } : {})
         });
@@ -701,6 +704,7 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     options,
     recipientWids,
     mentionedWids: unique(input.mentionedWids ?? []),
+    ...(input.questionSendOptions ? { questionSendOptions: input.questionSendOptions } : {}),
     ...(input.privateDeliveryFallback ? { privateDeliveryFallback: input.privateDeliveryFallback } : {}),
     eligibleVoterWids: unique(input.eligibleVoterWids ?? recipientWids),
     selectionRule,
@@ -899,9 +903,14 @@ async function renderLockNotice(
   userLabels: UserLabelService,
   t: TranslateFn
 ): Promise<string> {
-  const voter = await userLabels.label({ wid: lock.voterWid, transport });
+  const voter = userLabelWithoutReference(await userLabels.label({ wid: lock.voterWid, transport }), lock.voterWid);
   const labels = lock.selectedOptions.map((option) => option.label).join(', ');
   return t('core.flow.choiceLocked', { voter, choices: labels });
+}
+
+function userLabelWithoutReference(label: string, wid: string): string {
+  const suffix = ` (${wid})`;
+  return label.endsWith(suffix) ? label.slice(0, -suffix.length) : label;
 }
 
 function renderPollOption(option: FlowPromptOption): string {

@@ -529,8 +529,10 @@ export class FlowEngine {
     if (expiresAt) {
       await this.scheduleSessionExpiry(session.id, expiresAt);
     }
-    const sent = await this.transport.sendText(session.chatId, resolution.reply, flowSendTextOptions(resolution.state));
-    await this.applyPrivateDeliveryFallbackResult(session.id, sent);
+    if (resolution.reply) {
+      const sent = await this.transport.sendText(session.chatId, resolution.reply, flowSendTextOptions(resolution.state));
+      await this.applyPrivateDeliveryFallbackResult(session.id, sent);
+    }
   }
 
   private async refreshSessionExpiry(
@@ -631,6 +633,7 @@ export class FlowEngine {
   ): Promise<PrivateDeliveryFallbackResult | undefined> {
     const prompt = step.promptForState?.(state) ?? step.prompt;
     const mentionedWids = step.mentionedWidsForState?.(state) ?? [];
+    const promptSendOptions = step.promptSendOptionsForState?.(state);
     if (step.kind === 'choice') {
       const promptResult = await this.promptChoice({
         purpose: flowStepPromptPurpose(definition.flowType, step.id),
@@ -644,6 +647,7 @@ export class FlowEngine {
           label: option.label
         })),
         recipientWids: [session.chatId],
+        ...(promptSendOptions ? { questionSendOptions: promptSendOptions } : {}),
         ...(mentionedWids.length ? { mentionedWids } : {}),
         ...(flowPrivateDeliveryFallback(state) ? { privateDeliveryFallback: flowPrivateDeliveryFallback(state)! } : {}),
         eligibleVoterWids: [session.identityId],
@@ -790,7 +794,11 @@ function recordStepAndAdvance(
   };
 
   if (!nextStepId) {
-    return { status: 'complete', state: nextState, reply: definition.completionReply ?? definition.t('core.flow.complete') };
+    return {
+      status: 'complete',
+      state: nextState,
+      reply: definition.completionReply === false ? '' : definition.completionReply ?? definition.t('core.flow.complete')
+    };
   }
 
   return continueToStep(definition, nextState, nextStepId);
