@@ -22,7 +22,7 @@ describe('BaileysAdapter', () => {
     await expect(adapter.requestPairingCode('+351 912 345 678')).resolves.toMatchObject({
       code: 'ABCD1234',
       upstreamAccepted: true,
-      acceptanceReference: 'ref-1'
+      acceptanceSource: 'baileys:socket.requestPairingCode'
     });
 
     expect(seenAuthState).toEqual([{ exists: false }]);
@@ -45,7 +45,7 @@ describe('BaileysAdapter', () => {
     await expect(adapter.requestPairingCode('+351 912 345 678')).resolves.toMatchObject({
       code: 'ABCD1234',
       upstreamAccepted: true,
-      acceptanceReference: 'ref-1'
+      acceptanceSource: 'baileys:socket.requestPairingCode'
     });
 
     expect(seenAuthState).toEqual([{ exists: false }]);
@@ -109,6 +109,60 @@ describe('BaileysAdapter', () => {
     }));
   });
 
+  it('starts Baileys with passkey pairing enabled and an optional signer', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const signPasskeyAssertion = vi.fn();
+    const baileys = fakeBaileysModule([]);
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys,
+      signPasskeyAssertion: signPasskeyAssertion as never
+    });
+
+    await adapter.start({});
+
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledWith(expect.objectContaining({
+      experimentalPasskeyPairing: true,
+      signPasskeyAssertion
+    }));
+  });
+
+  it('reports passkey-required pairing when no signer is configured', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], {
+      pairingUpdates: [
+        {
+          state: 'awaiting-passkey-verification',
+          method: 'code',
+          enabled: true,
+          hasSigner: false
+        },
+        {
+          state: 'failed',
+          method: 'code',
+          challengeType: 'passkey',
+          error: new Error('passkey pairing requested but no signPasskeyAssertion callback is configured')
+        }
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    const onPairingCodeError = vi.fn();
+
+    await adapter.start({ onPairingCodeError });
+
+    const status = await adapter.getTransportStatus();
+    expect(status.components[0]).toMatchObject({
+      providerId: 'baileys',
+      message: 'Baileys passkey pairing failed: passkey pairing requested but no signPasskeyAssertion callback is configured'
+    });
+    expect(onPairingCodeError).toHaveBeenCalledWith(
+      'Baileys passkey pairing failed: passkey pairing requested but no signPasskeyAssertion callback is configured'
+    );
+  });
+
   it('restarts a registered Baileys socket after a restart-required close', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
@@ -165,7 +219,7 @@ describe('BaileysAdapter', () => {
     await expect(adapter.requestPairingCode('+351 912 345 678')).resolves.toMatchObject({
       code: 'ABCD1234',
       upstreamAccepted: true,
-      acceptanceReference: 'ref-1'
+      acceptanceSource: 'baileys:socket.requestPairingCode'
     });
 
     expect(seenAuthState).toEqual([
@@ -181,7 +235,7 @@ describe('BaileysAdapter', () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const seenAuthState: Array<{ exists: boolean; registered?: unknown }> = [];
     const baileys = fakeBaileysModule(seenAuthState, {
-      async query() {
+      async requestPairingCode() {
         writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
           pairingCode: 'WXYZ1234',
           registered: false
@@ -207,8 +261,8 @@ describe('BaileysAdapter', () => {
   it('rejects a Baileys pairing code when WhatsApp does not return a pairing reference', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], {
-      async query() {
-        return { tag: 'iq', attrs: {}, content: [] };
+      async requestPairingCode() {
+        throw new Error('WhatsApp did not acknowledge the pairing-code request with a pairing reference');
       }
     });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
@@ -227,8 +281,8 @@ describe('BaileysAdapter', () => {
 
   it('asks WhatsApp to show a push notification for Baileys pairing by default', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
-    const query = vi.fn(async () => acknowledgedPairingResponse());
-    const baileys = fakeBaileysModule([], { query });
+    const requestPairingCode = vi.fn(async () => 'ABCD1234');
+    const baileys = fakeBaileysModule([], { requestPairingCode });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
       authPath,
       importBaileys: async () => baileys
@@ -236,42 +290,14 @@ describe('BaileysAdapter', () => {
 
     await adapter.requestPairingCode('+351 912 345 678');
 
-    const queryCalls = query.mock.calls as unknown as Array<[unknown, unknown?]>;
-    const registrationNode = (queryCalls[0]?.[0] as {
-      content?: Array<{ tag?: string; content?: Array<{ tag?: string; content?: unknown }> }>;
-    }).content?.[0];
-    const registrationChildren = registrationNode?.content ?? [];
-    expect(query).toHaveBeenCalledWith(
-      expect.objectContaining({
-        tag: 'iq',
-        attrs: expect.objectContaining({ xmlns: 'md', type: 'set' }),
-        content: [
-          expect.objectContaining({
-            tag: 'link_code_companion_reg',
-            attrs: expect.objectContaining({
-              jid: '351912345678@s.whatsapp.net',
-              should_show_push_notification: 'true'
-            })
-          })
-        ]
-      }),
-      30000
+    expect(requestPairingCode).toHaveBeenCalledWith(
+      '351912345678',
+      {
+        showNotification: true,
+        timeoutMs: 30000
+      },
+      expect.any(Object)
     );
-    expect(registrationChildren).toContainEqual(expect.objectContaining({
-      tag: 'companion_platform_id',
-      content: '1'
-    }));
-    expect(registrationChildren).toContainEqual(expect.objectContaining({
-      tag: 'companion_platform_display',
-      content: 'Chrome (Ubuntu)'
-    }));
-    expect(registrationChildren).toContainEqual(expect.objectContaining({
-      tag: 'link_code_pairing_nonce',
-      content: '0'
-    }));
-    const wrappedKey = registrationChildren.find((child) => child.tag === 'link_code_pairing_wrapped_companion_ephemeral_pub')?.content;
-    expect(Buffer.isBuffer(wrappedKey)).toBe(true);
-    expect((wrappedKey as Buffer).length).toBe(80);
   });
 });
 
@@ -279,7 +305,8 @@ function fakeBaileysModule(
   seenAuthState: Array<{ exists: boolean; registered?: unknown }>,
   options: {
     connectionUpdates?: unknown[] | unknown[][] | undefined;
-    query?: (node: unknown) => Promise<unknown>;
+    pairingUpdates?: unknown[] | undefined;
+    requestPairingCode?: (phoneNumber: string, requestOptions: unknown, creds: Record<string, unknown>) => Promise<string>;
     fetchLatestWaWebVersion?: () => Promise<{ version: [number, number, number]; isLatest: boolean; error?: unknown }>;
   } = {}
 ) {
@@ -322,40 +349,48 @@ function fakeBaileysModule(
     }),
     makeWASocket: vi.fn((config: { auth: { creds: Record<string, unknown> } }) => {
       const updates = connectionUpdatesForStart(connectionUpdates, socketStartCount++);
+      const listeners = new Map<string, Array<(value: unknown) => void>>();
+      const emit = vi.fn((event: string, value: unknown) => {
+        for (const listener of listeners.get(event) ?? []) {
+          listener(value);
+        }
+      });
       return {
         authState: config.auth,
         user: { id: '351111111111:1@s.whatsapp.net' },
         ev: {
           on: vi.fn((event: string, listener: (value: unknown) => void) => {
+            listeners.set(event, [...(listeners.get(event) ?? []), listener]);
             if (event === 'connection.update') {
               for (const update of updates) {
                 listener(update);
               }
+            } else if (event === 'pairing.update') {
+              for (const update of options.pairingUpdates ?? []) {
+                listener(update);
+              }
             }
           }),
-          emit: vi.fn()
+          emit
         },
         end: vi.fn(async () => undefined),
         waitForSocketOpen: vi.fn(async () => undefined),
         generateMessageTag: vi.fn(() => 'tag-1'),
-        query: vi.fn(options.query ?? (async () => acknowledgedPairingResponse()))
+        requestPairingCode: vi.fn(async (phoneNumber: string, requestOptions: unknown) => {
+          const code = options.requestPairingCode
+            ? await options.requestPairingCode(phoneNumber, requestOptions, config.auth.creds)
+            : 'ABCD1234';
+          config.auth.creds.pairingCode = code;
+          emit('creds.update', config.auth.creds);
+          return code;
+        })
       };
     }),
     fetchLatestWaWebVersion: vi.fn(options.fetchLatestWaWebVersion ?? (async () => ({
       version: [2, 3000, 1035194821],
       isLatest: true
     }))),
-    bytesToCrockford: vi.fn(() => 'ABCD1234'),
-    jidEncode: vi.fn((phoneNumber: string, server: string) => `${phoneNumber}@${server}`),
-    S_WHATSAPP_NET: '@s.whatsapp.net',
-    getCompanionPlatformId: vi.fn(() => '1'),
-    derivePairingCodeKey: vi.fn(async () => Buffer.alloc(32)),
-    aesEncryptCTR: vi.fn((plaintext: Buffer | Uint8Array) => Buffer.alloc(Buffer.from(plaintext).length, 3)),
-    getBinaryNodeChild: vi.fn((node: { content?: unknown }, tag: string) => {
-      return Array.isArray(node.content)
-        ? node.content.find((child) => typeof child === 'object' && child && (child as { tag?: unknown }).tag === tag)
-        : undefined;
-    })
+    jidEncode: vi.fn((phoneNumber: string, server: string) => `${phoneNumber}@${server}`)
   } as never;
 }
 
@@ -374,24 +409,4 @@ async function waitUntil(check: () => boolean, timeoutMs = 500): Promise<void> {
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-}
-
-function acknowledgedPairingResponse() {
-  return {
-    tag: 'iq',
-    attrs: {},
-    content: [
-      {
-        tag: 'link_code_companion_reg',
-        attrs: {},
-        content: [
-          {
-            tag: 'link_code_pairing_ref',
-            attrs: {},
-            content: Buffer.from('ref-1')
-          }
-        ]
-      }
-    ]
-  };
 }

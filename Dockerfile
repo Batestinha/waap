@@ -39,6 +39,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json .npmrc ./
+COPY vendor ./vendor
 RUN npm ci
 
 COPY Dockerfile docker-compose.yml docker-compose.dev.yml docker-compose.external-infra.yml docker-compose.host-ports.yml .dockerignore .env.docker.example tsconfig.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md ./

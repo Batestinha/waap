@@ -80,6 +80,8 @@ Mock runtime is still used until `ENABLE_WHATSAPP_RUNTIME=true`. When the real r
 
 For deployments that need `whatsapp-web.js` RemoteAuth for the Web feature provider, set `WA_AUTH_STRATEGY=remote` and provide `WA_REMOTE_AUTH_STORE_MODULE` as a CommonJS module path that exports a RemoteAuth-compatible store, either as `module.exports`, `exports.store`, or `exports.default`. The platform loads the store inside the WhatsApp adapter boundary and passes it to `RemoteAuth` with `WA_REMOTE_AUTH_BACKUP_INTERVAL_MS`.
 
+Baileys passkey-enforced linking requires an external WebAuthn assertion signer. Set `WA_BAILEYS_PASSKEY_SIGNER_MODULE` to a module that exports a signer function as `default`, `signPasskeyAssertion`, or `signer`; without it, passkey-required pairing is reported in transport status and cannot complete.
+
 The operator console is started by Compose:
 
 ```bash

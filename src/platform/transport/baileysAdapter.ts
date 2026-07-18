@@ -1,17 +1,16 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import pino from 'pino';
 import type {
   AnyMessageContent,
   BaileysEventMap,
-  BinaryNode,
   ConnectionState,
   GroupMetadata,
   WASocket,
   WAMessage,
   WAMessageKey,
-  WABrowserDescription,
   WAVersion,
   proto
 } from '@whiskeysockets/baileys';
@@ -60,10 +59,14 @@ import type {
 import { quotedMessageIdFromQuotePolicy } from './transportTypes';
 
 type BaileysModule = typeof import('@whiskeysockets/baileys');
+type BaileysSocketConfig = Parameters<BaileysModule['makeWASocket']>[0];
+type BaileysPasskeyAssertionSigner = NonNullable<BaileysSocketConfig['signPasskeyAssertion']>;
+type BaileysPairingUpdate = BaileysEventMap['pairing.update'];
 
 interface BaileysAdapterOptions {
   authPath?: string | undefined;
   importBaileys?: (() => Promise<BaileysModule>) | undefined;
+  signPasskeyAssertion?: BaileysPasskeyAssertionSigner | undefined;
 }
 
 const nativeImport = new Function('specifier', 'return import(specifier)') as <T>(specifier: string) => Promise<T>;
@@ -75,6 +78,7 @@ const BAILEYS_RESTART_REQUIRED_RECONNECT_LIMIT = 2;
 const BAILEYS_BROWSER_NAME = 'Chrome';
 
 let loadedBaileys: Promise<BaileysModule> | undefined;
+const loadedPasskeySigners = new Map<string, Promise<BaileysPasskeyAssertionSigner>>();
 
 interface PairingQrWaiter {
   resolve(): void;
@@ -85,6 +89,7 @@ interface PairingQrWaiter {
 export class BaileysAdapter implements TransportAdapter {
   private readonly authPath: string;
   private readonly importBaileys: () => Promise<BaileysModule>;
+  private readonly configuredPasskeySigner: BaileysPasskeyAssertionSigner | undefined;
   private socket: WASocket | undefined;
   private saveCreds: (() => Promise<void>) | undefined;
   private handlers: TransportEventHandlers = {};
@@ -92,6 +97,7 @@ export class BaileysAdapter implements TransportAdapter {
   private connected = false;
   private currentWid: string | undefined;
   private lastStatusMessage: string | undefined;
+  private passkeyPairingMessage: string | undefined;
   private restartRequiredReconnects = 0;
   private restartRequiredReconnecting = false;
   private pairingQrReady = false;
@@ -108,6 +114,7 @@ export class BaileysAdapter implements TransportAdapter {
   ) {
     this.authPath = options.authPath ?? config.WA_BAILEYS_AUTH_PATH ?? '';
     this.importBaileys = options.importBaileys ?? loadBaileys;
+    this.configuredPasskeySigner = options.signPasskeyAssertion;
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -122,11 +129,15 @@ export class BaileysAdapter implements TransportAdapter {
     this.saveCreds = saveCreds;
     const webVersion = await latestBaileysWebVersion(baileys);
     const browser = baileys.Browsers.ubuntu(BAILEYS_BROWSER_NAME);
+    const signPasskeyAssertion = this.configuredPasskeySigner
+      ?? await loadConfiguredBaileysPasskeySigner(this.config.WA_BAILEYS_PASSKEY_SIGNER_MODULE);
     const socket = baileys.makeWASocket({
       auth: state,
       ...(webVersion ? { version: webVersion } : {}),
       logger: pino({ level: 'silent' }),
       browser,
+      experimentalPasskeyPairing: true,
+      ...(signPasskeyAssertion ? { signPasskeyAssertion } : {}),
       printQRInTerminal: false,
       markOnlineOnConnect: false,
       syncFullHistory: false
@@ -137,6 +148,9 @@ export class BaileysAdapter implements TransportAdapter {
     });
     socket.ev.on('connection.update', (update) => {
       void this.handleConnectionUpdate(update).catch((error) => logger.warn({ error }, 'Baileys connection update failed'));
+    });
+    socket.ev.on('pairing.update', (update) => {
+      void this.handlePairingUpdate(update).catch((error) => logger.warn({ error }, 'Baileys pairing update failed'));
     });
     socket.ev.on('messages.upsert', (event) => {
       void this.handleMessagesUpsert(event).catch((error) => logger.warn({ error }, 'Baileys message event handling failed'));
@@ -163,6 +177,7 @@ export class BaileysAdapter implements TransportAdapter {
     this.ready = false;
     this.connected = false;
     this.pairingQrReady = false;
+    this.passkeyPairingMessage = undefined;
     this.rejectPairingQrWaiters(new Error('Baileys connection closed before a login QR was received.'));
     if (socket) {
       await socket.end(undefined);
@@ -172,7 +187,7 @@ export class BaileysAdapter implements TransportAdapter {
   async getTransportStatus(): Promise<TransportStatusSnapshot> {
     const message = this.ready
       ? undefined
-      : this.lastStatusMessage ?? (this.socket ? 'Baileys is not linked yet.' : 'Baileys feature provider has not started.');
+      : this.passkeyPairingMessage ?? this.lastStatusMessage ?? (this.socket ? 'Baileys is not linked yet.' : 'Baileys feature provider has not started.');
     return {
       mode: 'hybrid',
       fallbackActive: false,
@@ -195,6 +210,7 @@ export class BaileysAdapter implements TransportAdapter {
     if (!normalizedPhoneNumber) {
       throw new Error('A pairing phone number is required before requesting a Baileys pairing code.');
     }
+    this.passkeyPairingMessage = undefined;
     let socket = await this.requirePairingSocket({ clearRegisteredAuth: !this.ready });
     let code: TransportPairingCode;
     const shouldShowNotification = showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION ?? true;
@@ -652,15 +668,18 @@ export class BaileysAdapter implements TransportAdapter {
   private async requestPairingCodeOnSocket(socket: WASocket, phoneNumber: string, showNotification: boolean): Promise<TransportPairingCode> {
     await socket.waitForSocketOpen();
     await this.waitForPairingQr();
-    const baileys = await this.importBaileys();
-    return requestAcceptedBaileysPairingCode(
-      socket,
-      baileys,
-      phoneNumber,
-      showNotification,
-      baileys.Browsers.ubuntu(BAILEYS_BROWSER_NAME),
-      this.saveCreds
-    );
+    try {
+      const code = await socket.requestPairingCode(phoneNumber, {
+        showNotification,
+        timeoutMs: BAILEYS_PAIRING_QUERY_TIMEOUT_MS
+      });
+      return acceptedPairingCode(code, 'baileys:socket.requestPairingCode');
+    } catch (error) {
+      if (isConnectionClosedError(error)) {
+        throw error;
+      }
+      throw new Error(`WhatsApp rejected Baileys pairing-code request: ${errorMessage(error)}`);
+    }
   }
 
   private async restartSocketForPairing(options: { clearRegisteredAuth?: boolean | undefined } = {}): Promise<void> {
@@ -703,6 +722,7 @@ export class BaileysAdapter implements TransportAdapter {
     if (update.connection === 'open') {
       this.connected = true;
       this.ready = true;
+      this.passkeyPairingMessage = undefined;
       this.restartRequiredReconnects = 0;
       this.restartRequiredReconnecting = false;
       this.currentWid = platformWid(this.socket?.user?.id ?? this.currentWid ?? '');
@@ -727,6 +747,14 @@ export class BaileysAdapter implements TransportAdapter {
         return;
       }
       await this.handlers.onDisconnected?.(this.lastStatusMessage);
+    }
+  }
+
+  private async handlePairingUpdate(update: BaileysPairingUpdate): Promise<void> {
+    const message = baileysPairingUpdateMessage(update);
+    this.passkeyPairingMessage = message;
+    if (update.state === 'failed') {
+      await this.handlers.onPairingCodeError?.(message);
     }
   }
 
@@ -900,100 +928,41 @@ async function loadBaileys(): Promise<BaileysModule> {
   return loadedBaileys;
 }
 
-async function requestAcceptedBaileysPairingCode(
-  socket: WASocket,
-  baileys: BaileysModule,
-  phoneNumber: string,
-  showNotification: boolean,
-  browser: WABrowserDescription,
-  saveCreds?: (() => Promise<void>) | undefined
-): Promise<TransportPairingCode> {
-  const pairingCode = baileys.bytesToCrockford(randomBytes(5));
-  const pairingEphemeralKeyPair = baileys.Curve.generateKeyPair();
-  const pairingJid = baileys.jidEncode(phoneNumber, 's.whatsapp.net');
-  Object.assign(socket.authState.creds, {
-    pairingCode,
-    pairingEphemeralKeyPair,
-    me: {
-      id: pairingJid,
-      name: '~'
-    }
-  });
-  socket.ev.emit('creds.update', socket.authState.creds);
-  await saveCreds?.();
-
-  let response: BinaryNode | undefined;
-  try {
-    response = await socket.query({
-      tag: 'iq',
-      attrs: {
-        to: baileys.S_WHATSAPP_NET,
-        type: 'set',
-        id: socket.generateMessageTag(),
-        xmlns: 'md'
-      },
-      content: [
-        {
-          tag: 'link_code_companion_reg',
-          attrs: {
-            jid: pairingJid,
-            stage: 'companion_hello',
-            should_show_push_notification: showNotification ? 'true' : 'false'
-          },
-          content: [
-            {
-              tag: 'link_code_pairing_wrapped_companion_ephemeral_pub',
-              attrs: {},
-              content: await whatsmeowStyleBaileysPairingKey(pairingEphemeralKeyPair.public, pairingCode, baileys)
-            },
-            {
-              tag: 'companion_server_auth_key_pub',
-              attrs: {},
-              content: socket.authState.creds.noiseKey.public
-            },
-            {
-              tag: 'companion_platform_id',
-              attrs: {},
-              content: baileys.getCompanionPlatformId(browser)
-            },
-            {
-              tag: 'companion_platform_display',
-              attrs: {},
-              content: `${browser[1]} (${browser[0]})`
-            },
-            {
-              tag: 'link_code_pairing_nonce',
-              attrs: {},
-              content: '0'
-            }
-          ]
-        }
-      ]
-    }, BAILEYS_PAIRING_QUERY_TIMEOUT_MS) as BinaryNode | undefined;
-  } catch (error) {
-    throw new Error(`WhatsApp rejected Baileys pairing-code request: ${errorMessage(error)}`);
+async function loadConfiguredBaileysPasskeySigner(modulePath: string | undefined): Promise<BaileysPasskeyAssertionSigner | undefined> {
+  const trimmed = modulePath?.trim();
+  if (!trimmed) {
+    return undefined;
   }
-
-  const pairingRef = baileysPairingReference(response, baileys);
-  return acceptedPairingCode(pairingCode, 'baileys:iq:link_code_companion_reg', pairingRef);
+  let loaded = loadedPasskeySigners.get(trimmed);
+  if (!loaded) {
+    loaded = nativeImport<unknown>(passkeySignerModuleSpecifier(trimmed)).then(resolvePasskeySignerExport);
+    loadedPasskeySigners.set(trimmed, loaded);
+  }
+  return loaded;
 }
 
-async function whatsmeowStyleBaileysPairingKey(
-  pairingEphemeralPublicKey: Buffer | Uint8Array | undefined,
-  pairingCode: string,
-  baileys: BaileysModule
-): Promise<Buffer> {
-  if (!pairingEphemeralPublicKey) {
-    throw new Error('Baileys auth state is missing a pairing ephemeral public key.');
+function passkeySignerModuleSpecifier(modulePath: string): string {
+  if (isAbsolute(modulePath) || modulePath.startsWith('.')) {
+    return pathToFileURL(resolve(modulePath)).href;
   }
-  if (!pairingCode) {
-    throw new Error('Baileys auth state is missing a pairing code.');
+  return modulePath;
+}
+
+function resolvePasskeySignerExport(loaded: unknown): BaileysPasskeyAssertionSigner {
+  const record = loaded && typeof loaded === 'object' ? loaded as Record<string, unknown> : undefined;
+  const candidate = typeof loaded === 'function'
+    ? loaded
+    : typeof record?.default === 'function'
+      ? record.default
+      : typeof record?.signPasskeyAssertion === 'function'
+        ? record.signPasskeyAssertion
+        : typeof record?.signer === 'function'
+          ? record.signer
+          : undefined;
+  if (!candidate) {
+    throw new Error('WA_BAILEYS_PASSKEY_SIGNER_MODULE must export a function as default, signPasskeyAssertion, or signer.');
   }
-  const salt = randomBytes(32);
-  const randomIv = randomBytes(16);
-  const key = await baileys.derivePairingCodeKey(pairingCode, salt);
-  const encryptedPubkey = baileys.aesEncryptCTR(Buffer.from(pairingEphemeralPublicKey), key, randomIv);
-  return Buffer.concat([salt, randomIv, Buffer.from(encryptedPubkey)]);
+  return candidate as BaileysPasskeyAssertionSigner;
 }
 
 async function latestBaileysWebVersion(baileys: BaileysModule): Promise<WAVersion | undefined> {
@@ -1022,22 +991,26 @@ async function latestBaileysWebVersion(baileys: BaileysModule): Promise<WAVersio
   }
 }
 
-function baileysPairingReference(response: BinaryNode | undefined, baileys: BaileysModule): string {
-  if (!response) {
-    throw new Error('WhatsApp did not acknowledge the Baileys pairing-code request.');
+function baileysPairingUpdateMessage(update: BaileysPairingUpdate): string {
+  switch (update.state) {
+    case 'challenge-received':
+      return update.challengeType === 'passkey'
+        ? `Baileys pairing received an incomplete passkey challenge: missing ${update.missingFields.join(', ') || 'required fields'}.`
+        : `Baileys pairing received an unsupported challenge${update.stage ? ` at ${update.stage}` : ''}.`;
+    case 'awaiting-passkey-verification':
+      if (!update.hasSigner) {
+        return 'Baileys pairing requires passkey verification, but WA_BAILEYS_PASSKEY_SIGNER_MODULE is not configured.';
+      }
+      return 'Baileys pairing is waiting for passkey verification.';
+    case 'passkey-prologue-sent':
+      return 'Baileys passkey prologue was sent; waiting for WhatsApp verification.';
+    case 'passkey-verification-code':
+      return `Baileys passkey verification code ${update.code} is waiting for operator confirmation.`;
+    case 'verification-complete':
+      return 'Baileys passkey verification completed; waiting for WhatsApp to finish linking.';
+    case 'failed':
+      return `Baileys passkey pairing failed: ${errorMessage(update.error)}`;
   }
-  const registration = baileys.getBinaryNodeChild(response, 'link_code_companion_reg');
-  const referenceNode = registration ? baileys.getBinaryNodeChild(registration, 'link_code_pairing_ref') : undefined;
-  const reference = referenceNode?.content;
-  const referenceText = typeof reference === 'string'
-    ? reference
-    : reference instanceof Uint8Array
-      ? Buffer.from(reference).toString('utf8')
-      : '';
-  if (!referenceText) {
-    throw new Error('WhatsApp did not acknowledge the Baileys pairing-code request with a pairing reference.');
-  }
-  return referenceText;
 }
 
 function normalizeBaileysMessage(message: WAMessage, currentBotWid: string | undefined): NormalizedMessage {
