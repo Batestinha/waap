@@ -32,6 +32,8 @@ import { isTransportProviderUnavailableError } from './transportErrors';
 import { logger } from '../logging/logger';
 import { acknowledgedPairingCodeValue } from './pairingCode';
 
+const COMMUNITY_LINK_PROVIDER_TIMEOUT_MS = 30_000;
+
 export type TransportProviderEventMode = 'full' | 'silent';
 
 export interface TransportProviderBinding {
@@ -346,7 +348,11 @@ class TransportRouterCore {
     for (const provider of providers) {
       const index = this.providers.indexOf(provider);
       try {
-        await this.invokeProviderMethod<void>(provider, index, methodName, args);
+        await withTimeout(
+          this.invokeProviderMethod<void>(provider, index, methodName, args),
+          COMMUNITY_LINK_PROVIDER_TIMEOUT_MS,
+          `WhatsApp community link operation timed out on provider ${provider.id}.`
+        );
       } catch (error) {
         if (isTransportProviderUnavailableError(error)) {
           unavailableError = error;
@@ -928,4 +934,23 @@ function communityLinkVerificationMessage(
 
 async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+        if (typeof timer === 'object' && typeof timer.unref === 'function') {
+          timer.unref();
+        }
+      })
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
 }
