@@ -14,6 +14,7 @@ import type {
   GroupCapabilities
 } from '../../transport/transportTypes';
 import type { PluginEventSubscription } from '../manifest';
+import type { PluginServiceRegistryProvider } from '../pluginServices';
 import { PrismaPluginDataStore, type PluginDataStore } from '../manager/pluginDataStore';
 import type { PluginManager } from '../manager/pluginManager';
 import type {
@@ -95,6 +96,7 @@ export interface PluginEventDispatcherDeps {
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
   databaseRegistryFactory?: ((plugin: BotPlugin) => PluginDatabaseRegistry | undefined) | undefined;
+  services?: PluginServiceRegistryProvider | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   pollVotesFor?: ((pollWaMsgId: string) => Promise<PollVoteUpdate[]>) | undefined;
   resolvePrivateRecipient?: ((wid: string) => Promise<PrivateRecipientResolution>) | undefined;
@@ -494,6 +496,7 @@ export class PluginEventDispatcher {
       ephemeralStore: this.deps.ephemeralStoreFactory?.(pluginId) ?? new MemoryPluginEphemeralStore(pluginId),
       ...(this.deps.mediaStoreFactory ? { mediaStore: this.deps.mediaStoreFactory(pluginId) } : {}),
       ...(databases ? { databases } : {}),
+      ...(this.deps.services ? { services: this.deps.services.forPlugin(pluginId) } : {}),
       queue: this.deps.queue,
       i18n: this.deps.i18n,
       ...(this.deps.flowEngine ? { flowEngine: this.deps.flowEngine } : {}),

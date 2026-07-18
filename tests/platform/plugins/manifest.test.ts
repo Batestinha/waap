@@ -16,7 +16,36 @@ describe('plugin manifest v0.2 validation', () => {
 
   it('rejects plugins with neither commands nor event subscriptions', () => {
     expect(() => validatePluginManifest(manifest({ commands: [] })))
-      .toThrow('must declare at least one command or event subscription');
+      .toThrow('must declare at least one command, event subscription, or service');
+  });
+
+  it('accepts service-only plugins', () => {
+    expect(() => validatePluginManifest(manifest({
+      commands: [],
+      services: [{
+        serviceId: 'test.plugin.v1',
+        methods: [{
+          name: 'status',
+          access: 'read'
+        }]
+      }]
+    }))).not.toThrow();
+  });
+
+  it('rejects malformed service declarations', () => {
+    expect(() => validatePluginManifest(manifest({
+      services: [{
+        serviceId: 'test.plugin',
+        methods: [{ name: 'status', access: 'read' }]
+      }]
+    }))).toThrow('Invalid serviceId');
+
+    expect(() => validatePluginManifest(manifest({
+      services: [{
+        serviceId: 'test.plugin.v1',
+        methods: []
+      }]
+    }))).toThrow('must declare at least one method');
   });
 
   it('requires cancellation declarations and rejects reserved cancel commands', () => {

@@ -65,6 +65,7 @@ import { nativeControlById, nativeControlByRuntimeActionId, nativeControlStates,
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
+import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createRedisPluginEphemeralStoreFactory } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { migrateRuntimePluginDatabases } from '../../platform/pluginRuntime/runtime/pluginStartupMigrations';
@@ -115,7 +116,7 @@ import {
   parseSendGroupHistoryConfig
 } from '../../plugins/official/send-group-history/config';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
-import type { PluginCancellationRegistration, PluginCommandContext } from '../../platform/pluginRuntime/types';
+import type { PluginCancellationRegistration, PluginCommandContext, PluginServiceRegistrationContext } from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
@@ -227,6 +228,7 @@ async function main(): Promise<void> {
     new PrismaAuditLogger(prisma),
     { ...pluginManagerOptionsFromConfig(config), runtimeBindingId: config.RUNTIME_BINDING_ID }
   );
+  const pluginPolicy = new PolicyEngine(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
   const doasPublishPoll = (input: Parameters<typeof publishDoasPoll>[1]) =>
     publishDoasPoll({
@@ -328,6 +330,12 @@ async function main(): Promise<void> {
         logger
       })
     : undefined;
+  const pluginServiceRegistry = new PluginServiceRegistry({
+    pluginManager,
+    audit: new PrismaAuditLogger(prisma),
+    logger,
+    explainPermission: (input) => pluginPolicy.explain(input)
+  });
   const assistantPlatformContext = async () => {
     const [
       jobCounts,
@@ -447,6 +455,7 @@ async function main(): Promise<void> {
     ephemeralStoreFactory: pluginEphemeralStores.create,
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     databaseRegistryFactory: databaseRegistryFor,
+    services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
@@ -461,7 +470,6 @@ async function main(): Promise<void> {
   const knownAccounts = new KnownAccountService(prisma, undefined, undefined, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const messageLedger = new MessageLedger(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const accountRouting = new WhatsAppAccountRoutingService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
-  const pluginPolicy = new PolicyEngine(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   let currentBotWid: string | undefined;
   let currentBotWids: string[] | undefined;
   const resolveCurrentBotWids = async (botWid: string): Promise<string[]> => {
@@ -1244,6 +1252,7 @@ async function main(): Promise<void> {
       ephemeralStore: pluginEphemeralStores.create(pluginId),
       mediaStore: pluginMediaStore.forPlugin(pluginId),
       ...(databases ? { databases } : {}),
+      services: pluginServiceRegistry.forPlugin(pluginId),
       configFor: async (scopeId: string, actorWid?: string | undefined) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
       enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
       catalog: {
@@ -1361,6 +1370,72 @@ async function main(): Promise<void> {
       })
     };
   };
+  const pluginServiceRegistrationContextFor = (plugin: (typeof loadedPlugins)[number]): PluginServiceRegistrationContext => {
+    const pluginId = plugin.manifest.pluginId;
+    const dataStore = new PrismaPluginDataStore(pluginId, prisma);
+    const databases = databaseRegistryFor(plugin);
+    return {
+      pluginId,
+      manifest: plugin.manifest,
+      config,
+      logger: logger.child({ pluginId }),
+      audit: new PrismaAuditLogger(prisma),
+      dataStore,
+      ephemeralStore: pluginEphemeralStores.create(pluginId),
+      mediaStore: pluginMediaStore.forPlugin(pluginId),
+      ...(databases ? { databases } : {}),
+      services: pluginServiceRegistry.forPlugin(pluginId),
+      queue,
+      i18n,
+      configFor: async (scopeId: string, actorWid?: string | undefined) =>
+        (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
+      enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
+      setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
+        const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
+        await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
+      },
+      catalog: {
+        listManifests: () => loadedPluginManifests,
+        enabledFor: (candidatePluginId: string, scopeId: string) => pluginManager.isEnabled(candidatePluginId, scopeId),
+        configFor: async (candidatePluginId: string, scopeId: string, actorWid?: string | undefined) =>
+          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
+      },
+      botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
+      getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
+      protectedWidsForActions: async () => {
+        const [ownerWid, subowners] = await Promise.all([
+          ownerManager.getOwnerWid(),
+          subownerManager.listSubowners()
+        ]);
+        return [...new Set([
+          ...(ownerWid ? [ownerWid] : []),
+          ...subowners.map((subowner) => subowner.wid)
+        ])];
+      },
+      pollVotesFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
+      communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
+      communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+      communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
+      isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
+      ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
+      createGroup: pluginCommunityOperations.createGroup,
+      registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
+      detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
+      removeParticipant: pluginCommunityOperations.removeParticipant,
+      leaveGroup: pluginCommunityOperations.leaveGroup,
+      dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
+      getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
+      explainPermission: (input) => pluginPolicy.explain(input),
+      platform: {
+        transport,
+        communityOperations: pluginCommunityOperations
+      }
+    };
+  };
+  for (const plugin of loadedPlugins) {
+    pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
+  }
   officialEventsAdopt = async (body: unknown): Promise<unknown> => {
     const parsed = runtimeActionSchemas.officialEventsAdopt.parse(body);
     const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);

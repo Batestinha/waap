@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { BotPlugin } from '../types';
 import type { PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginKind, PluginManifest } from '../manifest';
 import { PLUGIN_CANCELLATION_MODES, PLUGIN_CANCELLATION_SCOPES, PLUGIN_EVENT_SUBSCRIPTIONS } from '../manifest';
+import { PLUGIN_SERVICE_ACCESS, PLUGIN_SERVICE_ID_PATTERN, PLUGIN_SERVICE_METHOD_PATTERN } from '../pluginServices';
 import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
@@ -99,6 +100,32 @@ export const pluginDatabaseManifestSchema: z.ZodType<PluginDatabaseManifest> = z
   migrations: pluginEntrypointSchema
 });
 
+const pluginServiceMethodSchema = z.object({
+  name: z.string().regex(PLUGIN_SERVICE_METHOD_PATTERN, 'Invalid service method'),
+  access: z.enum(PLUGIN_SERVICE_ACCESS),
+  description: z.string().min(1).max(1000).optional(),
+  requiredPermissions: z.array(z.string().min(1)).default([]),
+  timeoutMs: z.number().int().min(1).max(300000).optional()
+}).strict();
+
+const pluginServiceDeclarationSchema = z.object({
+  serviceId: z.string().regex(PLUGIN_SERVICE_ID_PATTERN, 'Invalid service id'),
+  description: z.string().min(1).max(1000).optional(),
+  methods: z.array(pluginServiceMethodSchema).min(1)
+}).strict().superRefine((service, ctx) => {
+  const methodNames = new Set<string>();
+  for (const [index, method] of service.methods.entries()) {
+    if (methodNames.has(method.name)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate service method ${method.name}`,
+        path: ['methods', index, 'name']
+      });
+    }
+    methodNames.add(method.name);
+  }
+});
+
 export const pluginPackageManifestSchema = z.object({
   schemaVersion: z.literal(1),
   pluginId: pluginIdSchema,
@@ -117,6 +144,7 @@ export const pluginPackageManifestSchema = z.object({
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
   cancellation: pluginCancellationManifestSchema,
+  services: z.array(pluginServiceDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   dataVersion: z.string().min(1).optional(),
@@ -128,10 +156,10 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
-  if (manifest.commands.length === 0 && manifest.eventSubscriptions.length === 0) {
+  if (manifest.commands.length === 0 && manifest.eventSubscriptions.length === 0 && manifest.services.length === 0) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Plugin package must declare at least one command or event subscription',
+      message: 'Plugin package must declare at least one command, event subscription, or service',
       path: ['commands']
     });
   }
@@ -164,6 +192,17 @@ export const pluginPackageManifestSchema = z.object({
       });
     }
     databaseNames.add(database.name);
+  }
+  const serviceIds = new Set<string>();
+  for (const [index, service] of manifest.services.entries()) {
+    if (serviceIds.has(service.serviceId)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate service ${service.serviceId}`,
+        path: ['services', index, 'serviceId']
+      });
+    }
+    serviceIds.add(service.serviceId);
   }
   for (const [workflowIndex, workflow] of (manifest.assistant?.workflows ?? []).entries()) {
     for (const [commandIndex, command] of workflow.commands.entries()) {
@@ -241,6 +280,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     dangerousActions: packageManifest.dangerousActions,
     backgroundJobs: packageManifest.backgroundJobs,
     cancellation: packageManifest.cancellation,
+    services: packageManifest.services,
     dependencies: packageManifest.dependencies,
     databases: packageManifest.databases,
     dataVersion: packageManifest.dataVersion,
@@ -278,6 +318,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
   compareArray('backgroundJobs', runtimeManifest.backgroundJobs, packageManifest.backgroundJobs);
   compareJson('cancellation', normalizeCancellationManifest(runtimeManifest.cancellation), packageManifest.cancellation);
+  compareJson('services', runtimeManifest.services ?? [], packageManifest.services);
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');

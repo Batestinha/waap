@@ -2,6 +2,13 @@ import type { z } from 'zod';
 import type { MessageCatalog } from '../i18n';
 import { isSemver, isSemverRange } from './semver';
 import { reservedCoreCommandNamespace } from '../commands/reservedCommands';
+import {
+  PLUGIN_SERVICE_ACCESS,
+  PLUGIN_SERVICE_ID_PATTERN,
+  PLUGIN_SERVICE_METHOD_PATTERN,
+  pluginServiceMethodKey,
+  type PluginServiceDeclaration
+} from './pluginServices';
 
 export type PluginKind = 'managed_group';
 
@@ -90,6 +97,7 @@ export interface PluginManifest {
   dangerousActions: string[];
   backgroundJobs: string[];
   cancellation: PluginCancellationManifest;
+  services?: PluginServiceDeclaration[] | undefined;
   dependencies?: PluginDependency[] | undefined;
   databases?: PluginDatabaseManifest[] | undefined;
   package?: PluginPackageMetadata | undefined;
@@ -116,8 +124,8 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
       throw new Error(`Invalid event subscription for ${manifest.pluginId}: ${String(subscription)}`);
     }
   }
-  if (manifest.commands.length === 0 && eventSubscriptions.length === 0) {
-    throw new Error(`Plugin ${manifest.pluginId} must declare at least one command or event subscription.`);
+  if (manifest.commands.length === 0 && eventSubscriptions.length === 0 && (manifest.services ?? []).length === 0) {
+    throw new Error(`Plugin ${manifest.pluginId} must declare at least one command, event subscription, or service.`);
   }
   for (const command of manifest.commands) {
     const reserved = reservedCoreCommandNamespace(command);
@@ -139,6 +147,7 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
       throw new Error(`Invalid dependency range for ${manifest.pluginId}: ${dependency.pluginId}@${dependency.versionRange}`);
     }
   }
+  validateServiceDeclarations(manifest);
   const databaseNames = new Set<string>();
   for (const database of manifest.databases ?? []) {
     if (!/^[a-z][a-z0-9_-]*$/.test(database.name)) {
@@ -215,6 +224,39 @@ function validateCancellationManifest(manifest: PluginManifest): void {
     for (const command of workflow.commands ?? []) {
       if (!manifest.commands.includes(command)) {
         throw new Error(`Plugin ${manifest.pluginId} cancellation workflow ${workflow.id} references undeclared command ${command}.`);
+      }
+    }
+  }
+}
+
+function validateServiceDeclarations(manifest: PluginManifest): void {
+  const serviceIds = new Set<string>();
+  const methodKeys = new Set<string>();
+  for (const service of manifest.services ?? []) {
+    if (!PLUGIN_SERVICE_ID_PATTERN.test(service.serviceId)) {
+      throw new Error(`Invalid serviceId for ${manifest.pluginId}: ${service.serviceId}`);
+    }
+    if (serviceIds.has(service.serviceId)) {
+      throw new Error(`Duplicate serviceId for ${manifest.pluginId}: ${service.serviceId}`);
+    }
+    serviceIds.add(service.serviceId);
+    if (service.methods.length === 0) {
+      throw new Error(`Plugin service ${service.serviceId} must declare at least one method.`);
+    }
+    for (const method of service.methods) {
+      if (!PLUGIN_SERVICE_METHOD_PATTERN.test(method.name)) {
+        throw new Error(`Invalid service method for ${manifest.pluginId}: ${service.serviceId}.${method.name}`);
+      }
+      if (!(PLUGIN_SERVICE_ACCESS as readonly string[]).includes(method.access)) {
+        throw new Error(`Invalid service method access for ${manifest.pluginId}: ${service.serviceId}.${method.name}`);
+      }
+      const methodKey = pluginServiceMethodKey(service.serviceId, method.name);
+      if (methodKeys.has(methodKey)) {
+        throw new Error(`Duplicate service method for ${manifest.pluginId}: ${service.serviceId}.${method.name}`);
+      }
+      methodKeys.add(methodKey);
+      if (method.timeoutMs !== undefined && (!Number.isInteger(method.timeoutMs) || method.timeoutMs < 1)) {
+        throw new Error(`Invalid service method timeout for ${manifest.pluginId}: ${service.serviceId}.${method.name}`);
       }
     }
   }

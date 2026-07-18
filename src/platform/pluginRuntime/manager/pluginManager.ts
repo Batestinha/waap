@@ -1912,6 +1912,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,
     cancellation: manifest.cancellation,
+    services: manifest.services ?? [],
     dependencies: manifest.dependencies ?? [],
     databases: manifest.databases ?? [],
     ...(manifest.assistant ? { assistant: manifest.assistant } : {}),

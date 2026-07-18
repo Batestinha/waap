@@ -7,6 +7,7 @@ import type {
   ChatArchiveReplayResult
 } from '../../chatArchive';
 import type { AppConfig } from '../../config/runtimeConfig';
+import type { PluginServiceCaller } from '../pluginServices';
 import type { DismantleManagedGroupStep } from '../../governance/groups/groupLifecycle';
 import type { MessageActor } from '../../identity/messageActor';
 import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
@@ -107,6 +108,7 @@ export interface PluginRuntimeContext {
   ephemeralStore: PluginEphemeralStore;
   mediaStore?: PluginMediaStore | undefined;
   databases?: PluginDatabaseRegistry | undefined;
+  services?: PluginServiceCaller | undefined;
   queue: BotJobQueue;
   i18n: I18nService;
   flowEngine?: FlowEngine | undefined;

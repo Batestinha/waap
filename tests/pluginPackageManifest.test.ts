@@ -172,6 +172,46 @@ describe('plugin package manifest', () => {
     }))).toThrow();
   });
 
+  it('validates service declarations without importing plugin code', () => {
+    const parsed = pluginPackageManifestSchema.parse(packageManifest({
+      commands: [],
+      services: [{
+        serviceId: 'vendor.plugin.v1',
+        description: 'Vendor plugin API.',
+        methods: [{
+          name: 'status',
+          access: 'read',
+          description: 'Read plugin status.'
+        }, {
+          name: 'mutate',
+          access: 'mutation',
+          requiredPermissions: ['plugin.configure'],
+          timeoutMs: 5000
+        }]
+      }]
+    }));
+
+    expect(parsed.services).toEqual([expect.objectContaining({
+      serviceId: 'vendor.plugin.v1',
+      methods: [
+        expect.objectContaining({ name: 'status', access: 'read' }),
+        expect.objectContaining({ name: 'mutate', access: 'mutation', requiredPermissions: ['plugin.configure'] })
+      ]
+    })]);
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      services: [{ serviceId: 'vendor.plugin', methods: [{ name: 'status', access: 'read' }] }]
+    }))).toThrow('Invalid service id');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      services: [{
+        serviceId: 'vendor.plugin.v1',
+        methods: [
+          { name: 'status', access: 'read' },
+          { name: 'status', access: 'read' }
+        ]
+      }]
+    }))).toThrow('Duplicate service method');
+  });
+
   it('verifies runtime manifest fields against safe package metadata', () => {
     const safe = pluginPackageManifestSchema.parse(packageManifest());
     const runtime = {
@@ -190,6 +230,7 @@ describe('plugin package manifest', () => {
       dangerousActions: safe.dangerousActions,
       backgroundJobs: safe.backgroundJobs,
       cancellation: safe.cancellation,
+      services: safe.services,
       dependencies: safe.dependencies,
       databases: safe.databases,
       dataVersion: safe.dataVersion

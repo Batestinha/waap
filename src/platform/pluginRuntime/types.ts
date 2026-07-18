@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type { Logger } from 'pino';
+import type { AuditLogger } from '../audit/auditLog';
 import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../chatArchive';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { DismantleManagedGroupResult, DismantleManagedGroupStep } from '../governance/groups/groupLifecycle';
@@ -15,16 +16,18 @@ import type {
   GroupParticipant,
   NormalizedMessage,
   OutboundSendResult,
-  PollVoteUpdate
+  PollVoteUpdate,
+  TransportAdapter
 } from '../transport/transportTypes';
 import type { PluginManifest } from './manifest';
+import type { PluginServiceCaller, PluginServiceRegistration } from './pluginServices';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from './runtime/pluginMediaStore';
 import type { PluginDatabaseRegistry } from './runtime/pluginDatabase';
-import type { ManagedCommunitySubgroupCreationPolicy } from './runtime/pluginCommunityOperations';
+import type { ManagedCommunitySubgroupCreationPolicy, PluginCommunityOperations } from './runtime/pluginCommunityOperations';
 import type {
   AssistantChatSurface,
   AssistantConversationContext,
@@ -53,6 +56,7 @@ export interface PluginCommandContext {
   ephemeralStore?: PluginEphemeralStore | undefined;
   mediaStore?: PluginMediaStore | undefined;
   databases?: PluginDatabaseRegistry | undefined;
+  services?: PluginServiceCaller | undefined;
   configFor?(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor?(scopeId: string): Promise<boolean>;
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
@@ -172,6 +176,73 @@ export interface PluginCommandContext {
   sendAssistantStatusText?: PluginRuntimeContext['sendAssistantStatusText'] | undefined;
 }
 
+export interface PluginServiceRegistrationContext {
+  pluginId: string;
+  manifest: PluginManifest;
+  config: AppConfig;
+  logger: Logger;
+  audit: AuditLogger;
+  dataStore: PluginDataStore;
+  ephemeralStore: PluginEphemeralStore;
+  mediaStore?: PluginMediaStore | undefined;
+  databases?: PluginDatabaseRegistry | undefined;
+  queue: BotJobQueue;
+  i18n: I18nService;
+  services?: PluginServiceCaller | undefined;
+  configFor(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
+  enabledFor(scopeId: string): Promise<boolean>;
+  setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
+  catalog?: PluginRuntimeCatalog | undefined;
+  botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
+  getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
+  getCurrentBotWid?(): Promise<string | undefined>;
+  protectedWidsForActions?(): Promise<string[]>;
+  pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
+  communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
+  isCommunityChildGroup?(groupWid: string): Promise<boolean>;
+  coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
+  getGroupInviteCode?(groupWid: string): Promise<string | null>;
+  ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
+  createGroup?(input: {
+    title: string;
+    participantWids: string[];
+    parentGroupWid?: string | undefined;
+    autoSendInviteV4?: boolean | undefined;
+  }): Promise<CreatedGroup>;
+  registerManagedGroup?(input: {
+    scopeId: string;
+    chatId: string;
+    displayName?: string | undefined;
+  }): Promise<void>;
+  detachManagedGroup?(input: {
+    scopeId: string;
+    chatId: string;
+  }): Promise<void>;
+  removeParticipant?(chatId: string, participantWid: string): Promise<void>;
+  leaveGroup?(chatId: string): Promise<void>;
+  dismantleManagedGroup?(input: {
+    scopeId: string;
+    chatId: string;
+    reason?: string | undefined;
+  }): Promise<PluginGroupDismantleResult>;
+  explainPermission?(input: {
+    actorWid: string;
+    action: string;
+    scopeId: string;
+    pluginId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    requiresCurrentManagedGroupMembership?: boolean | undefined;
+    allowCurrentManagedGroupMember?: boolean | undefined;
+  }): Promise<PluginPermissionExplanation>;
+  platform: {
+    transport: Pick<TransportAdapter, 'getGroupCapabilities' | 'validatePollContent' | 'sendPoll'>;
+    communityOperations?: PluginCommunityOperations | undefined;
+  };
+}
+
 export interface PluginGroupTitleChangeIntent {
   sourcePluginId: string;
   requestedTitle: string;
@@ -235,6 +306,7 @@ export interface BotPlugin {
   registerCancellations?(context: PluginCommandContext): PluginCancellationRegistration[] | void;
   registerHooks?(context: PluginRuntimeContext): PluginRuntimeHooks | void;
   registerAssistantTools?(context: PluginCommandContext): AssistantTool[] | void;
+  registerServices?(context: PluginServiceRegistrationContext): PluginServiceRegistration[] | void;
   lifecycle?: PluginLifecycleHooks | undefined;
 }
 

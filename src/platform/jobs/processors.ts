@@ -15,6 +15,7 @@ import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecu
 import { createPluginCommunityOperations } from '../pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
+import { PluginServiceRegistry } from '../pluginRuntime/runtime/pluginServiceRegistry';
 import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
 import { migrateRuntimePluginDatabases } from '../pluginRuntime/runtime/pluginStartupMigrations';
@@ -34,6 +35,8 @@ import { I18nService } from '../i18n';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
 import { ChatArchiveService, LocalChatArchiveMediaStore } from '../chatArchive';
 import { publishDoasPoll } from '../../plugins/official/doas/service';
+import { PrismaPluginDataStore } from '../pluginRuntime/manager/pluginDataStore';
+import type { PluginServiceRegistrationContext } from '../pluginRuntime/types';
 
 async function main(): Promise<void> {
   assertContainerRuntime('Standalone worker', 'docker compose --profile worker up worker');
@@ -121,6 +124,67 @@ async function main(): Promise<void> {
         logger
       })
     : undefined;
+  const pluginServiceRegistry = new PluginServiceRegistry({
+    pluginManager,
+    audit: new PrismaAuditLogger(prisma),
+    logger,
+    explainPermission: (input) => pluginPolicy.explain(input)
+  });
+  const pluginServiceRegistrationContextFor = (plugin: (typeof pluginRuntime.plugins)[number]): PluginServiceRegistrationContext => {
+    const pluginId = plugin.manifest.pluginId;
+    const databases = databaseRegistryFor(plugin);
+    return {
+      pluginId,
+      manifest: plugin.manifest,
+      config,
+      logger: logger.child({ pluginId }),
+      audit: new PrismaAuditLogger(prisma),
+      dataStore: new PrismaPluginDataStore(pluginId, prisma),
+      ephemeralStore: pluginEphemeralStores.create(pluginId),
+      mediaStore: pluginMediaStore.forPlugin(pluginId),
+      ...(databases ? { databases } : {}),
+      services: pluginServiceRegistry.forPlugin(pluginId),
+      queue,
+      i18n,
+      configFor: async (scopeId: string, actorWid?: string | undefined) =>
+        (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
+      enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
+      setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
+        const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
+        await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
+      },
+      catalog: {
+        listManifests: () => pluginRuntime.plugins.map((candidate) => candidate.manifest),
+        enabledFor: (candidatePluginId: string, scopeId: string) => pluginManager.isEnabled(candidatePluginId, scopeId),
+        configFor: async (candidatePluginId: string, scopeId: string, actorWid?: string | undefined) =>
+          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
+      },
+      botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
+      getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
+      pollVotesFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
+      communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
+      communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+      communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
+      isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
+      ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
+      createGroup: pluginCommunityOperations.createGroup,
+      registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
+      detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
+      removeParticipant: pluginCommunityOperations.removeParticipant,
+      leaveGroup: pluginCommunityOperations.leaveGroup,
+      dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
+      getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
+      explainPermission: (input) => pluginPolicy.explain(input),
+      platform: {
+        transport,
+        communityOperations: pluginCommunityOperations
+      }
+    };
+  };
+  for (const plugin of pluginRuntime.plugins) {
+    pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
+  }
   const pluginEvents = new PluginEventDispatcher({
     plugins: pluginRuntime.plugins,
     config,
@@ -141,6 +205,7 @@ async function main(): Promise<void> {
     ephemeralStoreFactory: pluginEphemeralStores.create,
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     databaseRegistryFactory: databaseRegistryFor,
+    services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
