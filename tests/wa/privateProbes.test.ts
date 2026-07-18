@@ -238,6 +238,71 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('sets community member and group creation permissions through explicit probes', async () => {
+    const chat = { id: 'community@g.us' };
+    const getChat = vi.fn(async () => chat);
+    const setGroupProperty = vi.fn(async () => undefined);
+
+    await withPageGlobals({
+      WWebJS: { getChat },
+      require: (moduleName: string) => {
+        if (moduleName === 'WAWebSetPropertyGroupAction') {
+          return { setGroupProperty };
+        }
+        throw new Error('missing ' + moduleName);
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'community.memberAddPermission.set')).resolves.toMatchObject({
+        status: 'available'
+      });
+      await expect(executePrivateProbe<boolean>(fakePage(), 'community.memberAddPermission.set', {
+        communityJid: 'community@g.us',
+        enabled: true
+      })).resolves.toBe(true);
+      await expect(executePrivateProbe<boolean>(fakePage(), 'community.groupCreatePermission.set', {
+        communityJid: 'community@g.us',
+        enabled: false
+      })).resolves.toBe(true);
+    });
+
+    expect(getChat).toHaveBeenCalledWith('community@g.us', { getAsModel: false });
+    expect(setGroupProperty).toHaveBeenNthCalledWith(1, chat, 'member_add_mode', 'all_member_add');
+    expect(setGroupProperty).toHaveBeenNthCalledWith(2, chat, 'allow_non_admin_sub_group_creation', false);
+  });
+
+  it('deactivates communities through the WhatsApp community iq fallback', async () => {
+    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
+    const wap = {
+      generateId: () => 'iq-1',
+      wap: (tag: string, attrs: Record<string, unknown>, content: unknown[] = []) => ({ tag, attrs, content })
+    };
+
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        if (moduleName === 'WAWap') return wap;
+        if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+        throw new Error('missing ' + moduleName);
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'community.deactivate')).resolves.toMatchObject({
+        status: 'available'
+      });
+      await expect(executePrivateProbe(fakePage(), 'community.deactivate', {
+        communityJid: 'community@g.us'
+      })).resolves.toBeNull();
+    });
+
+    expect(deprecatedCastStanza).toHaveBeenCalledWith({
+      tag: 'iq',
+      attrs: { id: 'iq-1', to: '@g.us', type: 'set', xmlns: 'w:g2' },
+      content: [{
+        tag: 'leave',
+        attrs: {},
+        content: [{ tag: 'community', attrs: { id: 'community@g.us' }, content: [] }]
+      }]
+    });
+  });
+
   it('creates groups through the private create-group probe', async () => {
     const createWid = (wid: string) => {
       const [user, server] = wid.split('@');

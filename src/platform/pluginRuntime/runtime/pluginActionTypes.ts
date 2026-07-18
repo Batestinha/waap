@@ -235,7 +235,7 @@ export type PluginAction =
       reason: string;
     }
   | {
-      type: 'community.setGroupAddEveryoneAllowed';
+      type: 'community.setGroupCreateEveryoneAllowed';
       communityWid: string;
       enabled: boolean;
       reason: string;
@@ -301,7 +301,7 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'group.create',
   'community.create',
   'community.createChildGroup',
-  'community.setGroupAddEveryoneAllowed',
+  'community.setGroupCreateEveryoneAllowed',
   'group.dismantle',
   'community.dismantle',
   'chat.delete'
@@ -343,7 +343,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'group.create',
   'community.create',
   'community.createChildGroup',
-  'community.setGroupAddEveryoneAllowed',
+  'community.setGroupCreateEveryoneAllowed',
   'group.dismantle',
   'community.dismantle',
   'chat.delete',

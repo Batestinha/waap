@@ -586,7 +586,7 @@ describe('PluginActionExecutor', () => {
       'group.create',
       'community.create',
       'community.createChildGroup',
-      'community.setGroupAddEveryoneAllowed',
+      'community.setGroupCreateEveryoneAllowed',
       'chat.delete'
     ];
 
@@ -624,7 +624,7 @@ describe('PluginActionExecutor', () => {
           autoSendInviteV4: true,
           reason: 'child'
         },
-        { type: 'community.setGroupAddEveryoneAllowed', communityWid: 'community@g.us', enabled: true, reason: 'setting' },
+        { type: 'community.setGroupCreateEveryoneAllowed', communityWid: 'community@g.us', enabled: true, reason: 'setting' },
         { type: 'chat.delete', chatId: 'group@g.us', reason: 'cleanup' }
       ]
     });
@@ -644,7 +644,7 @@ describe('PluginActionExecutor', () => {
       { chatId: 'group@g.us', kind: 'setGroupReportToAdminMode', payload: { enabled: false } },
       { chatId: 'group@g.us', kind: 'setGroupPicture', payload: { filename: 'group.png', mimeType: 'image/png' } },
       { chatId: 'group@g.us', kind: 'deleteGroupPicture', payload: {} },
-      { chatId: 'community@g.us', kind: 'setCommunityGroupAddEveryoneAllowed', payload: { enabled: true } },
+      { chatId: 'community@g.us', kind: 'setCommunityGroupCreateEveryoneAllowed', payload: { enabled: true } },
       { chatId: 'group@g.us', kind: 'deleteChat', payload: {} }
     ]));
     expect(transport.sentMessages).toEqual(expect.arrayContaining([

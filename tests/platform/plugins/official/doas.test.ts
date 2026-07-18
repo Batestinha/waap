@@ -215,12 +215,12 @@ describe('official.doas', () => {
         reason: 'doas create-child-group'
       }]
     });
-    await expect(harness.run('/doas community-group-add everyone --confirm')).resolves.toMatchObject({
+    await expect(harness.run('/doas community-group-create everyone --confirm')).resolves.toMatchObject({
       pluginActions: [{
-        type: 'community.setGroupAddEveryoneAllowed',
+        type: 'community.setGroupCreateEveryoneAllowed',
         communityWid: 'group@g.us',
         enabled: true,
-        reason: 'doas community-group-add'
+        reason: 'doas community-group-create'
       }]
     });
     await expect(harness.run('/doas delete-chat --confirm')).resolves.toMatchObject({

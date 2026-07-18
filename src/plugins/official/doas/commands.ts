@@ -54,7 +54,7 @@ const DOAS_ACTIONS = [
   'delete-chat',
   'create-community',
   'create-child-group',
-  'community-group-add',
+  'community-group-create',
   'dismantle-group',
   'dismantle-community'
 ] as const satisfies readonly DoasActionName[];
@@ -69,7 +69,7 @@ const PRIVACY_ACTIONS = new Set<DoasActionName>(['report-to-admin']);
 const MEDIA_PROFILE_ACTIONS = new Set<DoasActionName>(['picture', 'picture-clear']);
 const COMMUNITY_ACTIONS = new Set<DoasActionName>([
   'unlink-community',
-  'community-group-add',
+  'community-group-create',
   'dismantle-community'
 ]);
 const ADMIN_LIFECYCLE_ACTIONS = new Set<DoasActionName>(['leave', 'dismantle-group', 'delete-chat']);
@@ -250,7 +250,7 @@ function doasCommand(permission: string, input: {
     help: {
       familyKey: 'official.doas.help.family',
       descriptionKey: 'official.doas.help.command',
-      usage: '/doas status|lock|unlock|delete|pin|unpin|send|send-media|send-document|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-add|dismantle-group|dismantle-community'
+      usage: '/doas status|lock|unlock|delete|pin|unpin|send|send-media|send-document|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-create|dismantle-group|dismantle-community'
     }
   };
 }
@@ -289,7 +289,7 @@ function permissionForAction(actionName: DoasActionName): string {
   if (actionName === 'create-community' || actionName === 'create-child-group') {
     return DOAS_PERMISSIONS.communityCreate;
   }
-  if (actionName === 'community-group-add') {
+  if (actionName === 'community-group-create') {
     return DOAS_PERMISSIONS.communitySettings;
   }
   if (actionName === 'delete-chat') {
@@ -475,8 +475,8 @@ function actionInputFor(
   if (actionName === 'join-approval' || actionName === 'report-to-admin') {
     return booleanValueInput(args, onOffValue(args[0]));
   }
-  if (actionName === 'community-group-add') {
-    return booleanValueInput(args, communityGroupAddValue(args[0]));
+  if (actionName === 'community-group-create') {
+    return booleanValueInput(args, communityGroupCreateValue(args[0]));
   }
   if (actionName === 'disappearing') {
     const durationSeconds = disappearingDurationSeconds(args[0]);
@@ -588,7 +588,7 @@ function memberAddPermissionValue(value: string | undefined): boolean | undefine
   return undefined;
 }
 
-function communityGroupAddValue(value: string | undefined): boolean | undefined {
+function communityGroupCreateValue(value: string | undefined): boolean | undefined {
   const normalized = normalizeValue(value);
   if (normalized === 'everyone' || normalized === 'all' || normalized === 'all_members') {
     return true;

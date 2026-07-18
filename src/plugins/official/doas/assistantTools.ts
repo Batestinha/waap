@@ -27,7 +27,7 @@ const groupActionSchema = z.enum([
   'unlink-community',
   'leave',
   'delete-chat',
-  'community-group-add',
+  'community-group-create',
   'dismantle-group',
   'dismantle-community',
   'subject',
@@ -40,7 +40,7 @@ const destructiveBotTargetParticipantActions = new Set<z.infer<typeof participan
 ]);
 const groupToolFanoutUnsupportedActions = new Set<z.infer<typeof groupActionSchema>>([
   'delete-chat',
-  'community-group-add',
+  'community-group-create',
   'dismantle-community'
 ]);
 
@@ -635,7 +635,7 @@ function permissionForGroupAction(action: z.infer<typeof groupActionSchema>): st
   switch (action) {
     case 'delete-chat':
       return DOAS_PERMISSIONS.chatDelete;
-    case 'community-group-add':
+    case 'community-group-create':
       return DOAS_PERMISSIONS.communitySettings;
     case 'disappearing':
       return DOAS_PERMISSIONS.retention;
@@ -704,8 +704,8 @@ function groupAction(input: GroupExecuteInput, groupWid: string, parentCommunity
       return { type: 'group.leave', groupWid, reason };
     case 'delete-chat':
       return { type: 'chat.delete', chatId: groupWid, reason };
-    case 'community-group-add':
-      return { type: 'community.setGroupAddEveryoneAllowed', communityWid: groupWid, enabled: input.enabled!, reason };
+    case 'community-group-create':
+      return { type: 'community.setGroupCreateEveryoneAllowed', communityWid: groupWid, enabled: input.enabled!, reason };
     case 'dismantle-group':
       return { type: 'group.dismantle', groupWid, reason };
     case 'dismantle-community':
@@ -726,7 +726,7 @@ function booleanGroupAction(action: z.infer<typeof groupActionSchema>): boolean 
   return action === 'member-add' ||
     action === 'join-approval' ||
     action === 'report-to-admin' ||
-    action === 'community-group-add';
+    action === 'community-group-create';
 }
 
 function previewContent(toolContext: AssistantToolContext, selection: ParticipantSelection[], warnings: string[]): PreviewOutput {

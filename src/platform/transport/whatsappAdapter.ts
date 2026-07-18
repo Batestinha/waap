@@ -1004,8 +1004,15 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     };
   }
 
-  deactivateCommunity(_chatId: string): Promise<void> {
-    return Promise.reject(new Error('WhatsApp Web transport does not support deactivateCommunity yet.'));
+  async deactivateCommunity(chatId: string): Promise<void> {
+    assertGroupJid(chatId, 'chatId');
+    await this.executePrivateProbe<null>('community.deactivate', { communityJid: chatId });
+    if (await this.verifyCommunityDeactivated(chatId)) {
+      this.notePrivateProbeVerified('community.deactivate');
+      return;
+    }
+    this.notePrivateProbeError('community.deactivate', 'Community deactivate verification failed.');
+    throw new Error('WhatsApp community deactivate verification failed: community metadata still reports an active community.');
   }
 
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
@@ -1249,8 +1256,15 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     );
   }
 
-  async setCommunityGroupAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
-    await this.setVerifiedGroupProperty(chatId, ['allow_non_admin_sub_group_creation'], enabled, (raw) =>
+  async setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    await this.setVerifiedCommunityProperty('community.memberAddPermission.set', chatId, enabled, (raw) =>
+      raw.memberAddMode === (enabled ? 'all_member_add' : 'admin_add') ||
+      booleanLike(raw.memberAddMode) === enabled
+    );
+  }
+
+  async setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    await this.setVerifiedCommunityProperty('community.groupCreatePermission.set', chatId, enabled, (raw) =>
       booleanLike(raw.allowNonAdminSubGroupCreation) === enabled
     );
   }
@@ -1911,6 +1925,56 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         actualRemoteChatId
       });
     }
+  }
+
+  private async setVerifiedCommunityProperty(
+    probeId: PrivateProbeId,
+    chatId: string,
+    enabled: boolean,
+    verify: (raw: Record<string, unknown>) => boolean
+  ): Promise<void> {
+    assertGroupJid(chatId, 'chatId');
+    try {
+      const success = await this.executePrivateProbe<boolean>(probeId, {
+        communityJid: chatId,
+        enabled
+      });
+      if (success !== true) {
+        throw new Error('WhatsApp rejected the community property update.');
+      }
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        if (attempt > 0) {
+          await sleep(500);
+        }
+        const snapshot = await this.getGroupMetadataSnapshot(chatId);
+        const raw = isRecord(snapshot.raw) ? snapshot.raw : {};
+        if (verify(raw)) {
+          this.notePrivateProbeVerified(probeId);
+          return;
+        }
+      }
+      throw new Error('metadata did not change');
+    } catch (error) {
+      this.recordRawError(probeId, error, { chatId, enabled });
+      this.notePrivateProbeError(probeId, errorMessage(error));
+      throw new Error('WhatsApp community property update failed for ' + chatId + ': ' + errorMessage(error));
+    }
+  }
+
+  private async verifyCommunityDeactivated(chatId: string): Promise<boolean> {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      if (attempt > 0) {
+        await sleep(500);
+      }
+      const metadata = await this.getGroupMetadataSnapshot(chatId).catch((error) => {
+        this.recordRawError('community.deactivate.verify', error, { chatId }, 'debug');
+        return null;
+      });
+      if (!metadata || metadata.source === 'not-found' || metadata.isCommunity !== true) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private async setVerifiedGroupProperty(

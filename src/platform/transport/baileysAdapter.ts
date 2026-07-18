@@ -446,8 +446,9 @@ export class BaileysAdapter implements TransportAdapter {
     };
   }
 
-  deactivateCommunity(_chatId: string): Promise<void> {
-    return this.unsupported('deactivateCommunity');
+  async deactivateCommunity(chatId: string): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.communityLeave(toBaileysJid(chatId));
   }
 
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
@@ -567,8 +568,20 @@ export class BaileysAdapter implements TransportAdapter {
     return this.unsupported('setGroupReportToAdminMode');
   }
 
-  setCommunityGroupAddEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
-    return this.unsupported('setCommunityGroupAddEveryoneAllowed');
+  async setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.communityMemberAddMode(toBaileysJid(chatId), enabled ? 'all_member_add' : 'admin_add');
+  }
+
+  async setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    const socket = await this.requireReadySocket();
+    const communitySettingUpdate = (socket as unknown as {
+      communitySettingUpdate?: (jid: string, setting: string) => Promise<void>;
+    }).communitySettingUpdate;
+    if (typeof communitySettingUpdate !== 'function') {
+      throw new Error('Baileys socket does not expose communitySettingUpdate.');
+    }
+    await communitySettingUpdate(toBaileysJid(chatId), enabled ? 'allow_non_admin_sub_group_creation' : 'not_allow_non_admin_sub_group_creation');
   }
 
   async setGroupSubject(chatId: string, subject: string): Promise<void> {

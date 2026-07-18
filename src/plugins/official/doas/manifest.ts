@@ -67,7 +67,7 @@ export const doasManifest: PluginManifest = {
     '/doas delete-chat',
     '/doas create-community',
     '/doas create-child-group',
-    '/doas community-group-add',
+    '/doas community-group-create',
     '/doas dismantle-group',
     '/doas dismantle-community'
   ],
@@ -121,7 +121,7 @@ export const doasManifest: PluginManifest = {
     'group.create',
     'community.create',
     'community.createChildGroup',
-    'community.setGroupAddEveryoneAllowed',
+    'community.setGroupCreateEveryoneAllowed',
     'group.dismantle',
     'community.dismantle',
     'chat.delete'
@@ -170,7 +170,7 @@ export const doasManifest: PluginManifest = {
       {
         intent: 'doas_admin',
         description: 'Promote or demote group admins with explicit confirmation.',
-        commands: ['/doas promote', '/doas demote', '/doas create-group', '/doas create-community', '/doas create-child-group', '/doas community-group-add']
+        commands: ['/doas promote', '/doas demote', '/doas create-group', '/doas create-community', '/doas create-child-group', '/doas community-group-create']
       }
     ]
   }

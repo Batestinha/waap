@@ -204,15 +204,15 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     privateProbeId: 'community.group.unlink',
     dangerous: true
   }),
-  control('community.groupAddPermission', 'Group admission into community', 'Who can add groups', 'Choose who can add groups to this community.', 'Community Admission', 70, ['community'], 'community_admin', 'enum', enumSchema([
+  control('community.groupCreatePermission', 'Group creation in community', 'Who can create groups', 'Choose who can create groups in this community.', 'Community Admission', 70, ['community'], 'community_admin', 'enum', enumSchema([
     ['everyone', 'Everyone'],
     ['community_admins', 'Only community admins']
   ]), selectUi([
     ['everyone', 'Everyone'],
     ['community_admins', 'Only community admins']
   ]), {
-    runtimeActionId: 'native.community.groupAddPermission.set',
-    privateProbeId: 'group.property.set',
+    runtimeActionId: 'native.community.groupCreatePermission.set',
+    privateProbeId: 'community.groupCreatePermission.set',
     currentValuePaths: ['raw.allowNonAdminSubGroupCreation']
   }),
   control('community.groupVisibility', 'Group visibility', 'Group visibility', 'Set child group visibility within the community.', 'Community Admission', 80, ['community_child'], 'community_admin', 'enum', enumSchema([
@@ -246,6 +246,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['community_admins', 'Only community admins']
   ]), {
     runtimeActionId: 'native.community.memberAddPermission.set',
+    privateProbeId: 'community.memberAddPermission.set',
     requiredCapabilities: ['canAddMembers'],
     currentValuePaths: ['raw.memberAddMode']
   }),
@@ -735,7 +736,7 @@ function currentValueField(
 
 function normalizeCurrentValue(controlId: string, value: unknown): unknown {
   switch (controlId) {
-    case 'community.groupAddPermission':
+    case 'community.groupCreatePermission':
       return typeof value === 'boolean'
         ? value ? 'everyone' : 'community_admins'
         : undefined;

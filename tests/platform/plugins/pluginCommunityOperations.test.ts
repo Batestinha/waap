@@ -7,8 +7,11 @@ describe('PluginCommunityOperations', () => {
     const calls: string[] = [];
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
-      setCommunityGroupAddEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
-        calls.push(`parent-group-add:${chatId}:${String(enabled)}`);
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`parent-group-create:${chatId}:${String(enabled)}`);
+      }),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`parent-member-add:${chatId}:${String(enabled)}`);
       }),
       setGroupAddMembersAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
         calls.push(`member-add:${chatId}:${String(enabled)}`);
@@ -96,8 +99,8 @@ describe('PluginCommunityOperations', () => {
     expect(groups.syncGroupCommunityMetadata).not.toHaveBeenCalled();
     expect(groups.attach).not.toHaveBeenCalled();
     expect(calls).toEqual([
-      'parent-group-add:community@g.us:false',
-      'member-add:community@g.us:false',
+      'parent-group-create:community@g.us:false',
+      'parent-member-add:community@g.us:true',
       'create',
       'link',
       'register',
@@ -115,8 +118,11 @@ describe('PluginCommunityOperations', () => {
     const calls: string[] = [];
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
-      setCommunityGroupAddEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
-        calls.push(`parent-group-add:${chatId}:${String(enabled)}`);
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`parent-group-create:${chatId}:${String(enabled)}`);
+      }),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`parent-member-add:${chatId}:${String(enabled)}`);
       }),
       setGroupAddMembersAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
         calls.push(`member-add:${chatId}:${String(enabled)}`);
@@ -175,7 +181,7 @@ describe('PluginCommunityOperations', () => {
         memberAddPermission: 'admins_only',
         joinApproval: true,
         disappearingMessages: '7d',
-        parentGroupAddPermission: 'everyone',
+        parentGroupCreatePermission: 'everyone',
         parentMemberAddPermission: 'community_admins'
       }
     });
@@ -189,8 +195,8 @@ describe('PluginCommunityOperations', () => {
       isAnnounce: true
     });
     expect(calls).toEqual([
-      'parent-group-add:community@g.us:true',
-      'member-add:community@g.us:true',
+      'parent-group-create:community@g.us:true',
+      'parent-member-add:community@g.us:false',
       'create',
       'link',
       'register',
@@ -206,15 +212,15 @@ describe('PluginCommunityOperations', () => {
     const calls: string[] = [];
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
-      setCommunityGroupAddEveryoneAllowed: vi.fn(async () => {
-        calls.push('parent-group-add-failed');
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => {
+        calls.push('parent-group-create-failed');
+        throw new Error('bad request');
+      }),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async () => {
+        calls.push('parent-member-add-failed');
         throw new Error('bad request');
       }),
       setGroupAddMembersAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
-        if (chatId === 'community@g.us') {
-          calls.push('parent-member-add-failed');
-          throw new Error('bad request');
-        }
         calls.push(`member-add:${chatId}:${String(enabled)}`);
       }),
       createGroup: vi.fn(async () => {
@@ -270,7 +276,7 @@ describe('PluginCommunityOperations', () => {
       isAnnounce: false
     });
     expect(calls).toEqual([
-      'parent-group-add-failed',
+      'parent-group-create-failed',
       'parent-member-add-failed',
       'create',
       'link',
@@ -286,15 +292,15 @@ describe('PluginCommunityOperations', () => {
         calls.push('capability-failed');
         throw new Error('info query returned status 429: rate-overlimit');
       }),
-      setCommunityGroupAddEveryoneAllowed: vi.fn(async () => {
-        calls.push('parent-group-add-failed');
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => {
+        calls.push('parent-group-create-failed');
+        throw new Error('info query returned status 429: rate-overlimit');
+      }),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async () => {
+        calls.push('parent-member-add-failed');
         throw new Error('info query returned status 429: rate-overlimit');
       }),
       setGroupAddMembersAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
-        if (chatId === 'community@g.us') {
-          calls.push('parent-member-add-failed');
-          throw new Error('info query returned status 429: rate-overlimit');
-        }
         calls.push(`member-add:${chatId}:${String(enabled)}`);
       }),
       createGroup: vi.fn(async () => {
@@ -353,7 +359,7 @@ describe('PluginCommunityOperations', () => {
     });
     expect(calls).toEqual([
       'capability-failed',
-      'parent-group-add-failed',
+      'parent-group-create-failed',
       'parent-member-add-failed',
       'create',
       'link',
@@ -366,8 +372,11 @@ describe('PluginCommunityOperations', () => {
     const calls: string[] = [];
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
-      setCommunityGroupAddEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
-        calls.push(`parent-group-add:${chatId}:${String(enabled)}`);
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`parent-group-create:${chatId}:${String(enabled)}`);
+      }),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`parent-member-add:${chatId}:${String(enabled)}`);
       }),
       setGroupAddMembersAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
         calls.push(`member-add:${chatId}:${String(enabled)}`);
@@ -445,8 +454,8 @@ describe('PluginCommunityOperations', () => {
       transport
     });
     expect(calls).toEqual([
-      'parent-group-add:community@g.us:false',
-      'member-add:community@g.us:false',
+      'parent-group-create:community@g.us:false',
+      'parent-member-add:community@g.us:true',
       'create-standalone',
       'link',
       'register',
@@ -463,7 +472,8 @@ describe('PluginCommunityOperations', () => {
     const calls: string[] = [];
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
-      setCommunityGroupAddEveryoneAllowed: vi.fn(async () => undefined),
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
       setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
       createGroup: vi.fn(async () => {
         calls.push('create-standalone');
@@ -538,7 +548,8 @@ describe('PluginCommunityOperations', () => {
         }
         return [wid];
       }),
-      setCommunityGroupAddEveryoneAllowed: vi.fn(async () => undefined),
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
       setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
       createGroup: vi.fn(async () => ({ chatId: 'child@g.us', title: 'Launch Crew', participants: {} })),
       linkCommunityGroup: vi.fn(async () => undefined),
@@ -591,7 +602,8 @@ describe('PluginCommunityOperations', () => {
     const calls: string[] = [];
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
-      setCommunityGroupAddEveryoneAllowed: vi.fn(async () => undefined),
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
       setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
       createGroup: vi.fn(async (_title: string, participants: string[]) => {
         if (participants.length > 0) {

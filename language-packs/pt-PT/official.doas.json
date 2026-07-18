@@ -23,7 +23,7 @@
   "official.doas.fanoutUnsupported": "Esta acao nao pode ser aplicada com fan-out.",
   "official.doas.botTargetProtected": "Recuso despromover, remover, rejeitar, ou atingir de forma destrutiva a conta do bot.",
   "official.doas.linkedParentRequired": "Esta acao precisa de um grupo filho de comunidade herdada como alvo.",
-  "official.doas.usage": "Utilizacao: /doas status|lock|unlock|delete|pin|unpin|send|send-media|send-document|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-add|dismantle-group|dismantle-community [--chat nome-ou-id] [--fanout children|all] [--confirm] ...",
+  "official.doas.usage": "Utilizacao: /doas status|lock|unlock|delete|pin|unpin|send|send-media|send-document|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-create|dismantle-group|dismantle-community [--chat nome-ou-id] [--fanout children|all] [--confirm] ...",
   "official.doas.planned": "{action} em fila para {count} grupo(s).",
   "official.doas.toolPermissionDenied": "Permissao negada para {action}: {reasons}",
   "official.doas.toolDisabled": "DoAS esta desativado no ambito {scopeId}.",

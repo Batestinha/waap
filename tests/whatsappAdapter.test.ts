@@ -965,6 +965,72 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
+  it('sets community permissions through explicit private probes and verifies metadata', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      groupMetadata: {
+        memberAddMode: 'all_member_add',
+        allowNonAdminSubGroupCreation: true,
+        participants: []
+      }
+    };
+    const chat = { id: 'community@g.us' };
+    const setGroupProperty = vi.fn(async () => undefined);
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({
+      WWebJS: {
+        getChat: vi.fn(async () => chat)
+      },
+      require: (moduleName: string) => {
+        if (moduleName === 'WAWebSetPropertyGroupAction') {
+          return { setGroupProperty };
+        }
+        throw new Error('missing ' + moduleName);
+      }
+    }, async () => {
+      await adapter.start({});
+      await adapter.setCommunityMemberAddEveryoneAllowed('community@g.us', true);
+      await adapter.setCommunityGroupCreateEveryoneAllowed('community@g.us', true);
+    });
+
+    expect(setGroupProperty).toHaveBeenNthCalledWith(1, chat, 'member_add_mode', 'all_member_add');
+    expect(setGroupProperty).toHaveBeenNthCalledWith(2, chat, 'allow_non_admin_sub_group_creation', true);
+  });
+
+  it('deactivates communities through the private WhatsApp Web probe and verifies metadata', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      groupMetadata: {
+        isCommunity: false,
+        participants: []
+      }
+    };
+    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
+    const wap = wapTestModule();
+    const requireModule = vi.fn((moduleName: string) => {
+      if (moduleName === 'WAWap') return wap;
+      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+      throw new Error('missing ' + moduleName);
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({ require: requireModule }, async () => {
+      await adapter.start({});
+      await adapter.deactivateCommunity('community@g.us');
+    });
+
+    expect(deprecatedCastStanza).toHaveBeenCalledWith({
+      tag: 'iq',
+      attrs: { id: 'iq-1', to: '@g.us', type: 'set', xmlns: 'w:g2' },
+      content: [{
+        tag: 'leave',
+        attrs: {},
+        content: [{ tag: 'community', attrs: { id: 'community@g.us' }, content: [] }]
+      }]
+    });
+  });
+
   it('fails private group property mutations when metadata verification does not change', async () => {
     vi.useFakeTimers();
     fake.client = new FakeWhatsappClient();

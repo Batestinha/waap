@@ -36,7 +36,7 @@ export type DoasActionName =
   | 'delete-chat'
   | 'create-community'
   | 'create-child-group'
-  | 'community-group-add'
+  | 'community-group-create'
   | 'dismantle-group'
   | 'dismantle-community';
 
@@ -104,7 +104,7 @@ const HIGH_RISK_ACTIONS = new Set<DoasActionName>([
   'delete-chat',
   'create-community',
   'create-child-group',
-  'community-group-add',
+  'community-group-create',
   'dismantle-group',
   'dismantle-community'
 ]);
@@ -121,7 +121,7 @@ const FANOUT_UNSUPPORTED_ACTIONS = new Set<DoasActionName>([
   'delete-chat',
   'create-community',
   'create-child-group',
-  'community-group-add',
+  'community-group-create',
   'dismantle-community'
 ]);
 
@@ -243,7 +243,7 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
     case 'member-add':
     case 'join-approval':
     case 'report-to-admin':
-    case 'community-group-add':
+    case 'community-group-create':
       if (input.booleanValue === undefined) {
         return { ok: false, reason: 'value-required' };
       }
@@ -416,8 +416,8 @@ function booleanSettingAction(input: DoasPlanInput, target: DoasExecutionTarget,
       return { type: 'group.setMembershipApprovalMode', groupWid: target.groupWid, enabled: value, reason };
     case 'report-to-admin':
       return { type: 'group.setReportToAdminMode', groupWid: target.groupWid, enabled: value, reason };
-    case 'community-group-add':
-      return { type: 'community.setGroupAddEveryoneAllowed', communityWid: target.groupWid, enabled: value, reason };
+    case 'community-group-create':
+      return { type: 'community.setGroupCreateEveryoneAllowed', communityWid: target.groupWid, enabled: value, reason };
     default:
       throw new Error(`Unsupported doas boolean setting action: ${input.actionName}`);
   }

@@ -85,7 +85,7 @@ export interface ManagedCommunitySubgroupCreationPolicy {
   memberAddPermission: 'all_members' | 'admins_only';
   joinApproval: boolean;
   disappearingMessages: 'off' | '24h' | '7d' | '90d';
-  parentGroupAddPermission: 'everyone' | 'community_admins';
+  parentGroupCreatePermission: 'everyone' | 'community_admins';
   parentMemberAddPermission: 'everyone' | 'community_admins';
 }
 
@@ -193,15 +193,15 @@ export function createPluginCommunityOperations(
       const memberAddAdminsOnly = policy.memberAddPermission === 'admins_only';
 
       await bestEffortParentCommunityPolicyMutation(() =>
-        deps.transport.setCommunityGroupAddEveryoneAllowed(
+        deps.transport.setCommunityGroupCreateEveryoneAllowed(
           input.parentCommunityWid,
-          policy.parentGroupAddPermission === 'everyone'
+          policy.parentGroupCreatePermission === 'everyone'
         )
       );
       await bestEffortParentCommunityPolicyMutation(() =>
-        deps.transport.setGroupAddMembersAdminsOnly(
+        deps.transport.setCommunityMemberAddEveryoneAllowed(
           input.parentCommunityWid,
-          policy.parentMemberAddPermission === 'community_admins'
+          policy.parentMemberAddPermission === 'everyone'
         )
       );
 

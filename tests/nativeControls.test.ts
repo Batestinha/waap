@@ -35,7 +35,7 @@ describe('native WhatsApp controls', () => {
       'community.icon',
       'community.members.add',
       'community.members.remove',
-      'community.groupAddPermission',
+      'community.groupCreatePermission',
       'community.memberAddPermission',
       'community.generalChat.admins',
       'community.dismantle'
@@ -70,6 +70,8 @@ describe('native WhatsApp controls', () => {
     expect(nativeControlById('community.childGroups.create')?.memberOptionRules).toEqual([
       { path: 'participantWids', eligibility: 'known-non-participants' }
     ]);
+    expect(nativeControlById('community.groupCreatePermission')?.privateProbeId).toBe('community.groupCreatePermission.set');
+    expect(nativeControlById('community.memberAddPermission')?.privateProbeId).toBe('community.memberAddPermission.set');
     expect(nativeControlById('group.members.remove')?.memberOptionRules).toEqual([
       { path: '', eligibility: 'participants' }
     ]);

@@ -119,7 +119,7 @@
       "creationPolicy.memberAddPermission",
       "creationPolicy.joinApproval",
       "creationPolicy.disappearingMessages",
-      "creationPolicy.parentGroupAddPermission",
+      "creationPolicy.parentGroupCreatePermission",
       "creationPolicy.parentMemberAddPermission"
     ],
     "controls": [
@@ -343,10 +343,10 @@
         }
       },
       {
-        "id": "plugin.official.community-subgroups.creationPolicy.parentGroupAddPermission",
-        "path": "creationPolicy.parentGroupAddPermission",
-        "label": "Who can add groups",
-        "description": "Choose who can add groups to the parent community before creating a subgroup.",
+        "id": "plugin.official.community-subgroups.creationPolicy.parentGroupCreatePermission",
+        "path": "creationPolicy.parentGroupCreatePermission",
+        "label": "Who can create groups",
+        "description": "Choose who can create groups in the parent community before creating a subgroup.",
         "section": "Parent community defaults",
         "order": 200,
         "schema": {
@@ -374,7 +374,7 @@
               "label": "Only community admins"
             }
           ],
-          "helpText": "Choose who can add groups to the parent community before creating a subgroup."
+          "helpText": "Choose who can create groups in the parent community before creating a subgroup."
         }
       },
       {

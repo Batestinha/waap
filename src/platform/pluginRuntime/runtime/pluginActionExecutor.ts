@@ -259,7 +259,7 @@ export class PluginActionExecutor {
       return { ok: true };
     }
 
-    if (input.action.type === 'community.setGroupAddEveryoneAllowed') {
+    if (input.action.type === 'community.setGroupCreateEveryoneAllowed') {
       const capabilities = await this.deps.transport.getGroupCapabilities(input.action.communityWid);
       if (!capabilities.botIsAdmin) {
         return { ok: false, reason: 'Bot is not a community admin' };
@@ -647,8 +647,8 @@ export class PluginActionExecutor {
         });
         return {};
       }
-      case 'community.setGroupAddEveryoneAllowed':
-        await this.deps.transport.setCommunityGroupAddEveryoneAllowed(action.communityWid, action.enabled);
+      case 'community.setGroupCreateEveryoneAllowed':
+        await this.deps.transport.setCommunityGroupCreateEveryoneAllowed(action.communityWid, action.enabled);
         return {};
       case 'group.dismantle':
         await this.executeGroupDismantle({

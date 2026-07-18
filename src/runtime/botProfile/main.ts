@@ -2100,7 +2100,7 @@ function createRuntimeAdminActions(input: {
         case 'native.community.icon.set':
         case 'native.community.childGroup.create':
         case 'native.community.group.unlink':
-        case 'native.community.groupAddPermission.set':
+        case 'native.community.groupCreatePermission.set':
         case 'native.community.members.add':
         case 'native.community.inviteLink.reset':
         case 'native.community.memberAddPermission.set':
@@ -2717,15 +2717,15 @@ async function executeNativeControlMutation(
       const metadata = await deps.groups.syncGroupCommunityMetadata(parsed.chatId, deps.transport);
       return { chatId: parsed.chatId, controlId: descriptor.id, parentCommunityChatId, unlinked: true, metadata };
     }
-    case 'native.community.groupAddPermission.set':
-      await deps.transport.setCommunityGroupAddEveryoneAllowed(parsed.chatId, stringValue(value) === 'everyone');
+    case 'native.community.groupCreatePermission.set':
+      await deps.transport.setCommunityGroupCreateEveryoneAllowed(parsed.chatId, stringValue(value) === 'everyone');
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.community.inviteLink.reset': {
       const inviteCode = await deps.transport.revokeGroupInvite(parsed.chatId);
       return { chatId: parsed.chatId, controlId: descriptor.id, inviteCode };
     }
     case 'native.community.memberAddPermission.set':
-      await deps.transport.setGroupAddMembersAdminsOnly(parsed.chatId, stringValue(value) === 'community_admins');
+      await deps.transport.setCommunityMemberAddEveryoneAllowed(parsed.chatId, stringValue(value) === 'everyone');
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.community.members.add': {
       const participantWids = stringArrayValue(value);

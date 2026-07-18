@@ -621,8 +621,12 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('setGroupReportToAdminMode');
   }
 
-  setCommunityGroupAddEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
-    return this.unsupported('setCommunityGroupAddEveryoneAllowed');
+  setCommunityMemberAddEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setCommunityMemberAddEveryoneAllowed');
+  }
+
+  setCommunityGroupCreateEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setCommunityGroupCreateEveryoneAllowed');
   }
 
   async setGroupSubject(chatId: string, subject: string): Promise<void> {

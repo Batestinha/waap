@@ -20,6 +20,9 @@ export type PrivateProbeId =
   | 'metadata.groupCollection.read'
   | 'community.linkedGroups.list'
   | 'community.create'
+  | 'community.deactivate'
+  | 'community.memberAddPermission.set'
+  | 'community.groupCreatePermission.set'
   | 'community.group.link'
   | 'community.group.unlink'
   | 'group.create'
@@ -213,6 +216,24 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'mutation',
     modules: ['WAWebCommunityCreateJob', 'WAWebCommunityCreateUtils', 'WAWebCommunityCreateStore'],
     fallback: 'Unsupported when WhatsApp Web community creation modules are unavailable.'
+  },
+  {
+    id: 'community.deactivate',
+    risk: 'dangerous-mutation',
+    modules: ['WAWebCommunityDeactivateJob', 'WAWebGroupCommunityJob', 'WAWebWidFactory', 'WAWap', 'WADeprecatedSendIq'],
+    fallback: 'Legacy WhatsApp community leave IQ stanza when current community deactivation internals are unavailable.'
+  },
+  {
+    id: 'community.memberAddPermission.set',
+    risk: 'mutation',
+    modules: ['WWebJS.getChat', 'WAWebSetPropertyGroupAction'],
+    fallback: 'Unsupported when WhatsApp Web does not expose the community member-add permission mutation.'
+  },
+  {
+    id: 'community.groupCreatePermission.set',
+    risk: 'mutation',
+    modules: ['WWebJS.getChat', 'WAWebSetPropertyGroupAction'],
+    fallback: 'Unsupported when WhatsApp Web does not expose the community subgroup creation permission mutation.'
   },
   {
     id: 'community.group.unlink',
@@ -596,6 +617,32 @@ export async function runPrivateProbeInPage(
           ['WAWebCommunityCreateUtils', ['createCommunity', 'create']],
           ['WAWebCommunityCreateStore', ['createCommunity', 'create']]
         ]);
+      case 'community.deactivate': {
+        const current = requireAnyModuleMethod([
+          ['WAWebCommunityDeactivateJob', ['deactivateCommunity', 'deactivate', 'deleteCommunity', 'sendDeactivateCommunity']],
+          ['WAWebGroupCommunityJob', ['deactivateCommunity', 'deleteCommunity']]
+        ]);
+        if (current.status === 'available') {
+          const widFactory = requireMethods([['WAWebWidFactory', ['createWid']]]);
+          return widFactory.status === 'available'
+            ? { status: 'available', detail: current.detail }
+            : widFactory;
+        }
+        return requireMethods([
+          ['WAWap', ['wap']],
+          ['WADeprecatedSendIq', ['deprecatedCastStanza']]
+        ]);
+      }
+      case 'community.memberAddPermission.set':
+      case 'community.groupCreatePermission.set': {
+        const runtime = globalThis as Record<string, any>;
+        if (typeof runtime.WWebJS?.getChat !== 'function') {
+          return { status: 'degraded', detail: 'WWebJS.getChat is unavailable.' };
+        }
+        return requireMethods([
+          ['WAWebSetPropertyGroupAction', ['setGroupProperty']]
+        ]);
+      }
       case 'group.create':
         return requireMethods([
           ['WAWebGroupCreateJob', ['createGroup']],
@@ -669,6 +716,13 @@ export async function runPrivateProbeInPage(
         return listCommunityLinkedGroups(input);
       case 'community.create':
         return createCommunity(input);
+      case 'community.deactivate':
+        await deactivateCommunity(input);
+        return null;
+      case 'community.memberAddPermission.set':
+        return setCommunityMemberAddPermission(input);
+      case 'community.groupCreatePermission.set':
+        return setCommunityGroupCreatePermission(input);
       case 'community.group.link':
         await linkCommunityGroup(input);
         return null;
@@ -1264,6 +1318,106 @@ export async function runPrivateProbeInPage(
       ])
     ]);
     await sendIq.deprecatedCastStanza(stanza);
+  }
+
+  async function deactivateCommunity(input: unknown): Promise<void> {
+    const record = isRecord(input) ? input : {};
+    const communityJid = String(record.communityJid ?? '');
+    if (!communityJid) {
+      throw new Error('community.deactivate requires communityJid.');
+    }
+    if (await deactivateCommunityWithCurrentJob(communityJid)) {
+      return;
+    }
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const wap = requireModule('WAWap');
+    const sendIq = requireModule('WADeprecatedSendIq');
+    if (typeof wap?.wap !== 'function' || typeof sendIq?.deprecatedCastStanza !== 'function') {
+      throw new Error('WhatsApp community deactivate modules are unavailable.');
+    }
+    const stanza = wap.wap('iq', {
+      id: typeof wap.generateId === 'function' ? wap.generateId() : 'community-' + Date.now(),
+      to: '@g.us',
+      type: 'set',
+      xmlns: 'w:g2'
+    }, [
+      wap.wap('leave', {}, [
+        wap.wap('community', { id: communityJid })
+      ])
+    ]);
+    await sendIq.deprecatedCastStanza(stanza);
+  }
+
+  async function deactivateCommunityWithCurrentJob(communityJid: string): Promise<boolean> {
+    const widFactory = requireOptional('WAWebWidFactory');
+    if (typeof widFactory?.createWid !== 'function') {
+      return false;
+    }
+    const communityWid = widFactory.createWid(communityJid);
+    const candidates: Array<[string, string[]]> = [
+      ['WAWebCommunityDeactivateJob', ['deactivateCommunity', 'deactivate', 'deleteCommunity', 'sendDeactivateCommunity']],
+      ['WAWebGroupCommunityJob', ['deactivateCommunity', 'deleteCommunity']]
+    ];
+    const objectInput = {
+      communityId: communityWid,
+      communityWid,
+      groupId: communityWid,
+      parentGroupId: communityWid
+    };
+    for (const [moduleName, methodNames] of candidates) {
+      const moduleValue = requireOptional(moduleName);
+      if (!moduleValue) {
+        continue;
+      }
+      for (const methodName of methodNames) {
+        const method = moduleValue?.[methodName];
+        if (typeof method !== 'function') {
+          continue;
+        }
+        for (const args of [[communityWid], [objectInput]] as Array<any[]>) {
+          try {
+            const result = await method.apply(moduleValue, args);
+            if (result !== false) {
+              return true;
+            }
+          } catch {
+            // Try the next known calling convention before falling back to the IQ stanza.
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  async function setCommunityMemberAddPermission(input: unknown): Promise<boolean> {
+    return setCommunityProperty(input, 'member_add_mode', (record) => record.enabled === true ? 'all_member_add' : 'admin_add');
+  }
+
+  async function setCommunityGroupCreatePermission(input: unknown): Promise<boolean> {
+    return setCommunityProperty(input, 'allow_non_admin_sub_group_creation', (record) => record.enabled === true);
+  }
+
+  async function setCommunityProperty(
+    input: unknown,
+    propertyName: string,
+    propertyValue: (record: Record<string, any>) => string | number | boolean
+  ): Promise<boolean> {
+    const record = isRecord(input) ? input : {};
+    const communityJid = String(record.communityJid ?? '');
+    if (!communityJid) {
+      throw new Error(propertyName + ' requires communityJid.');
+    }
+    if (typeof record.enabled !== 'boolean') {
+      throw new Error(propertyName + ' requires boolean enabled.');
+    }
+    return setGroupProperty({
+      groupId: communityJid,
+      propertyName,
+      propertyValue: propertyValue(record)
+    });
   }
 
   async function mutateCommunitySubgroupsWithCurrentJob(

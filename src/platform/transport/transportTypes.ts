@@ -542,7 +542,8 @@ export interface TransportAdapter {
   setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void>;
   setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void>;
   setGroupReportToAdminMode(chatId: string, enabled: boolean): Promise<void>;
-  setCommunityGroupAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void>;
+  setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void>;
+  setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void>;
   setGroupSubject(chatId: string, subject: string): Promise<void>;
   setGroupDescription(chatId: string, description: string): Promise<void>;
   setGroupPicture(chatId: string, file: TransportFile): Promise<void>;
@@ -964,8 +965,12 @@ export class MockTransportAdapter implements TransportAdapter {
     this.sent.push({ chatId, kind: 'setGroupReportToAdminMode', payload: { enabled } });
   }
 
-  async setCommunityGroupAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
-    this.sent.push({ chatId, kind: 'setCommunityGroupAddEveryoneAllowed', payload: { enabled } });
+  async setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setCommunityMemberAddEveryoneAllowed', payload: { enabled } });
+  }
+
+  async setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setCommunityGroupCreateEveryoneAllowed', payload: { enabled } });
   }
 
   async setGroupSubject(chatId: string, subject: string): Promise<void> {

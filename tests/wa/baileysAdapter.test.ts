@@ -300,6 +300,29 @@ describe('BaileysAdapter', () => {
     );
   });
 
+  it('uses Baileys community-specific mutations for community settings', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as Record<string, unknown>;
+    socket.communityLeave = vi.fn(async () => undefined);
+    socket.communityMemberAddMode = vi.fn(async () => undefined);
+    socket.communitySettingUpdate = vi.fn(async () => undefined);
+
+    await adapter.deactivateCommunity('community@g.us');
+    await adapter.setCommunityMemberAddEveryoneAllowed('community@g.us', true);
+    await adapter.setCommunityGroupCreateEveryoneAllowed('community@g.us', false);
+
+    expect(socket.communityLeave).toHaveBeenCalledWith('community@g.us');
+    expect(socket.communityMemberAddMode).toHaveBeenCalledWith('community@g.us', 'all_member_add');
+    expect(socket.communitySettingUpdate).toHaveBeenCalledWith('community@g.us', 'not_allow_non_admin_sub_group_creation');
+  });
+
   it('returns WIDs, not display names, as contact aliases', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
