@@ -54,6 +54,40 @@ describe('BaileysAdapter', () => {
     expect(savedCreds).toMatchObject({ pairingCode: 'ABCD1234' });
   });
 
+  it('clears registered auth before relinking a connected but non-ready provider', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const seenAuthState: Array<{ exists: boolean; registered?: unknown }> = [];
+    const baileys = fakeBaileysModule(seenAuthState, {
+      connectionUpdates: [
+        { connection: 'connecting' },
+        { qr: 'qr-for-pairing' }
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    await adapter.start({});
+
+    await expect(adapter.requestPairingCode('+351 912 345 678')).resolves.toMatchObject({
+      code: 'ABCD1234',
+      upstreamAccepted: true,
+      acceptanceReference: 'ref-1'
+    });
+
+    expect(seenAuthState).toEqual([
+      { exists: true, registered: true },
+      { exists: false }
+    ]);
+    const savedCreds = JSON.parse(readFileSync(path.join(authPath, 'creds.json'), 'utf8')) as Record<string, unknown>;
+    expect(savedCreds.registered).not.toBe(true);
+    expect(savedCreds).toMatchObject({ pairingCode: 'ABCD1234' });
+  });
+
   it('does not return a locally persisted code after a Baileys connection-closed error', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const seenAuthState: Array<{ exists: boolean; registered?: unknown }> = [];
@@ -154,8 +188,12 @@ describe('BaileysAdapter', () => {
 
 function fakeBaileysModule(
   seenAuthState: Array<{ exists: boolean; registered?: unknown }>,
-  options: { query?: (node: unknown) => Promise<unknown> } = {}
+  options: {
+    connectionUpdates?: unknown[] | undefined;
+    query?: (node: unknown) => Promise<unknown>;
+  } = {}
 ) {
+  const connectionUpdates = options.connectionUpdates ?? [{ qr: 'qr-for-pairing' }];
   return {
     Browsers: {
       ubuntu: vi.fn(() => ['Ubuntu', 'Chrome', '110'])
@@ -196,7 +234,9 @@ function fakeBaileysModule(
       ev: {
         on: vi.fn((event: string, listener: (value: unknown) => void) => {
           if (event === 'connection.update') {
-            listener({ qr: 'qr-for-pairing' });
+            for (const update of connectionUpdates) {
+              listener(update);
+            }
           }
         }),
         emit: vi.fn()

@@ -621,7 +621,9 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   private async requirePairingSocket(options: { clearRegisteredAuth?: boolean | undefined } = {}): Promise<WASocket> {
-    if (!this.socket || (!this.connected && !this.ready)) {
+    if (options.clearRegisteredAuth === true && !this.ready) {
+      await this.restartSocketForPairing(options);
+    } else if (!this.socket || (!this.connected && !this.ready)) {
       await this.restartSocketForPairing(options);
     }
     return this.requireSocket();

@@ -2129,7 +2129,7 @@ function decorateProviderRole(
     ...provider,
     role,
     ...catalog,
-    message: providerCredentialsMessage(provider.providerId, provider.linked, role, transportProviders)
+    message: provider.message ?? providerCredentialsMessage(provider.providerId, provider.linked, role, transportProviders)
   };
 }
 
