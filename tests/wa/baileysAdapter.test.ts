@@ -54,6 +54,39 @@ describe('BaileysAdapter', () => {
     expect(savedCreds).toMatchObject({ pairingCode: 'ABCD1234' });
   });
 
+  it('clears registered Baileys auth before QR relinking', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => fakeBaileysModule([])
+    });
+
+    await adapter.prepareLink();
+
+    expect(existsSync(authPath)).toBe(true);
+    expect(existsSync(path.join(authPath, 'creds.json'))).toBe(false);
+  });
+
+  it('emits QR code matrices for operator-console rendering', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => fakeBaileysModule([])
+    });
+    const onQrCode = vi.fn();
+
+    await adapter.start({ onQrCode });
+
+    expect(onQrCode).toHaveBeenCalledWith(expect.objectContaining({
+      value: 'qr-for-pairing',
+      matrix: expect.arrayContaining([expect.any(String)])
+    }));
+  });
+
   it('clears registered auth before relinking a connected but non-ready provider', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({

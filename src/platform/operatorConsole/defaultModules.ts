@@ -641,6 +641,14 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
           runtimeBindingId: profile.runtimeBindingId
         });
       });
+      server.post('/api/v1/profiles/:envFile/transport/:providerId/qr', async (request) => {
+        const { envFile, providerId } = transportProviderParamsSchema.parse(request.params);
+        const profile = await deps.profiles.profileState(decodeURIComponent(envFile));
+        return deps.operations.executeOperatorConsoleAction('whatsapp.transport.qr.start', {
+          providerId,
+          runtimeBindingId: profile.runtimeBindingId
+        });
+      });
       server.delete('/api/v1/profiles/:envFile/transport/:providerId', async (request) => {
         const { envFile, providerId } = transportProviderParamsSchema.parse(request.params);
         const profile = await deps.profiles.profileState(decodeURIComponent(envFile));

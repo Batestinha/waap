@@ -124,6 +124,63 @@ describe('createTransportRouter', () => {
     expect(primary.calls).toEqual([]);
   });
 
+  it('starts provider QR setup through the selected feature provider without stopping the primary provider', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new EventfulTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'requestPairingCode']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+    const onQrCode = vi.fn();
+    await transport.start({ onQrCode });
+    await transport.requestProviderPairingCode?.('web', '+351 999 000 111');
+
+    await transport.requestProviderQrCode?.('web');
+
+    expect(onQrCode).toHaveBeenCalledTimes(1);
+    expect(onQrCode).toHaveBeenCalledWith(expect.objectContaining({
+      value: 'qr-from-provider',
+      providerId: 'web'
+    }));
+    expect(primary.calls).toEqual(['start']);
+    expect(webFeatures.calls).toEqual(['start', 'requestPairingCode:+351 999 000 111', 'stop', 'prepareLink', 'start']);
+  });
+
+  it('rejects provider-specific QR setup for the primary provider', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new EventfulTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'requestPairingCode']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+
+    await expect(transport.requestProviderQrCode?.('whatsmeow')).rejects.toThrow('non-primary providers');
+    expect(primary.calls).toEqual(['start']);
+    expect(webFeatures.calls).toEqual([]);
+  });
+
   it('routes provider-specific unpair requests to the selected provider', async () => {
     const primary = new RecordingTransport('primary@mock');
     const webFeatures = new RecordingTransport('web@mock');
@@ -728,6 +785,10 @@ class UnacknowledgedPairingTransport extends RecordingTransport {
 }
 
 class EventfulTransport extends RecordingTransport {
+  async prepareLink(): Promise<void> {
+    this.calls.push('prepareLink');
+  }
+
   override async start(...args: Parameters<MockTransportAdapter['start']>): ReturnType<MockTransportAdapter['start']> {
     const [handlers] = args;
     this.calls.push('start');

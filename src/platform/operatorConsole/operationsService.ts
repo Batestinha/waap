@@ -1176,6 +1176,7 @@ export class OperatorConsoleOperationsService {
 
     const runtimeBody = actionId === 'chatArchive.replayNow' ||
       actionId === 'whatsapp.transport.pairing.request' ||
+      actionId === 'whatsapp.transport.qr.start' ||
       actionId === 'whatsapp.transport.unpair'
       ? runtimeBridgeActionBody(body)
       : body ?? {};

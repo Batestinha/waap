@@ -1404,25 +1404,37 @@ async function main(): Promise<void> {
   try {
     await transport.start({
       onQrCode: async (qr) => {
-        runtimeStatus.whatsappReady = false;
-        runtimeStatus.state = 'starting';
+        const providerId = qr.providerId;
+        const primaryProviderQr = !providerId || providerId === config.WA_PRIMARY_TRANSPORT_PROVIDER;
+        if (primaryProviderQr) {
+          runtimeStatus.whatsappReady = false;
+          runtimeStatus.state = 'starting';
+        }
         runtimeStatus.qrCode = qr;
         delete runtimeStatus.lastError;
-        await updateRuntimeWhatsAppSession({
-          state: WhatsAppSessionState.QR_WAITING,
-          wid: null,
-          account: { disconnect: true },
+        const qrUpdate = {
           qrCodeJson: qr as unknown as Prisma.InputJsonValue,
           lastQrAt: new Date(),
           pairingCodeJson: Prisma.JsonNull,
           lastError: null
-        });
+        };
+        await updateRuntimeWhatsAppSession(primaryProviderQr
+          ? {
+              state: WhatsAppSessionState.QR_WAITING,
+              wid: null,
+              account: { disconnect: true },
+              ...qrUpdate
+            }
+          : qrUpdate);
       },
       onPairingCode: async (code, providerId) => {
         const receivedAt = new Date();
         const expiresAt = new Date(receivedAt.getTime() + config.WA_PAIRING_CODE_INTERVAL_MS);
-        runtimeStatus.whatsappReady = false;
-        runtimeStatus.state = 'starting';
+        const primaryProviderPairing = !providerId || providerId === config.WA_PRIMARY_TRANSPORT_PROVIDER;
+        if (primaryProviderPairing) {
+          runtimeStatus.whatsappReady = false;
+          runtimeStatus.state = 'starting';
+        }
         runtimeStatus.pairingCode = {
           code,
           ...(providerId ? { providerId } : {}),
@@ -1430,14 +1442,15 @@ async function main(): Promise<void> {
           expiresAt: expiresAt.toISOString()
         };
         delete runtimeStatus.lastError;
+        const pairingCodeJson = {
+          code,
+          ...(providerId ? { providerId } : {}),
+          receivedAt: receivedAt.toISOString(),
+          expiresAt: expiresAt.toISOString()
+        };
         await updateRuntimeWhatsAppSession({
-          state: WhatsAppSessionState.PAIRING_CODE_WAITING,
-          pairingCodeJson: {
-            code,
-            ...(providerId ? { providerId } : {}),
-            receivedAt: receivedAt.toISOString(),
-            expiresAt: expiresAt.toISOString()
-          },
+          ...(primaryProviderPairing ? { state: WhatsAppSessionState.PAIRING_CODE_WAITING } : {}),
+          pairingCodeJson,
           lastError: null
         });
       },
@@ -2126,6 +2139,17 @@ function createRuntimeAdminActions(input: {
             requested: true,
             providerId: parsed.providerId,
             ...(typeof code === 'string' && code ? { code } : {})
+          };
+        }
+        case 'whatsapp.transport.qr.start': {
+          const parsed = runtimeActionSchemas.transportProvider.parse(body);
+          if (!input.transport.requestProviderQrCode) {
+            throw httpError(501, 'Current transport does not support provider-specific QR setup.');
+          }
+          await input.transport.requestProviderQrCode(parsed.providerId);
+          return {
+            started: true,
+            providerId: parsed.providerId
           };
         }
         case 'whatsapp.transport.unpair': {

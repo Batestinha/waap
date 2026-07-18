@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './chromiumProfileLock';
@@ -454,6 +455,20 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       this.resetClientRuntimeState({ clearHandlers: true });
       this.releaseClientRuntimeMemory('client.unpair');
     }
+  }
+
+  async prepareLink(): Promise<void> {
+    if (this.config.WA_AUTH_STRATEGY !== 'local') {
+      return;
+    }
+    if (!this.config.WA_LOCAL_AUTH_PATH || !this.config.WHATSAPP_SESSION_ID) {
+      return;
+    }
+    await rm(join(this.config.WA_LOCAL_AUTH_PATH, `session-${this.config.WHATSAPP_SESSION_ID}`), {
+      recursive: true,
+      force: true
+    });
+    await mkdir(this.config.WA_LOCAL_AUTH_PATH, { recursive: true });
   }
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {

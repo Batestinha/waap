@@ -744,6 +744,24 @@ function SessionLinkingPanel(props: {
   };
 
   const startProviderLink = async (providerId: LinkableTransportProviderId) => {
+    if (!isPrimaryProvider(providerId) && props.selectedProfile?.bot.running) {
+      if (runtimeBridgeChecking) {
+        message.info('Runtime bridge status is still loading.');
+        return;
+      }
+      if (runtimeBridgeAvailable && props.selectedProfile) {
+        try {
+          await api(`/api/v1/profiles/${encodeURIComponent(props.selectedProfile.envFile)}/transport/${encodeURIComponent(providerId)}/qr`, {
+            method: 'POST'
+          });
+          message.success(`${transportProviderLabel(providerId, props.transportProviders)} QR setup started.`);
+          refresh();
+        } catch (error) {
+          message.error(errorMessage(error));
+        }
+        return;
+      }
+    }
     if (props.account.runningProfiles > 0) {
       if (await confirmExternalLinkerRuntimeStop(providerId, 'start linking')) {
         await startProviderLinkRequest(providerId, true);
@@ -1083,6 +1101,7 @@ function WebFeatureProviderPanel(props: {
   const provider = props.provider;
   const providerLabel = transportProviderLabel(provider.providerId, props.transportProviders);
   const effectiveFeatures = provider.effectiveFeatures ?? [];
+  const setupQrCode = qrCodeForProvider(props.session.session.qrCode, provider.providerId);
   return (
     <Card
       title={`${providerLabel} Feature Provider`}
@@ -1121,6 +1140,11 @@ function WebFeatureProviderPanel(props: {
         ) : null}
         {!provider.linked && !provider.active && props.setupOpen ? (
           <Space direction="vertical" size="middle" className="full-width">
+            <div className="provider-link-qr">
+              {setupQrCode?.matrix?.length && !props.stale
+                ? <QrMatrixCanvas matrix={setupQrCode.matrix} />
+                : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Waiting for WhatsApp QR update" />}
+            </div>
             <PairingCodeRequestForm
               id={`session:${props.session.session.whatsAppSessionId}:${provider.providerId}:setup`}
               pairingCode={pairingCodeForProvider(props.session.session.pairingCode, provider.providerId)}

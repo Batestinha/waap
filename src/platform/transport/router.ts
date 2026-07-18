@@ -91,6 +91,7 @@ class TransportRouterCore {
   private readonly stoppingProviders = new Map<TransportProviderBinding, Promise<void>>();
   private readonly activeProviderInvocations = new Map<TransportProviderBinding, number>();
   private readonly lazyProviderIdleTimers = new Map<TransportProviderBinding, ReturnType<typeof setTimeout>>();
+  private handlers: TransportEventHandlers = {};
 
   constructor(providers: readonly TransportProviderBinding[], options: TransportRouterOptions) {
     if (providers.length === 0) {
@@ -105,6 +106,7 @@ class TransportRouterCore {
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
+    this.handlers = handlers;
     const started: TransportProviderBinding[] = [];
     try {
       for (const { provider, index } of this.orderedProviderEntries()) {
@@ -134,6 +136,7 @@ class TransportRouterCore {
       : [...this.providers].reverse();
     await this.stopStartedProviders(providers);
     this.startedProviders = [];
+    this.handlers = {};
   }
 
   hasProviderFor(methodName: TransportMethodName): boolean {
@@ -173,6 +176,29 @@ class TransportRouterCore {
     const index = this.providers.indexOf(provider);
     const result = await this.invokeProviderMethod(provider, index, 'requestPairingCode', [phoneNumber, showNotification, intervalMs]);
     return acknowledgedPairingCodeValue(provider.id, result);
+  }
+
+  async requestProviderQrCode(providerId: TransportProviderRuntimeId): Promise<void> {
+    const provider = this.providers.find((entry) => entry.id === providerId);
+    if (!provider || !provider.capabilities.has('start')) {
+      throw new TransportCapabilityError('start', this.providers.map((entry) => entry.id));
+    }
+    const index = this.providers.indexOf(provider);
+    if (this.providerRole(provider, index) === 'primary') {
+      throw new Error('Provider-specific QR setup is only supported for non-primary providers. Use the account linker for the primary provider.');
+    }
+    const lazy = this.shouldStartLazily(provider, index);
+    this.clearLazyProviderIdleTimer(provider);
+    if (lazy) {
+      this.noteProviderInvocationStarted(provider);
+    }
+    try {
+      await this.restartProviderWithHandlers(provider, index, this.handlers, true, { prepareLink: true });
+    } finally {
+      if (lazy) {
+        this.noteProviderInvocationFinished(provider);
+      }
+    }
   }
 
   async requestProviderUnpair(providerId: TransportProviderRuntimeId): Promise<void> {
@@ -361,12 +387,26 @@ class TransportRouterCore {
   private handlersForProvider(
     provider: TransportProviderBinding,
     index: number,
-    handlers: TransportEventHandlers
+    handlers: TransportEventHandlers,
+    forceFullEvents = false
   ): TransportEventHandlers {
-    if (provider.eventMode === 'silent' || (this.providerRole(provider, index) !== 'primary' && provider.eventMode !== 'full')) {
+    const providerId = provider.id as TransportProviderRuntimeId;
+    if (forceFullEvents) {
+      const routedLinkHandlers: TransportEventHandlers = {};
+      if (handlers.onQrCode) {
+        routedLinkHandlers.onQrCode = (qr: TransportQrCode) => handlers.onQrCode?.({ ...qr, providerId });
+      }
+      if (handlers.onPairingCode) {
+        routedLinkHandlers.onPairingCode = (code: string) => handlers.onPairingCode?.(code, providerId);
+      }
+      if (handlers.onPairingCodeError) {
+        routedLinkHandlers.onPairingCodeError = (message: string) => handlers.onPairingCodeError?.(message);
+      }
+      return routedLinkHandlers;
+    }
+    if (!forceFullEvents && (provider.eventMode === 'silent' || (this.providerRole(provider, index) !== 'primary' && provider.eventMode !== 'full'))) {
       return {};
     }
-    const providerId = provider.id as TransportProviderRuntimeId;
     const routedHandlers: TransportEventHandlers = { ...handlers };
     if (handlers.onQrCode) {
       routedHandlers.onQrCode = (qr: TransportQrCode) => handlers.onQrCode?.({ ...qr, providerId });
@@ -404,6 +444,76 @@ class TransportRouterCore {
       return;
     }
     const started = provider.adapter.start({});
+    this.startingProviders.set(provider, started);
+    try {
+      await started;
+      if (!this.startedProviders.includes(provider)) {
+        this.startedProviders = [...this.startedProviders, provider];
+      }
+    } finally {
+      this.startingProviders.delete(provider);
+    }
+  }
+
+  private async restartProviderWithHandlers(
+    provider: TransportProviderBinding,
+    index: number,
+    handlers: TransportEventHandlers,
+    forceFullEvents: boolean,
+    options: { prepareLink?: boolean | undefined } = {}
+  ): Promise<void> {
+    await this.stopProviderForRestart(provider);
+    if (options.prepareLink && provider.adapter.prepareLink) {
+      await provider.adapter.prepareLink();
+    }
+    await this.startProviderWithHandlers(provider, index, handlers, forceFullEvents);
+  }
+
+  private async stopProviderForRestart(provider: TransportProviderBinding): Promise<void> {
+    const starting = this.startingProviders.get(provider);
+    if (starting) {
+      await starting;
+    }
+    const stopping = this.stoppingProviders.get(provider);
+    if (stopping) {
+      await stopping;
+    }
+    if (!this.startedProviders.includes(provider)) {
+      return;
+    }
+    if (!provider.capabilities.has('stop')) {
+      throw new TransportCapabilityError('stop', this.providers.map((entry) => entry.id));
+    }
+    this.startedProviders = this.startedProviders.filter((entry) => entry !== provider);
+    const stopped = provider.adapter.stop();
+    this.stoppingProviders.set(provider, stopped);
+    try {
+      await stopped;
+    } catch (error) {
+      if (!this.startedProviders.includes(provider)) {
+        this.startedProviders = [...this.startedProviders, provider];
+      }
+      throw error;
+    } finally {
+      this.stoppingProviders.delete(provider);
+    }
+  }
+
+  private async startProviderWithHandlers(
+    provider: TransportProviderBinding,
+    index: number,
+    handlers: TransportEventHandlers,
+    forceFullEvents = false
+  ): Promise<void> {
+    if (!provider.capabilities.has('start') || this.startedProviders.includes(provider)) {
+      return;
+    }
+    const existing = this.startingProviders.get(provider);
+    if (existing) {
+      await existing;
+      return;
+    }
+    const started = provider.adapter.start(this.handlersForProvider(provider, index, handlers, forceFullEvents));
     this.startingProviders.set(provider, started);
     try {
       await started;

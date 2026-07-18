@@ -299,6 +299,16 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented'
   }),
   action({
+    id: 'whatsapp.transport.qr.start',
+    title: 'Start transport QR setup',
+    description: 'Start QR setup for a specific WhatsApp transport provider through the live bot runtime.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'cache',
+    runtime: 'bot',
+    status: 'implemented'
+  }),
+  action({
     id: 'whatsapp.transport.unpair',
     title: 'Unlink transport provider',
     description: 'Unlink one WhatsApp transport provider without forcing every provider off the account.',

@@ -907,7 +907,7 @@ describe('operator console', () => {
     });
 
     const headers = await authenticatedHeaders(server);
-    const [whatsmeowResponse, webResponse] = await Promise.all([
+    const [whatsmeowResponse, webResponse, qrResponse] = await Promise.all([
       server.inject({
         method: 'POST',
         url: '/api/v1/profiles/.env.bot-a/transport/whatsmeow/pairing-code',
@@ -919,12 +919,18 @@ describe('operator console', () => {
         url: '/api/v1/profiles/.env.bot-a/transport/web/pairing-code',
         headers,
         payload: { phoneNumber: '+351 999 000 222' }
+      }),
+      server.inject({
+        method: 'POST',
+        url: '/api/v1/profiles/.env.bot-a/transport/web/qr',
+        headers
       })
     ]);
     await server.close();
 
     expect(whatsmeowResponse.statusCode).toBe(200);
     expect(webResponse.statusCode).toBe(200);
+    expect(qrResponse.statusCode).toBe(200);
     expect(operations.executeOperatorConsoleAction).toHaveBeenCalledWith('whatsapp.transport.pairing.request', {
       providerId: 'whatsmeow',
       phoneNumber: '+351 999 000 111',
@@ -933,6 +939,10 @@ describe('operator console', () => {
     expect(operations.executeOperatorConsoleAction).toHaveBeenCalledWith('whatsapp.transport.pairing.request', {
       providerId: 'web',
       phoneNumber: '+351 999 000 222',
+      runtimeBindingId: 'binding-a'
+    });
+    expect(operations.executeOperatorConsoleAction).toHaveBeenCalledWith('whatsapp.transport.qr.start', {
+      providerId: 'web',
       runtimeBindingId: 'binding-a'
     });
   });
@@ -1047,6 +1057,7 @@ describe('operator console', () => {
     expect(app).toContain('Runtime bridge');
     expect(app).toContain('PairingCodeRequestForm');
     expect(app).toContain('/transport/${encodeURIComponent(providerId)}/pairing-code');
+    expect(app).toContain('/transport/${encodeURIComponent(providerId)}/qr');
     expect(app).not.toContain('Runtime QR Code');
     expect(app).not.toContain('providerSupportsPairingCode');
     expect(app).not.toContain('PairingCodeRequestPanel');

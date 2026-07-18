@@ -19,6 +19,7 @@ import { normalizePairingPhoneNumber } from './clientFactory';
 import { extractMessageLinks, inferChatContext } from './whatsappWebNormalizer';
 import { serializeWhatsAppMessageKey } from './messageIds';
 import { acceptedPairingCode } from './pairingCode';
+import { qrCodeMatrix } from './qrCodeMatrix';
 import { splitTransportText } from './textChunking';
 import { TransportProviderUnavailableError } from './transportErrors';
 import type {
@@ -209,6 +210,13 @@ export class BaileysAdapter implements TransportAdapter {
     }
     await this.handlers.onPairingCode?.(code.code, 'baileys');
     return code;
+  }
+
+  async prepareLink(): Promise<void> {
+    if (!this.authPath) {
+      throw new TransportProviderUnavailableError('baileys', 'WA_BAILEYS_AUTH_PATH is not configured.');
+    }
+    await this.resetAuthForPairing(true);
   }
 
   async unpair(): Promise<void> {
@@ -670,7 +678,7 @@ export class BaileysAdapter implements TransportAdapter {
       await this.handlers.onQrCode?.({
         value: update.qr,
         receivedAt: new Date().toISOString(),
-        matrix: []
+        matrix: qrCodeMatrix(update.qr)
       });
     }
     if (update.connection === 'open') {

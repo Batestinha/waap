@@ -110,6 +110,12 @@ async function main(): Promise<void> {
     onDisconnected: (reason) => send({ type: 'disconnected', reason })
   });
   await transportStart;
+  if (mode === 'link' && targetProviderId && targetProviderId !== config.WA_PRIMARY_TRANSPORT_PROVIDER) {
+    if (!transport.requestProviderQrCode) {
+      throw new Error('Current transport does not support provider-specific QR setup.');
+    }
+    await transport.requestProviderQrCode(targetProviderId);
+  }
   if (mode === 'unlink' && targetProviderId) {
     await unlinkProvider(targetProviderId);
   }
