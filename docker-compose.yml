@@ -8,6 +8,7 @@ x-wa-bot-app: &wa-bot-app
     - label=disable
   environment:
     COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
+    BOT_ENV_FILE: ${BOT_ENV_FILE:-}
     NODE_ENV: ${NODE_ENV:-production}
     DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
     REDIS_URL: ${REDIS_URL:-redis://redis:6379}
@@ -140,6 +141,7 @@ services:
     command: ["node", "dist/src/platform/operatorConsole/main.js"]
     environment:
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
+      BOT_ENV_FILE: ${BOT_ENV_FILE:-}
       NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
@@ -191,6 +193,9 @@ services:
       OPERATOR_CONSOLE_SESSION_SECRET: ${OPERATOR_CONSOLE_SESSION_SECRET:-dev-only-change-me-operator-console-session-secret}
       OPERATOR_CONSOLE_ALLOWED_ORIGINS: ${OPERATOR_CONSOLE_ALLOWED_ORIGINS:-}
       OPERATOR_CONSOLE_ALLOW_BROAD_BIND: ${OPERATOR_CONSOLE_ALLOW_BROAD_BIND:-true}
+      START_ON_OPERATOR_CONSOLE_BOOT: ${START_ON_OPERATOR_CONSOLE_BOOT:-false}
+      TAILSCALE_OPERATOR_START_ON_BOOT: ${TAILSCALE_OPERATOR_START_ON_BOOT:-false}
+      TAILSCALE_OPERATOR_RESTART_POLICY: ${TAILSCALE_OPERATOR_RESTART_POLICY:-no}
     ports:
       - "127.0.0.1:${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
     volumes:
