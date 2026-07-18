@@ -11,6 +11,7 @@ import type {
   WASocket,
   WAMessage,
   WAMessageKey,
+  WAVersion,
   proto
 } from '@whiskeysockets/baileys';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -68,6 +69,7 @@ const nativeImport = new Function('specifier', 'return import(specifier)') as <T
 const pollOptionNumberPattern = /^\s*(\d+)[).:-]\s+/;
 const BAILEYS_PAIRING_QR_WAIT_TIMEOUT_MS = 30_000;
 const BAILEYS_PAIRING_QUERY_TIMEOUT_MS = 30_000;
+const BAILEYS_VERSION_FETCH_TIMEOUT_MS = 5_000;
 const BAILEYS_PAIR_CLIENT_CHROME = '1';
 const BAILEYS_PAIR_CLIENT_DISPLAY_NAME = 'Chrome (Linux)';
 
@@ -115,8 +117,10 @@ export class BaileysAdapter implements TransportAdapter {
     const baileys = await this.importBaileys();
     const { state, saveCreds } = await baileys.useMultiFileAuthState(this.authPath);
     this.saveCreds = saveCreds;
+    const webVersion = await latestBaileysWebVersion(baileys);
     const socket = baileys.makeWASocket({
       auth: state,
+      ...(webVersion ? { version: webVersion } : {}),
       logger: pino({ level: 'silent' }),
       browser: baileys.Browsers.ubuntu('Chrome'),
       printQRInTerminal: false,
@@ -912,7 +916,7 @@ async function requestAcceptedBaileysPairingCode(
             {
               tag: 'link_code_pairing_nonce',
               attrs: {},
-              content: Buffer.from([0])
+              content: '0'
             }
           ]
         }
@@ -942,6 +946,29 @@ async function whatsmeowStyleBaileysPairingKey(
   const key = await baileys.derivePairingCodeKey(pairingCode, salt);
   const encryptedPubkey = baileys.aesEncryptCTR(Buffer.from(pairingEphemeralPublicKey), key, randomIv);
   return Buffer.concat([salt, randomIv, Buffer.from(encryptedPubkey)]);
+}
+
+async function latestBaileysWebVersion(baileys: BaileysModule): Promise<WAVersion | undefined> {
+  if (typeof baileys.fetchLatestWaWebVersion !== 'function') {
+    return undefined;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), BAILEYS_VERSION_FETCH_TIMEOUT_MS);
+  if (typeof timeout === 'object' && typeof timeout.unref === 'function') {
+    timeout.unref();
+  }
+  try {
+    const result = await baileys.fetchLatestWaWebVersion({ signal: controller.signal });
+    if (!result.isLatest && result.error) {
+      logger.warn({
+        error: result.error,
+        version: result.version.join('.')
+      }, 'Unable to fetch latest WhatsApp Web version for Baileys; using bundled Baileys version');
+    }
+    return result.version;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function baileysPairingReference(response: BinaryNode | undefined, baileys: BaileysModule): string {

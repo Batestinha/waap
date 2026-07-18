@@ -87,6 +87,28 @@ describe('BaileysAdapter', () => {
     }));
   });
 
+  it('starts Baileys with the latest WhatsApp Web version when available', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const fetchLatestWaWebVersion = vi.fn(async () => ({
+      version: [2, 3000, 999999999] as [number, number, number],
+      isLatest: true
+    }));
+    const baileys = fakeBaileysModule([], { fetchLatestWaWebVersion });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+
+    expect(fetchLatestWaWebVersion).toHaveBeenCalledWith(expect.objectContaining({
+      signal: expect.any(AbortSignal)
+    }));
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledWith(expect.objectContaining({
+      version: [2, 3000, 999999999]
+    }));
+  });
+
   it('clears registered auth before relinking a connected but non-ready provider', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
@@ -211,7 +233,7 @@ describe('BaileysAdapter', () => {
     }));
     expect(registrationChildren).toContainEqual(expect.objectContaining({
       tag: 'link_code_pairing_nonce',
-      content: Buffer.from([0])
+      content: '0'
     }));
     const wrappedKey = registrationChildren.find((child) => child.tag === 'link_code_pairing_wrapped_companion_ephemeral_pub')?.content;
     expect(Buffer.isBuffer(wrappedKey)).toBe(true);
@@ -224,6 +246,7 @@ function fakeBaileysModule(
   options: {
     connectionUpdates?: unknown[] | undefined;
     query?: (node: unknown) => Promise<unknown>;
+    fetchLatestWaWebVersion?: () => Promise<{ version: [number, number, number]; isLatest: boolean; error?: unknown }>;
   } = {}
 ) {
   const connectionUpdates = options.connectionUpdates ?? [{ qr: 'qr-for-pairing' }];
@@ -279,6 +302,10 @@ function fakeBaileysModule(
       generateMessageTag: vi.fn(() => 'tag-1'),
       query: vi.fn(options.query ?? (async () => acknowledgedPairingResponse()))
     })),
+    fetchLatestWaWebVersion: vi.fn(options.fetchLatestWaWebVersion ?? (async () => ({
+      version: [2, 3000, 1035194821],
+      isLatest: true
+    }))),
     bytesToCrockford: vi.fn(() => 'ABCD1234'),
     jidEncode: vi.fn((phoneNumber: string, server: string) => `${phoneNumber}@${server}`),
     S_WHATSAPP_NET: '@s.whatsapp.net',
