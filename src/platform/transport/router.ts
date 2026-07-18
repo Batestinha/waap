@@ -340,7 +340,8 @@ class TransportRouterCore {
     args: readonly unknown[],
     shouldBeLinked: boolean
   ): Promise<void> {
-    const providers = this.providersFor(methodName);
+    const requestedProviderId = communityLinkProviderId(args[2]);
+    const providers = this.providersFor(methodName).filter((provider) => !requestedProviderId || provider.id === requestedProviderId);
     const childGroupJid = String(args[0] ?? '');
     const parentCommunityJid = String(args[1] ?? '');
     let unavailableError: unknown;
@@ -930,6 +931,14 @@ function communityLinkVerificationMessage(
   return shouldBeLinked
     ? `WhatsApp community link verification failed: ${childGroupJid} is not linked to ${parentCommunityJid}.`
     : `WhatsApp community unlink verification failed: ${childGroupJid} is still linked to ${parentCommunityJid}.`;
+}
+
+function communityLinkProviderId(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object') {
+    return undefined;
+  }
+  const value = (input as { providerId?: unknown }).providerId;
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 async function sleep(ms: number): Promise<void> {
