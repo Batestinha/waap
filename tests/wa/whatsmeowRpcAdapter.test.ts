@@ -490,6 +490,35 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('reads poll votes by equivalent group poll message ids', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'poll_vote',
+      at: '2026-07-15T12:00:00.000Z',
+      pollVote: {
+        pollWaMsgId: 'true_group@g.us_poll',
+        pollChatId: 'group@g.us',
+        voterWid: 'member@lid',
+        selectedOptions: [{ id: 'abc123', name: '1) Alpha', number: 1 }],
+        selectedOptionIds: ['abc123'],
+        selectedOptionNames: ['1) Alpha'],
+        selectedOptionNumbers: [1]
+      }
+    });
+
+    await expect(adapter.getPollVotes('true_group@g.us_poll_bot@lid')).resolves.toEqual([
+      expect.objectContaining({
+        pollWaMsgId: 'true_group@g.us_poll',
+        voterWid: 'member@lid',
+        selectedOptionNames: ['1) Alpha']
+      })
+    ]);
+  });
+
   it('normalizes ready event bot JIDs before notifying handlers', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

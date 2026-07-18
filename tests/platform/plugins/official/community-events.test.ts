@@ -545,6 +545,69 @@ describe('official.community-events', () => {
     expect(ics).toContain('\r\n ');
   });
 
+  it('records poll votes whose group poll id omits the sender participant suffix', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: 'evt-poll-alias',
+          pollWaMsgId: 'true_announce@g.us_poll-1_bot@lid'
+        }));
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue({}),
+          enabledFor: vi.fn().mockResolvedValue(true)
+        };
+        const hooks = createEventsHooks(context);
+
+        await hooks.onPollVote?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          receivedAt: new Date('2026-07-01T12:00:00.000Z'),
+          vote: pollVote('true_announce@g.us_poll-1', 'bob@lid', "I'm going ✅", 1)
+        });
+
+        expect(listVotes(db, 'evt-poll-alias')).toEqual([
+          expect.objectContaining({
+            voterWid: 'bob@lid',
+            selectedOptionNames: ["I'm going ✅"],
+            selectedOptionNumbers: [1]
+          })
+        ]);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('supports closed profile questions and suffix-derived create permissions', () => {
     const base = parseEventsConfig({}).eventProfiles[0]!;
     const profile = parseEventsConfig({

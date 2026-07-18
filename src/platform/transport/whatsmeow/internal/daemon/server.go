@@ -1387,18 +1387,29 @@ func (s *Server) chatMessages(chatID string, limit int, fromMe bool, hasFromMe b
 }
 
 func (s *Server) normalizePollVote(event *events.Message) *rpc.PollVoteUpdate {
-	if event == nil || event.Message == nil || event.Message.GetPollUpdateMessage() == nil {
+	if event == nil {
 		return nil
+	}
+	update := pollUpdateMessage(event.Message)
+	voteEvent := event
+	if update == nil {
+		update = pollUpdateMessage(event.RawMessage)
+		if update == nil {
+			return nil
+		}
+		clone := *event
+		clone.Message = &waE2E.Message{PollUpdateMessage: update}
+		voteEvent = &clone
 	}
 	client, err := s.requireClient()
 	if err != nil {
 		return nil
 	}
-	vote, err := client.DecryptPollVote(context.Background(), event)
+	vote, err := client.DecryptPollVote(context.Background(), voteEvent)
 	if err != nil || vote == nil {
 		return nil
 	}
-	key := event.Message.GetPollUpdateMessage().GetPollCreationMessageKey()
+	key := update.GetPollCreationMessageKey()
 	pollChatID := firstNonEmpty(key.GetRemoteJID(), event.Info.Chat.String())
 	pollWaMsgID := serializedPollMessageKey(key, pollChatID)
 	if pollWaMsgID == "" {
@@ -1453,7 +1464,7 @@ func (s *Server) pollOptionNamesByHash(pollWaMsgID string) map[string]string {
 	defer s.mu.Unlock()
 	for _, journal := range s.messages {
 		for _, entry := range journal {
-			if entry.message.ID != pollWaMsgID {
+			if !sameSerializedMessageID(entry.message.ID, pollWaMsgID) {
 				continue
 			}
 			creation := pollCreation(entry.raw)
@@ -1477,6 +1488,21 @@ func (s *Server) pollOptionNamesByHash(pollWaMsgID string) map[string]string {
 		}
 	}
 	return map[string]string{}
+}
+
+func pollUpdateMessage(message *waE2E.Message) *waE2E.PollUpdateMessage {
+	if message == nil {
+		return nil
+	}
+	if update := message.GetPollUpdateMessage(); update != nil {
+		return update
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if update := pollUpdateMessage(wrapped); update != nil {
+			return update
+		}
+	}
+	return nil
 }
 
 func (s *Server) normalizeGroupInfoParticipantChanges(event *events.GroupInfo) []rpc.NormalizedParticipantChangeEvent {
@@ -1747,6 +1773,8 @@ func messageTypeForMessage(message *waE2E.Message) string {
 		return "location"
 	case message.GetReactionMessage() != nil:
 		return "reaction"
+	case pollUpdateMessage(message) != nil:
+		return "poll_update"
 	case pollCreation(message) != nil:
 		return "poll_creation"
 	case message.GetEventMessage() != nil:
@@ -1944,6 +1972,28 @@ func serializedPollMessageKey(key *waCommon.MessageKey, fallbackChatID string) s
 		return ""
 	}
 	return serializeMessageID(key.GetFromMe(), firstNonEmpty(key.GetRemoteJID(), fallbackChatID), key.GetID(), key.GetParticipant())
+}
+
+func sameSerializedMessageID(left string, right string) bool {
+	left = strings.TrimSpace(left)
+	right = strings.TrimSpace(right)
+	if left == "" || right == "" {
+		return false
+	}
+	if left == right {
+		return true
+	}
+	leftParsed, leftErr := parseSerializedMessageID(left)
+	rightParsed, rightErr := parseSerializedMessageID(right)
+	if leftErr != nil || rightErr != nil {
+		return false
+	}
+	sameSender := leftParsed.sender.String() == rightParsed.sender.String() ||
+		(leftParsed.chat.Server == types.GroupServer && rightParsed.chat.Server == types.GroupServer)
+	return leftParsed.fromMe == rightParsed.fromMe &&
+		leftParsed.chat.String() == rightParsed.chat.String() &&
+		leftParsed.stanzaID == rightParsed.stanzaID &&
+		sameSender
 }
 
 func serializeMessageID(fromMe bool, chatID string, stanzaID string, participantWid string) string {

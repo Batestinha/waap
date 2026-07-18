@@ -53,6 +53,7 @@ import {
   quotedMessageIdFromQuotePolicy,
   quotePolicyFromQuotedMessageId
 } from './transportTypes';
+import { equivalentWhatsAppMessageIds, whatsAppMessageIdAliases } from './messageIds';
 import { isTransportProviderUnavailableError, TransportProviderUnavailableError } from './transportErrors';
 import { splitTransportText } from './textChunking';
 
@@ -336,7 +337,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
-    return this.pollVotes.get(pollWaMsgId) ?? [];
+    return this.pollVotesForMessageId(pollWaMsgId);
   }
 
   async syncChatHistory(chatId: string): Promise<boolean> {
@@ -957,11 +958,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
     if (event.type === 'poll_vote' && event.pollVote) {
       const vote = normalizeRpcPollVote(event.pollVote);
-      const existing = this.pollVotes.get(vote.pollWaMsgId) ?? [];
-      this.pollVotes.set(vote.pollWaMsgId, [
-        ...existing.filter((row) => row.voterWid !== vote.voterWid),
-        vote
-      ]);
+      this.rememberPollVote(vote);
       await this.handlers.onPollVote?.(vote);
       return;
     }
@@ -982,6 +979,28 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
     this.emittedReadyWid = botWid;
     await this.handlers.onReady?.(botWid);
+  }
+
+  private rememberPollVote(vote: PollVoteUpdate): void {
+    const existing = this.pollVotes.get(vote.pollWaMsgId) ?? [];
+    this.pollVotes.set(vote.pollWaMsgId, [
+      ...existing.filter((row) => row.voterWid !== vote.voterWid),
+      vote
+    ]);
+  }
+
+  private pollVotesForMessageId(pollWaMsgId: string): PollVoteUpdate[] {
+    const aliases = new Set(whatsAppMessageIdAliases(pollWaMsgId));
+    const votesByVoter = new Map<string, PollVoteUpdate>();
+    for (const [candidatePollWaMsgId, votes] of this.pollVotes.entries()) {
+      if (!aliases.has(candidatePollWaMsgId) && !equivalentWhatsAppMessageIds(candidatePollWaMsgId, pollWaMsgId)) {
+        continue;
+      }
+      for (const vote of votes) {
+        votesByVoter.set(vote.voterWid, vote);
+      }
+    }
+    return [...votesByVoter.values()];
   }
 
   private async emitPairingCode(code: string): Promise<void> {

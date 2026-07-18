@@ -3,12 +3,14 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -163,6 +165,32 @@ func TestQuotedMessageIDRecognizesBareLIDBotAlias(t *testing.T) {
 	want := "true_120363425587996803@g.us_message-1_219606660714619@lid"
 	if got != want {
 		t.Fatalf("quotedMessageID() = %q, want %q", got, want)
+	}
+}
+
+func TestPollOptionNamesMatchPollUpdateIDWithoutGroupParticipant(t *testing.T) {
+	server := NewServer(Config{})
+	options := []string{"1) Alpha", "2) Beta"}
+	server.messages["120363425587996803@g.us"] = []journalMessage{{
+		message: rpc.NormalizedMessage{
+			ID:     "true_120363425587996803@g.us_poll-1_219606660714619:25@lid",
+			ChatID: "120363425587996803@g.us",
+		},
+		raw: &waE2E.Message{
+			PollCreationMessage: &waE2E.PollCreationMessage{
+				Name: proto.String("Pick one"),
+				Options: []*waE2E.PollCreationMessage_Option{
+					{OptionName: proto.String(options[0])},
+					{OptionName: proto.String(options[1])},
+				},
+			},
+		},
+	}}
+
+	got := server.pollOptionNamesByHash("true_120363425587996803@g.us_poll-1")
+	firstHash := hex.EncodeToString(whatsmeow.HashPollOptions(options)[0])
+	if got[firstHash] != "1) Alpha" {
+		t.Fatalf("pollOptionNamesByHash() = %#v, want first option by hash", got)
 	}
 }
 

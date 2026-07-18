@@ -56,6 +56,78 @@ export function isSerializedWhatsAppMessageId(value: string | undefined): value 
   return Boolean(value && /^(?:true|false)_[^_]+_[^_]+(?:_.+)?$/.test(value));
 }
 
+export function parseSerializedWhatsAppMessageId(value: string | undefined): WhatsAppMessageKeyParts | undefined {
+  const trimmed = value?.trim();
+  if (!isSerializedWhatsAppMessageId(trimmed)) {
+    return undefined;
+  }
+  const parts = trimmed.split('_');
+  if (parts.length < 3) {
+    return undefined;
+  }
+  const [fromMeRaw, remoteChatId, stanzaId, ...participantParts] = parts;
+  if ((fromMeRaw !== 'true' && fromMeRaw !== 'false') || !remoteChatId || !stanzaId) {
+    return undefined;
+  }
+  const participantWid = participantParts.join('_').trim();
+  return {
+    fromMe: fromMeRaw === 'true',
+    remoteChatId,
+    stanzaId,
+    ...(participantWid ? { participantWid } : {})
+  };
+}
+
+export function whatsAppMessageIdAliases(value: string | undefined): string[] {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const parsed = parseSerializedWhatsAppMessageId(trimmed);
+  if (!parsed) {
+    return [trimmed];
+  }
+  const aliases = new Set<string>();
+  const exact = serializeWhatsAppMessageKey(parsed);
+  if (exact) {
+    aliases.add(exact);
+  }
+  if (parsed.remoteChatId.endsWith('@g.us') && parsed.participantWid) {
+    const withoutParticipant = serializeWhatsAppMessageKey({
+      fromMe: parsed.fromMe,
+      remoteChatId: parsed.remoteChatId,
+      stanzaId: parsed.stanzaId
+    });
+    if (withoutParticipant) {
+      aliases.add(withoutParticipant);
+    }
+  }
+  return [...aliases];
+}
+
+export function equivalentWhatsAppMessageIds(left: string | undefined, right: string | undefined): boolean {
+  const leftTrimmed = left?.trim();
+  const rightTrimmed = right?.trim();
+  if (!leftTrimmed || !rightTrimmed) {
+    return false;
+  }
+  if (leftTrimmed === rightTrimmed) {
+    return true;
+  }
+  const leftParsed = parseSerializedWhatsAppMessageId(leftTrimmed);
+  const rightParsed = parseSerializedWhatsAppMessageId(rightTrimmed);
+  if (!leftParsed || !rightParsed) {
+    return false;
+  }
+  return leftParsed.fromMe === rightParsed.fromMe &&
+    leftParsed.remoteChatId === rightParsed.remoteChatId &&
+    leftParsed.stanzaId === rightParsed.stanzaId &&
+    (
+      leftParsed.participantWid === rightParsed.participantWid ||
+      (leftParsed.remoteChatId.endsWith('@g.us') && rightParsed.remoteChatId.endsWith('@g.us'))
+    );
+}
+
 export function serializedMessageId(value: unknown): string | undefined {
   const direct = stringValue(value);
   if (direct) {
