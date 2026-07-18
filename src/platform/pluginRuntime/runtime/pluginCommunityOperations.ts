@@ -216,35 +216,21 @@ export function createPluginCommunityOperations(
         isAnnounce: messagesAdminsOnly
       };
       let created: CreatedGroup;
-      if (participantWids.length === 1) {
-        try {
-          created = await deps.transport.createGroup(title, [], childGroupOptions);
-          await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
-        } catch (inviteOnlyError) {
-          if (isWhatsAppCreateGroupTemporaryBlock(inviteOnlyError)) {
-            throw inviteOnlyError;
-          }
-          try {
-            created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
-          } catch (error) {
-            try {
-              created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
-            } catch {
-              throw error;
-            }
-            await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
-          }
+      try {
+        created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
+      } catch (parentCreateError) {
+        if (isWhatsAppCreateGroupTemporaryBlock(parentCreateError)) {
+          throw parentCreateError;
         }
-      } else {
         try {
-          created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
-        } catch (error) {
-          if (isWhatsAppCreateGroupTemporaryBlock(error)) {
-            throw error;
-          }
           created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
-          await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
+        } catch (standaloneCreateError) {
+          if (participantWids.length !== 1 || isWhatsAppCreateGroupTemporaryBlock(standaloneCreateError)) {
+            throw standaloneCreateError;
+          }
+          created = await deps.transport.createGroup(title, [], childGroupOptions);
         }
+        await deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid);
       }
       await deps.groups.registerLinkedCommunityChild({
         childChatId: created.chatId,
