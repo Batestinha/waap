@@ -196,6 +196,80 @@ describe('PluginCommunityOperations', () => {
     ]);
   });
 
+  it('continues subgroup creation when parent community policy sync is rejected', async () => {
+    const calls: string[] = [];
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => capabilities()),
+      setCommunityGroupAddEveryoneAllowed: vi.fn(async () => {
+        calls.push('parent-group-add-failed');
+        throw new Error('bad request');
+      }),
+      setGroupAddMembersAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
+        if (chatId === 'community@g.us') {
+          calls.push('parent-member-add-failed');
+          throw new Error('bad request');
+        }
+        calls.push(`member-add:${chatId}:${String(enabled)}`);
+      }),
+      createGroup: vi.fn(async () => {
+        calls.push('create');
+        return { chatId: 'child@g.us', title: 'Launch Crew', participants: {} };
+      }),
+      setGroupDescription: vi.fn(async () => undefined),
+      setGroupDisappearingMessages: vi.fn(async () => undefined),
+      setGroupInfoAdminsOnly: vi.fn(async () => undefined),
+      setGroupMessagesAdminsOnly: vi.fn(async () => undefined),
+      setGroupMembershipApprovalMode: vi.fn(async () => undefined)
+    };
+    const groups = {
+      registerLinkedCommunityChild: vi.fn(async () => {
+        calls.push('register');
+      }),
+      syncCurrentGroupMembers: vi.fn(async () => 2)
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      botProfileId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.createManagedCommunitySubgroup({
+      scopeId: 'scope-1',
+      actorWid: 'creator@c.us',
+      title: 'Launch Crew',
+      participantWids: ['creator@lid', 'friend@lid'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).resolves.toMatchObject({
+      created: { chatId: 'child@g.us', title: 'Launch Crew' },
+      participantCount: 2
+    });
+
+    expect(transport.createGroup).toHaveBeenCalledWith('Launch Crew', ['creator@lid', 'friend@lid'], {
+      parentGroupId: 'community@g.us',
+      messageTimer: 0,
+      autoSendInviteV4: true,
+      memberAddMode: false,
+      membershipApprovalMode: false,
+      isRestrict: true,
+      isAnnounce: false
+    });
+    expect(calls).toEqual([
+      'parent-group-add-failed',
+      'parent-member-add-failed',
+      'create',
+      'register',
+      'member-add:child@g.us:false'
+    ]);
+  });
+
   it('falls back to attendee create then community-link when direct subgroup creation is unavailable', async () => {
     const calls: string[] = [];
     const transport = {

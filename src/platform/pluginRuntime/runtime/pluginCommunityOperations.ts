@@ -188,13 +188,17 @@ export function createPluginCommunityOperations(
       const messagesAdminsOnly = policy.sendMessagesPermission === 'admins_only';
       const memberAddAdminsOnly = policy.memberAddPermission === 'admins_only';
 
-      await deps.transport.setCommunityGroupAddEveryoneAllowed(
-        input.parentCommunityWid,
-        policy.parentGroupAddPermission === 'everyone'
+      await bestEffortParentCommunityPolicyMutation(() =>
+        deps.transport.setCommunityGroupAddEveryoneAllowed(
+          input.parentCommunityWid,
+          policy.parentGroupAddPermission === 'everyone'
+        )
       );
-      await deps.transport.setGroupAddMembersAdminsOnly(
-        input.parentCommunityWid,
-        policy.parentMemberAddPermission === 'community_admins'
+      await bestEffortParentCommunityPolicyMutation(() =>
+        deps.transport.setGroupAddMembersAdminsOnly(
+          input.parentCommunityWid,
+          policy.parentMemberAddPermission === 'community_admins'
+        )
       );
 
       const participantWids = uniqueStrings(input.participantWids);
@@ -321,6 +325,14 @@ function sameStringSet(left: string[], right: string[]): boolean {
   const normalizedRight = uniqueStrings(right);
   return normalizedLeft.length === normalizedRight.length &&
     normalizedLeft.every((value, index) => value === normalizedRight[index]);
+}
+
+async function bestEffortParentCommunityPolicyMutation(mutation: () => Promise<void>): Promise<void> {
+  try {
+    await mutation();
+  } catch {
+    // Parent community permission updates are policy sync, not a precondition for creating the event group.
+  }
 }
 
 function isWhatsAppCreateGroupTemporaryBlock(error: unknown): boolean {
