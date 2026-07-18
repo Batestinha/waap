@@ -323,6 +323,37 @@ describe('BaileysAdapter', () => {
     expect(socket.communitySettingUpdate).toHaveBeenCalledWith('community@g.us', 'not_allow_non_admin_sub_group_creation');
   });
 
+  it('matches the bot LID device JID when resolving group capabilities', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      socketUser: {
+        id: '351111111111:35@s.whatsapp.net',
+        lid: '219606660714619:35@lid'
+      },
+      groupMetadata: {
+        id: '120363409724432311@g.us',
+        subject: 'Test group 1',
+        participants: [
+          { id: '219606660714619@lid', admin: 'admin' },
+          { id: '118000720031768@lid' }
+        ]
+      }
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+
+    await expect(adapter.getGroupCapabilities('120363409724432311@g.us')).resolves.toMatchObject({
+      botIsMember: true,
+      botIsAdmin: true,
+      canDeleteMessages: true
+    });
+  });
+
   it('returns WIDs, not display names, as contact aliases', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
@@ -348,6 +379,8 @@ function fakeBaileysModule(
     pairingUpdates?: unknown[] | undefined;
     requestPairingCode?: (phoneNumber: string, requestOptions: unknown, creds: Record<string, unknown>) => Promise<string>;
     fetchLatestWaWebVersion?: () => Promise<{ version: [number, number, number]; isLatest: boolean; error?: unknown }>;
+    socketUser?: Record<string, unknown> | undefined;
+    groupMetadata?: Record<string, unknown> | undefined;
   } = {}
 ) {
   const connectionUpdates = options.connectionUpdates ?? [{ qr: 'qr-for-pairing' }];
@@ -397,7 +430,7 @@ function fakeBaileysModule(
       });
       return {
         authState: config.auth,
-        user: { id: '351111111111:1@s.whatsapp.net' },
+        user: options.socketUser ?? { id: '351111111111:1@s.whatsapp.net' },
         ev: {
           on: vi.fn((event: string, listener: (value: unknown) => void) => {
             listeners.set(event, [...(listeners.get(event) ?? []), listener]);
@@ -416,6 +449,11 @@ function fakeBaileysModule(
         end: vi.fn(async () => undefined),
         waitForSocketOpen: vi.fn(async () => undefined),
         generateMessageTag: vi.fn(() => 'tag-1'),
+        groupMetadata: vi.fn(async () => options.groupMetadata ?? {
+          id: 'group@g.us',
+          subject: 'Group',
+          participants: []
+        }),
         requestPairingCode: vi.fn(async (phoneNumber: string, requestOptions: unknown) => {
           const code = options.requestPairingCode
             ? await options.requestPairingCode(phoneNumber, requestOptions, config.auth.creds)

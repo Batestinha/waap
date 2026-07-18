@@ -480,7 +480,12 @@ export class BaileysAdapter implements TransportAdapter {
 
   async getGroupCapabilities(chatId: string): Promise<GroupCapabilities> {
     const metadata = await this.groupMetadata(chatId);
-    const botAliases = new Set([this.currentWid, this.socket?.user?.id].filter(Boolean).map((jid) => platformWid(jid ?? '')));
+    const socketUser = this.socket?.user as { id?: string | null; lid?: string | null } | undefined;
+    const botAliases = new Set(
+      [this.currentWid, socketUser?.id, socketUser?.lid]
+        .filter(Boolean)
+        .map((jid) => platformWid(jid ?? ''))
+    );
     const bot = metadata.participants.find((participant) => botAliases.has(platformWid(participant.id)));
     const botIsSuperAdmin = bot?.admin === 'superadmin' || bot?.isSuperAdmin === true;
     const botIsAdmin = botIsSuperAdmin || bot?.admin === 'admin' || bot?.isAdmin === true;
@@ -1305,7 +1310,9 @@ function platformWid(jid: string | null | undefined): string {
   if (!trimmed) {
     return '';
   }
-  const withoutDevice = trimmed.replace(/^(\d+):\d+@s\.whatsapp\.net$/i, '$1@s.whatsapp.net');
+  const withoutDevice = trimmed
+    .replace(/^(\d+):\d+@s\.whatsapp\.net$/i, '$1@s.whatsapp.net')
+    .replace(/^(\d+):\d+@lid$/i, '$1@lid');
   if (withoutDevice.endsWith('@s.whatsapp.net')) {
     return withoutDevice.replace(/@s\.whatsapp\.net$/i, '@c.us');
   }
