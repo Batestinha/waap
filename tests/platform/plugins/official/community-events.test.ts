@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import { I18nService } from '../../../../src/platform/i18n';
 import { logger } from '../../../../src/platform/logging/logger';
+import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -12,8 +13,10 @@ import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntim
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import type { PluginCommandContext } from '../../../../src/platform/pluginRuntime/types';
 import type { GroupCapabilities, PollVoteUpdate } from '../../../../src/platform/transport/transportTypes';
-import { parseCommunitySubgroupsConfig } from '../../../../src/plugins/official/community-subgroups/config';
-import { COMMUNITY_SUBGROUPS_PLUGIN_ID } from '../../../../src/plugins/official/community-subgroups/manifest';
+import {
+  COMMUNITY_SUBGROUPS_CREATE_METHOD,
+  COMMUNITY_SUBGROUPS_SERVICE_ID
+} from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import { adoptEventLifecycle } from '../../../../src/plugins/official/community-events/adoption';
 import { eventsCalendarSubscriptionUrl } from '../../../../src/plugins/official/community-events/calendarSubscription';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
@@ -1049,22 +1052,29 @@ describe('official.community-events', () => {
           updatedAt: '2026-07-01T00:00:00.000Z'
         });
 
-        const createManagedCommunitySubgroup = vi.fn(async (input: { title: string; participantWids: string[] }) => ({
-          created: {
-            chatId: 'event-group@g.us',
-            title: input.title,
-            participants: Object.fromEntries(input.participantWids.map((wid) => [
-              wid,
-              {
-                statusCode: 200,
-                message: 'added',
-                isGroupCreator: false,
-                isInviteV4Sent: wid === 'bob@c.us'
-              }
-            ]))
-          },
-          participantCount: input.participantWids.length
-        }));
+        const createSubgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          const serviceInput = request.input as { title: string; participantWids: string[] };
+          return {
+            created: {
+              chatId: 'event-group@g.us',
+              title: serviceInput.title,
+              participants: Object.fromEntries(serviceInput.participantWids.map((wid) => [
+                wid,
+                {
+                  statusCode: 200,
+                  message: 'added',
+                  isGroupCreator: false,
+                  isInviteV4Sent: wid === 'bob@c.us'
+                }
+              ]))
+            },
+            participantCount: serviceInput.participantWids.length
+          };
+        });
+        const services = {
+          call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+            createSubgroupServiceCall(request) as Promise<Output>
+        };
         const dismantleManagedGroup = vi.fn(async () => ({
           chatId: 'event-group@g.us',
           removedWids: ['bob@c.us'],
@@ -1116,6 +1126,7 @@ describe('official.community-events', () => {
           dataStore: new MemoryPluginDataStore(),
           ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
           databases: registry,
+          services,
           queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(currentConfig),
@@ -1123,14 +1134,7 @@ describe('official.community-events', () => {
           catalog: {
             listManifests: vi.fn(() => [eventsManifest]),
             enabledFor: vi.fn().mockResolvedValue(true),
-            configFor: vi.fn(async (pluginId: string) => pluginId === COMMUNITY_SUBGROUPS_PLUGIN_ID
-              ? parseCommunitySubgroupsConfig({
-                creationPolicy: {
-                  autoSendInviteV4: false,
-                  sendMessagesPermission: 'admins_only'
-                }
-              })
-              : {})
+            configFor: vi.fn().mockResolvedValue({})
           },
           pollVotesFor: vi.fn().mockResolvedValue([
             {
@@ -1155,7 +1159,6 @@ describe('official.community-events', () => {
           communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
           getGroupInviteCode,
           ensureChatArchivePolicyForScope,
-          createManagedCommunitySubgroup,
           setConfig,
           dismantleManagedGroup
         };
@@ -1184,17 +1187,16 @@ describe('official.community-events', () => {
             selectedOptionNumbers: [3]
           })
         ]);
-        expect(createManagedCommunitySubgroup).toHaveBeenCalledWith(expect.objectContaining({
+        expect(createSubgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
+          method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
           scopeId: 'scope-1',
           actorWid: 'alice@c.us',
-          title: 'Bouldering in Sintra: Saturday, 11-07-26',
-          participantWids: ['bob@c.us'],
-          parentCommunityWid: 'community@g.us',
-          creationPolicy: expect.objectContaining({
-            autoSendInviteV4: false,
-            sendMessagesPermission: 'admins_only',
-            infoEditPermission: 'admins_only',
-            memberAddPermission: 'all_members'
+          groupWid: 'community@g.us',
+          input: expect.objectContaining({
+            title: 'Bouldering in Sintra: Saturday, 11-07-26',
+            participantWids: ['bob@c.us'],
+            parentCommunityWid: 'community@g.us'
           })
         }));
         expect(ensureChatArchivePolicyForScope).toHaveBeenCalledWith('scope-1');

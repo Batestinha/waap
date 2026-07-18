@@ -201,7 +201,17 @@ async function main(): Promise<void> {
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
-    ...pluginCommunityOperations,
+    communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
+    communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+    communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
+    isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
+    ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
+    createGroup: pluginCommunityOperations.createGroup,
+    registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
+    detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
+    removeParticipant: pluginCommunityOperations.removeParticipant,
+    leaveGroup: pluginCommunityOperations.leaveGroup,
+    dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
     explainPermission: (input) => pluginPolicy.explain(input)
   });
   await pluginEvents.initialize();

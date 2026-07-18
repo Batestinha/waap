@@ -6,6 +6,7 @@ import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import { I18nService } from '../../../../src/platform/i18n';
+import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
@@ -14,6 +15,10 @@ import { parseEventsConfig } from '../../../../src/plugins/official/community-ev
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import { eventsDatabase, getEvent, insertEvent, listCalendarEvents, newEventId, type StoredEventRecord } from '../../../../src/plugins/official/community-events/store';
+import {
+  COMMUNITY_SUBGROUPS_CREATE_METHOD,
+  COMMUNITY_SUBGROUPS_SERVICE_ID
+} from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import { DOAS_POLL_PUBLISH_METHOD, DOAS_POLL_SERVICE_ID } from '../../../../src/plugins/official/doas/serviceApi';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 
@@ -328,17 +333,23 @@ describe('official.community-events command flow startup', () => {
         };
         const doasPollServiceCall = vi.fn();
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
-        const createManagedCommunitySubgroup = vi.fn(async (input: { title: string; participantWids: string[] }) => ({
+        const createSubgroupServiceCall = vi.fn(async (request: { input: { title: string; participantWids: string[] } }) => ({
           created: {
             chatId: 'event-group@g.us',
-            title: input.title,
-            participants: Object.fromEntries(input.participantWids.map((wid) => [
+            title: request.input.title,
+            participants: Object.fromEntries(request.input.participantWids.map((wid) => [
               wid,
               { statusCode: 200, message: 'added', isGroupCreator: false, isInviteV4Sent: false }
             ]))
           },
-          participantCount: input.participantWids.length
+          participantCount: request.input.participantWids.length
         }));
+        const pluginServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (request.serviceId === COMMUNITY_SUBGROUPS_SERVICE_ID) {
+            return createSubgroupServiceCall(request as never);
+          }
+          return doasPollServiceCall(request);
+        });
         const ensureChatArchivePolicyForScope = vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] });
         const getGroupInviteCode = vi.fn().mockResolvedValue('invite-code');
         eventsPlugin.registerCommands?.({
@@ -356,7 +367,7 @@ describe('official.community-events command flow startup', () => {
           dataStore: new MemoryPluginDataStore(),
           ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
           databases: registry,
-          services: { call: doasPollServiceCall },
+          services: { call: pluginServiceCall },
           configFor: vi.fn().mockResolvedValue({ enabled: true, timezone: 'Europe/Lisbon' }),
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig: vi.fn().mockResolvedValue(undefined),
@@ -368,7 +379,6 @@ describe('official.community-events command flow startup', () => {
           communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
           communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
           ensureChatArchivePolicyForScope,
-          createManagedCommunitySubgroup,
           getGroupInviteCode,
           explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
           enqueuePluginJob
@@ -425,12 +435,17 @@ describe('official.community-events command flow startup', () => {
         await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
 
         expect(doasPollServiceCall).not.toHaveBeenCalled();
-        expect(createManagedCommunitySubgroup).toHaveBeenCalledWith(expect.objectContaining({
+        expect(createSubgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
+          method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
           scopeId: 'scope-1',
           actorWid: 'creator@lid',
-          title: expect.stringContaining('Bouldering in Sintra'),
-          participantWids: ['creator@lid'],
-          parentCommunityWid: 'community@g.us'
+          groupWid: 'community@g.us',
+          input: expect.objectContaining({
+            title: expect.stringContaining('Bouldering in Sintra'),
+            participantWids: ['creator@lid'],
+            parentCommunityWid: 'community@g.us'
+          })
         }));
         expect(ensureChatArchivePolicyForScope).toHaveBeenCalledWith('scope-1');
         expect(getGroupInviteCode).toHaveBeenCalledWith('event-group@g.us');
@@ -929,17 +944,26 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
   };
   const activeTransport = new MockTransportAdapter();
   const doasPollServiceCall = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
-  const createManagedCommunitySubgroup = vi.fn(async (input: { title: string; participantWids: string[] }) => ({
+  const createSubgroupServiceCall = vi.fn(async (request: { input: { title: string; participantWids: string[] } }) => ({
     created: {
       chatId: 'event-group@g.us',
-      title: input.title,
-      participants: Object.fromEntries(input.participantWids.map((wid) => [
+      title: request.input.title,
+      participants: Object.fromEntries(request.input.participantWids.map((wid) => [
         wid,
         { statusCode: 200, message: 'added', isGroupCreator: false, isInviteV4Sent: false }
       ]))
     },
-    participantCount: input.participantWids.length
+    participantCount: request.input.participantWids.length
   }));
+  const pluginServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
+    if (request.serviceId === DOAS_POLL_SERVICE_ID) {
+      return doasPollServiceCall(request);
+    }
+    if (request.serviceId === COMMUNITY_SUBGROUPS_SERVICE_ID) {
+      return createSubgroupServiceCall(request as never);
+    }
+    throw new Error(`Unexpected service call: ${request.serviceId}.${request.method}`);
+  });
 
   eventsPlugin.registerCommands?.({
     router,
@@ -958,7 +982,7 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     dataStore: new MemoryPluginDataStore(),
     ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
     databases: registry,
-    services: { call: doasPollServiceCall },
+    services: { call: pluginServiceCall },
     configFor: vi.fn().mockResolvedValue(config),
     enabledFor: vi.fn().mockResolvedValue(true),
     setConfig: vi.fn().mockResolvedValue(undefined),
@@ -970,7 +994,6 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
     communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
     ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] }),
-    createManagedCommunitySubgroup,
     getGroupInviteCode: vi.fn().mockResolvedValue('invite-code'),
     explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
@@ -980,7 +1003,7 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     registry,
     activeTransport,
     doasPollServiceCall,
-    createManagedCommunitySubgroup,
+    createSubgroupServiceCall,
     async completeEventFlow(hours: number) {
       const body = '/event';
       const message = normalizedMessage({

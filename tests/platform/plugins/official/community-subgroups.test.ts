@@ -10,6 +10,10 @@ import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 import { communitySubgroupsPlugin } from '../../../../src/plugins/official/community-subgroups';
 import { defaultCommunitySubgroupCreationPolicy } from '../../../../src/plugins/official/community-subgroups/creationPolicy';
 import { PIN_DURATION_OPTIONS, parseParticipantWids } from '../../../../src/plugins/official/community-subgroups/flow';
+import {
+  COMMUNITY_SUBGROUPS_CREATE_METHOD,
+  COMMUNITY_SUBGROUPS_SERVICE_ID
+} from '../../../../src/plugins/official/community-subgroups/serviceApi';
 
 describe('official.community-subgroups', () => {
   it('parses mentioned members, WIDs, and phone-like tokens', () => {
@@ -176,13 +180,13 @@ describe('official.community-subgroups', () => {
   });
 
   it('creates managed subgroups from confirmed flow answers', async () => {
-    const createManagedCommunitySubgroup = vi.fn(async () => ({
+    const createSubgroupServiceCall = vi.fn(async () => ({
       created: { chatId: 'child@g.us', title: 'Launch Crew', participants: {} },
       participantCount: 2
     }));
     const harness = createHarness({
       config: { creationPolicy: { autoSendInviteV4: false }, maxParticipants: 5 },
-      createManagedCommunitySubgroup
+      createSubgroupServiceCall
     });
 
     await harness.run('/subgroup create');
@@ -218,16 +222,85 @@ describe('official.community-subgroups', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, new MockTransportAdapter())).resolves.toBe(true);
 
+    expect(createSubgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+      serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
+      method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
+      scopeId: 'scope-1',
+      actorWid: 'user@c.us',
+      input: {
+        title: 'Launch Crew',
+        description: 'Launch coordination',
+        participantWids: ['user@c.us', 'friend@c.us'],
+        parentCommunityWid: 'community@g.us',
+        creationPolicy: {
+          ...defaultCommunitySubgroupCreationPolicy,
+          autoSendInviteV4: false
+        }
+      }
+    }));
+  });
+
+  it('registers a subgroup creation service that applies scoped config policy', async () => {
+    const createManagedCommunitySubgroup = vi.fn(async (input: { title: string; participantWids: string[] }) => ({
+      created: { chatId: 'child@g.us', title: input.title, participants: {} },
+      participantCount: input.participantWids.length
+    }));
+    const services = communitySubgroupsPlugin.registerServices?.({
+      pluginId: communitySubgroupsPlugin.manifest.pluginId,
+      manifest: communitySubgroupsPlugin.manifest,
+      config: {} as never,
+      logger: {} as never,
+      audit: {} as never,
+      dataStore: {} as never,
+      ephemeralStore: {} as never,
+      queue: {} as never,
+      i18n: {} as never,
+      configFor: vi.fn(async () => ({
+        enabled: true,
+        maxParticipants: 5,
+        creationPolicy: {
+          autoSendInviteV4: false,
+          sendMessagesPermission: 'admins_only'
+        }
+      })),
+      enabledFor: vi.fn(async () => true),
+      platform: {
+        transport: {} as never,
+        communityOperations: {
+          createManagedCommunitySubgroup
+        } as never
+      }
+    });
+    const method = services?.[0]?.methods[0];
+    if (!method) {
+      throw new Error('Expected subgroup creation service method.');
+    }
+
+    await expect(method.handler(method.inputSchema.parse({
+      title: 'Launch Crew',
+      participantWids: ['friend@c.us', 'friend@c.us'],
+      parentCommunityWid: 'community@g.us'
+    }), {
+      callerPluginId: communitySubgroupsPlugin.manifest.pluginId,
+      providerPluginId: communitySubgroupsPlugin.manifest.pluginId,
+      serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
+      method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
+      scopeId: 'scope-1',
+      actorWid: 'user@c.us'
+    })).resolves.toMatchObject({
+      created: { chatId: 'child@g.us', title: 'Launch Crew' },
+      participantCount: 1
+    });
     expect(createManagedCommunitySubgroup).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       actorWid: 'user@c.us',
       title: 'Launch Crew',
-      description: 'Launch coordination',
-      participantWids: ['user@c.us', 'friend@c.us'],
+      participantWids: ['friend@c.us'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: {
         ...defaultCommunitySubgroupCreationPolicy,
-        autoSendInviteV4: false
+        autoSendInviteV4: false,
+        sendMessagesPermission: 'admins_only'
       }
     });
   });
@@ -236,7 +309,7 @@ describe('official.community-subgroups', () => {
 function createHarness(input: {
   config?: Record<string, unknown> | undefined;
   metadata?: GroupMetadataSnapshot | undefined;
-  createManagedCommunitySubgroup?: ReturnType<typeof vi.fn> | undefined;
+  createSubgroupServiceCall?: ReturnType<typeof vi.fn> | undefined;
   handleGroupTitleChangeIntent?: ReturnType<typeof vi.fn> | undefined;
 } = {}) {
   const guard = {
@@ -273,6 +346,7 @@ function createHarness(input: {
     manifest: communitySubgroupsPlugin.manifest,
     dataStore,
     ephemeralStore: {} as never,
+    services: { call: input.createSubgroupServiceCall ?? vi.fn() },
     configFor: vi.fn(async () => input.config ?? {}),
     enabledFor: vi.fn(async () => true),
     setConfig: vi.fn(),
@@ -288,8 +362,7 @@ function createHarness(input: {
     isCommunityChildGroup: vi.fn(async () => {
       const metadata = currentMetadata();
       return Boolean(metadata.linkedParent && metadata.linkedParent !== metadata.chatId && metadata.isCommunity !== true);
-    }),
-    createManagedCommunitySubgroup: input.createManagedCommunitySubgroup ?? vi.fn()
+    })
   });
   return {
     router,

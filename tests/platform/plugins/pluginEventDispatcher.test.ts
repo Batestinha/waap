@@ -92,9 +92,10 @@ describe('PluginEventDispatcher', () => {
     expect(otherJob).not.toHaveBeenCalled();
   });
 
-  it('passes community subgroup operations to plugin job hooks', async () => {
+  it('passes plugin services to plugin job hooks', async () => {
     const onPluginJob = vi.fn();
-    const createManagedCommunitySubgroup = vi.fn();
+    const boundServices = { call: vi.fn() };
+    const services = { forPlugin: vi.fn(() => boundServices) };
     let registeredContext: unknown;
     const dispatcher = dispatcherFor({
       plugins: [
@@ -108,7 +109,7 @@ describe('PluginEventDispatcher', () => {
       ],
       manager: managerMock({ enabled: { 'target.plugin': true } }),
       actionExecutor: actionExecutorMock(),
-      createManagedCommunitySubgroup
+      services
     });
 
     await dispatcher.dispatchPluginJob({
@@ -119,8 +120,9 @@ describe('PluginEventDispatcher', () => {
     });
 
     expect(registeredContext).toEqual(expect.objectContaining({
-      createManagedCommunitySubgroup
+      services: boundServices
     }));
+    expect(services.forPlugin).toHaveBeenCalledWith('target.plugin');
     expect(onPluginJob).toHaveBeenCalledTimes(1);
   });
 
@@ -342,7 +344,7 @@ function dispatcherFor(input: {
   actionExecutor: ReturnType<typeof actionExecutorMock>;
   audit?: ReturnType<typeof auditMock> | undefined;
   exportChatArchive?: ReturnType<typeof vi.fn> | undefined;
-  createManagedCommunitySubgroup?: ReturnType<typeof vi.fn> | undefined;
+  services?: { forPlugin: ReturnType<typeof vi.fn> } | undefined;
 }) {
   return new PluginEventDispatcher({
     plugins: input.plugins,
@@ -355,7 +357,7 @@ function dispatcherFor(input: {
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n: new I18nService(),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
-    ...(input.createManagedCommunitySubgroup ? { createManagedCommunitySubgroup: input.createManagedCommunitySubgroup as never } : {})
+    ...(input.services ? { services: input.services as never } : {})
   });
 }
 

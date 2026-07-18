@@ -26,7 +26,7 @@ import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from './runtime/pluginMediaStore';
 import type { PluginDatabaseRegistry } from './runtime/pluginDatabase';
-import type { ManagedCommunitySubgroupCreationPolicy, PluginCommunityOperations } from './runtime/pluginCommunityOperations';
+import type { PluginCommunityOperations } from './runtime/pluginCommunityOperations';
 import type {
   AssistantChatSurface,
   AssistantConversationContext,
@@ -84,18 +84,6 @@ export interface PluginCommandContext {
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
-  createManagedCommunitySubgroup?(input: {
-    scopeId: string;
-    actorWid: string;
-    title: string;
-    description?: string | undefined;
-    participantWids: string[];
-    parentCommunityWid: string;
-    creationPolicy: ManagedCommunitySubgroupCreationPolicy;
-  }): Promise<{
-    created: CreatedGroup;
-    participantCount?: number | undefined;
-  }>;
   createGroup?(input: {
     title: string;
     participantWids: string[];

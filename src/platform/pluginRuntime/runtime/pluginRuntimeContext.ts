@@ -28,7 +28,6 @@ import type { PluginDataStore } from '../manager/pluginDataStore';
 import type { PluginEphemeralStore } from './pluginEphemeralStore';
 import type { PluginMediaStore } from './pluginMediaStore';
 import type { PluginDatabaseRegistry } from './pluginDatabase';
-import type { ManagedCommunitySubgroupCreationPolicy } from './pluginCommunityOperations';
 import type {
   PluginCommandExecutionInput,
   PluginCommandExecutionResult
@@ -130,18 +129,6 @@ export interface PluginRuntimeContext {
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
-  createManagedCommunitySubgroup?(input: {
-    scopeId: string;
-    actorWid: string;
-    title: string;
-    description?: string | undefined;
-    participantWids: string[];
-    parentCommunityWid: string;
-    creationPolicy: ManagedCommunitySubgroupCreationPolicy;
-  }): Promise<{
-    created: CreatedGroup;
-    participantCount?: number | undefined;
-  }>;
   createGroup?(input: {
     title: string;
     participantWids: string[];

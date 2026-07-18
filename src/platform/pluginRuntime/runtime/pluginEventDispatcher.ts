@@ -108,7 +108,6 @@ export interface PluginEventDispatcherDeps {
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
-  createManagedCommunitySubgroup?: NonNullable<PluginRuntimeContext['createManagedCommunitySubgroup']> | undefined;
   createGroup?: ((input: {
     title: string;
     participantWids: string[];
@@ -540,7 +539,6 @@ export class PluginEventDispatcher {
         }
       } : {}),
       ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),
-      ...(this.deps.createManagedCommunitySubgroup ? { createManagedCommunitySubgroup: this.deps.createManagedCommunitySubgroup } : {}),
       ...(this.deps.createGroup ? { createGroup: this.deps.createGroup } : {}),
       ...(this.deps.registerManagedGroup ? { registerManagedGroup: this.deps.registerManagedGroup } : {}),
       ...(this.deps.detachManagedGroup ? { detachManagedGroup: this.deps.detachManagedGroup } : {}),

@@ -454,7 +454,17 @@ async function main(): Promise<void> {
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
-    ...pluginCommunityOperations,
+    communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
+    communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+    communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
+    isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
+    ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
+    createGroup: pluginCommunityOperations.createGroup,
+    registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
+    detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
+    removeParticipant: pluginCommunityOperations.removeParticipant,
+    leaveGroup: pluginCommunityOperations.leaveGroup,
+    dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
     explainPermission: (input) => pluginPolicy.explain(input)
   });
   const identityResolver = new IdentityResolver();
@@ -1271,7 +1281,6 @@ async function main(): Promise<void> {
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
-      createManagedCommunitySubgroup: pluginCommunityOperations.createManagedCommunitySubgroup,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
       detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
