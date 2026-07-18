@@ -5,7 +5,7 @@ import { createTransportRouter } from '../../src/platform/transport/router';
 import { MockTransportAdapter, type PollVoteUpdate } from '../../src/platform/transport/transportTypes';
 
 describe('Feature transport capabilities', () => {
-  it('prefers Baileys over Web when both expose a feature capability', async () => {
+  it('uses Web for poll readback while preferring Baileys for socket feature operations', async () => {
     const primary = new MockTransportAdapter('primary@mock');
     const baileysFeatures = new MockTransportAdapter('baileys@mock');
     const webFeatures = new MockTransportAdapter('web@mock');
@@ -39,7 +39,7 @@ describe('Feature transport capabilities', () => {
       createWebFeatureTransportProvider(webFeatures)
     ], { mode: 'hybrid' });
 
-    await expect(transport.getPollVotes('poll-1')).resolves.toEqual([baileysVote]);
+    await expect(transport.getPollVotes('poll-1')).resolves.toEqual([webVote]);
     await expect(transport.setGroupPicture('group@g.us', {
       filename: 'icon.png',
       mimeType: 'image/png',

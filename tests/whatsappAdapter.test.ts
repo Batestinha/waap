@@ -571,7 +571,7 @@ describe('WhatsappWebJsAdapter', () => {
 
     await expect(adapter.syncChatHistory('group@g.us')).resolves.toBe(true);
     expect(fake.client.syncHistoryCalls).toEqual(['group@g.us']);
-    expect(evaluate).toHaveBeenCalledWith(expect.any(Function), {
+    expect(evaluate).toHaveBeenCalledWith(expect.any(Function), expect.any(String), {
       probeId: 'chat.historySync.request',
       mode: 'execute',
       input: { chatId: 'group@g.us' }
@@ -1930,7 +1930,7 @@ class FakeWhatsappClient {
       pageFunction: (...args: any[]) => T | Promise<T>,
       ...args: any[]
     ): Promise<T> => {
-      const request = args[0] as { probeId?: string; mode?: string; input?: unknown } | undefined;
+      const request = privateProbeRequestFromEvaluateArgs(args);
       if (request?.probeId === 'message.private.send') {
         if (request.mode === 'detect') {
           return { ok: true, value: { status: 'available' } } as T;
@@ -2098,6 +2098,10 @@ class FakeWhatsappClient {
 
 function remoteFromSerializedMessageId(messageId: string): string | undefined {
   return (/^(?:true|false)_([^_]+)_[^_]+$/.exec(messageId))?.[1];
+}
+
+function privateProbeRequestFromEvaluateArgs(args: any[]): { probeId?: string; mode?: string; input?: unknown } | undefined {
+  return args.find((arg) => arg && typeof arg === 'object' && typeof arg.probeId === 'string');
 }
 
 async function withPageGlobals(globals: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
