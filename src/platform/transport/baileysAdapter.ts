@@ -67,6 +67,8 @@ const nativeImport = new Function('specifier', 'return import(specifier)') as <T
 const pollOptionNumberPattern = /^\s*(\d+)[).:-]\s+/;
 const BAILEYS_PAIRING_QR_WAIT_TIMEOUT_MS = 30_000;
 const BAILEYS_PAIRING_QUERY_TIMEOUT_MS = 30_000;
+const BAILEYS_PAIR_CLIENT_CHROME = '1';
+const BAILEYS_PAIR_CLIENT_DISPLAY_NAME = 'Chrome (Linux)';
 
 let loadedBaileys: Promise<BaileysModule> | undefined;
 
@@ -845,12 +847,16 @@ async function requestAcceptedBaileysPairingCode(
   saveCreds?: (() => Promise<void>) | undefined
 ): Promise<TransportPairingCode> {
   const pairingCode = baileys.bytesToCrockford(randomBytes(5));
-  const browser = baileys.Browsers.ubuntu('Chrome');
-  socket.authState.creds.pairingCode = pairingCode;
-  socket.authState.creds.me = {
-    id: baileys.jidEncode(phoneNumber, 's.whatsapp.net'),
-    name: '~'
-  };
+  const pairingEphemeralKeyPair = baileys.Curve.generateKeyPair();
+  const pairingJid = baileys.jidEncode(phoneNumber, 's.whatsapp.net');
+  Object.assign(socket.authState.creds, {
+    pairingCode,
+    pairingEphemeralKeyPair,
+    me: {
+      id: pairingJid,
+      name: '~'
+    }
+  });
   socket.ev.emit('creds.update', socket.authState.creds);
   await saveCreds?.();
 
@@ -868,7 +874,7 @@ async function requestAcceptedBaileysPairingCode(
         {
           tag: 'link_code_companion_reg',
           attrs: {
-            jid: socket.authState.creds.me.id,
+            jid: pairingJid,
             stage: 'companion_hello',
             should_show_push_notification: showNotification ? 'true' : 'false'
           },
@@ -876,7 +882,7 @@ async function requestAcceptedBaileysPairingCode(
             {
               tag: 'link_code_pairing_wrapped_companion_ephemeral_pub',
               attrs: {},
-              content: await baileysPairingKey(socket, baileys)
+              content: await whatsmeowStyleBaileysPairingKey(pairingEphemeralKeyPair.public, pairingCode, baileys)
             },
             {
               tag: 'companion_server_auth_key_pub',
@@ -886,12 +892,12 @@ async function requestAcceptedBaileysPairingCode(
             {
               tag: 'companion_platform_id',
               attrs: {},
-              content: baileys.getCompanionPlatformId(browser)
+              content: BAILEYS_PAIR_CLIENT_CHROME
             },
             {
               tag: 'companion_platform_display',
               attrs: {},
-              content: `${browser[1]} (${browser[0]})`
+              content: BAILEYS_PAIR_CLIENT_DISPLAY_NAME
             },
             {
               tag: 'link_code_pairing_nonce',
@@ -910,20 +916,22 @@ async function requestAcceptedBaileysPairingCode(
   return acceptedPairingCode(pairingCode, 'baileys:iq:link_code_companion_reg', pairingRef);
 }
 
-async function baileysPairingKey(socket: WASocket, baileys: BaileysModule): Promise<Buffer> {
-  const pairingEphemeralPublicKey = socket.authState.creds.pairingEphemeralKeyPair?.public;
+async function whatsmeowStyleBaileysPairingKey(
+  pairingEphemeralPublicKey: Buffer | Uint8Array | undefined,
+  pairingCode: string,
+  baileys: BaileysModule
+): Promise<Buffer> {
   if (!pairingEphemeralPublicKey) {
     throw new Error('Baileys auth state is missing a pairing ephemeral public key.');
   }
-  const pairingCode = socket.authState.creds.pairingCode;
   if (!pairingCode) {
     throw new Error('Baileys auth state is missing a pairing code.');
   }
   const salt = randomBytes(32);
   const randomIv = randomBytes(16);
   const key = await baileys.derivePairingCodeKey(pairingCode, salt);
-  const ciphered = baileys.aesEncryptCTR(pairingEphemeralPublicKey, key, randomIv);
-  return Buffer.concat([salt, randomIv, Buffer.from(ciphered)]);
+  const encryptedPubkey = baileys.aesEncryptCTR(Buffer.from(pairingEphemeralPublicKey), key, randomIv);
+  return Buffer.concat([salt, randomIv, Buffer.from(encryptedPubkey)]);
 }
 
 function baileysPairingReference(response: BinaryNode | undefined, baileys: BaileysModule): string {

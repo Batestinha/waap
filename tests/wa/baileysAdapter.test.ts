@@ -113,6 +113,11 @@ describe('BaileysAdapter', () => {
 
     await adapter.requestPairingCode('+351 912 345 678');
 
+    const queryCalls = query.mock.calls as unknown as Array<[unknown, unknown?]>;
+    const registrationNode = (queryCalls[0]?.[0] as {
+      content?: Array<{ tag?: string; content?: Array<{ tag?: string; content?: unknown }> }>;
+    }).content?.[0];
+    const registrationChildren = registrationNode?.content ?? [];
     expect(query).toHaveBeenCalledWith(
       expect.objectContaining({
         tag: 'iq',
@@ -129,6 +134,21 @@ describe('BaileysAdapter', () => {
       }),
       30000
     );
+    expect(registrationChildren).toContainEqual(expect.objectContaining({
+      tag: 'companion_platform_id',
+      content: '1'
+    }));
+    expect(registrationChildren).toContainEqual(expect.objectContaining({
+      tag: 'companion_platform_display',
+      content: 'Chrome (Linux)'
+    }));
+    expect(registrationChildren).toContainEqual(expect.objectContaining({
+      tag: 'link_code_pairing_nonce',
+      content: Buffer.from([0])
+    }));
+    const wrappedKey = registrationChildren.find((child) => child.tag === 'link_code_pairing_wrapped_companion_ephemeral_pub')?.content;
+    expect(Buffer.isBuffer(wrappedKey)).toBe(true);
+    expect((wrappedKey as Buffer).length).toBe(80);
   });
 });
 
@@ -139,6 +159,12 @@ function fakeBaileysModule(
   return {
     Browsers: {
       ubuntu: vi.fn(() => ['Ubuntu', 'Chrome', '110'])
+    },
+    Curve: {
+      generateKeyPair: vi.fn(() => ({
+        public: Buffer.alloc(32, 1),
+        private: Buffer.alloc(32, 2)
+      }))
     },
     useMultiFileAuthState: vi.fn(async (authPath: string) => {
       mkdirSync(authPath, { recursive: true });
@@ -185,7 +211,7 @@ function fakeBaileysModule(
     S_WHATSAPP_NET: '@s.whatsapp.net',
     getCompanionPlatformId: vi.fn(() => '1'),
     derivePairingCodeKey: vi.fn(async () => Buffer.alloc(32)),
-    aesEncryptCTR: vi.fn(() => Buffer.from('ciphered')),
+    aesEncryptCTR: vi.fn((plaintext: Buffer | Uint8Array) => Buffer.alloc(Buffer.from(plaintext).length, 3)),
     getBinaryNodeChild: vi.fn((node: { content?: unknown }, tag: string) => {
       return Array.isArray(node.content)
         ? node.content.find((child) => typeof child === 'object' && child && (child as { tag?: unknown }).tag === tag)
