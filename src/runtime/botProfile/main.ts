@@ -1825,6 +1825,9 @@ const runtimeActionSchemas = {
   transportProvider: z.object({
     providerId: runtimeTransportProviderIdSchema
   }).strict(),
+  transportPollVotes: z.object({
+    pollWaMsgId: z.string().trim().min(1)
+  }).strict(),
   officialEventsAdopt: z.object({
     scopeId: z.string().trim().min(1),
     mode: z.enum(['poll', 'group']),
@@ -2127,6 +2130,15 @@ function createRuntimeAdminActions(input: {
             throw httpError(501, 'Current transport does not expose private probe status.');
           }
           return input.transport.getPrivateProbeStatuses();
+        case 'transport.pollVotes.read': {
+          const parsed = runtimeActionSchemas.transportPollVotes.parse(body);
+          const votes = await input.transport.getPollVotes(parsed.pollWaMsgId);
+          return {
+            pollWaMsgId: parsed.pollWaMsgId,
+            voteCount: votes.length,
+            votes
+          };
+        }
         case 'chatArchive.replayNow': {
           const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
           const chatIds = await replayTargetChatIds(input.groups, parsed.chatId, parsed.chatIds);

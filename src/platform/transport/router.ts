@@ -1,4 +1,5 @@
 import type {
+  PollVoteUpdate,
   TransportAdapter,
   TransportEventHandlers,
   TransportProviderRole,
@@ -221,6 +222,9 @@ class TransportRouterCore {
     if (providers.length === 0) {
       throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
     }
+    if (methodName === 'getPollVotes') {
+      return this.collectPollVotes(args);
+    }
     let unavailableError: unknown;
     for (const provider of providers) {
       const index = this.providers.indexOf(provider);
@@ -237,6 +241,55 @@ class TransportRouterCore {
       throw unavailableError;
     }
     throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
+  }
+
+  private async collectPollVotes(args: readonly unknown[]): Promise<PollVoteUpdate[]> {
+    const providers = this.pollVoteReadbackProviders();
+    const votesByVoter = new Map<string, PollVoteUpdate>();
+    let sawProviderResult = false;
+    let unavailableError: unknown;
+    for (const provider of providers) {
+      const index = this.providers.indexOf(provider);
+      try {
+        const votes = await this.invokeProviderMethod<PollVoteUpdate[]>(provider, index, 'getPollVotes', args);
+        if (!Array.isArray(votes)) {
+          continue;
+        }
+        sawProviderResult = true;
+        for (const vote of votes) {
+          votesByVoter.set(vote.voterWid, vote);
+        }
+      } catch (error) {
+        if (isTransportProviderUnavailableError(error)) {
+          unavailableError = error;
+          continue;
+        }
+        if (!sawProviderResult) {
+          throw error;
+        }
+        logger.warn({ error, providerId: provider.id }, 'Unable to read poll votes from WhatsApp transport provider');
+      }
+    }
+    if (votesByVoter.size > 0 || sawProviderResult) {
+      return [...votesByVoter.values()];
+    }
+    if (unavailableError) {
+      throw unavailableError;
+    }
+    throw new TransportCapabilityError('getPollVotes', this.providers.map((entry) => entry.id));
+  }
+
+  private pollVoteReadbackProviders(): TransportProviderBinding[] {
+    const providers = this.providersFor('getPollVotes');
+    if (this.mode !== 'hybrid') {
+      return providers;
+    }
+    return providers.filter((provider) => {
+      const index = this.providers.indexOf(provider);
+      return this.providerRole(provider, index) === 'primary' ||
+        (provider.kind ?? transportProviderKind(provider.id)) === 'web' ||
+        this.startedProviders.includes(provider);
+    });
   }
 
   private providersFor(methodName: TransportMethodName): TransportProviderBinding[] {

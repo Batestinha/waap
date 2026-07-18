@@ -5,6 +5,7 @@ import { createTransportRouter, TransportCapabilityError } from '../../src/platf
 import { TransportPairingCodeNotAcknowledgedError, TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
 import {
   MockTransportAdapter,
+  type PollVoteUpdate,
   type SendTextOptions,
   type TransportProviderRuntimeId,
   type TransportProviderState,
@@ -41,6 +42,78 @@ describe('createTransportRouter', () => {
     expect(onReady).toHaveBeenCalledWith('primary@mock');
     expect(primary.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
     expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker', 'deleteChat:chat@g.us']);
+  });
+
+  it('reads poll vote snapshots from WhatsApp Web when the primary provider has no cached votes', async () => {
+    const primary = new RecordingTransport('primary@mock', { pollVotes: [] });
+    const baileysFeatures = new RecordingTransport('baileys@mock', {
+      pollVotes: [pollVote('poll-1', 'ignored@c.us', '1) Going', 1)]
+    });
+    const webFeatures = new RecordingTransport('web@mock', {
+      pollVotes: [pollVote('poll-1', 'voter@c.us', '1) Going', 1)]
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
+        eventMode: 'silent'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+
+    await expect(transport.getPollVotes('poll-1')).resolves.toEqual([
+      pollVote('poll-1', 'voter@c.us', '1) Going', 1)
+    ]);
+    expect(primary.calls).toEqual(['start', 'getPollVotes:poll-1']);
+    expect(baileysFeatures.calls).toEqual([]);
+    expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
+  });
+
+  it('merges poll vote snapshots by voter and lets WhatsApp Web refresh primary cache entries', async () => {
+    const stalePrimaryVote = pollVote('poll-1', 'voter@c.us', undefined, undefined);
+    const currentWebVote = pollVote('poll-1', 'voter@c.us', '1) Going', 1);
+    const otherWebVote = pollVote('poll-1', 'other@c.us', '2) Maybe', 2);
+    const primary = new RecordingTransport('primary@mock', { pollVotes: [stalePrimaryVote] });
+    const webFeatures = new RecordingTransport('web@mock', {
+      pollVotes: [currentWebVote, otherWebVote]
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+
+    await expect(transport.getPollVotes('poll-1')).resolves.toEqual([
+      currentWebVote,
+      otherWebVote
+    ]);
   });
 
   it('keeps unsupported optional methods absent', () => {
@@ -696,6 +769,7 @@ interface RecordingTransportOptions {
   unavailableSendText?: boolean | undefined;
   unavailableSetGroupMemberTag?: boolean | undefined;
   sendTextError?: Error | undefined;
+  pollVotes?: PollVoteUpdate[] | undefined;
   statusProviderId?: TransportProviderRuntimeId | undefined;
   transportReady?: boolean | undefined;
   transportConnected?: boolean | undefined;
@@ -729,6 +803,11 @@ class RecordingTransport extends MockTransportAdapter {
       throw this.options.sendTextError;
     }
     return super.sendText(chatId, text, options);
+  }
+
+  override async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
+    this.calls.push(`getPollVotes:${pollWaMsgId}`);
+    return this.options.pollVotes ?? super.getPollVotes(pollWaMsgId);
   }
 
   override async deleteChat(chatId: string): Promise<boolean> {
@@ -775,6 +854,25 @@ class RecordingTransport extends MockTransportAdapter {
     }
     return super.setGroupMemberTag(chatId, tag);
   }
+}
+
+function pollVote(
+  pollWaMsgId: string,
+  voterWid: string,
+  optionName: string | undefined,
+  optionNumber: number | undefined
+): PollVoteUpdate {
+  const selectedOptions = optionName && optionNumber
+    ? [{ name: optionName, number: optionNumber }]
+    : [];
+  return {
+    pollWaMsgId,
+    voterWid,
+    selectedOptions,
+    selectedOptionIds: [],
+    selectedOptionNames: selectedOptions.flatMap((option) => option.name ? [option.name] : []),
+    selectedOptionNumbers: selectedOptions.flatMap((option) => typeof option.number === 'number' ? [option.number] : [])
+  };
 }
 
 class UnacknowledgedPairingTransport extends RecordingTransport {
