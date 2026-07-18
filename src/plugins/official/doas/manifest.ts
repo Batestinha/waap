@@ -1,6 +1,7 @@
 import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
 import { doasConfigSchema } from './config';
 import { doasMessages } from './messages';
+import { DOAS_POLL_PUBLISH_METHOD, DOAS_POLL_SERVICE_ID } from './serviceApi';
 
 export const DOAS_PLUGIN_ID = 'official.doas';
 
@@ -128,6 +129,15 @@ export const doasManifest: PluginManifest = {
   ],
   backgroundJobs: [],
   cancellation: { workflows: [] },
+  services: [{
+    serviceId: DOAS_POLL_SERVICE_ID,
+    description: 'Audited bot-mediated WhatsApp poll publishing for scoped plugin workflows.',
+    methods: [{
+      name: DOAS_POLL_PUBLISH_METHOD,
+      access: 'mutation',
+      description: 'Publish a WhatsApp poll after doas configuration, capability, and content-limit checks.'
+    }]
+  }],
   assistant: {
     summary: 'Delegated, scoped WhatsApp group and community administration actions performed by the bot after permission, mode, capability, preview, and confirmation checks.',
     useCases: [

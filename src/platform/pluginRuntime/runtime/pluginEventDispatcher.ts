@@ -105,7 +105,6 @@ export interface PluginEventDispatcherDeps {
   communityParentGroupWidForGroup?: NonNullable<PluginRuntimeContext['communityParentGroupWidForGroup']> | undefined;
   isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
-  doasPublishPoll?: NonNullable<PluginRuntimeContext['doasPublishPoll']> | undefined;
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
@@ -530,7 +529,6 @@ export class PluginEventDispatcher {
       ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),
       ...(this.deps.isCommunityChildGroup ? { isCommunityChildGroup: this.deps.isCommunityChildGroup } : {}),
       ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
-      ...(this.deps.doasPublishPoll ? { doasPublishPoll: this.deps.doasPublishPoll } : {}),
       ...(this.deps.getGroupInviteCode ? { getGroupInviteCode: this.deps.getGroupInviteCode } : {}),
       ...(exportChatArchive ? {
         exportChatArchive: async (input: PluginChatArchiveExportInput) => {

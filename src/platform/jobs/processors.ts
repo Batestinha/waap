@@ -34,7 +34,6 @@ import { prisma } from '../db/prisma';
 import { I18nService } from '../i18n';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
 import { ChatArchiveService, LocalChatArchiveMediaStore } from '../chatArchive';
-import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PrismaPluginDataStore } from '../pluginRuntime/manager/pluginDataStore';
 import type { PluginServiceRegistrationContext } from '../pluginRuntime/types';
 
@@ -107,13 +106,6 @@ async function main(): Promise<void> {
     chatArchive
   });
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
-  const doasPublishPoll = (input: Parameters<typeof publishDoasPoll>[1]) =>
-    publishDoasPoll({
-      sender: transport,
-      audit: new PrismaAuditLogger(prisma),
-      enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
-      configFor: async (pluginId, scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
-    }, input);
   const privateRecipientResolver = new PrivateRecipientResolver(prisma, transport, logger);
   const databaseRegistryFor = (plugin: (typeof pluginRuntime.plugins)[number]) => (plugin.manifest.databases ?? []).length > 0
     ? createPluginDatabaseRegistry({
@@ -209,7 +201,6 @@ async function main(): Promise<void> {
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
-    doasPublishPoll,
     ...pluginCommunityOperations,
     explainPermission: (input) => pluginPolicy.explain(input)
   });

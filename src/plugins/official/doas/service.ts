@@ -1,19 +1,15 @@
 import type { AuditLogger } from '../../../platform/audit/auditLog';
 import type { GroupCapabilities, OutboundSendResult, PollContentValidation, SendPollConfig } from '../../../platform/transport/transportTypes';
+import type { PluginServiceRegistrationContext } from '../../../platform/pluginRuntime/types';
 import { parseDoasConfig } from './config';
 import { DOAS_PLUGIN_ID } from './manifest';
-
-export interface DoasPollPublishInput {
-  actorWid: string;
-  scopeId: string;
-  groupId?: string | undefined;
-  groupWid: string;
-  question: string;
-  options: string[];
-  allowMultipleAnswers?: boolean | undefined;
-  reason?: string | undefined;
-  sourcePluginId?: string | undefined;
-}
+import {
+  DOAS_POLL_PUBLISH_METHOD,
+  DOAS_POLL_SERVICE_ID,
+  doasPollPublishInputSchema,
+  doasPollPublishOutputSchema,
+  type DoasPollPublishInput
+} from './serviceApi';
 
 export interface DoasPollPublisherDeps {
   sender: {
@@ -74,4 +70,23 @@ export async function publishDoasPoll(
   });
 
   return sent;
+}
+
+export function registerDoasServices(context: PluginServiceRegistrationContext) {
+  return [{
+    serviceId: DOAS_POLL_SERVICE_ID,
+    methods: [{
+      name: DOAS_POLL_PUBLISH_METHOD,
+      access: 'mutation' as const,
+      inputSchema: doasPollPublishInputSchema,
+      outputSchema: doasPollPublishOutputSchema,
+      handler: (input: DoasPollPublishInput) =>
+        publishDoasPoll({
+          sender: context.platform.transport,
+          audit: context.audit,
+          enabledFor: (_pluginId, scopeId) => context.enabledFor(scopeId),
+          configFor: (_pluginId, scopeId, actorWid) => context.configFor(scopeId, actorWid)
+        }, input)
+    }]
+  }];
 }

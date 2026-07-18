@@ -20,7 +20,6 @@ import type {
   GroupCapabilities,
   GroupParticipant,
   NormalizedMessage,
-  OutboundSendResult,
   PollVoteUpdate,
   QuotePolicy
 } from '../../transport/transportTypes';
@@ -128,7 +127,6 @@ export interface PluginRuntimeContext {
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
-  doasPublishPoll?(input: DoasPollPublishInput): Promise<OutboundSendResult>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
@@ -214,18 +212,6 @@ export interface PluginRuntimeContext {
     quotePolicy?: QuotePolicy | undefined;
     quotedMessageId?: string | undefined;
   }): Promise<void>;
-}
-
-export interface DoasPollPublishInput {
-  actorWid: string;
-  scopeId: string;
-  groupId?: string | undefined;
-  groupWid: string;
-  question: string;
-  options: string[];
-  allowMultipleAnswers?: boolean | undefined;
-  reason?: string | undefined;
-  sourcePluginId?: string | undefined;
 }
 
 export interface PluginGroupDismantleResult {

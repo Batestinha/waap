@@ -2,6 +2,7 @@ import type { BotPlugin } from '../../../platform/pluginRuntime/types';
 import { registerDoasAssistantTools } from './assistantTools';
 import { registerDoasCommands } from './commands';
 import { doasManifest } from './manifest';
+import { registerDoasServices } from './service';
 
 export const doasPlugin: BotPlugin = {
   manifest: doasManifest,
@@ -10,6 +11,9 @@ export const doasPlugin: BotPlugin = {
   },
   registerAssistantTools(context) {
     return registerDoasAssistantTools(context);
+  },
+  registerServices(context) {
+    return registerDoasServices(context);
   }
 };
 

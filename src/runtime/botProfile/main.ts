@@ -102,7 +102,6 @@ import {
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
 import { askAssistant } from '../../plugins/official/nl-assistant/service';
 import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-assistant/execution';
-import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
@@ -230,13 +229,6 @@ async function main(): Promise<void> {
   );
   const pluginPolicy = new PolicyEngine(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
-  const doasPublishPoll = (input: Parameters<typeof publishDoasPoll>[1]) =>
-    publishDoasPoll({
-      sender: transport,
-      audit: new PrismaAuditLogger(prisma),
-      enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
-      configFor: async (pluginId, scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
-    }, input);
   const privateRecipientResolver = new PrivateRecipientResolver(prisma, transport, logger);
   const finalizeGroupDismantle = async (
     result: DismantleManagedGroupResult,
@@ -460,7 +452,6 @@ async function main(): Promise<void> {
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
-    doasPublishPoll,
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     ...pluginCommunityOperations,
@@ -1287,7 +1278,6 @@ async function main(): Promise<void> {
       removeParticipant: pluginCommunityOperations.removeParticipant,
       leaveGroup: pluginCommunityOperations.leaveGroup,
       dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
-      doasPublishPoll,
       getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
       explainPermission: (input: {
         actorWid: string;

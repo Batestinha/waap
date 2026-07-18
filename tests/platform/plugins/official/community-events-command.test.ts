@@ -14,6 +14,7 @@ import { parseEventsConfig } from '../../../../src/plugins/official/community-ev
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import { eventsDatabase, getEvent, insertEvent, listCalendarEvents, newEventId, type StoredEventRecord } from '../../../../src/plugins/official/community-events/store';
+import { DOAS_POLL_PUBLISH_METHOD, DOAS_POLL_SERVICE_ID } from '../../../../src/plugins/official/doas/serviceApi';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 
 describe('official.community-events command flow startup', () => {
@@ -325,7 +326,7 @@ describe('official.community-events command flow startup', () => {
           registerPromptHandler: vi.fn(),
           getSessionSnapshot: vi.fn()
         };
-        const doasPublishPoll = vi.fn();
+        const doasPollServiceCall = vi.fn();
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
         const createManagedCommunitySubgroup = vi.fn(async (input: { title: string; participantWids: string[] }) => ({
           created: {
@@ -355,6 +356,7 @@ describe('official.community-events command flow startup', () => {
           dataStore: new MemoryPluginDataStore(),
           ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
           databases: registry,
+          services: { call: doasPollServiceCall },
           configFor: vi.fn().mockResolvedValue({ enabled: true, timezone: 'Europe/Lisbon' }),
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig: vi.fn().mockResolvedValue(undefined),
@@ -368,7 +370,6 @@ describe('official.community-events command flow startup', () => {
           ensureChatArchivePolicyForScope,
           createManagedCommunitySubgroup,
           getGroupInviteCode,
-          doasPublishPoll,
           explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
           enqueuePluginJob
         });
@@ -423,7 +424,7 @@ describe('official.community-events command flow startup', () => {
         const activeTransport = new MockTransportAdapter();
         await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
 
-        expect(doasPublishPoll).not.toHaveBeenCalled();
+        expect(doasPollServiceCall).not.toHaveBeenCalled();
         expect(createManagedCommunitySubgroup).toHaveBeenCalledWith(expect.objectContaining({
           scopeId: 'scope-1',
           actorWid: 'creator@lid',
@@ -487,9 +488,13 @@ describe('official.community-events command flow startup', () => {
       try {
         await harness.completeEventFlow(24);
 
-        expect(harness.doasPublishPoll).toHaveBeenCalledWith(expect.objectContaining({
-          groupWid: 'announce@g.us',
-          sourcePluginId: EVENTS_PLUGIN_ID
+        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: DOAS_POLL_SERVICE_ID,
+          method: DOAS_POLL_PUBLISH_METHOD,
+          input: expect.objectContaining({
+            groupWid: 'announce@g.us',
+            sourcePluginId: EVENTS_PLUGIN_ID
+          })
         }));
         expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
           expect.objectContaining({
@@ -575,7 +580,7 @@ describe('official.community-events command flow startup', () => {
       try {
         await harness.completeEventFlow(2);
 
-        expect(harness.doasPublishPoll).not.toHaveBeenCalled();
+        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
         const hint = harness.activeTransport.sentMessages.find((entry) =>
           entry.chatId === 'announce@g.us' &&
           sentTextIncludes(entry, 'Calendar: https://operator.example/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token')
@@ -604,7 +609,7 @@ describe('official.community-events command flow startup', () => {
       try {
         await harness.completeEventFlow(24);
 
-        expect(harness.doasPublishPoll).toHaveBeenCalled();
+        expect(harness.doasPollServiceCall).toHaveBeenCalled();
         expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
           expect.objectContaining({
             chatId: 'creator@lid',
@@ -923,7 +928,7 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     getSessionSnapshot: vi.fn()
   };
   const activeTransport = new MockTransportAdapter();
-  const doasPublishPoll = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
+  const doasPollServiceCall = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
   const createManagedCommunitySubgroup = vi.fn(async (input: { title: string; participantWids: string[] }) => ({
     created: {
       chatId: 'event-group@g.us',
@@ -953,6 +958,7 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     dataStore: new MemoryPluginDataStore(),
     ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
     databases: registry,
+    services: { call: doasPollServiceCall },
     configFor: vi.fn().mockResolvedValue(config),
     enabledFor: vi.fn().mockResolvedValue(true),
     setConfig: vi.fn().mockResolvedValue(undefined),
@@ -966,7 +972,6 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] }),
     createManagedCommunitySubgroup,
     getGroupInviteCode: vi.fn().mockResolvedValue('invite-code'),
-    doasPublishPoll,
     explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
   });
@@ -974,7 +979,7 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
   return {
     registry,
     activeTransport,
-    doasPublishPoll,
+    doasPollServiceCall,
     createManagedCommunitySubgroup,
     async completeEventFlow(hours: number) {
       const body = '/event';

@@ -15,7 +15,6 @@ import type {
   GroupCapabilities,
   GroupParticipant,
   NormalizedMessage,
-  OutboundSendResult,
   PollVoteUpdate,
   TransportAdapter
 } from '../transport/transportTypes';
@@ -83,7 +82,6 @@ export interface PluginCommandContext {
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
-  doasPublishPoll?(input: DoasPollPublishInput): Promise<OutboundSendResult>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createManagedCommunitySubgroup?(input: {
@@ -247,18 +245,6 @@ export interface PluginGroupTitleChangeIntent {
   sourcePluginId: string;
   requestedTitle: string;
   commandContext: CommandContext;
-}
-
-export interface DoasPollPublishInput {
-  actorWid: string;
-  scopeId: string;
-  groupId?: string | undefined;
-  groupWid: string;
-  question: string;
-  options: string[];
-  allowMultipleAnswers?: boolean | undefined;
-  reason?: string | undefined;
-  sourcePluginId?: string | undefined;
 }
 
 export interface PluginGroupDismantleResult {
