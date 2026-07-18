@@ -100,11 +100,14 @@ export interface PluginEventDispatcherDeps {
   resolvePrivateRecipient?: ((wid: string) => Promise<PrivateRecipientResolution>) | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
+  communityParentGroupWidForGroup?: NonNullable<PluginRuntimeContext['communityParentGroupWidForGroup']> | undefined;
+  isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
   doasPublishPoll?: NonNullable<PluginRuntimeContext['doasPublishPoll']> | undefined;
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
+  createManagedCommunitySubgroup?: NonNullable<PluginRuntimeContext['createManagedCommunitySubgroup']> | undefined;
   createGroup?: ((input: {
     title: string;
     participantWids: string[];
@@ -521,6 +524,8 @@ export class PluginEventDispatcher {
       ...(this.deps.resolvePrivateRecipient ? { resolvePrivateRecipient: this.deps.resolvePrivateRecipient } : {}),
       ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
       ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
+      ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),
+      ...(this.deps.isCommunityChildGroup ? { isCommunityChildGroup: this.deps.isCommunityChildGroup } : {}),
       ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
       ...(this.deps.doasPublishPoll ? { doasPublishPoll: this.deps.doasPublishPoll } : {}),
       ...(this.deps.getGroupInviteCode ? { getGroupInviteCode: this.deps.getGroupInviteCode } : {}),
@@ -534,6 +539,7 @@ export class PluginEventDispatcher {
         }
       } : {}),
       ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),
+      ...(this.deps.createManagedCommunitySubgroup ? { createManagedCommunitySubgroup: this.deps.createManagedCommunitySubgroup } : {}),
       ...(this.deps.createGroup ? { createGroup: this.deps.createGroup } : {}),
       ...(this.deps.registerManagedGroup ? { registerManagedGroup: this.deps.registerManagedGroup } : {}),
       ...(this.deps.detachManagedGroup ? { detachManagedGroup: this.deps.detachManagedGroup } : {}),

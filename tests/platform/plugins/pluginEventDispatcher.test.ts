@@ -92,6 +92,38 @@ describe('PluginEventDispatcher', () => {
     expect(otherJob).not.toHaveBeenCalled();
   });
 
+  it('passes community subgroup operations to plugin job hooks', async () => {
+    const onPluginJob = vi.fn();
+    const createManagedCommunitySubgroup = vi.fn();
+    let registeredContext: unknown;
+    const dispatcher = dispatcherFor({
+      plugins: [
+        {
+          manifest: manifest('target.plugin', ['plugin.job']),
+          registerHooks: (context) => {
+            registeredContext = context;
+            return { onPluginJob };
+          }
+        }
+      ],
+      manager: managerMock({ enabled: { 'target.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      createManagedCommunitySubgroup
+    });
+
+    await dispatcher.dispatchPluginJob({
+      pluginId: 'target.plugin',
+      jobName: 'digest',
+      scopeId: 'scope-1',
+      payload: { ok: true }
+    });
+
+    expect(registeredContext).toEqual(expect.objectContaining({
+      createManagedCommunitySubgroup
+    }));
+    expect(onPluginJob).toHaveBeenCalledTimes(1);
+  });
+
   it('fails targeted plugin jobs after auditing hook failures', async () => {
     const audit = auditMock();
     const dispatcher = dispatcherFor({
@@ -310,6 +342,7 @@ function dispatcherFor(input: {
   actionExecutor: ReturnType<typeof actionExecutorMock>;
   audit?: ReturnType<typeof auditMock> | undefined;
   exportChatArchive?: ReturnType<typeof vi.fn> | undefined;
+  createManagedCommunitySubgroup?: ReturnType<typeof vi.fn> | undefined;
 }) {
   return new PluginEventDispatcher({
     plugins: input.plugins,
@@ -321,7 +354,8 @@ function dispatcherFor(input: {
     audit: input.audit ?? auditMock(),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n: new I18nService(),
-    ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {})
+    ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
+    ...(input.createManagedCommunitySubgroup ? { createManagedCommunitySubgroup: input.createManagedCommunitySubgroup as never } : {})
   });
 }
 
