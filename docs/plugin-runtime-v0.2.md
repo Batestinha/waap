@@ -1,6 +1,6 @@
 # Plugin Runtime v0.2
 
-The plugin runtime platform lives under `src/platform/pluginRuntime`. Bundled first-party plugins live under `src/plugins/official`; installed plugin packages are loaded through the runtime manager. Plugins export a `BotPlugin` with a manifest plus optional `registerCommands` and `registerHooks` functions. Lifecycle install/update/remove hooks use the `lifecycle` property.
+The plugin runtime platform lives under `src/platform/pluginRuntime`. Bundled first-party plugins live under `src/plugins/official`; installed plugin packages are loaded through the runtime manager. Plugins export a `BotPlugin` with a manifest plus optional `registerCommands`, `registerHooks`, and `registerServices` functions. Lifecycle install/update/remove hooks use the `lifecycle` property.
 
 ## Manifest
 
@@ -11,7 +11,7 @@ Use `eventSubscriptions` to opt into runtime hooks:
 - `poll.vote`
 - `plugin.job`
 
-`commands` can be empty when at least one event subscription is declared. `backgroundJobs` lists plugin-local job names, and `dangerousActions` must list every mutating controlled action the plugin may request.
+`commands` can be empty when at least one event subscription or service is declared. `services` declares versioned plugin-to-plugin APIs such as `official.weather.v1`; every runtime registration must match the manifest declaration. `backgroundJobs` lists plugin-local job names, and `dangerousActions` must list every mutating controlled action the plugin may request.
 
 Third-party package manifests must include safe operator-console config metadata under `operatorConsole` when the plugin has config defaults. `configPaths` lists every leaf config path, `controls` lists plugin-scope config controls the console may render, `pages` lists optional plugin-contributed console pages, and `internalConfigPaths` classifies paths that intentionally have no console control. Plugin pages are limited to safe generic renderer IDs such as `controls`, `resource`, and `workbench`; packages cannot inject arbitrary JavaScript or React into the operator console. Package parsing rejects uncovered or unknown paths without importing plugin code; trusted runtime loading also verifies that declared paths match `manifest.configSchema.parse({})`.
 
@@ -35,6 +35,10 @@ Hooks return `PluginAction[] | void`. They cannot consume messages or cancel com
 Plugin command handlers may continue returning ordinary command text. The command context also exposes plugin-scoped config/data/ephemeral-store helpers, declared plugin databases, and `enqueuePluginJob` for bundled and installed runtime plugins that need stateful commands.
 
 When a plugin command returns `pluginActions`, the reply router passes those actions through `PluginActionExecutor` with the resolved scope, group, and management mode. Command handlers should not call transport directly.
+
+## Services
+
+`registerServices(context)` exposes versioned methods declared in `manifest.services`. Callers use `context.services.call({ serviceId, method, scopeId, input })`; the registry verifies that the provider and caller plugins are enabled for the scope, validates method input and output with Zod, applies method permissions when declared, times out slow calls, and audits mutation calls. Services are the supported cross-plugin API boundary; plugins should not add provider-specific callbacks directly to command or hook contexts.
 
 ## Controlled Actions
 

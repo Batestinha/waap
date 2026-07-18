@@ -27,6 +27,8 @@ import { piwigoGalleryControls } from './piwigo-gallery/controls';
 import { piwigoGalleryPlugin } from './piwigo-gallery';
 import { schedulerAnnouncementsControls } from './scheduler-announcements/controls';
 import { schedulerAnnouncementsPlugin } from './scheduler-announcements';
+import { weatherControls } from './weather/controls';
+import { weatherPlugin } from './weather';
 
 const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
   officialPluginSource(moderationBasicPlugin, 'moderation-basic'),
@@ -40,7 +42,8 @@ const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
   officialPluginSource(piwigoGalleryPlugin, 'piwigo-gallery'),
   officialPluginSource(climbingGuidePlugin, 'climbing-guide'),
   officialPluginSource(insightsPlugin, 'insights'),
-  officialPluginSource(nlAssistantPlugin, 'nl-assistant')
+  officialPluginSource(nlAssistantPlugin, 'nl-assistant'),
+  officialPluginSource(weatherPlugin, 'weather')
 ];
 
 export const OFFICIAL_PLUGINS: BotPlugin[] = defineOfficialPlugins(OFFICIAL_PLUGIN_SOURCE_ENTRIES.map((source) => source.plugin));
@@ -72,7 +75,8 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...piwigoGalleryControls,
   ...climbingGuideControls,
   ...insightsControls,
-  ...nlAssistantControls
+  ...nlAssistantControls,
+  ...weatherControls
 ];
 
 export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
@@ -129,5 +133,7 @@ export {
   piwigoGalleryControls,
   piwigoGalleryPlugin,
   schedulerAnnouncementsControls,
-  schedulerAnnouncementsPlugin
+  schedulerAnnouncementsPlugin,
+  weatherControls,
+  weatherPlugin
 };

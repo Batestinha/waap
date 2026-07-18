@@ -288,6 +288,29 @@ Commands:
 
 Notes: `/stats moderation` currently reports that moderation audit aggregation is not available. The plugin stores counts and metadata only, not raw message bodies.
 
+## `official.weather`
+
+Purpose: scoped current weather, forecast, wind, relative humidity, tide, wave, and marine-condition reports, plus a reusable weather API for other plugins.
+
+Events: none
+
+Services: `official.weather.v1.current`, `official.weather.v1.forecast`, `official.weather.v1.marine`
+
+Dangerous actions: none
+
+Jobs: none
+
+Safety defaults: enabled, Open-Meteo provider, Lisbon default location, 10 minute response cache, weather metrics enabled for temperature, humidity, wind, precipitation, and weather code; marine metrics are opt-in.
+
+Commands:
+
+- `/weather`
+- `/weather current`
+- `/weather forecast`
+- `/weather marine`
+
+Notes: operator-console controls own the location, units, enabled metrics, cache TTL, and provider endpoints. Commands call the same service API used by other plugins. The default Open-Meteo provider does not require an API key; marine tide data uses sea-level height from the provider and should not be treated as navigation-grade tide guidance.
+
 ## `official.nl-assistant`
 
 Purpose: natural-language capability Q&A and tool-assisted operations for managed groups. The assistant answers from the current scope, enabled plugin state, command inventory, management mode, caller permission check, available bot capabilities, safe message/media metadata, and registered assistant tools. It validates model output as structured turns and never lets free-form text directly cause side effects.
