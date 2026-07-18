@@ -517,6 +517,45 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.syncHistoryCalls).toEqual(['group@g.us']);
   });
 
+  it('reads poll votes through group message id aliases', async () => {
+    fake.client = new FakeWhatsappClient();
+    const storedPollId = 'true_group@g.us_3EB0POLL_sender:25@lid';
+    const webPollId = 'true_group@g.us_3EB0POLL_sender@lid';
+    fake.client.pollVotesByMessageId.set(webPollId, [
+      {
+        voter: 'voter@lid',
+        selectedOptions: [{ localId: 0, name: '1) Going' }],
+        interractedAtTs: 1784233166156,
+        parentMessage: {
+          id: {
+            _serialized: webPollId,
+            remote: { _serialized: 'group@g.us' }
+          },
+          fromMe: true,
+          author: 'sender@lid'
+        }
+      }
+    ]);
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.getPollVotes(storedPollId)).resolves.toEqual([
+      expect.objectContaining({
+        pollWaMsgId: webPollId,
+        pollChatId: 'group@g.us',
+        voterWid: 'voter@lid',
+        selectedOptionNames: ['1) Going'],
+        selectedOptionNumbers: [1]
+      })
+    ]);
+    expect(fake.client.pollVoteCalls).toEqual([
+      storedPollId,
+      webPollId,
+      'true_group@g.us_3EB0POLL'
+    ]);
+  });
+
   it('falls back to peer data history sync when the client wrapper does not start sync', async () => {
     fake.client = new FakeWhatsappClient();
     const evaluate = vi.fn();
@@ -1870,6 +1909,8 @@ class FakeWhatsappClient {
   requestPairingCodeResult = 'ABCD1234';
   syncHistoryCalls: string[] = [];
   syncHistoryResult = false;
+  pollVoteCalls: string[] = [];
+  pollVotesByMessageId = new Map<string, unknown[] | Error>();
   sendMessageIds: string[] = [];
   sendMessageAcks: number[] = [];
   quoteInspectResults = new Map<string, { found: boolean; canReply: boolean; messageId?: string | undefined }>();
@@ -1965,6 +2006,15 @@ class FakeWhatsappClient {
   async syncHistory(chatId: string): Promise<boolean> {
     this.syncHistoryCalls.push(chatId);
     return this.syncHistoryResult;
+  }
+
+  async getPollVotes(messageId: string): Promise<unknown[]> {
+    this.pollVoteCalls.push(messageId);
+    const result = this.pollVotesByMessageId.get(messageId);
+    if (result instanceof Error) {
+      throw result;
+    }
+    return result ?? [];
   }
 
   async getContactLidAndPhone(userIds: string | string[]): Promise<Array<{ lid?: string; pn?: string }>> {

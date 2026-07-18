@@ -46,7 +46,9 @@ export function serializeWhatsAppMessageKey(input: WhatsAppMessageKeyParts): str
     return undefined;
   }
   const direction = input.fromMe ? 'true' : 'false';
-  const participantWid = input.remoteChatId.endsWith('@g.us') ? input.participantWid?.trim() : undefined;
+  const participantWid = input.remoteChatId.endsWith('@g.us')
+    ? canonicalParticipantWid(input.participantWid)
+    : undefined;
   return participantWid
     ? `${direction}_${remoteChatId}_${stanzaId}_${participantWid}`
     : `${direction}_${remoteChatId}_${stanzaId}`;
@@ -88,6 +90,7 @@ export function whatsAppMessageIdAliases(value: string | undefined): string[] {
     return [trimmed];
   }
   const aliases = new Set<string>();
+  aliases.add(trimmed);
   const exact = serializeWhatsAppMessageKey(parsed);
   if (exact) {
     aliases.add(exact);
@@ -103,6 +106,14 @@ export function whatsAppMessageIdAliases(value: string | undefined): string[] {
     }
   }
   return [...aliases];
+}
+
+function canonicalParticipantWid(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed.replace(/^([^@:]+):\d+@(.+)$/, '$1@$2');
 }
 
 export function equivalentWhatsAppMessageIds(left: string | undefined, right: string | undefined): boolean {

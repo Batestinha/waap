@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  equivalentWhatsAppMessageIds,
   isSerializedWhatsAppMessageId,
   normalizeWhatsAppMessageId,
-  serializeWhatsAppMessageKey
+  serializeWhatsAppMessageKey,
+  whatsAppMessageIdAliases
 } from '../../src/platform/transport/messageIds';
 
 describe('WhatsApp message ids', () => {
@@ -24,6 +26,15 @@ describe('WhatsApp message ids', () => {
     })).toBe('false_group@g.us_3EB0GROUP_member@lid');
   });
 
+  it('canonicalizes group participant device suffixes', () => {
+    expect(serializeWhatsAppMessageKey({
+      fromMe: true,
+      remoteChatId: 'group@g.us',
+      stanzaId: '3EB0GROUP',
+      participantWid: 'member:25@lid'
+    })).toBe('true_group@g.us_3EB0GROUP_member@lid');
+  });
+
   it('normalizes WhatsApp key objects to serialized ids', () => {
     expect(normalizeWhatsAppMessageId({
       id: {
@@ -38,5 +49,20 @@ describe('WhatsApp message ids', () => {
   it('recognizes serialized ids and rejects short stanza ids', () => {
     expect(isSerializedWhatsAppMessageId('true_user@c.us_3EB0PRIVATE')).toBe(true);
     expect(isSerializedWhatsAppMessageId('3EB0PRIVATE')).toBe(false);
+  });
+
+  it('returns aliases for group poll ids with device-qualified participants', () => {
+    expect(whatsAppMessageIdAliases('true_group@g.us_3EB0GROUP_member:25@lid')).toEqual([
+      'true_group@g.us_3EB0GROUP_member:25@lid',
+      'true_group@g.us_3EB0GROUP_member@lid',
+      'true_group@g.us_3EB0GROUP'
+    ]);
+  });
+
+  it('treats device-qualified and bare group participants as equivalent ids', () => {
+    expect(equivalentWhatsAppMessageIds(
+      'true_group@g.us_3EB0GROUP_member:25@lid',
+      'true_group@g.us_3EB0GROUP_member@lid'
+    )).toBe(true);
   });
 });

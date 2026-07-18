@@ -4,7 +4,7 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './chromiumProfileLock';
 import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFactory';
-import { normalizeWhatsAppMessageId } from './messageIds';
+import { normalizeWhatsAppMessageId, whatsAppMessageIdAliases } from './messageIds';
 import { normalizeWhatsappWebMessage } from './whatsappWebNormalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
 import { acceptedPairingCode } from './pairingCode';
@@ -573,16 +573,33 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
     const client = this.requireClient();
-    const votes = client.getPollVotes
-      ? await client.getPollVotes(pollWaMsgId)
-      : await this.messageCache.get(pollWaMsgId)?.getPollVotes?.();
-    if (!Array.isArray(votes)) {
-      return [];
+    const votesByVoter = new Map<string, PollVoteUpdate>();
+    let sawAliasResult = false;
+    let lastError: unknown;
+    for (const candidatePollWaMsgId of whatsAppMessageIdAliases(pollWaMsgId)) {
+      try {
+        const votes = client.getPollVotes
+          ? await client.getPollVotes(candidatePollWaMsgId)
+          : await this.messageCache.get(candidatePollWaMsgId)?.getPollVotes?.();
+        if (!Array.isArray(votes)) {
+          continue;
+        }
+        sawAliasResult = true;
+        for (const vote of votes) {
+          const normalized = normalizePollVote(vote);
+          if (normalized) {
+            votesByVoter.set(normalized.voterWid, normalized);
+          }
+        }
+      } catch (error) {
+        lastError = error;
+        logger.debug({ error, pollWaMsgId: candidatePollWaMsgId }, 'Unable to read WhatsApp Web poll votes for message id alias');
+      }
     }
-    return votes.flatMap((vote) => {
-      const normalized = normalizePollVote(vote);
-      return normalized ? [normalized] : [];
-    });
+    if (votesByVoter.size > 0 || sawAliasResult || !lastError) {
+      return [...votesByVoter.values()];
+    }
+    throw lastError;
   }
 
   async syncChatHistory(chatId: string): Promise<boolean> {
