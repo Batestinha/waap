@@ -389,11 +389,11 @@ describe('dismantleManagedGroup', () => {
     ]);
   });
 
-  it('does not dismantle the leftover root group when community deactivation fails', async () => {
+  it('does not dismantle the leftover root group when the deactivateCommunity step fails', async () => {
     class DeactivateFailsTransport extends MockTransportAdapter {
       override async deactivateCommunity(chatId: string): Promise<void> {
         await super.deactivateCommunity(chatId);
-        throw new Error('community deactivate unsupported');
+        throw new Error('deactivateCommunity unsupported');
       }
     }
     const transport = new DeactivateFailsTransport(
@@ -418,7 +418,7 @@ describe('dismantleManagedGroup', () => {
     })).resolves.toMatchObject({
       chatId: 'community@g.us',
       communityDeactivated: false,
-      communityDeactivateFailed: 'community deactivate unsupported',
+      communityDeactivateFailed: 'deactivateCommunity unsupported',
       left: false,
       chatDeleted: false,
       childResults: [expect.objectContaining({
@@ -427,7 +427,7 @@ describe('dismantleManagedGroup', () => {
         chatDeleted: true
       })],
       steps: expect.arrayContaining([
-        expect.objectContaining({ name: 'deactivateCommunity', status: 'failed', message: 'community deactivate unsupported' })
+        expect.objectContaining({ name: 'deactivateCommunity', status: 'failed', message: 'deactivateCommunity unsupported' })
       ])
     });
 
