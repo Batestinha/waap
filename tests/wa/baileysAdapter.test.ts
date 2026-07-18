@@ -229,7 +229,7 @@ describe('BaileysAdapter', () => {
     }));
     expect(registrationChildren).toContainEqual(expect.objectContaining({
       tag: 'companion_platform_display',
-      content: 'Chrome (Linux)'
+      content: 'Chrome (Ubuntu)'
     }));
     expect(registrationChildren).toContainEqual(expect.objectContaining({
       tag: 'link_code_pairing_nonce',

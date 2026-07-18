@@ -11,6 +11,7 @@ import type {
   WASocket,
   WAMessage,
   WAMessageKey,
+  WABrowserDescription,
   WAVersion,
   proto
 } from '@whiskeysockets/baileys';
@@ -70,8 +71,7 @@ const pollOptionNumberPattern = /^\s*(\d+)[).:-]\s+/;
 const BAILEYS_PAIRING_QR_WAIT_TIMEOUT_MS = 30_000;
 const BAILEYS_PAIRING_QUERY_TIMEOUT_MS = 30_000;
 const BAILEYS_VERSION_FETCH_TIMEOUT_MS = 5_000;
-const BAILEYS_PAIR_CLIENT_CHROME = '1';
-const BAILEYS_PAIR_CLIENT_DISPLAY_NAME = 'Chrome (Linux)';
+const BAILEYS_BROWSER_NAME = 'Chrome';
 
 let loadedBaileys: Promise<BaileysModule> | undefined;
 
@@ -118,11 +118,12 @@ export class BaileysAdapter implements TransportAdapter {
     const { state, saveCreds } = await baileys.useMultiFileAuthState(this.authPath);
     this.saveCreds = saveCreds;
     const webVersion = await latestBaileysWebVersion(baileys);
+    const browser = baileys.Browsers.ubuntu(BAILEYS_BROWSER_NAME);
     const socket = baileys.makeWASocket({
       auth: state,
       ...(webVersion ? { version: webVersion } : {}),
       logger: pino({ level: 'silent' }),
-      browser: baileys.Browsers.ubuntu('Chrome'),
+      browser,
       printQRInTerminal: false,
       markOnlineOnConnect: false,
       syncFullHistory: false
@@ -645,7 +646,14 @@ export class BaileysAdapter implements TransportAdapter {
     await socket.waitForSocketOpen();
     await this.waitForPairingQr();
     const baileys = await this.importBaileys();
-    return requestAcceptedBaileysPairingCode(socket, baileys, phoneNumber, showNotification, this.saveCreds);
+    return requestAcceptedBaileysPairingCode(
+      socket,
+      baileys,
+      phoneNumber,
+      showNotification,
+      baileys.Browsers.ubuntu(BAILEYS_BROWSER_NAME),
+      this.saveCreds
+    );
   }
 
   private async restartSocketForPairing(options: { clearRegisteredAuth?: boolean | undefined } = {}): Promise<void> {
@@ -858,6 +866,7 @@ async function requestAcceptedBaileysPairingCode(
   baileys: BaileysModule,
   phoneNumber: string,
   showNotification: boolean,
+  browser: WABrowserDescription,
   saveCreds?: (() => Promise<void>) | undefined
 ): Promise<TransportPairingCode> {
   const pairingCode = baileys.bytesToCrockford(randomBytes(5));
@@ -906,12 +915,12 @@ async function requestAcceptedBaileysPairingCode(
             {
               tag: 'companion_platform_id',
               attrs: {},
-              content: BAILEYS_PAIR_CLIENT_CHROME
+              content: baileys.getCompanionPlatformId(browser)
             },
             {
               tag: 'companion_platform_display',
               attrs: {},
-              content: BAILEYS_PAIR_CLIENT_DISPLAY_NAME
+              content: `${browser[1]} (${browser[0]})`
             },
             {
               tag: 'link_code_pairing_nonce',
@@ -966,6 +975,9 @@ async function latestBaileysWebVersion(baileys: BaileysModule): Promise<WAVersio
       }, 'Unable to fetch latest WhatsApp Web version for Baileys; using bundled Baileys version');
     }
     return result.version;
+  } catch (error) {
+    logger.warn({ error }, 'Unable to fetch latest WhatsApp Web version for Baileys; using bundled Baileys version');
+    return undefined;
   } finally {
     clearTimeout(timeout);
   }
