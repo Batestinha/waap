@@ -222,10 +222,7 @@ export function createPluginCommunityOperations(
       let created: CreatedGroup;
       try {
         created = await deps.transport.createGroup(title, participantWids, parentGroupOptions);
-      } catch (parentCreateError) {
-        if (isWhatsAppCreateGroupTemporaryBlock(parentCreateError)) {
-          throw parentCreateError;
-        }
+      } catch {
         try {
           created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
         } catch (standaloneCreateError) {

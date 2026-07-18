@@ -390,7 +390,7 @@ describe('PluginCommunityOperations', () => {
       createGroup: vi.fn(async (_title: string, _participants: string[], options?: { parentGroupId?: string }) => {
         if (options?.parentGroupId) {
           calls.push('create-parent');
-          throw new Error('parent create failed');
+          throw new Error('info query returned status 429: rate-overlimit');
         }
         calls.push('create-standalone');
         return { chatId: 'child@g.us', title: 'Launch Crew', participants: {} };
