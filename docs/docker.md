@@ -61,6 +61,8 @@ For private tailnet access without installing Tailscale on the host, open the op
 
 The mock runtime is the default for dry local platform testing. When `ENABLE_WHATSAPP_RUNTIME=true`, `WA_PRIMARY_TRANSPORT_PROVIDER=whatsmeow` is the default live transport owner. The selected primary-eligible socket provider owns inbound events, readiness, and stable operations. Provider preference is primary provider, secondary socket providers, then WhatsApp Web providers; non-primary providers remain on-demand feature providers, with Web excluded from primary-provider selection. Future socket libraries can be added as provider bindings/metadata without adding platform-level provider enums. Feature providers stop after `WA_WEB_FEATURE_IDLE_TIMEOUT_MS` of idle time. Set the timeout to `0` to keep feature providers warm until bot shutdown. To link a real WhatsApp session, enable the real runtime from the operator console WhatsApp Connection page, then use Start pairing on that page. The console displays the current one-time pairing code or QR code and avoids repeated pairing-code requests that WhatsApp may rate-limit.
 
+The operator console's WhatsApp Web page is a separate plain Chromium session for in-console verification of the real WhatsApp Web UI. It uses its own persisted profile volume, starts lazily from the page or optional overlay, and does not become a bot transport provider.
+
 ## Persistent Volumes
 
 Compose creates named volumes for runtime state. Named runtime-binding projects mount these same volumes through `WABP_SHARED_VOLUME_PREFIX`, which defaults to `whatsapp-bot-platform`.
@@ -68,6 +70,7 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 - `postgres-data`: PostgreSQL data when `COMPOSE_INFRA_MODE=local`.
 - `redis-data`: Redis data when `COMPOSE_INFRA_MODE=local`.
 - `whatsapp-auth`: WhatsApp Web feature-provider LocalAuth session files. Whatsmeow device state is stored in SQL.
+- `operator-console-whatsapp-web`: plain WhatsApp Web browser profile used by the operator-console page and optional overlay.
 - `media-storage`: downloaded/generated media storage.
 - `plugin-installations`: installed plugin packages.
 - `plugin-databases`: plugin-owned SQLite databases.
@@ -77,7 +80,7 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 - `tailscale-calendar-state`: public calendar Funnel Tailscale identity.
 - `backups`: local backup output.
 
-Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
+Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Do not delete `operator-console-whatsapp-web` unless you intend to log the operator-console plain WhatsApp Web browser out. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
 
 ## Commands
 
