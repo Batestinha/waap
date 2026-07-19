@@ -368,17 +368,31 @@ Create an on-demand backup:
 docker compose run --rm bot npm run backup
 ```
 
-Backups are written to `BACKUP_DIR` as timestamped `.tar.gz` archives. Each archive contains a `pg_dump` SQL export, a manifest, and the configured container runtime paths. Configure:
+Backups are written to `BACKUP_DIR` as timestamped `.tar.gz` archives plus a `.sha256` sidecar. Each archive contains a manifest with per-file checksums, PostgreSQL custom-format dumps, a Redis RDB snapshot, plugin SQLite backups, and the configured container runtime paths. The archive layout is:
+
+- `databases/postgres/platform.pgdump`: Prisma/platform schema from `DATABASE_URL`.
+- `databases/postgres/whatsmeow.pgdump`: whatsmeow SQL store schema when present.
+- `databases/redis/dump.rdb`: Redis/BullMQ/plugin ephemeral state from `REDIS_URL`.
+- `databases/plugin-sqlite/...`: plugin-owned SQLite databases copied with SQLite `VACUUM INTO`.
+- `paths/...`: configured non-database runtime paths.
+- `manifest.json`: backup metadata and SHA-256 checksums.
+
+Configure:
 
 ```env
 BACKUP_DIR=/app/backups
 BACKUP_INTERVAL_MINUTES=1440
 BACKUP_RUN_ON_START=true
 BACKUP_RETENTION_COUNT=14
-BACKUP_INCLUDE_PATHS=/app/data/wwebjs_auth,/app/data/media-storage,/app/data/plugin-databases
+BACKUP_INCLUDE_POSTGRES=true
+BACKUP_INCLUDE_WHATSMEOW_POSTGRES=true
+BACKUP_INCLUDE_REDIS=true
+BACKUP_INCLUDE_PLUGIN_SQLITE=true
+BACKUP_INCLUDE_FILESYSTEM_PATHS=true
+BACKUP_INCLUDE_PATHS=/app/data/wwebjs_auth,/app/data/baileys_auth,/app/data/media-storage,/app/data/plugin-installations
 ```
 
-`npm run backup` must be run inside a container and requires PostgreSQL client tools, including `pg_dump`, installed in that container. Use a `pg_dump` major version compatible with the PostgreSQL server major version; mismatched newer clients can generate dumps that older servers cannot restore. Because backups include runtime auth and media paths by default, treat every backup archive as secret material: store it encrypted, restrict access, and do not attach it to issues or logs.
+`npm run backup` must be run inside a container and requires PostgreSQL client tools plus `redis-cli`; the repository image includes those tools. Use a `pg_dump` major version compatible with the PostgreSQL server major version; mismatched newer clients can generate dumps that older servers cannot restore. If `REDIS_URL` points at a managed provider that blocks RDB export, disable `BACKUP_INCLUDE_REDIS` and use the provider's native snapshot as the Redis backup source. Because backups include database secrets, runtime auth, plugin code, and media paths by default, treat every backup archive as secret material: store it encrypted, restrict access, and do not attach it to issues or logs. Do not include `BACKUP_DIR` itself in `BACKUP_INCLUDE_PATHS`.
 
 Run periodic automatic backups as a separate supervised process:
 
@@ -387,6 +401,8 @@ docker compose run --rm bot npm run backup:scheduler
 ```
 
 The scheduler creates a backup on startup by default, then every `BACKUP_INTERVAL_MINUTES`. It prunes old archives after each successful backup according to `BACKUP_RETENTION_COUNT`. Production deployments should run this script through Docker.
+
+For restore, stop bot, worker, and operator-console writers first. Restore `platform.pgdump` and `whatsmeow.pgdump` with `pg_restore --clean --if-exists --no-owner --no-privileges --dbname "$DATABASE_URL"`, restore Redis by replacing the Redis service's `dump.rdb` or using the external provider snapshot, then restore `paths/...` into the corresponding mounted volumes before starting the services and running migrations.
 
 To automatically apply dependency updates when `npm outdated` reports available wanted versions:
 

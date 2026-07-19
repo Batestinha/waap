@@ -1,4 +1,5 @@
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,11 +16,17 @@ describe('backup script', () => {
     const result = runBackup(fixture, databaseUrl);
 
     expect(result.status).toBe(0);
-    const args = JSON.parse(await readFile(fixture.argsPath, 'utf8')) as string[];
-    expect(args).toEqual([
-      '--format=plain',
+    const pgDump = (await readFakeCalls(fixture))
+      .filter((call) => call.command === 'pg_dump' && call.args.includes('--format=custom'));
+    expect(pgDump).toHaveLength(1);
+    expect(pgDump[0]?.args.slice(0, 4)).toEqual([
+      '--format=custom',
+      '--compress=9',
       '--no-owner',
-      '--no-privileges',
+      '--no-privileges'
+    ]);
+    expect(pgDump[0]?.args[4]).toMatch(/--file=.*\/databases\/postgres\/platform\.pgdump$/);
+    expect(pgDump[0]?.args.slice(5)).toEqual([
       '--schema=public',
       '--extension=pg_trgm',
       'postgresql://backup_user:backup-pass@localhost:5432/backup_db'
@@ -32,8 +39,8 @@ describe('backup script', () => {
       'postgresql://backup_user:super-secret@localhost:5432/backup_db?schema=public&token=top-secret';
 
     const result = runBackup(fixture, databaseUrl, {
-      BACKUP_FAKE_EXIT: '1',
-      BACKUP_FAKE_STDERR: `failed for ${databaseUrl}`
+      BACKUP_FAKE_PG_DUMP_EXIT: '1',
+      BACKUP_FAKE_PG_DUMP_STDERR: `failed for ${databaseUrl}`
     });
 
     expect(result.status).toBe(1);
@@ -50,44 +57,115 @@ describe('backup script', () => {
     const result = runBackup(fixture, malformedUrl);
 
     expect(result.status).toBe(0);
-    const args = JSON.parse(await readFile(fixture.argsPath, 'utf8')) as string[];
-    expect(args).toEqual([
-      '--format=plain',
+    const pgDump = (await readFakeCalls(fixture))
+      .filter((call) => call.command === 'pg_dump' && call.args.includes('--format=custom'));
+    expect(pgDump).toHaveLength(1);
+    expect(pgDump[0]?.args.slice(0, 5)).toEqual([
+      '--format=custom',
+      '--compress=9',
       '--no-owner',
       '--no-privileges',
-      malformedUrl
+      expect.stringMatching(/--file=.*\/databases\/postgres\/platform\.pgdump$/)
     ]);
+    expect(pgDump[0]?.args[5]).toBe(malformedUrl);
+  });
+
+  it('captures Postgres, whatsmeow Postgres, Redis, plugin SQLite, manifests, and checksums', async () => {
+    const fixture = await createFixture();
+    const pluginDatabasePath = path.join(
+      fixture.pluginDatabaseDir,
+      'profile-a',
+      'official.community-events',
+      'events.sqlite'
+    );
+    await createSqliteDatabase(pluginDatabasePath);
+
+    const result = runBackup(fixture, 'postgresql://backup_user:backup-pass@localhost:5432/backup_db?schema=public', {
+      BACKUP_INCLUDE_REDIS: 'true',
+      BACKUP_INCLUDE_PLUGIN_SQLITE: 'true',
+      BACKUP_INCLUDE_WHATSMEOW_POSTGRES: 'true',
+      BACKUP_FAKE_SCHEMA_EXISTS: '1',
+      WA_WHATSMEOW_STORE_DSN: 'postgresql://backup_user:backup-pass@localhost:5432/backup_db?schema=whatsmeow',
+      REDIS_URL: 'rediss://:redis-secret@localhost:6380/2'
+    });
+
+    expect(result.status).toBe(0);
+    const calls = await readFakeCalls(fixture);
+    const pgDumpCalls = calls.filter((call) => call.command === 'pg_dump' && call.args.includes('--format=custom'));
+    expect(pgDumpCalls.map((call) => call.args.at(-2))).toEqual(['--extension=pg_trgm', '--schema=whatsmeow']);
+    expect(calls.some((call) => call.command === 'redis-cli' && call.args.includes('--tls'))).toBe(true);
+
+    const { manifest, output, rootDir } = await extractBackup(fixture, result);
+    expect(output.archiveSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(existsSync(output.checksumPath)).toBe(true);
+    expect(manifest.databases.postgres.dumps).toMatchObject([
+      { id: 'platform', included: true, schema: 'public', archivePath: 'databases/postgres/platform.pgdump' },
+      { id: 'whatsmeow', included: true, schema: 'whatsmeow', archivePath: 'databases/postgres/whatsmeow.pgdump' }
+    ]);
+    expect(manifest.databases.redis).toMatchObject({
+      included: true,
+      archivePath: 'databases/redis/dump.rdb'
+    });
+    expect(manifest.databases.pluginSqlite.databases).toMatchObject([
+      {
+        archivePath: 'databases/plugin-sqlite/profile-a/official.community-events/events.sqlite',
+        consistency: 'sqlite vacuum into'
+      }
+    ]);
+    expect(manifest.files.some((entry: { path: string }) => entry.path === 'databases/redis/dump.rdb')).toBe(true);
+    expect(existsSync(path.join(rootDir, 'databases/plugin-sqlite/profile-a/official.community-events/events.sqlite'))).toBe(true);
   });
 });
 
-async function createFixture(): Promise<{ root: string; binDir: string; argsPath: string; mediaDir: string }> {
+interface Fixture {
+  root: string;
+  binDir: string;
+  argsPath: string;
+  mediaDir: string;
+  pluginDatabaseDir: string;
+}
+
+interface FakeCall {
+  command: string;
+  args: string[];
+}
+
+async function createFixture(): Promise<Fixture> {
   const root = await rmSafe(path.join(os.tmpdir(), `backup-script-${Date.now()}-${Math.random().toString(16).slice(2)}`));
   const binDir = path.join(root, 'bin');
   const mediaDir = path.join(root, 'media-storage');
-  const argsPath = path.join(root, 'pg-dump-args.json');
+  const pluginDatabaseDir = path.join(root, 'plugin-databases');
+  const argsPath = path.join(root, 'fake-command-calls.json');
   await mkdir(binDir, { recursive: true });
   await mkdir(mediaDir, { recursive: true });
-  const pgDumpPath = path.join(binDir, 'pg_dump');
-  await writeFile(pgDumpPath, fakePgDumpScript(), 'utf8');
-  await chmod(pgDumpPath, 0o755);
-  return { root, binDir, argsPath, mediaDir };
+  await mkdir(pluginDatabaseDir, { recursive: true });
+  await installFakeCommand(binDir, 'pg_dump', fakePgDumpScript());
+  await installFakeCommand(binDir, 'psql', fakePsqlScript());
+  await installFakeCommand(binDir, 'redis-cli', fakeRedisCliScript());
+  return { root, binDir, argsPath, mediaDir, pluginDatabaseDir };
 }
 
 function runBackup(
-  fixture: { root: string; binDir: string; argsPath: string; mediaDir: string },
+  fixture: Fixture,
   databaseUrl: string,
   extraEnv: Record<string, string> = {}
 ) {
   return spawnSync(process.execPath, [backupScript, '--reason=test'], {
     cwd: repoRoot,
     encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...process.env,
       BOT_ENV_FILE: path.join(fixture.root, 'missing.env'),
       DATABASE_URL: databaseUrl,
+      REDIS_URL: 'redis://redis:6379',
+      PLUGIN_DATABASE_DIR: fixture.pluginDatabaseDir,
       BACKUP_DIR: path.join(fixture.root, 'backups'),
       BACKUP_INCLUDE_PATHS: fixture.mediaDir,
       BACKUP_RETENTION_COUNT: '10',
+      BACKUP_INCLUDE_REDIS: 'false',
+      BACKUP_INCLUDE_PLUGIN_SQLITE: 'false',
+      BACKUP_INCLUDE_WHATSMEOW_POSTGRES: 'false',
       BACKUP_FAKE_ARGS_PATH: fixture.argsPath,
       PATH: `${fixture.binDir}${path.delimiter}${process.env.PATH ?? ''}`,
       ...extraEnv
@@ -95,18 +173,119 @@ function runBackup(
   });
 }
 
-function fakePgDumpScript(): string {
+async function installFakeCommand(binDir: string, name: string, source: string): Promise<void> {
+  const commandPath = path.join(binDir, name);
+  await writeFile(commandPath, source, 'utf8');
+  await chmod(commandPath, 0o755);
+}
+
+async function readFakeCalls(fixture: Fixture): Promise<FakeCall[]> {
+  return JSON.parse(await readFile(fixture.argsPath, 'utf8')) as FakeCall[];
+}
+
+async function extractBackup(fixture: Fixture, result: ReturnType<typeof runBackup>) {
+  const output = JSON.parse(result.stdout) as {
+    archivePath: string;
+    archiveSha256: string;
+    checksumPath: string;
+  };
+  const extractDir = path.join(fixture.root, 'extract');
+  await mkdir(extractDir, { recursive: true });
+  const tarResult = spawnSync('tar', ['-xzf', output.archivePath, '-C', extractDir], {
+    encoding: 'utf8'
+  });
+  expect(tarResult.status).toBe(0);
+  const rootDir = path.join(extractDir, path.basename(output.archivePath, '.tar.gz'));
+  const manifest = JSON.parse(await readFile(path.join(rootDir, 'manifest.json'), 'utf8'));
+  return { manifest, output, rootDir };
+}
+
+async function createSqliteDatabase(filePath: string): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const sqlite = await import('node:sqlite') as unknown as {
+    DatabaseSync: new (location: string) => {
+      exec(sql: string): void;
+      close(): void;
+    };
+  };
+  const db = new sqlite.DatabaseSync(filePath);
+  try {
+    db.exec('CREATE TABLE events (id INTEGER PRIMARY KEY, title TEXT NOT NULL);');
+    db.exec("INSERT INTO events (title) VALUES ('backup test');");
+  } finally {
+    db.close();
+  }
+}
+
+function fakeCommandScript(command: string, body: string): string {
   return `#!/usr/bin/env node
-const { writeFileSync } = require('node:fs');
-writeFileSync(process.env.BACKUP_FAKE_ARGS_PATH, JSON.stringify(process.argv.slice(2)));
-if (process.env.BACKUP_FAKE_STDERR) {
-  process.stderr.write(process.env.BACKUP_FAKE_STDERR);
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+const path = require('node:path');
+const callsPath = process.env.BACKUP_FAKE_ARGS_PATH;
+function record() {
+  if (!callsPath) return;
+  const calls = existsSync(callsPath) ? JSON.parse(readFileSync(callsPath, 'utf8')) : [];
+  calls.push({ command: ${JSON.stringify(command)}, args: process.argv.slice(2) });
+  writeFileSync(callsPath, JSON.stringify(calls));
 }
-if (process.env.BACKUP_FAKE_EXIT) {
-  process.exit(Number(process.env.BACKUP_FAKE_EXIT));
-}
-process.stdout.write('-- fake database dump\\n');
+record();
+${body}
 `;
+}
+
+function fakePgDumpScript(): string {
+  return fakeCommandScript('pg_dump', `
+if (process.argv.includes('--version')) {
+  writeFileSync(1, 'pg_dump (PostgreSQL) 16.9\\n');
+  process.exit(0);
+}
+if (process.env.BACKUP_FAKE_PG_DUMP_STDERR) {
+  writeFileSync(2, process.env.BACKUP_FAKE_PG_DUMP_STDERR);
+}
+if (process.env.BACKUP_FAKE_PG_DUMP_EXIT) {
+  process.exit(Number(process.env.BACKUP_FAKE_PG_DUMP_EXIT));
+}
+const fileArg = process.argv.slice(2).find((arg) => arg.startsWith('--file='));
+if (fileArg) {
+  const filePath = fileArg.slice('--file='.length);
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  writeFileSync(filePath, 'PGDMP fake dump\\n');
+}
+`);
+}
+
+function fakePsqlScript(): string {
+  return fakeCommandScript('psql', `
+if (process.argv.includes('--version')) {
+  writeFileSync(1, 'psql (PostgreSQL) 16.9\\n');
+  process.exit(0);
+}
+if (process.env.BACKUP_FAKE_PSQL_EXIT) {
+  process.exit(Number(process.env.BACKUP_FAKE_PSQL_EXIT));
+}
+writeFileSync(1, process.env.BACKUP_FAKE_SCHEMA_EXISTS === '0' ? '' : '1\\n');
+`);
+}
+
+function fakeRedisCliScript(): string {
+  return fakeCommandScript('redis-cli', `
+if (process.argv.includes('--version')) {
+  writeFileSync(1, 'redis-cli 7.0.15\\n');
+  process.exit(0);
+}
+if (process.env.BACKUP_FAKE_REDIS_STDERR) {
+  writeFileSync(2, process.env.BACKUP_FAKE_REDIS_STDERR);
+}
+if (process.env.BACKUP_FAKE_REDIS_EXIT) {
+  process.exit(Number(process.env.BACKUP_FAKE_REDIS_EXIT));
+}
+const rdbIndex = process.argv.indexOf('--rdb');
+if (rdbIndex !== -1 && process.argv[rdbIndex + 1]) {
+  const filePath = process.argv[rdbIndex + 1];
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  writeFileSync(filePath, 'REDIS0009fake dump\\n');
+}
+`);
 }
 
 async function rmSafe(target: string): Promise<string> {

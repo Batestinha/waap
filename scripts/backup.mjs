@@ -1,27 +1,68 @@
 #!/usr/bin/env node
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import {
+  cpSync,
+  createReadStream,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { loadSelectedEnv } from './operator-console-lib.mjs';
 
 const DEFAULT_BACKUP_DIR = '/app/backups';
 const DEFAULT_RETENTION_COUNT = 14;
-const DEFAULT_INCLUDE_PATHS = '/app/data/wwebjs_auth,/app/data/media-storage,/app/data/plugin-databases';
+const DEFAULT_INCLUDE_PATHS = [
+  '/app/data/wwebjs_auth',
+  '/app/data/baileys_auth',
+  '/app/data/media-storage',
+  '/app/data/plugin-installations'
+].join(',');
+const DEFAULT_PLUGIN_DATABASE_DIR = '/app/data/plugin-databases';
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, '..');
+const require = createRequire(import.meta.url);
 
-loadSelectedEnv(repoRoot);
+const envContext = loadSelectedEnv(repoRoot);
 
 function parseArgs(argv) {
   const args = {
     reason: 'manual',
-    includeDatabase: true
+    includePostgres: true,
+    includeWhatsmeowPostgres: true,
+    includeRedis: true,
+    includePluginSqlite: true,
+    includePaths: true
   };
 
   for (const arg of argv) {
-    if (arg === '--skip-db') {
-      args.includeDatabase = false;
+    if (arg === '--skip-db' || arg === '--skip-postgres') {
+      args.includePostgres = false;
+      args.includeWhatsmeowPostgres = false;
+      continue;
+    }
+    if (arg === '--skip-whatsmeow-postgres') {
+      args.includeWhatsmeowPostgres = false;
+      continue;
+    }
+    if (arg === '--skip-redis') {
+      args.includeRedis = false;
+      continue;
+    }
+    if (arg === '--skip-plugin-sqlite') {
+      args.includePluginSqlite = false;
+      continue;
+    }
+    if (arg === '--skip-paths') {
+      args.includePaths = false;
       continue;
     }
 
@@ -52,6 +93,21 @@ function integerEnv(name, fallback) {
   return parsed;
 }
 
+function booleanEnv(name, fallback) {
+  const value = process.env[name];
+  if (value === undefined || value === '') {
+    return fallback;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off'].includes(normalized)) {
+    return false;
+  }
+  throw new Error(`${name} must be a boolean value`);
+}
+
 function splitList(value) {
   return value
     .split(',')
@@ -78,24 +134,43 @@ function run(name, args, options = {}) {
   return result;
 }
 
+function commandVersion(name) {
+  try {
+    const result = spawnSync(name, ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    if (result.error || result.status !== 0) {
+      return undefined;
+    }
+    return (result.stdout.trim() || result.stderr.trim()) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function formatCommandForError(name, args) {
   return [name, ...args.map((arg) => redactSensitiveText(arg))].join(' ');
 }
 
 function redactSensitiveText(value) {
   return String(value)
-    .replace(/\bpostgres(?:ql)?:\/\/([^:\s/@]+):([^@\s]+)@/gi, 'postgresql://<redacted>@')
-    .replace(/([?&](?:password|pass|token|secret)=)[^&\s]+/gi, '$1<redacted>');
+    .replace(/\b(postgres(?:ql)?:\/\/)([^:\s/@]+):([^@\s]+)@/gi, '$1<redacted>@')
+    .replace(/\b(rediss?:\/\/)([^:\s/@]+:)?([^@\s]+)@/gi, '$1<redacted>@')
+    .replace(/([?&](?:password|pass|token|secret|authkey|key)=)[^&\s]+/gi, '$1<redacted>');
 }
 
-function copyIfPresent(sourcePath, targetRoot, copiedPaths) {
+function copyIfPresent(sourcePath, targetRoot, copiedPaths, backupRoot) {
   const absoluteSource = resolve(sourcePath);
 
   if (!existsSync(absoluteSource)) {
     return;
   }
 
-  const targetPath = join(targetRoot, basename(sourcePath));
+  assertPathCanBeIncluded(absoluteSource, backupRoot);
+
+  const targetPath = join(targetRoot, archivePathForIncludedPath(absoluteSource));
+  mkdirSync(dirname(targetPath), { recursive: true });
   cpSync(absoluteSource, targetPath, {
     recursive: true,
     dereference: false,
@@ -103,36 +178,300 @@ function copyIfPresent(sourcePath, targetRoot, copiedPaths) {
     force: true,
     preserveTimestamps: true
   });
-  copiedPaths.push(sourcePath);
+  copiedPaths.push({
+    sourcePath,
+    archivePath: toArchivePath(relative(targetRoot, targetPath))
+  });
 }
 
-function createDatabaseDump(targetPath) {
+function assertPathCanBeIncluded(sourcePath, backupRoot) {
+  const relativeToBackupRoot = relative(resolve(backupRoot), sourcePath);
+  if (relativeToBackupRoot === '' || (!relativeToBackupRoot.startsWith('..') && !relativeToBackupRoot.startsWith(sep))) {
+    throw new Error(`BACKUP_INCLUDE_PATHS must not include BACKUP_DIR or a path inside it: ${sourcePath}`);
+  }
+}
+
+function archivePathForIncludedPath(absoluteSource) {
+  const normalized = absoluteSource.replace(/^[A-Za-z]:/, '').replace(/^[/\\]+/, '');
+  return join('paths', normalized);
+}
+
+function postgresDumpTargets() {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
-    throw new Error('DATABASE_URL is required for database backups');
+    throw new Error('DATABASE_URL is required for PostgreSQL backups');
   }
 
-  const result = run('pg_dump', pgDumpArgs(databaseUrl));
-  writeFileSync(targetPath, result.stdout);
+  const targets = [{
+    id: 'platform',
+    source: 'DATABASE_URL',
+    databaseUrl,
+    optional: false
+  }];
+
+  const whatsmeowDatabaseUrl = whatsmeowStoreDsn(databaseUrl, process.env.WA_WHATSMEOW_STORE_DSN || '');
+  if (
+    whatsmeowDatabaseUrl &&
+    !isSamePostgresDumpTarget(databaseUrl, whatsmeowDatabaseUrl) &&
+    !postgresDumpCoversAllSchemas(databaseUrl, whatsmeowDatabaseUrl)
+  ) {
+    targets.push({
+      id: 'whatsmeow',
+      source: process.env.WA_WHATSMEOW_STORE_DSN ? 'WA_WHATSMEOW_STORE_DSN' : 'DATABASE_URL schema=whatsmeow',
+      databaseUrl: whatsmeowDatabaseUrl,
+      optional: true
+    });
+  }
+
+  return targets;
 }
 
-function pgDumpArgs(databaseUrl) {
-  const args = ['--format=plain', '--no-owner', '--no-privileges'];
+function createPostgresDumps(targetRoot, stagingDir, includeWhatsmeowPostgres) {
+  const dumps = [];
+  mkdirSync(targetRoot, { recursive: true });
+
+  for (const target of postgresDumpTargets().filter((dumpTarget) => includeWhatsmeowPostgres || dumpTarget.id !== 'whatsmeow')) {
+    const parsed = parsePostgresUrl(target.databaseUrl);
+    if (target.optional && parsed.schema && !postgresSchemaExists(target.databaseUrl, parsed.schema)) {
+      dumps.push({
+        id: target.id,
+        source: target.source,
+        included: false,
+        reason: `schema ${parsed.schema} not present`,
+        schema: parsed.schema
+      });
+      continue;
+    }
+
+    const dumpPath = join(targetRoot, `${target.id}.pgdump`);
+    const args = pgDumpArgs(target.databaseUrl, dumpPath);
+    run('pg_dump', args);
+    assertFileCreated(dumpPath, 'PostgreSQL dump');
+    dumps.push({
+      id: target.id,
+      source: target.source,
+      included: true,
+      archivePath: toArchivePath(relative(stagingDir, dumpPath)),
+      schema: parsed.schema,
+      format: 'pg_dump custom',
+      pgDumpVersion: commandVersion('pg_dump')
+    });
+  }
+
+  return dumps;
+}
+
+function pgDumpArgs(databaseUrl, targetPath) {
+  const args = ['--format=custom', '--compress=9', '--no-owner', '--no-privileges', `--file=${targetPath}`];
+  const parsed = parsePostgresUrl(databaseUrl);
+  if (parsed.schema) {
+    args.push(`--schema=${parsed.schema}`);
+    if (parsed.schema === 'public') {
+      args.push('--extension=pg_trgm');
+    }
+  }
+  args.push(parsed.connectionUrl);
+  return args;
+}
+
+function postgresSchemaExists(databaseUrl, schema) {
+  const parsed = parsePostgresUrl(databaseUrl);
+  const result = spawnSync('psql', [
+    '--tuples-only',
+    '--no-align',
+    '--command',
+    `SELECT 1 FROM information_schema.schemata WHERE schema_name = ${postgresStringLiteral(schema)}`,
+    parsed.connectionUrl
+  ], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    const stderr = redactSensitiveText(result.stderr?.trim() ?? '');
+    throw new Error(`Unable to check PostgreSQL schema ${schema}${stderr ? `: ${stderr}` : ''}`);
+  }
+  return result.stdout.trim() === '1';
+}
+
+function parsePostgresUrl(databaseUrl) {
   try {
     const parsed = new URL(databaseUrl);
-    const schema = parsed.searchParams.get('schema');
+    const schema = parsed.searchParams.get('schema') || undefined;
     if (schema) {
       parsed.searchParams.delete('schema');
-      args.push(`--schema=${schema}`);
-      if (schema === 'public') {
-        args.push('--extension=pg_trgm');
-      }
     }
-    args.push(parsed.toString());
+    return {
+      schema,
+      connectionUrl: parsed.toString(),
+      databaseKey: postgresDatabaseKey(parsed)
+    };
   } catch {
-    args.push(databaseUrl);
+    return {
+      schema: undefined,
+      connectionUrl: databaseUrl,
+      databaseKey: databaseUrl
+    };
   }
+}
+
+function postgresDatabaseKey(parsed) {
+  const comparable = new URL(parsed.toString());
+  comparable.username = '';
+  comparable.password = '';
+  const params = [...comparable.searchParams.entries()].sort(([left], [right]) => left.localeCompare(right));
+  comparable.search = '';
+  for (const [key, value] of params) {
+    comparable.searchParams.append(key, value);
+  }
+  return comparable.toString();
+}
+
+function isSamePostgresDumpTarget(leftUrl, rightUrl) {
+  const left = parsePostgresUrl(leftUrl);
+  const right = parsePostgresUrl(rightUrl);
+  return left.databaseKey === right.databaseKey && (left.schema || '') === (right.schema || '');
+}
+
+function postgresDumpCoversAllSchemas(platformUrl, candidateUrl) {
+  const platform = parsePostgresUrl(platformUrl);
+  const candidate = parsePostgresUrl(candidateUrl);
+  return platform.databaseKey === candidate.databaseKey && !platform.schema;
+}
+
+function whatsmeowStoreDsn(databaseUrl, configuredStoreDsn) {
+  const configured = configuredStoreDsn.trim();
+  if (configured) {
+    return configured;
+  }
+  try {
+    const parsed = new URL(databaseUrl);
+    if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+      return databaseUrl;
+    }
+    parsed.searchParams.set('schema', 'whatsmeow');
+    return parsed.toString();
+  } catch {
+    return databaseUrl;
+  }
+}
+
+function postgresStringLiteral(value) {
+  return `'${String(value).replaceAll("'", "''")}'`;
+}
+
+function createRedisDump(targetPath, stagingDir) {
+  const redisUrl = process.env.REDIS_URL;
+  if (!redisUrl) {
+    throw new Error('REDIS_URL is required for Redis backups');
+  }
+
+  mkdirSync(dirname(targetPath), { recursive: true });
+  run('redis-cli', redisDumpArgs(redisUrl, targetPath));
+  assertFileCreated(targetPath, 'Redis dump');
+  return {
+    included: true,
+    archivePath: toArchivePath(relative(stagingDir, targetPath)),
+    format: 'redis rdb',
+    redisCliVersion: commandVersion('redis-cli')
+  };
+}
+
+function redisDumpArgs(redisUrl, targetPath) {
+  const args = [];
+  try {
+    const parsed = new URL(redisUrl);
+    if (parsed.protocol === 'rediss:') {
+      args.push('--tls');
+    }
+  } catch {
+    // redis-cli can still report the malformed URL with its own diagnostics.
+  }
+  args.push('-u', redisUrl, '--rdb', targetPath);
   return args;
+}
+
+function createPluginSqliteBackups(sourceRoot, targetRoot, stagingDir) {
+  const absoluteSourceRoot = resolve(sourceRoot);
+  if (!existsSync(absoluteSourceRoot)) {
+    return {
+      included: true,
+      sourceRoot,
+      databases: []
+    };
+  }
+
+  mkdirSync(targetRoot, { recursive: true });
+  const databases = [];
+  for (const sourcePath of listFiles(absoluteSourceRoot).filter(isSqliteDatabasePath).sort()) {
+    const relativeSource = relative(absoluteSourceRoot, sourcePath);
+    const targetPath = join(targetRoot, relativeSource);
+    mkdirSync(dirname(targetPath), { recursive: true });
+    backupSqliteDatabase(sourcePath, targetPath);
+    assertFileCreated(targetPath, 'Plugin SQLite backup');
+    databases.push({
+      sourcePath,
+      archivePath: toArchivePath(relative(stagingDir, targetPath)),
+      consistency: 'sqlite vacuum into'
+    });
+  }
+
+  return {
+    included: true,
+    sourceRoot,
+    databases
+  };
+}
+
+function listFiles(root) {
+  const entries = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, entry.name);
+    if (entry.isDirectory()) {
+      entries.push(...listFiles(path));
+      continue;
+    }
+    if (entry.isFile()) {
+      entries.push(path);
+    }
+  }
+  return entries;
+}
+
+function isSqliteDatabasePath(filePath) {
+  return filePath.endsWith('.sqlite') && !filePath.endsWith('.sqlite-wal') && !filePath.endsWith('.sqlite-shm');
+}
+
+function backupSqliteDatabase(sourcePath, targetPath) {
+  const DatabaseSync = loadDatabaseSync();
+  const database = new DatabaseSync(sourcePath);
+  try {
+    database.exec('PRAGMA busy_timeout = 10000;');
+    database.exec(`VACUUM INTO ${sqliteStringLiteral(targetPath)};`);
+  } finally {
+    database.close();
+  }
+}
+
+function loadDatabaseSync() {
+  const moduleValue = require('node:sqlite');
+  if (!moduleValue.DatabaseSync) {
+    throw new Error("Plugin SQLite backups require Node's node:sqlite DatabaseSync API.");
+  }
+  return moduleValue.DatabaseSync;
+}
+
+function sqliteStringLiteral(value) {
+  return `'${String(value).replaceAll("'", "''")}'`;
+}
+
+function assertFileCreated(filePath, label) {
+  if (!existsSync(filePath) || statSync(filePath).size === 0) {
+    throw new Error(`${label} was not created or is empty: ${filePath}`);
+  }
 }
 
 function createArchive(sourceDir, archivePath) {
@@ -156,45 +495,137 @@ function pruneBackups(backupRoot, keepCount) {
   const removed = archives.slice(keepCount);
   for (const archive of removed) {
     rmSync(archive.path);
+    rmSync(`${archive.path}.sha256`, { force: true });
   }
 
   return removed.map((archive) => archive.path);
 }
 
-function main() {
+async function collectFileManifest(root) {
+  const files = [];
+  await collectFileManifestEntries(root, root, files);
+  return files.sort((left, right) => left.path.localeCompare(right.path));
+}
+
+async function collectFileManifestEntries(root, current, files) {
+  for (const entry of readdirSync(current, { withFileTypes: true })) {
+    const path = join(current, entry.name);
+    const archivePath = toArchivePath(relative(root, path));
+    if (archivePath === 'manifest.json') {
+      continue;
+    }
+    if (entry.isDirectory()) {
+      await collectFileManifestEntries(root, path, files);
+      continue;
+    }
+
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) {
+      files.push({
+        path: archivePath,
+        type: 'symlink',
+        target: readlinkSync(path)
+      });
+      continue;
+    }
+    if (!stat.isFile()) {
+      files.push({
+        path: archivePath,
+        type: 'other'
+      });
+      continue;
+    }
+
+    files.push({
+      path: archivePath,
+      type: 'file',
+      sizeBytes: stat.size,
+      sha256: await sha256File(path)
+    });
+  }
+}
+
+function sha256File(filePath) {
+  return new Promise((resolveHash, rejectHash) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', rejectHash);
+    stream.on('end', () => resolveHash(hash.digest('hex')));
+  });
+}
+
+function toArchivePath(path) {
+  return path.split(sep).join('/');
+}
+
+async function main() {
   const args = parseArgs(process.argv.slice(2));
   const backupRoot = resolve(process.env.BACKUP_DIR || DEFAULT_BACKUP_DIR);
   const retentionCount = integerEnv('BACKUP_RETENTION_COUNT', DEFAULT_RETENTION_COUNT);
   const includePaths = splitList(process.env.BACKUP_INCLUDE_PATHS || DEFAULT_INCLUDE_PATHS);
+  const includePostgres = args.includePostgres && booleanEnv('BACKUP_INCLUDE_POSTGRES', true);
+  const includeWhatsmeowPostgres =
+    includePostgres &&
+    args.includeWhatsmeowPostgres &&
+    booleanEnv('BACKUP_INCLUDE_WHATSMEOW_POSTGRES', true);
+  const includeRedis = args.includeRedis && booleanEnv('BACKUP_INCLUDE_REDIS', true);
+  const includePluginSqlite = args.includePluginSqlite && booleanEnv('BACKUP_INCLUDE_PLUGIN_SQLITE', true);
+  const includeFilesystemPaths = args.includePaths && booleanEnv('BACKUP_INCLUDE_FILESYSTEM_PATHS', true);
+  const pluginDatabaseDir = process.env.PLUGIN_DATABASE_DIR || DEFAULT_PLUGIN_DATABASE_DIR;
 
   mkdirSync(backupRoot, { recursive: true });
 
   const backupId = `backup-${timestamp()}`;
-  const stagingDir = join(backupRoot, `${backupId}.staging`);
+  const stagingWorkDir = join(backupRoot, `${backupId}.staging`);
+  const stagingDir = join(stagingWorkDir, backupId);
   const archivePath = join(backupRoot, `${backupId}.tar.gz`);
+  const checksumPath = `${archivePath}.sha256`;
   const copiedPaths = [];
 
   mkdirSync(stagingDir, { recursive: true });
 
   try {
-    if (args.includeDatabase) {
-      createDatabaseDump(join(stagingDir, 'database.sql'));
+    const databases = {
+      postgres: {
+        included: includePostgres,
+        dumps: includePostgres
+          ? createPostgresDumps(join(stagingDir, 'databases', 'postgres'), stagingDir, includeWhatsmeowPostgres)
+          : []
+      },
+      redis: includeRedis
+        ? createRedisDump(join(stagingDir, 'databases', 'redis', 'dump.rdb'), stagingDir)
+        : { included: false },
+      pluginSqlite: includePluginSqlite
+        ? createPluginSqliteBackups(pluginDatabaseDir, join(stagingDir, 'databases', 'plugin-sqlite'), stagingDir)
+        : { included: false, sourceRoot: pluginDatabaseDir, databases: [] }
+    };
+
+    if (includeFilesystemPaths) {
+      for (const includePath of includePaths) {
+        copyIfPresent(includePath, stagingDir, copiedPaths, backupRoot);
+      }
     }
 
-    for (const includePath of includePaths) {
-      copyIfPresent(includePath, stagingDir, copiedPaths);
-    }
-
+    const files = await collectFileManifest(stagingDir);
     writeFileSync(
       join(stagingDir, 'manifest.json'),
       `${JSON.stringify(
         {
+          backupVersion: 2,
           backupId,
           createdAt: new Date().toISOString(),
           reason: args.reason,
-          includeDatabase: args.includeDatabase,
-          copiedPaths,
-          nodeVersion: process.version
+          envFile: envContext.envFile,
+          composeProjectName: process.env.COMPOSE_PROJECT_NAME || null,
+          sharedVolumePrefix: process.env.WABP_SHARED_VOLUME_PREFIX || null,
+          nodeVersion: process.version,
+          databases,
+          filesystemPaths: {
+            included: includeFilesystemPaths,
+            copiedPaths
+          },
+          files
         },
         null,
         2
@@ -203,20 +634,29 @@ function main() {
 
     createArchive(stagingDir, archivePath);
   } finally {
-    rmSync(stagingDir, { recursive: true, force: true });
+    rmSync(stagingWorkDir, { recursive: true, force: true });
   }
 
+  const archiveSha256 = await sha256File(archivePath);
+  writeFileSync(checksumPath, `${archiveSha256}  ${basename(archivePath)}\n`, 'utf8');
+
   const pruned = pruneBackups(backupRoot, retentionCount);
-  console.log(
-    JSON.stringify(
+  writeFileSync(
+    1,
+    `${JSON.stringify(
       {
         archivePath,
+        archiveSha256,
+        checksumPath,
         pruned
       },
       null,
       2
-    )
+    )}\n`
   );
 }
 
-main();
+main().catch((error) => {
+  writeFileSync(2, `${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
+});

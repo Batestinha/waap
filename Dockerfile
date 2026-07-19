@@ -36,6 +36,7 @@ RUN apt-get update \
     docker-compose-plugin \
     fonts-liberation \
     postgresql-client-16 \
+    redis-tools \
   && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json .npmrc ./
