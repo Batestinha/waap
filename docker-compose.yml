@@ -205,6 +205,7 @@ services:
     volumes:
       - whatsapp-auth:/app/data/wwebjs_auth
       - baileys-auth:/app/data/baileys_auth
+      - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
       - media-storage:/app/data/media-storage
       - plugin-installations:/app/data/plugin-installations
       - plugin-databases:/app/data/plugin-databases
@@ -271,6 +272,8 @@ volumes:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_whatsapp-auth
   baileys-auth:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_baileys-auth
+  operator-console-whatsapp-web:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_operator-console-whatsapp-web
   media-storage:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_media-storage
   plugin-installations:

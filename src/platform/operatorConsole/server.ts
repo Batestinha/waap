@@ -11,6 +11,7 @@ import { ControlCatalogService } from './controlCatalog';
 import type { ControlDescriptor } from './controlCatalog';
 import { TailscaleAccessService } from './tailscaleAccess';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
+import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { OperatorConsolePluginPageService, type OperatorConsolePluginPageProvider } from './pluginPageService';
 
 const authSessionSchema = z.object({
@@ -46,6 +47,7 @@ export interface OperatorConsoleServerDeps {
   operations: OperatorConsoleOperationsService;
   registry: OperatorConsoleModuleRegistry;
   whatsappLinks?: OperatorConsoleWhatsAppLinkService | undefined;
+  whatsappWeb?: OperatorConsoleWhatsAppWebSessionService | undefined;
   tailscale?: TailscaleAccessService | undefined;
   controlCatalog?: ControlCatalogService | undefined;
   pluginPages?: OperatorConsolePluginPageProvider | undefined;
@@ -61,6 +63,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   const catalog = deps.controlCatalog ?? new ControlCatalogService(deps.config);
   const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
   const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.profiles);
+  const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
   const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
 
   server.addHook('onRequest', async (request, reply) => {
@@ -171,7 +174,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     profiles: deps.profiles,
     operations: deps.operations,
     tailscale,
-    whatsappLinks
+    whatsappLinks,
+    whatsappWeb
   });
 
   server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html', { spaFallback: false }));

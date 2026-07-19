@@ -8,6 +8,7 @@ import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { loadSelectedEnv } from './envFile';
 import { TailscaleAccessService } from './tailscaleAccess';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
+import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { prisma } from '../db/prisma';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
 
@@ -20,6 +21,7 @@ async function main(): Promise<void> {
   const profiles = new OperatorConsoleProfileService(config);
   const restoredProfileEnvFiles = await profiles.restoreMissingRuntimeBindingEnvFiles();
   const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, profiles);
+  const whatsappWeb = new OperatorConsoleWhatsAppWebSessionService(config);
   const recoveredLinks = await whatsappLinks.recoverOrphanedSessions();
   profiles.setSessionLinkActiveChecker((sessionId) => whatsappLinks.isSessionLinking(sessionId));
   const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
@@ -28,7 +30,7 @@ async function main(): Promise<void> {
   });
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
   const tailscale = new TailscaleAccessService(config);
-  const server = createOperatorConsoleServer({ config, auth, profiles, operations, registry, tailscale, whatsappLinks });
+  const server = createOperatorConsoleServer({ config, auth, profiles, operations, registry, tailscale, whatsappLinks, whatsappWeb });
 
   await server.listen({ host: config.host, port: config.port });
   const url = auth.loginUrl();
@@ -56,6 +58,7 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     await whatsappLinks.shutdown();
+    await whatsappWeb.shutdown();
     await profiles.shutdown();
     await server.close();
     await prisma.$disconnect();

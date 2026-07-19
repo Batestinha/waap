@@ -15,6 +15,7 @@ import { RemoteAccessPage } from '../pages/runtime/RemoteAccessPage';
 import { ResourcePage } from '../pages/runtime/ResourcePage';
 import { WorkbenchPage } from '../pages/runtime/WorkbenchPage';
 import { ProfilesPage } from '../pages/sessions/ProfilesPage';
+import { WhatsAppWebPage } from '../pages/whatsappWeb/WhatsAppWebPage';
 import type { OperatorConsolePageRenderer } from '../types';
 import type { RoutedPageProps } from './routes';
 
@@ -36,7 +37,8 @@ const PAGE_RENDERERS = {
   language: (props) => <LanguagePage {...props} />,
   pluginSideload: (props) => <PluginSideloadPage {...props} />,
   developerActions: (props) => <DeveloperToolsPage {...props} mode="actions" />,
-  chatArchive: (props) => <ArchivePage {...props} />
+  chatArchive: (props) => <ArchivePage {...props} />,
+  whatsAppWeb: (props) => <WhatsAppWebPage {...props} />
 } satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;
 
 export function renderOperatorConsolePage(props: RoutedPageProps): ReactElement {

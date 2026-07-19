@@ -380,3 +380,38 @@ export interface ChatArchiveState {
   results: unknown[];
   database?: unknown;
 }
+
+export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
+export type WhatsAppWebStartMode = 'manual' | 'on_page_open' | 'on_overlay_open';
+export type WhatsAppWebSurface = 'page' | 'overlay';
+
+export interface WhatsAppWebSettings {
+  overlayEnabled: boolean;
+  defaultMode: WhatsAppWebControlMode;
+  startMode: WhatsAppWebStartMode;
+  idleTimeoutMs: number;
+  keepRunningWhileHidden: boolean;
+}
+
+export interface WhatsAppWebStatus {
+  state: 'stopped' | 'starting' | 'running' | 'failed';
+  running: boolean;
+  starting: boolean;
+  viewerCount: number;
+  controllerViewerId: string | null;
+  interactiveSurface: WhatsAppWebSurface | null;
+  lastFrameAt: string | null;
+  lastError: string | null;
+  url: string | null;
+  title: string | null;
+  profilePath: string;
+  settings: WhatsAppWebSettings;
+}
+
+export interface WhatsAppWebFrame {
+  seq: number;
+  dataUrl: string;
+  width: number;
+  height: number;
+  receivedAt: string;
+}

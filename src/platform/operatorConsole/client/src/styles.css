@@ -259,6 +259,113 @@ select {
   flex: 1 1 260px;
 }
 
+.whatsapp-web-page {
+  max-width: 1680px;
+}
+
+.whatsapp-web-remote,
+.whatsapp-web-remote .ant-space-item {
+  width: 100%;
+  min-width: 0;
+}
+
+.whatsapp-web-toolbar {
+  width: 100%;
+  min-width: 0;
+}
+
+.whatsapp-web-frame-shell {
+  width: 100%;
+  min-height: 420px;
+  max-height: calc(100vh - 260px);
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: #080b0f;
+  outline: none;
+}
+
+.whatsapp-web-remote.compact .whatsapp-web-frame-shell {
+  min-height: 0;
+  max-height: none;
+  height: 100%;
+}
+
+.whatsapp-web-frame-shell.interactive {
+  border-color: #4f8cff;
+  box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.3);
+}
+
+.whatsapp-web-frame {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+.whatsapp-web-settings-note {
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
+.whatsapp-web-overlay-root {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  pointer-events: none;
+}
+
+.whatsapp-web-overlay-button {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  width: 46px;
+  height: 46px;
+  pointer-events: auto;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
+}
+
+.whatsapp-web-floating {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  min-width: 360px;
+  min-height: 360px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: #101720;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+  resize: both;
+  overflow: hidden;
+}
+
+.whatsapp-web-floating.minimized {
+  min-height: 48px;
+  resize: none;
+}
+
+.whatsapp-web-floating-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: move;
+  user-select: none;
+}
+
+.whatsapp-web-floating-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 10px;
+  overflow: hidden;
+}
+
 .transport-provider-row .ant-typography {
   overflow-wrap: anywhere;
 }

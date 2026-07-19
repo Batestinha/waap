@@ -13,6 +13,7 @@ import { createOperatorDataProvider } from '../api/dataProvider';
 import { operatorNotificationProvider } from '../api/notificationProvider';
 import { OperatorLayout } from '../layout/OperatorLayout';
 import { LoginPage } from '../pages/LoginPage';
+import { WhatsAppWebOverlayProvider } from '../pages/whatsappWeb/WhatsAppWebOverlay';
 import { resourcesFromManifest } from './resources';
 import { pageIdForPath, routeForPage } from './paths';
 import { PageRouter } from './routes';
@@ -217,11 +218,13 @@ function OperatorConsoleApp(): ReactElement {
         logout={() => void authProvider.logout({})}
         runtimeContext={runtimeSelection}
       >
-        <Routes>
-          <Route path="/" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
-          <Route path="/login" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
-          <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={runtimeSelection} onAuthLost={() => setAuthenticated(false)} />} />
-        </Routes>
+        <WhatsAppWebOverlayProvider>
+          <Routes>
+            <Route path="/" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
+            <Route path="/login" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
+            <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={runtimeSelection} onAuthLost={() => setAuthenticated(false)} />} />
+          </Routes>
+        </WhatsAppWebOverlayProvider>
       </OperatorLayout>
     </Refine>
   );

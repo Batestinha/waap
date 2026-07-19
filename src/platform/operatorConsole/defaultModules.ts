@@ -202,6 +202,7 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     containerRuntimeModule(),
     runtimePolicyModule(),
     whatsAppSessionsProfilesModule(),
+    whatsAppWebModule(),
     groupsModule(),
     scopesModule(),
     accessPermissionsModule(),
@@ -449,6 +450,45 @@ function containerRuntimeModule(): OperatorConsoleModule {
     },
     registerRoutes(server, deps) {
       server.get('/api/v1/container-runtime', async () => deps.profiles.containerRuntimeState());
+    }
+  };
+}
+
+function whatsAppWebModule(): OperatorConsoleModule {
+  return {
+    manifest: {
+      id: 'whatsapp-web',
+      title: 'WhatsApp Web',
+      description: 'Plain WhatsApp Web browser session for live operator verification.',
+      navOrder: 37,
+      permissions: ['operator_console.read', 'operator_console.whatsapp_web.view'],
+      actions: [],
+      pages: [{
+        id: 'whatsapp-web',
+        title: 'WhatsApp Web',
+        navLabel: 'WhatsApp Web',
+        description: 'Plain WhatsApp Web browser session for live operator verification.',
+        path: '/whatsapp/web',
+        apiPath: '/api/v1/whatsapp-web/status',
+        renderer: 'whatsAppWeb',
+        order: 37,
+        navGroup: NAV_GROUPS.whatsapp,
+        refreshIntervalMs: 15000,
+        mutation: 'durable',
+        permission: 'operator_console.whatsapp_web.view'
+      }]
+    },
+    registerRoutes(server, deps) {
+      server.get('/api/v1/whatsapp-web/status', async () => deps.whatsappWeb.status());
+      server.get('/api/v1/whatsapp-web/settings', async () => ({ settings: await deps.whatsappWeb.getSettings() }));
+      server.patch('/api/v1/whatsapp-web/settings', async (request) => deps.whatsappWeb.updateSettings(request.body ?? {}));
+      server.post('/api/v1/whatsapp-web/start', async () => deps.whatsappWeb.start('manual'));
+      server.post('/api/v1/whatsapp-web/stop', async () => deps.whatsappWeb.stop('manual'));
+      server.post('/api/v1/whatsapp-web/reload', async () => deps.whatsappWeb.reload());
+      server.post('/api/v1/whatsapp-web/control', async (request) => deps.whatsappWeb.setControl(request.body ?? {}));
+      server.post('/api/v1/whatsapp-web/input', async (request) => deps.whatsappWeb.dispatchInput(request.body ?? {}));
+      server.delete('/api/v1/whatsapp-web/profile', async (request) => deps.whatsappWeb.clearProfile(request.body ?? {}));
+      server.get('/api/v1/whatsapp-web/stream', async (request, reply) => deps.whatsappWeb.stream(request, reply));
     }
   };
 }

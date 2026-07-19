@@ -567,4 +567,5 @@ export type OperatorConsolePageRenderer =
   | 'language'
   | 'pluginSideload'
   | 'developerActions'
-  | 'chatArchive';
+  | 'chatArchive'
+  | 'whatsAppWeb';
