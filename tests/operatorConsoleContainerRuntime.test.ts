@@ -42,7 +42,7 @@ describe('operator console container runtime catalog', () => {
       source: 'db',
       envFallback: 'false',
       dbOverride: true,
-      restartRequirement: 'BOT_PROFILE_RESTART'
+      restartRequirement: 'NO_RESTART'
     });
   });
 

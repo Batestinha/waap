@@ -376,6 +376,20 @@ describe('runtime env loading', () => {
       })
     }));
   });
+
+  it('reads the live primary transport provider from bot-profile config', async () => {
+    const service = new RuntimeConfigService({
+      botProfileConfig: {
+        findUnique: vi.fn(async () => ({
+          configJson: {
+            WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys'
+          }
+        }))
+      }
+    } as never, 'bot-a');
+
+    await expect(service.primaryTransportProvider('whatsmeow')).resolves.toBe('baileys');
+  });
 });
 
 function makeTempDir(): string {

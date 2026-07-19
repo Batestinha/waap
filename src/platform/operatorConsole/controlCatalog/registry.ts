@@ -444,11 +444,11 @@ export class ControlCatalogService {
       create: {
         botProfileId: runtime.botProfileId,
         configJson: next as Prisma.InputJsonObject,
-        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
+        restartRequirement: ConfigRestartRequirement.NO_RESTART
       },
       update: {
         configJson: next as Prisma.InputJsonObject,
-        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
+        restartRequirement: ConfigRestartRequirement.NO_RESTART
       }
     });
   }

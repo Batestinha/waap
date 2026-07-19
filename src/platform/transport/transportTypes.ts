@@ -484,6 +484,8 @@ export interface TransportAdapter {
   start(handlers: TransportEventHandlers): Promise<void>;
   stop(): Promise<void>;
   getTransportStatus?(): Promise<TransportStatusSnapshot>;
+  getPrimaryProviderId?(): TransportProviderRuntimeId | undefined;
+  setPrimaryProviderId?(providerId: TransportProviderRuntimeId): Promise<void>;
   prepareLink?(): Promise<void>;
   requestPairingCode?(phoneNumber?: string, showNotification?: boolean, intervalMs?: number): Promise<TransportPairingCode | void>;
   requestProviderPairingCode?(

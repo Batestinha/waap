@@ -89,7 +89,7 @@ export function createTransportRouter(providers: readonly TransportProviderBindi
 class TransportRouterCore {
   private readonly providers: readonly TransportProviderBinding[];
   private readonly mode: TransportRuntimeMode;
-  private readonly primaryProviderId: TransportProviderId | undefined;
+  private primaryProviderId: TransportProviderId | undefined;
   private readonly lazyProviderIdleTimeoutMs: number;
   private startedProviders: TransportProviderBinding[] = [];
   private readonly startingProviders = new Map<TransportProviderBinding, Promise<void>>();
@@ -146,6 +146,70 @@ class TransportRouterCore {
 
   hasProviderFor(methodName: TransportMethodName): boolean {
     return this.providersFor(methodName).length > 0;
+  }
+
+  getPrimaryProviderId(): TransportProviderRuntimeId | undefined {
+    return this.primaryProviderId;
+  }
+
+  async setPrimaryProviderId(providerId: TransportProviderRuntimeId): Promise<void> {
+    if (this.mode !== 'hybrid') {
+      throw new Error('Primary transport provider can only be changed in hybrid mode.');
+    }
+    const nextPrimaryProviderId = normalizePrimaryProviderId(this.providers, providerId as TransportProviderId);
+    if (nextPrimaryProviderId === this.primaryProviderId) {
+      return;
+    }
+    const previousPrimaryProviderId = this.primaryProviderId;
+    const previousProvider = previousPrimaryProviderId
+      ? this.providers.find((entry) => entry.id === previousPrimaryProviderId)
+      : undefined;
+    const previousIndex = previousProvider ? this.providers.indexOf(previousProvider) : -1;
+    const nextProvider = this.providers.find((entry) => entry.id === nextPrimaryProviderId);
+    if (!nextProvider) {
+      throw new Error(`Primary transport provider ${nextPrimaryProviderId} is not configured.`);
+    }
+    const nextIndex = this.providers.indexOf(nextProvider);
+    const routerStarted = this.startedProviders.length > 0 || this.startingProviders.size > 0;
+
+    this.primaryProviderId = nextPrimaryProviderId;
+    this.clearLazyProviderIdleTimer(nextProvider);
+    try {
+      if (!routerStarted) {
+        return;
+      }
+      if (
+        previousProvider &&
+        previousProvider !== nextProvider &&
+        this.startedProviders.includes(previousProvider) &&
+        this.shouldStartLazily(previousProvider, previousIndex)
+      ) {
+        await this.stopProviderForRestart(previousProvider);
+      }
+      if (!nextProvider.capabilities.has('start')) {
+        return;
+      }
+      if (this.startedProviders.includes(nextProvider)) {
+        await this.restartProviderWithHandlers(nextProvider, nextIndex, this.handlers, false);
+      } else {
+        await this.startProviderWithHandlers(nextProvider, nextIndex, this.handlers, false);
+      }
+    } catch (error) {
+      this.primaryProviderId = previousPrimaryProviderId;
+      logger.warn(
+        { error, previousProviderId: previousPrimaryProviderId, requestedProviderId: nextPrimaryProviderId },
+        'Unable to switch primary WhatsApp transport provider'
+      );
+      if (previousProvider && routerStarted && !this.startedProviders.includes(previousProvider) && !this.shouldStartLazily(previousProvider, previousIndex)) {
+        await this.startProviderWithHandlers(previousProvider, previousIndex, this.handlers, false).catch((restoreError) => {
+          logger.warn(
+            { error: restoreError, providerId: previousPrimaryProviderId },
+            'Unable to restore previous primary WhatsApp transport provider after failed switch'
+          );
+        });
+      }
+      throw error;
+    }
   }
 
   async getTransportStatus(): Promise<TransportStatusSnapshot> {

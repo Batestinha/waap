@@ -780,6 +780,53 @@ describe('createTransportRouter', () => {
     });
   });
 
+  it('switches the primary socket provider at runtime', async () => {
+    const whatsmeowPrimary = new RecordingTransport('whatsmeow@mock', {
+      statusProviderId: 'whatsmeow',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const baileysPrimary = new RecordingTransport('baileys@mock', {
+      statusProviderId: 'baileys',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: whatsmeowPrimary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText'])
+      },
+      {
+        id: 'baileys',
+        adapter: baileysPrimary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText'])
+      }
+    ], { mode: 'hybrid', primaryProviderId: 'whatsmeow' });
+    const onReady = vi.fn();
+
+    await transport.start({ onReady });
+    await transport.setPrimaryProviderId?.('baileys');
+    await transport.sendText('chat@g.us', 'hello from baileys');
+    const status = await transport.getTransportStatus?.();
+
+    expect(transport.getPrimaryProviderId?.()).toBe('baileys');
+    expect(onReady).toHaveBeenCalledWith('whatsmeow@mock');
+    expect(onReady).toHaveBeenCalledWith('baileys@mock');
+    expect(whatsmeowPrimary.calls).toEqual(['start', 'stop']);
+    expect(baileysPrimary.calls).toEqual(['start', 'sendText:chat@g.us:hello from baileys']);
+    expect(status).toMatchObject({
+      mode: 'hybrid',
+      activeProviderId: 'baileys',
+      components: [
+        { providerId: 'baileys', role: 'primary', ready: true },
+        { providerId: 'whatsmeow', role: 'feature', ready: false, state: 'idle' }
+      ]
+    });
+  });
+
   it('accepts a future socket provider binding as primary', async () => {
     const futurePrimary = new RecordingTransport('future@mock', {
       statusProviderId: 'wppconnect',

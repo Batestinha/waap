@@ -70,7 +70,7 @@ function botProfile(input: {
     schema: input.schema,
     ui: { affectedService: 'bot', ...input.ui },
     defaultValue: input.defaultValue,
-    restartRequirement: 'BOT_PROFILE_RESTART',
+    restartRequirement: 'NO_RESTART',
     sensitivity: input.sensitive ? { sensitive: true, redact: 'configured-state' } : common.sensitivity,
     auditAction: 'operator_console.bot_instance_config.update'
   });

@@ -271,7 +271,7 @@ model BotProfileConfig {
   id                 String                   @id @default(cuid())
   botProfileId       String                   @unique
   configJson         Json
-  restartRequirement ConfigRestartRequirement @default(BOT_PROFILE_RESTART)
+  restartRequirement ConfigRestartRequirement @default(NO_RESTART)
   importedFromEnvAt  DateTime?
   createdAt          DateTime                 @default(now())
   updatedAt          DateTime                 @updatedAt

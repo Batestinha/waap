@@ -120,6 +120,7 @@ import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adm
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
+const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
 const GROUP_PARTICIPANT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 const GROUP_PARTICIPANT_SYNC_ACTIONS = new Set<NormalizedParticipantChangeEvent['action']>([
@@ -531,6 +532,8 @@ async function main(): Promise<void> {
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
   let readyHandledForWid: string | undefined;
   let readyHooksInFlight: Promise<void> | undefined;
+  let primaryProviderRefreshTimer: ReturnType<typeof setInterval> | undefined;
+  let primaryProviderRefreshInFlight = false;
   let capabilityRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let capabilityRefreshInFlight = false;
   let participantRefreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -539,10 +542,14 @@ async function main(): Promise<void> {
   let officialEventsRecoverJobs: (() => Promise<unknown>) | undefined;
   const server = createServer({
     config,
-    runtimeStatus: async () => ({
-      ...runtimeStatus,
-      ...(transport.getTransportStatus ? { transport: await transport.getTransportStatus() } : {})
-    }),
+    runtimeStatus: async () => {
+      const refreshed = await refreshPrimaryTransportProviderFromDb('status');
+      return {
+        ...runtimeStatus,
+        ...refreshed,
+        ...(transport.getTransportStatus && !refreshed.transport ? { transport: await transport.getTransportStatus() } : {})
+      };
+    },
     runtimeActions: createRuntimeAdminActions({
       groups: groupManager,
       accounts: accountManager,
@@ -652,6 +659,87 @@ async function main(): Promise<void> {
     startCapabilityRefreshTimer();
     startParticipantRefreshTimer();
     logger.info({ botWid: normalizedBotWid, source, readyHooks: runReadyHooks }, 'WhatsApp runtime ready');
+  };
+
+  const refreshPrimaryTransportProviderFromDb = async (reason: string): Promise<Partial<RuntimeStatus>> => {
+    if (!config.ENABLE_WHATSAPP_RUNTIME || !transport.setPrimaryProviderId) {
+      return {};
+    }
+    if (primaryProviderRefreshInFlight) {
+      logger.debug({ reason }, 'Skipping primary transport provider refresh already in flight');
+      return {};
+    }
+    primaryProviderRefreshInFlight = true;
+    try {
+      const currentProviderId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
+      const nextProviderId = await runtimeConfig.primaryTransportProvider(config.WA_PRIMARY_TRANSPORT_PROVIDER);
+      if (nextProviderId === currentProviderId && nextProviderId === config.WA_PRIMARY_TRANSPORT_PROVIDER) {
+        return {};
+      }
+      const previousProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
+      config.WA_PRIMARY_TRANSPORT_PROVIDER = nextProviderId;
+      try {
+        await transport.setPrimaryProviderId(nextProviderId);
+      } catch (error) {
+        config.WA_PRIMARY_TRANSPORT_PROVIDER = previousProviderId;
+        throw error;
+      }
+      const status = await transport.getTransportStatus?.();
+      const primary = status?.components.find((component) => component.providerId === nextProviderId);
+      if (primary?.ready && primary.userWid) {
+        await handleTransportReady(primary.userWid, `primary-provider-${reason}`);
+      } else if (primary?.ready) {
+        runtimeStatus.whatsappReady = true;
+        runtimeStatus.state = 'ready';
+        runtimeStatus.lastReadyAt = new Date().toISOString();
+        delete runtimeStatus.pairingCode;
+        delete runtimeStatus.qrCode;
+        delete runtimeStatus.lastError;
+      } else {
+        currentBotWid = undefined;
+        currentBotWids = undefined;
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'starting';
+        delete runtimeStatus.botWid;
+        delete runtimeStatus.pairingCode;
+        delete runtimeStatus.qrCode;
+        if (primary?.message) {
+          runtimeStatus.lastError = primary.message;
+        }
+        stopCapabilityRefreshTimer();
+        stopParticipantRefreshTimer();
+      }
+      logger.info(
+        { previousProviderId, providerId: nextProviderId, reason, ready: primary?.ready ?? false },
+        'Applied primary WhatsApp transport provider from DB'
+      );
+      return status ? { transport: status } : {};
+    } catch (error) {
+      logger.warn({ reason, error: describeRuntimeError(error) }, 'Unable to apply primary WhatsApp transport provider from DB');
+      return {};
+    } finally {
+      primaryProviderRefreshInFlight = false;
+    }
+  };
+
+  const startPrimaryProviderRefreshTimer = (): void => {
+    if (!config.ENABLE_WHATSAPP_RUNTIME || !transport.setPrimaryProviderId || primaryProviderRefreshTimer) {
+      return;
+    }
+    primaryProviderRefreshTimer = setInterval(() => {
+      void refreshPrimaryTransportProviderFromDb('interval');
+    }, PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS);
+    if (typeof primaryProviderRefreshTimer === 'object' && typeof primaryProviderRefreshTimer.unref === 'function') {
+      primaryProviderRefreshTimer.unref();
+    }
+  };
+
+  const stopPrimaryProviderRefreshTimer = (): void => {
+    if (!primaryProviderRefreshTimer) {
+      return;
+    }
+    clearInterval(primaryProviderRefreshTimer);
+    primaryProviderRefreshTimer = undefined;
   };
 
   const refreshKnownGroupCapabilities = async (reason: string): Promise<void> => {
@@ -1752,6 +1840,8 @@ async function main(): Promise<void> {
         await handleTransportReady(botWid, "post-start-health");
       }
     }
+    startPrimaryProviderRefreshTimer();
+    void refreshPrimaryTransportProviderFromDb('post-start');
   } catch (error) {
     runtimeStatus.whatsappReady = false;
     runtimeStatus.state = 'failed';
@@ -1769,6 +1859,7 @@ async function main(): Promise<void> {
       worker?.close() ?? Promise.resolve(),
       queue.close(),
       pluginEphemeralStores.close(),
+      Promise.resolve(stopPrimaryProviderRefreshTimer()),
       transport.stop(),
       server.close()
     ]).finally(() => {

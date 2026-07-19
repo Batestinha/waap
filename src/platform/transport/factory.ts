@@ -31,12 +31,12 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   return createTransportRouter([
     createWhatsmeowTransportProvider(
       new WhatsmeowRpcAdapter(config),
-      primaryProviderId === 'whatsmeow' ? 'full' : 'silent',
+      options.providerEventModes?.whatsmeow,
       'hybrid'
     ),
     createBaileysFeatureTransportProvider(
       new BaileysAdapter(config),
-      primaryProviderId === 'baileys' ? 'full' : options.providerEventModes?.baileys
+      options.providerEventModes?.baileys
     ),
     createWebFeatureTransportProvider(
       new WhatsappWebJsAdapter(config),
@@ -51,7 +51,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
 
 export function createBaileysFeatureTransportProvider(
   adapter: TransportAdapter,
-  eventMode: TransportProviderBinding['eventMode'] = 'silent'
+  eventMode?: TransportProviderBinding['eventMode'] | undefined
 ): TransportProviderBinding {
   return {
     id: 'baileys',
@@ -85,7 +85,7 @@ export function createWebFeatureTransportProvider(
 
 export function createWhatsmeowTransportProvider(
   adapter: TransportAdapter,
-  eventMode: TransportProviderBinding['eventMode'] = 'full',
+  eventMode?: TransportProviderBinding['eventMode'] | undefined,
   capabilityMode: 'daemon' | 'hybrid' = 'daemon'
 ): TransportProviderBinding {
   return {

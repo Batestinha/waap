@@ -2014,11 +2014,11 @@ export class OperatorConsoleProfileService {
       create: {
         botProfileId,
         configJson,
-        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
+        restartRequirement: ConfigRestartRequirement.NO_RESTART
       },
       update: {
         configJson,
-        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
+        restartRequirement: ConfigRestartRequirement.NO_RESTART
       }
     });
   }
@@ -2039,11 +2039,11 @@ export class OperatorConsoleProfileService {
       create: {
         botProfileId,
         configJson,
-        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
+        restartRequirement: ConfigRestartRequirement.NO_RESTART
       },
       update: {
         configJson,
-        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
+        restartRequirement: ConfigRestartRequirement.NO_RESTART
       }
     });
   }

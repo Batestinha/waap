@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { ConfigRestartRequirement } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { loadRuntimeEnv } from './env';
-import { type AppConfig, parseAppConfigEnv, parseAppConfigInput } from './runtimeConfig';
+import { appConfigSchema, type AppConfig, parseAppConfigEnv, parseAppConfigInput } from './runtimeConfig';
 import type { ChatArchivePolicy } from '../chatArchive';
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
@@ -150,6 +150,25 @@ export class RuntimeConfigService {
       description: 'Live chat archive policy for this bot profile.'
     });
     return parsed;
+  }
+
+  async primaryTransportProvider(
+    fallback: AppConfig['WA_PRIMARY_TRANSPORT_PROVIDER']
+  ): Promise<AppConfig['WA_PRIMARY_TRANSPORT_PROVIDER']> {
+    if (!this.botProfileId) {
+      return fallback;
+    }
+    const row = await this.db.botProfileConfig.findUnique({
+      where: { botProfileId: this.botProfileId },
+      select: { configJson: true }
+    });
+    const configured = isRecord(row?.configJson)
+      ? row.configJson.WA_PRIMARY_TRANSPORT_PROVIDER
+      : undefined;
+    if (configured === undefined) {
+      return fallback;
+    }
+    return appConfigSchema.shape.WA_PRIMARY_TRANSPORT_PROVIDER.parse(configured) as AppConfig['WA_PRIMARY_TRANSPORT_PROVIDER'];
   }
 
   async upsertSetting(input: {
