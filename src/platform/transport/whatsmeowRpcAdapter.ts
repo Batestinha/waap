@@ -225,6 +225,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async unpair(): Promise<void> {
+    const health = await this.request<HealthResponse>('GET', '/v1/health');
+    const botWid = platformBotWidFromUserJid(health.userJid);
+    if (!health.ready || !botWid) {
+      this.ready = false;
+      this.readinessKnown = true;
+      return;
+    }
     await this.request<HealthResponse>('POST', '/v1/unpair');
     this.ready = false;
     this.readinessKnown = true;

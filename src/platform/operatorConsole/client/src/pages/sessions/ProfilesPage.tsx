@@ -1013,7 +1013,7 @@ function PrimaryWhatsAppLinkPanel(props: {
   onUnlinkProvider: () => void;
   onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
 }): ReactElement {
-  const linked = props.provider.linked || Boolean(props.provider.userWid);
+  const linked = providerIsConfirmedLinked(props.provider);
   const providerActive = props.provider.active;
   const providerWid = props.provider.userWid ?? props.session.session.wid;
   const providerLabel = transportProviderLabel(props.provider.providerId, props.transportProviders);
@@ -1826,6 +1826,7 @@ function TransportProviderStatusRow(props: {
   component: TransportProviderStatus;
 }): ReactElement {
   const component = props.component;
+  const readinessLabel = component.ready ? 'ready' : 'not ready';
   const connectionLabel = component.state === 'idle'
     ? 'on demand'
     : component.connected ? 'connected' : 'not connected';
@@ -1839,6 +1840,7 @@ function TransportProviderStatusRow(props: {
           <Typography.Text strong>{transportProviderLabel(component.providerId)}</Typography.Text>
           <StatusTag value={component.role} positive={['primary', 'fallback', 'feature', 'mock']} />
           <StatusTag value={component.state} positive={['ready', 'mock', 'idle']} negative={['unavailable', 'disconnected']} />
+          <StatusTag value={readinessLabel} positive={['ready']} negative={['not ready']} />
           <StatusTag value={connectionLabel} positive={['connected', 'on demand']} negative={['not connected']} />
         </Space>
         {renderedFeatures.length ? (
@@ -1965,10 +1967,28 @@ function mergeLiveProviderStatus(
   transportProviders: TransportProviderMetadata[]
 ): WhatsAppSessionProviderLinkState {
   const runtimeProvider = runtimeTransportStatus?.components.find((component) => component.providerId === provider.providerId);
-  if (!runtimeProvider?.ready) {
+  if (!runtimeProvider) {
     return provider;
   }
   const providerLabel = transportProviderLabel(provider.providerId, transportProviders);
+  if (!runtimeProvider.ready) {
+    const hasSavedAuth = provider.status === 'linked' || provider.status === 'saved_credentials' || provider.linked || Boolean(provider.userWid);
+    return {
+      ...provider,
+      status: hasSavedAuth ? 'saved_credentials' : 'unlinked',
+      linked: false,
+      active: false,
+      canLink: true,
+      canUnlink: provider.canUnlink || hasSavedAuth,
+      ...(runtimeProvider.capabilities ? { capabilities: runtimeProvider.capabilities } : {}),
+      ...(runtimeProvider.features ? { features: runtimeProvider.features } : {}),
+      ...(runtimeProvider.effectiveFeatures ? { effectiveFeatures: runtimeProvider.effectiveFeatures } : {}),
+      ...(runtimeProvider.coveredByHigherPriorityFeatures ? { coveredByHigherPriorityFeatures: runtimeProvider.coveredByHigherPriorityFeatures } : {}),
+      message: runtimeProvider.message
+        ? `${providerLabel} live runtime provider is not ready: ${runtimeProvider.message}`
+        : `${providerLabel} live runtime provider is ${runtimeProvider.state}.`
+    };
+  }
   return {
     ...provider,
     status: 'linked',
@@ -1986,6 +2006,10 @@ function mergeLiveProviderStatus(
       ? `${providerLabel} live runtime provider is connected as ${runtimeProvider.userWid}.`
       : `${providerLabel} live runtime provider is connected.`
   };
+}
+
+function providerIsConfirmedLinked(provider: WhatsAppSessionProviderLinkState): boolean {
+  return provider.status === 'linked' && (provider.linked || Boolean(provider.userWid));
 }
 
 function linkableProviderIds(

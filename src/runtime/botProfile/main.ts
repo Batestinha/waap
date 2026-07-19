@@ -2296,7 +2296,7 @@ function createRuntimeAdminActions(input: {
           }
           await input.transport.requestProviderUnpair(parsed.providerId);
           let previousWid: string | null = null;
-          if (parsed.providerId === 'whatsmeow') {
+          if (parsed.providerId === input.config.WA_PRIMARY_TRANSPORT_PROVIDER) {
             previousWid = await input.owners.clearWhatsAppSessionBinding(OPERATOR_CONSOLE_ACTOR_WID);
             input.markWhatsappUnpaired();
           }

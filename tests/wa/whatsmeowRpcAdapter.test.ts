@@ -113,6 +113,27 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('treats unpair on an unpaired daemon as a no-op', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith('/v1/health')) {
+        return jsonResponse({
+          providerId: 'whatsmeow',
+          ready: false,
+          connected: true
+        });
+      }
+      return jsonResponse({});
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.unpair()).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/health', expect.objectContaining({
+      method: 'GET'
+    }));
+  });
+
   it('sends text with quote and mention context through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'true_group@g.us_reply_bot@lid',
