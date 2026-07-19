@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -16,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -922,7 +923,11 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 
-	container, err := sqlstore.New(ctx, s.config.StoreDialect, sanitizeStoreDSN(s.config.StoreDSN), nil)
+	store := normalizeStoreDSN(s.config.StoreDSN)
+	if err := prepareStoreSchema(ctx, s.config.StoreDialect, store); err != nil {
+		return err
+	}
+	container, err := sqlstore.New(ctx, s.config.StoreDialect, store.DSN, nil)
 	if err != nil {
 		return fmt.Errorf("open whatsmeow store: %w", err)
 	}
@@ -1173,21 +1178,56 @@ func decodeRequiredJSON(r *http.Request, out any) error {
 	return nil
 }
 
+type normalizedStoreDSN struct {
+	DSN    string
+	Schema string
+}
+
 func sanitizeStoreDSN(raw string) string {
+	return normalizeStoreDSN(raw).DSN
+}
+
+func normalizeStoreDSN(raw string) normalizedStoreDSN {
 	if !strings.HasPrefix(raw, "postgres://") && !strings.HasPrefix(raw, "postgresql://") {
-		return raw
+		return normalizedStoreDSN{DSN: raw}
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return raw
+		return normalizedStoreDSN{DSN: raw}
 	}
 	query := parsed.Query()
+	schema := strings.TrimSpace(query.Get("schema"))
+	if schema != "" {
+		query.Set("search_path", schema)
+	}
 	query.Del("schema")
 	if query.Get("sslmode") == "" && shouldDisablePostgresSSLByDefault(parsed.Hostname()) {
 		query.Set("sslmode", "disable")
 	}
 	parsed.RawQuery = query.Encode()
-	return parsed.String()
+	return normalizedStoreDSN{DSN: parsed.String(), Schema: schema}
+}
+
+func prepareStoreSchema(ctx context.Context, dialect string, store normalizedStoreDSN) error {
+	if dialect != "postgres" || store.Schema == "" {
+		return nil
+	}
+	if !validPostgresIdentifier(store.Schema) {
+		return fmt.Errorf("invalid whatsmeow store schema %q", store.Schema)
+	}
+	db, err := sql.Open("postgres", store.DSN)
+	if err != nil {
+		return fmt.Errorf("open postgres for whatsmeow schema preparation: %w", err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+pq.QuoteIdentifier(store.Schema)); err != nil {
+		return fmt.Errorf("prepare whatsmeow store schema %q: %w", store.Schema, err)
+	}
+	return nil
+}
+
+func validPostgresIdentifier(value string) bool {
+	return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`).MatchString(value)
 }
 
 func shouldDisablePostgresSSLByDefault(hostname string) bool {

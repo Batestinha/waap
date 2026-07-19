@@ -3,9 +3,23 @@ import type { AppConfig } from '../../src/platform/config/runtimeConfig';
 import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
 import { TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
 import { MockTransportAdapter, requiredQuotePolicy, type NormalizedMessage } from '../../src/platform/transport/transportTypes';
-import { WhatsmeowRpcAdapter } from '../../src/platform/transport/whatsmeowRpcAdapter';
+import { WhatsmeowRpcAdapter, whatsmeowStoreDsn } from '../../src/platform/transport/whatsmeowRpcAdapter';
 
 describe('WhatsmeowRpcAdapter', () => {
+  it('defaults the daemon store DSN to a dedicated whatsmeow schema', () => {
+    expect(whatsmeowStoreDsn({
+      DATABASE_URL: 'postgresql://user:pass@postgres:5432/wa_bot?schema=public',
+      WA_WHATSMEOW_STORE_DSN: ''
+    })).toBe('postgresql://user:pass@postgres:5432/wa_bot?schema=whatsmeow');
+  });
+
+  it('uses an explicit daemon store DSN when configured', () => {
+    expect(whatsmeowStoreDsn({
+      DATABASE_URL: 'postgresql://user:pass@postgres:5432/wa_bot?schema=public',
+      WA_WHATSMEOW_STORE_DSN: 'postgresql://user:pass@postgres:5432/wa_bot?schema=custom_whatsmeow'
+    })).toBe('postgresql://user:pass@postgres:5432/wa_bot?schema=custom_whatsmeow');
+  });
+
   it('reads known groups from the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse([
       { chatId: 'group@g.us', displayName: 'Group Name' }

@@ -55,19 +55,19 @@ func TestSanitizeStoreDSN(t *testing.T) {
 		want string
 	}{
 		{
-			name: "strips prisma schema and disables ssl for shared compose postgres",
-			raw:  "postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?schema=public",
-			want: "postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?sslmode=disable",
+			name: "converts prisma schema to search path and disables ssl for shared compose postgres",
+			raw:  "postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?schema=whatsmeow",
+			want: "postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?search_path=whatsmeow&sslmode=disable",
 		},
 		{
 			name: "preserves explicit sslmode",
 			raw:  "postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?schema=public&sslmode=require",
-			want: "postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?sslmode=require",
+			want: "postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?search_path=public&sslmode=require",
 		},
 		{
 			name: "does not force sslmode for external hosts",
 			raw:  "postgresql://wa_bot:wa_bot@db.example.test:5432/wa_bot?schema=public",
-			want: "postgresql://wa_bot:wa_bot@db.example.test:5432/wa_bot",
+			want: "postgresql://wa_bot:wa_bot@db.example.test:5432/wa_bot?search_path=public",
 		},
 		{
 			name: "leaves non postgres dsn unchanged",
@@ -82,6 +82,13 @@ func TestSanitizeStoreDSN(t *testing.T) {
 				t.Fatalf("sanitizeStoreDSN() = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+func TestNormalizeStoreDSNReportsSchema(t *testing.T) {
+	got := normalizeStoreDSN("postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?schema=whatsmeow")
+	if got.Schema != "whatsmeow" {
+		t.Fatalf("normalizeStoreDSN().Schema = %q, want whatsmeow", got.Schema)
 	}
 }
 

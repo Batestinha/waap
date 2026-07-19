@@ -837,7 +837,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         ...process.env,
         DATABASE_URL: this.config.DATABASE_URL,
         WABP_WHATSMEOW_ADDR: listenAddressFromBaseUrl(this.baseUrl),
-        WABP_WHATSMEOW_STORE_DSN: this.config.WA_WHATSMEOW_STORE_DSN || this.config.DATABASE_URL
+        WABP_WHATSMEOW_STORE_DSN: whatsmeowStoreDsn(this.config)
       },
       stdio: 'pipe'
     });
@@ -1108,10 +1108,31 @@ function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, '');
 }
 
+export function whatsmeowStoreDsn(config: Pick<AppConfig, 'DATABASE_URL' | 'WA_WHATSMEOW_STORE_DSN'>): string {
+  const configured = config.WA_WHATSMEOW_STORE_DSN.trim();
+  if (configured) {
+    return configured;
+  }
+  return postgresUrlWithSchema(config.DATABASE_URL, 'whatsmeow');
+}
+
 function listenAddressFromBaseUrl(baseUrl: string): string {
   const parsed = new URL(baseUrl);
   const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
   return `${parsed.hostname}:${port}`;
+}
+
+function postgresUrlWithSchema(raw: string, schema: string): string {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+      return raw;
+    }
+    parsed.searchParams.set('schema', schema);
+    return parsed.toString();
+  } catch {
+    return raw;
+  }
 }
 
 function eventStreamReconnectDelayMs(reconnects: number): number {
