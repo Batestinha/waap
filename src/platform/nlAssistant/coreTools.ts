@@ -343,6 +343,8 @@ function featureName(pluginId: string, description: string): string {
       return 'New-member checks';
     case 'official.scheduler-announcements':
       return 'Scheduled announcements';
+    case 'official.address-book-sync':
+      return 'Address book sync';
     case 'official.piwigo-gallery':
       return 'Gallery uploads';
     case 'official.community-events':

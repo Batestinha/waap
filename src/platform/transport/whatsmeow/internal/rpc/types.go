@@ -185,6 +185,11 @@ type KnownContact struct {
 	DisplayName string `json:"displayName,omitempty"`
 }
 
+type SaveContactRequest struct {
+	WID         string `json:"wid"`
+	DisplayName string `json:"displayName"`
+}
+
 type GroupParticipant struct {
 	WID          string `json:"wid"`
 	DisplayName  string `json:"displayName,omitempty"`

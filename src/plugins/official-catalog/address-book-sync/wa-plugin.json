@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "official.address-book-sync",
+  "name": "Address Book Sync",
+  "description": "Save unknown arriving group members to the WhatsApp address book with a configured suffix.",
+  "kind": "managed_group",
+  "version": "0.1.0",
+  "coreApiRange": ">=0.2.0",
+  "entrypoint": "index.js",
+  "messageNamespace": "official.address-book-sync",
+  "descriptionKey": "official.address-book-sync.description",
+  "commands": [],
+  "eventSubscriptions": [
+    "participant.change"
+  ],
+  "requiredPermissions": [
+    "plugin.configure"
+  ],
+  "requiredBotCapabilities": [],
+  "dangerousActions": [
+    "contact.saveToAddressBook"
+  ],
+  "backgroundJobs": [],
+  "cancellation": {
+    "workflows": []
+  },
+  "dependencies": [],
+  "assistant": {
+    "summary": "Automatically saves unknown members to the WhatsApp address book when they join, are added, or are approved into managed groups.",
+    "useCases": [
+      "Explain whether unknown joining members will be saved to the address book.",
+      "Summarize the configured suffix and event triggers.",
+      "Describe duplicate suppression for repeated participant-change events."
+    ],
+    "prerequisites": [
+      "The plugin must be enabled in the target managed scope.",
+      "The active transport must support WhatsApp address-book contact saves.",
+      "The runtime must provide live group participant and contact lookup helpers."
+    ],
+    "limitations": [
+      "Only users present in participant-change events are considered.",
+      "WhatsApp clients may not reflect app-state contact saves uniformly across devices."
+    ]
+  },
+  "operatorConsole": {
+    "configPaths": [
+      "enabled",
+      "saveOnJoin",
+      "saveOnAdd",
+      "saveOnApproval",
+      "suffix",
+      "exemptGroupChatIds",
+      "dedupeTtlSeconds"
+    ],
+    "controls": [
+      {
+        "id": "plugin.official.address-book-sync.enabled",
+        "path": "enabled",
+        "label": "Enabled",
+        "description": "Save unknown arriving group members to the WhatsApp address book.",
+        "section": "Address Book Sync",
+        "order": 10,
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Save unknown arriving group members to the WhatsApp address book."
+        }
+      },
+      {
+        "id": "plugin.official.address-book-sync.saveOnJoin",
+        "path": "saveOnJoin",
+        "label": "Direct joins",
+        "description": "Save contacts when WhatsApp reports a direct join.",
+        "section": "Address Book Sync",
+        "order": 20,
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Save contacts when WhatsApp reports a direct join."
+        }
+      },
+      {
+        "id": "plugin.official.address-book-sync.saveOnAdd",
+        "path": "saveOnAdd",
+        "label": "Admin-added members",
+        "description": "Save contacts when a member is added by an admin.",
+        "section": "Address Book Sync",
+        "order": 30,
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Save contacts when a member is added by an admin."
+        }
+      },
+      {
+        "id": "plugin.official.address-book-sync.saveOnApproval",
+        "path": "saveOnApproval",
+        "label": "Approved requests",
+        "description": "Save contacts after an admin approves a membership request.",
+        "section": "Address Book Sync",
+        "order": 40,
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "widget": "toggle",
+          "helpText": "Save contacts after an admin approves a membership request."
+        }
+      },
+      {
+        "id": "plugin.official.address-book-sync.suffix",
+        "path": "suffix",
+        "label": "Name suffix",
+        "description": "Suffix appended to saved display names.",
+        "section": "Address Book Sync",
+        "order": 50,
+        "schema": {
+          "type": "string"
+        },
+        "ui": {
+          "widget": "text",
+          "helpText": "Suffix appended to saved display names."
+        }
+      },
+      {
+        "id": "plugin.official.address-book-sync.exemptGroupChatIds",
+        "path": "exemptGroupChatIds",
+        "label": "Exempt groups",
+        "description": "Managed groups in this scope that should not save arriving members.",
+        "section": "Address Book Sync",
+        "order": 60,
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ui": {
+          "widget": "tags",
+          "helpText": "Managed groups in this scope that should not save arriving members."
+        }
+      },
+      {
+        "id": "plugin.official.address-book-sync.dedupeTtlSeconds",
+        "path": "dedupeTtlSeconds",
+        "label": "Dedupe TTL",
+        "description": "Seconds to suppress duplicate address-book saves for the same scope, group, and user.",
+        "section": "Address Book Sync",
+        "order": 70,
+        "schema": {
+          "type": "number",
+          "unit": "seconds",
+          "min": 1,
+          "max": 2592000
+        },
+        "ui": {
+          "widget": "duration",
+          "helpText": "Seconds to suppress duplicate address-book saves for the same scope, group, and user."
+        }
+      }
+    ],
+    "internalConfigPaths": []
+  }
+}

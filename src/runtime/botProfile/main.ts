@@ -450,6 +450,8 @@ async function main(): Promise<void> {
     databaseRegistryFactory: databaseRegistryFor,
     services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+    getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
+    isKnownContact: (wid) => transport.isKnownContact(wid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
@@ -1352,6 +1354,7 @@ async function main(): Promise<void> {
       },
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
       pollVotesFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
       protectedWidsForActions: async () => {
@@ -1489,6 +1492,7 @@ async function main(): Promise<void> {
       },
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
       protectedWidsForActions: async () => {
         const [ownerWid, subowners] = await Promise.all([

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -133,6 +134,58 @@ func TestPNLookupJIDAcceptsLegacyPhoneWid(t *testing.T) {
 
 	if got := pnLookupJID(jid).String(); got != "351920121402@s.whatsapp.net" {
 		t.Fatalf("pnLookupJID() = %q, want 351920121402@s.whatsapp.net", got)
+	}
+}
+
+func TestBuildSaveContactPatchUsesPrimaryAddressBookFlag(t *testing.T) {
+	target := types.NewJID("351900000001", types.DefaultUserServer)
+	lid := types.NewJID("219606660714619", types.HiddenUserServer)
+
+	patch := buildSaveContactPatch(target, "Ana Rocha (Escalada)", target, lid)
+
+	if patch.Type != appstate.WAPatchCriticalUnblockLow {
+		t.Fatalf("patch.Type = %q, want %q", patch.Type, appstate.WAPatchCriticalUnblockLow)
+	}
+	if len(patch.Mutations) != 1 {
+		t.Fatalf("len(patch.Mutations) = %d, want 1", len(patch.Mutations))
+	}
+	mutation := patch.Mutations[0]
+	if strings.Join(mutation.Index, ",") != "contact,351900000001@s.whatsapp.net" {
+		t.Fatalf("mutation.Index = %#v, want contact target index", mutation.Index)
+	}
+	if mutation.Version != 2 {
+		t.Fatalf("mutation.Version = %d, want 2", mutation.Version)
+	}
+	action := mutation.Value.GetContactAction()
+	if action.GetFullName() != "Ana Rocha (Escalada)" || action.GetFirstName() != "Ana Rocha (Escalada)" {
+		t.Fatalf("contact names = %q/%q, want saved display name", action.GetFullName(), action.GetFirstName())
+	}
+	if !action.GetSaveOnPrimaryAddressbook() {
+		t.Fatalf("SaveOnPrimaryAddressbook = false, want true")
+	}
+	if action.GetPnJID() != "351900000001@s.whatsapp.net" {
+		t.Fatalf("PnJID = %q, want phone JID", action.GetPnJID())
+	}
+	if action.GetLidJID() != "219606660714619@lid" {
+		t.Fatalf("LidJID = %q, want LID", action.GetLidJID())
+	}
+}
+
+func TestIsSaveableContactJIDRejectsGroupJIDs(t *testing.T) {
+	groupJID, err := types.ParseJID("120363000000000000@g.us")
+	if err != nil {
+		t.Fatalf("ParseJID() error = %v", err)
+	}
+	userJID, err := types.ParseJID("351900000001@c.us")
+	if err != nil {
+		t.Fatalf("ParseJID() error = %v", err)
+	}
+
+	if isSaveableContactJID(groupJID) {
+		t.Fatalf("isSaveableContactJID(group) = true, want false")
+	}
+	if !isSaveableContactJID(userJID) {
+		t.Fatalf("isSaveableContactJID(user) = false, want true")
 	}
 }
 

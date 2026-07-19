@@ -300,6 +300,10 @@ export class PluginActionExecutor {
         : { ok: false, reason: 'Chat deletion through plugin actions is limited to group chats' };
     }
 
+    if (input.action.type === 'contact.saveToAddressBook') {
+      return { ok: true };
+    }
+
     if (input.action.type === 'group.setMemberTag') {
       const capabilities = await this.deps.transport.getGroupCapabilities(input.action.groupWid);
       return capabilities.botIsMember
@@ -676,6 +680,9 @@ export class PluginActionExecutor {
         return {};
       case 'chat.delete':
         await this.deps.transport.deleteChat(action.chatId);
+        return {};
+      case 'contact.saveToAddressBook':
+        await this.deps.transport.saveContactToAddressBook(action.wid, action.displayName);
         return {};
       case 'plugin.enqueueJob':
         if (action.pluginId !== input.pluginId) {

@@ -20,6 +20,7 @@ import {
 const officialPluginIds = [
   'official.moderation-basic',
   'official.onboarding-rules',
+  'official.address-book-sync',
   'official.send-group-history',
   'official.scheduler-announcements',
   'official.community-permanent-member-tag',
@@ -146,7 +147,7 @@ describe('official plugin registry', () => {
           expect(input).toMatchObject({
             where: {
               status: PluginInstallationStatus.INSTALLED,
-              pluginId: { in: ['official.send-group-history', 'official.community-subgroups', 'official.community-events', 'official.piwigo-gallery', 'official.climbing-guide'] }
+              pluginId: { in: ['official.address-book-sync', 'official.send-group-history', 'official.community-subgroups', 'official.community-events', 'official.piwigo-gallery', 'official.climbing-guide'] }
             },
             select: { pluginId: true }
           });

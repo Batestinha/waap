@@ -56,6 +56,8 @@ export function runtimeContext(input: {
   configFor?: PluginRuntimeContext['configFor'] | undefined;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<PluginGroupCapabilities | undefined>) | undefined;
+  getGroupParticipants?: PluginRuntimeContext['getGroupParticipants'] | undefined;
+  isKnownContact?: PluginRuntimeContext['isKnownContact'] | undefined;
   explainPermission?: ((input: {
     actorWid: string;
     action: string;
@@ -87,6 +89,8 @@ export function runtimeContext(input: {
     ...(input.catalog ? { catalog: input.catalog } : {}),
     ...(input.coveredGroupsForScope ? { coveredGroupsForScope: input.coveredGroupsForScope } : {}),
     ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
+    ...(input.getGroupParticipants ? { getGroupParticipants: input.getGroupParticipants } : {}),
+    ...(input.isKnownContact ? { isKnownContact: input.isKnownContact } : {}),
     ...(input.explainPermission ? { explainPermission: input.explainPermission } : {})
   };
 }

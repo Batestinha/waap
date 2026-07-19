@@ -750,6 +750,8 @@ function memberFeatureName(pluginSummary: AssistantPluginSummary): string {
       return 'new-member checks';
     case 'official.scheduler-announcements':
       return 'scheduled announcements';
+    case 'official.address-book-sync':
+      return 'address book sync';
     case 'official.piwigo-gallery':
       return 'gallery uploads';
     case 'official.community-events':

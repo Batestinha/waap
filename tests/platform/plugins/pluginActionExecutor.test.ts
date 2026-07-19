@@ -72,6 +72,65 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.rejected' }));
   });
 
+  it('executes declared contact address-book saves in MANAGE mode', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['contact.saveToAddressBook']),
+      action: {
+        type: 'contact.saveToAddressBook',
+        wid: 'new@c.us',
+        displayName: 'New Person (Escalada)',
+        sourceGroupWid: 'group@g.us',
+        reason: 'test.plugin'
+      }
+    });
+
+    await expect(transport.getKnownContacts()).resolves.toContainEqual({
+      wid: 'new@c.us',
+      displayName: 'New Person (Escalada)'
+    });
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'saveContactToAddressBook',
+        chatId: 'new@c.us',
+        payload: {
+          wid: 'new@c.us',
+          displayName: 'New Person (Escalada)'
+        }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed'
+    }));
+  });
+
+  it('rejects undeclared contact address-book saves', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      action: {
+        type: 'contact.saveToAddressBook',
+        wid: 'new@c.us',
+        displayName: 'New Person (Escalada)',
+        reason: 'test.plugin'
+      }
+    });
+
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.rejected',
+      metadataJson: {
+        reason: 'Dangerous action contact.saveToAddressBook is not declared in plugin manifest'
+      }
+    }));
+  });
+
   it('passes generic private delivery fallback through text actions', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

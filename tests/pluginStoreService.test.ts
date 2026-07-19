@@ -44,6 +44,7 @@ describe('PluginStoreService', () => {
 
     expect(response.plugins.map((plugin) => plugin.pluginId)).toEqual(expect.arrayContaining([
       'official.moderation-basic',
+      'official.address-book-sync',
       'official.climbing-guide',
       'official.piwigo-gallery',
       'vendor.installed',
@@ -59,7 +60,7 @@ describe('PluginStoreService', () => {
     expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.registry')?.operatorConsole)
       .toMatchObject({ configPaths: ['enabled'] });
     expect(response.registries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'official', name: 'Official Plugin Registry', ok: true, pluginCount: 5 }),
+      expect.objectContaining({ type: 'official', name: 'Official Plugin Registry', ok: true, pluginCount: 6 }),
       expect.objectContaining({ type: 'bootstrap', name: 'Bootstrap registry 1', ok: true, pluginCount: 1 }),
       expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
     ]));

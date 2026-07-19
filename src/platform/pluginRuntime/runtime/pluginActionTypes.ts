@@ -256,6 +256,13 @@ export type PluginAction =
       reason: string;
     }
   | {
+      type: 'contact.saveToAddressBook';
+      wid: string;
+      displayName: string;
+      reason: string;
+      sourceGroupWid?: string | undefined;
+    }
+  | {
       type: 'plugin.enqueueJob';
       pluginId: string;
       jobName: string;
@@ -304,7 +311,8 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'community.setGroupCreateEveryoneAllowed',
   'group.dismantle',
   'community.dismantle',
-  'chat.delete'
+  'chat.delete',
+  'contact.saveToAddressBook'
 ] as const satisfies readonly PluginAction['type'][];
 
 const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
@@ -347,6 +355,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'group.dismantle',
   'community.dismantle',
   'chat.delete',
+  'contact.saveToAddressBook',
   'plugin.enqueueJob',
   'audit.record'
 ]);

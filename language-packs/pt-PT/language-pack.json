@@ -8,6 +8,7 @@
     "core",
     "official.moderation-basic",
     "official.onboarding-rules",
+    "official.address-book-sync",
     "official.send-group-history",
     "official.scheduler-announcements",
     "official.community-permanent-member-tag",

@@ -35,6 +35,18 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('saves contacts through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.saveContactToAddressBook('new@c.us', 'New Person (Escalada)')).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/contacts/save', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ wid: 'new@c.us', displayName: 'New Person (Escalada)' })
+    }));
+  });
+
   it('sends plain text through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'msg-1',
@@ -612,6 +624,7 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(provider.capabilities.has('sendMedia')).toBe(true);
     expect(provider.capabilities.has('sendDocument')).toBe(true);
     expect(provider.capabilities.has('downloadMedia')).toBe(true);
+    expect(provider.capabilities.has('saveContactToAddressBook')).toBe(true);
     expect(provider.capabilities.has('getQuotedMessageChain')).toBe(true);
     expect(provider.capabilities.has('deleteMessage')).toBe(true);
     expect(provider.capabilities.has('getCurrentBotWid')).toBe(true);

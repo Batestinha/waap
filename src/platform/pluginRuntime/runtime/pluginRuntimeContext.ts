@@ -117,6 +117,7 @@ export interface PluginRuntimeContext {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
+  isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
   resolvePrivateRecipient?(wid: string): Promise<PrivateRecipientResolution>;
   protectedWidsForActions?(): Promise<string[]>;

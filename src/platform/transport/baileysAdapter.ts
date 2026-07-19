@@ -418,6 +418,10 @@ export class BaileysAdapter implements TransportAdapter {
     return Boolean(result?.some((entry) => entry.exists));
   }
 
+  async saveContactToAddressBook(_wid: string, _displayName: string): Promise<void> {
+    return this.unsupported('saveContactToAddressBook');
+  }
+
   async createGroup(title: string, participantWids: string[]): Promise<CreatedGroup> {
     const socket = await this.requireReadySocket();
     const created = await socket.groupCreate(title, participantWids.map(toBaileysJid));

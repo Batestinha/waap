@@ -74,6 +74,7 @@ export interface PluginCommandContext {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
+  isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
@@ -181,6 +182,7 @@ export interface PluginServiceRegistrationContext {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
+  isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;

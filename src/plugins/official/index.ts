@@ -3,6 +3,8 @@ import type { BotPlugin } from '../../platform/pluginRuntime/types';
 import type { PluginRuntimeSource } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
 import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
 import { defineOfficialPlugins } from './languageCatalog';
+import { addressBookSyncControls } from './address-book-sync/controls';
+import { addressBookSyncPlugin } from './address-book-sync';
 import { sendGroupHistoryControls } from './send-group-history/controls';
 import { sendGroupHistoryPlugin } from './send-group-history';
 import { climbingGuideControls } from './climbing-guide/controls';
@@ -33,6 +35,7 @@ import { weatherPlugin } from './weather';
 const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
   officialPluginSource(moderationBasicPlugin, 'moderation-basic'),
   officialPluginSource(onboardingRulesPlugin, 'onboarding-rules'),
+  officialPluginSource(addressBookSyncPlugin, 'address-book-sync'),
   officialPluginSource(sendGroupHistoryPlugin, 'send-group-history'),
   officialPluginSource(schedulerAnnouncementsPlugin, 'scheduler-announcements'),
   officialPluginSource(communityPermanentMemberTagPlugin, 'community-permanent-member-tag'),
@@ -50,6 +53,7 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = defineOfficialPlugins(OFFICIAL_PLUG
 export const OFFICIAL_PLUGIN_SOURCES: PluginRuntimeSource[] = OFFICIAL_PLUGIN_SOURCE_ENTRIES;
 
 export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
+  addressBookSyncPlugin,
   sendGroupHistoryPlugin,
   communitySubgroupsPlugin,
   eventsPlugin,
@@ -66,6 +70,7 @@ export const BUNDLED_OFFICIAL_PLUGIN_SOURCES: PluginRuntimeSource[] = officialPl
 export const OFFICIAL_PLUGIN_CONTROLS = [
   ...moderationBasicControls,
   ...onboardingRulesControls,
+  ...addressBookSyncControls,
   ...sendGroupHistoryControls,
   ...schedulerAnnouncementsControls,
   ...communityPermanentMemberTagControls,
@@ -80,6 +85,7 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
 ];
 
 export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
+  ...addressBookSyncControls,
   ...sendGroupHistoryControls,
   ...communitySubgroupsControls,
   ...eventsControls,
@@ -110,6 +116,8 @@ function officialPluginSourcesFor(plugins: BotPlugin[]): PluginRuntimeSource[] {
 }
 
 export {
+  addressBookSyncControls,
+  addressBookSyncPlugin,
   sendGroupHistoryControls,
   sendGroupHistoryPlugin,
   climbingGuideControls,

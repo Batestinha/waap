@@ -523,6 +523,7 @@ export interface TransportAdapter {
   getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]>;
   getKnownContacts(): Promise<KnownContact[]>;
   isKnownContact(wid: string): Promise<boolean>;
+  saveContactToAddressBook(wid: string, displayName: string): Promise<void>;
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
   deactivateCommunity(chatId: string): Promise<void>;
@@ -831,6 +832,24 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async isKnownContact(wid: string): Promise<boolean> {
     return wid === this.botWid || this.contacts.some((contact) => contact.wid === wid);
+  }
+
+  async saveContactToAddressBook(wid: string, displayName: string): Promise<void> {
+    const normalizedDisplayName = displayName.trim();
+    if (!wid.trim() || !normalizedDisplayName) {
+      throw new Error('wid and displayName are required');
+    }
+    const existing = this.contacts.find((contact) => contact.wid === wid);
+    if (existing) {
+      existing.displayName = normalizedDisplayName;
+    } else {
+      this.contacts.push({ wid, displayName: normalizedDisplayName });
+    }
+    this.sent.push({
+      chatId: wid,
+      kind: 'saveContactToAddressBook',
+      payload: { wid, displayName: normalizedDisplayName }
+    });
   }
 
   async createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup> {

@@ -19,8 +19,10 @@ import (
 
 	"github.com/lib/pq"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -57,6 +59,7 @@ var supportedMethods = []string{
 	"getCommunityLinkedGroups",
 	"getKnownContacts",
 	"isKnownContact",
+	"saveContactToAddressBook",
 	"getGroupMetadataSnapshot",
 	"getGroupParticipants",
 	"getGroupCapabilities",
@@ -139,6 +142,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/contacts", s.handleKnownContacts)
 	mux.HandleFunc("GET /v1/contact-aliases", s.handleContactAliases)
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
+	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
 	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
 	mux.HandleFunc("GET /v1/groups/{jid}/capabilities", s.handleGroupCapabilities)
@@ -600,6 +604,44 @@ func (s *Server) handleIsKnownContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"known": contact.Found})
+}
+
+func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
+	var request rpc.SaveContactRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	displayName := strings.TrimSpace(request.DisplayName)
+	if displayName == "" {
+		writeError(w, http.StatusBadRequest, "displayName is required")
+		return
+	}
+	requestedJID, err := parseJID(request.WID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	targetJID, pnJID, lidJID := contactSaveJIDs(r.Context(), client, requestedJID)
+	if !isSaveableContactJID(targetJID) {
+		writeError(w, http.StatusBadRequest, "wid must be a user contact jid")
+		return
+	}
+	if err := client.SendAppState(r.Context(), buildSaveContactPatch(targetJID, displayName, pnJID, lidJID)); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"wid":         targetJID.String(),
+		"displayName": displayName,
+		"pnJid":       jidString(pnJID),
+		"lidJid":      jidString(lidJID),
+	})
 }
 
 func (s *Server) handleGroupMetadata(w http.ResponseWriter, r *http.Request) {
@@ -2541,6 +2583,74 @@ func parseJID(raw string) (types.JID, error) {
 		return types.EmptyJID, fmt.Errorf("invalid jid %q: %w", raw, err)
 	}
 	return jid, nil
+}
+
+func contactSaveJIDs(ctx context.Context, client *whatsmeow.Client, requested types.JID) (types.JID, types.JID, types.JID) {
+	target := requested.ToNonAD()
+	pnJID := pnLookupJID(target)
+	lidJID := types.EmptyJID
+
+	if pnJID.IsEmpty() && target.Server == types.HiddenUserServer {
+		if pn, err := client.Store.LIDs.GetPNForLID(ctx, target); err == nil && !pn.IsEmpty() {
+			pnJID = pn.ToNonAD()
+		}
+	}
+	if !pnJID.IsEmpty() {
+		if lid, err := client.Store.LIDs.GetLIDForPN(ctx, pnJID); err == nil && !lid.IsEmpty() {
+			lidJID = lid.ToNonAD()
+		}
+	}
+	if lidJID.IsEmpty() && target.Server == types.HiddenUserServer {
+		lidJID = target
+	}
+	if !pnJID.IsEmpty() {
+		target = pnJID
+	}
+
+	return target, pnJID, lidJID
+}
+
+func isSaveableContactJID(jid types.JID) bool {
+	if jid.User == "" {
+		return false
+	}
+	switch jid.Server {
+	case types.DefaultUserServer, types.LegacyUserServer, types.HiddenUserServer:
+		return true
+	default:
+		return false
+	}
+}
+
+func buildSaveContactPatch(target types.JID, displayName string, pnJID types.JID, lidJID types.JID) appstate.PatchInfo {
+	contactAction := &waSyncAction.ContactAction{
+		FullName:                 proto.String(displayName),
+		FirstName:                proto.String(displayName),
+		SaveOnPrimaryAddressbook: proto.Bool(true),
+	}
+	if !pnJID.IsEmpty() {
+		contactAction.PnJID = proto.String(pnJID.String())
+	}
+	if !lidJID.IsEmpty() {
+		contactAction.LidJID = proto.String(lidJID.String())
+	}
+	return appstate.PatchInfo{
+		Type: appstate.WAPatchCriticalUnblockLow,
+		Mutations: []appstate.MutationInfo{{
+			Index:   []string{appstate.IndexContact, target.String()},
+			Version: 2,
+			Value: &waSyncAction.SyncActionValue{
+				ContactAction: contactAction,
+			},
+		}},
+	}
+}
+
+func jidString(jid types.JID) string {
+	if jid.IsEmpty() {
+		return ""
+	}
+	return jid.String()
 }
 
 func jidAliasStrings(jid types.JID) []string {

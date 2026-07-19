@@ -891,6 +891,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
+  async saveContactToAddressBook(_wid: string, _displayName: string): Promise<void> {
+    throw new Error('whatsapp-web.js transport does not support saveContactToAddressBook.');
+  }
+
   async createGroup(
     title: string,
     participantWids: string[],
