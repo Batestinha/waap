@@ -121,9 +121,11 @@ OPERATOR_CONSOLE_HOST=100.x.y.z
 OPERATOR_CONSOLE_PORT=3100
 OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://100.x.y.z:3100
 OPERATOR_CONSOLE_ADMIN_TOKEN=replace-with-a-long-random-token
+OPERATOR_CONSOLE_ADMIN_TOKEN_FILE=
+OPERATOR_CONSOLE_ADMIN_TOKEN_FILE_HOST=
 ```
 
-The console refuses broad binds such as `0.0.0.0` unless `OPERATOR_CONSOLE_ALLOW_BROAD_BIND=true` is explicitly set behind a VPN or firewall. Non-loopback binds require `OPERATOR_CONSOLE_ADMIN_TOKEN`. Do not expose the operator console directly to the public internet.
+The console refuses broad binds such as `0.0.0.0` unless `OPERATOR_CONSOLE_ALLOW_BROAD_BIND=true` is explicitly set behind a VPN or firewall. Non-loopback binds require `OPERATOR_CONSOLE_ADMIN_TOKEN` or `OPERATOR_CONSOLE_ADMIN_TOKEN_FILE`. For Compose runs, set `OPERATOR_CONSOLE_ADMIN_TOKEN_FILE_HOST` to the host token file and `OPERATOR_CONSOLE_ADMIN_TOKEN_FILE` to the mounted container path. Do not expose the operator console directly to the public internet.
 
 The operator-console service mounts `/var/run/docker.sock` so console lifecycle actions can start, stop, and migrate Compose services. Treat operator-console access as host-level administrative access.
 

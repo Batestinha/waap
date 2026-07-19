@@ -116,7 +116,7 @@ export class TailscaleAccessService {
 
   async connect(): Promise<TailscaleAccessState> {
     if (!this.config.requireAuth || !this.config.adminToken) {
-      throw new Error('Configure OPERATOR_CONSOLE_ADMIN_TOKEN and require token auth before enabling Tailscale access.');
+      throw new Error('Configure OPERATOR_CONSOLE_ADMIN_TOKEN or OPERATOR_CONSOLE_ADMIN_TOKEN_FILE and require token auth before enabling Tailscale access.');
     }
 
     await this.runCompose(['up', '-d', SERVICE_NAME]);

@@ -53,7 +53,41 @@ describe('operator console', () => {
           OPERATOR_CONSOLE_HOST: '192.168.10.20'
         } as NodeJS.ProcessEnv
       })
-    ).toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN is required when binding operator console outside loopback');
+    ).toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN or OPERATOR_CONSOLE_ADMIN_TOKEN_FILE is required when binding operator console outside loopback');
+  });
+
+  it('loads the configured admin token from a token file', () => {
+    const repoRoot = makeTempDir();
+    const tokenFile = path.join(repoRoot, 'operator-token.txt');
+    writeFileSync(tokenFile, 'file-secret\n', 'utf8');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '192.168.10.20',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'env-secret',
+        OPERATOR_CONSOLE_ADMIN_TOKEN_FILE: tokenFile
+      } as NodeJS.ProcessEnv
+    });
+    const auth = new OperatorConsoleAuth(config);
+
+    expect(config.adminTokenFile).toBe(tokenFile);
+    expect(config.adminToken).toBe('file-secret');
+    expect(() => auth.createSession('file-secret')).not.toThrow();
+    expect(() => auth.createSession('env-secret')).toThrow('Invalid operator-console token.');
+  });
+
+  it('fails fast when a configured admin token file is unreadable', () => {
+    const repoRoot = makeTempDir();
+
+    expect(() =>
+      loadOperatorConsoleConfig({
+        repoRoot,
+        env: {
+          OPERATOR_CONSOLE_HOST: '127.0.0.1',
+          OPERATOR_CONSOLE_ADMIN_TOKEN_FILE: path.join(repoRoot, 'missing-token.txt')
+        } as NodeJS.ProcessEnv
+      })
+    ).toThrow('Unable to read OPERATOR_CONSOLE_ADMIN_TOKEN_FILE');
   });
 
   it('includes a launcher token without exposing the configured admin token', () => {
