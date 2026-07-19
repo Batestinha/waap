@@ -30,6 +30,8 @@ import (
 )
 
 const providerID = "whatsmeow"
+const pairingCodeConnectTimeout = 10 * time.Second
+const pairingCodeConnectSettleDelay = time.Second
 
 var messageLinkPattern = regexp.MustCompile(`\b(?:https?://|www\.)[^\s<>"']+`)
 var pollOptionNumberPattern = regexp.MustCompile(`^\s*(\d+)[).:-]\s+`)
@@ -902,8 +904,16 @@ func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) Start(ctx context.Context) error {
 	s.mu.Lock()
-	if s.started && s.client != nil {
+	if s.started && s.client != nil && s.client.IsConnected() {
 		s.mu.Unlock()
+		return nil
+	}
+	if s.started && s.client != nil {
+		client := s.client
+		s.mu.Unlock()
+		if err := client.ConnectContext(ctx); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
+			return fmt.Errorf("connect whatsmeow client: %w", err)
+		}
 		return nil
 	}
 	if s.config.StoreDSN == "" {
@@ -947,13 +957,66 @@ func (s *Server) Stop() {
 }
 
 func (s *Server) RequestPairingCode(ctx context.Context, phoneNumber string, showNotification bool) (string, error) {
+	if err := s.Start(ctx); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	client := s.client
 	s.mu.Unlock()
 	if client == nil {
 		return "", errors.New("whatsmeow client is not started")
 	}
+	if err := waitForWhatsmeowClientConnected(ctx, client, pairingCodeConnectTimeout); err != nil {
+		return "", err
+	}
+	if err := waitForPairingCodeConnectSettle(ctx); err != nil {
+		return "", err
+	}
+	code, err := client.PairPhone(ctx, phoneNumber, showNotification, whatsmeow.PairClientChrome, "Chrome (Linux)")
+	if !errors.Is(err, whatsmeow.ErrNotConnected) {
+		return code, err
+	}
+	if err := client.ConnectContext(ctx); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
+		return "", fmt.Errorf("reconnect whatsmeow client before pairing: %w", err)
+	}
+	if err := waitForWhatsmeowClientConnected(ctx, client, pairingCodeConnectTimeout); err != nil {
+		return "", err
+	}
+	if err := waitForPairingCodeConnectSettle(ctx); err != nil {
+		return "", err
+	}
 	return client.PairPhone(ctx, phoneNumber, showNotification, whatsmeow.PairClientChrome, "Chrome (Linux)")
+}
+
+func waitForWhatsmeowClientConnected(ctx context.Context, client *whatsmeow.Client, timeout time.Duration) error {
+	if client.IsConnected() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("whatsmeow websocket did not connect within %s: %w", timeout, ctx.Err())
+		case <-ticker.C:
+			if client.IsConnected() {
+				return nil
+			}
+		}
+	}
+}
+
+func waitForPairingCodeConnectSettle(ctx context.Context) error {
+	timer := time.NewTimer(pairingCodeConnectSettleDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (s *Server) Unpair(ctx context.Context) error {

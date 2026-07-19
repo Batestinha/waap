@@ -216,6 +216,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async requestPairingCode(phoneNumber?: string, showNotification?: boolean): Promise<TransportPairingCode> {
+    if (this.spawnDaemon) {
+      await this.ensureDaemon();
+    }
     const code = await this.request<PairingCodeResponse>('POST', '/v1/pairing-code', {
       phoneNumber: normalizePairingPhoneNumber(phoneNumber || this.config.WA_PAIRING_PHONE_NUMBER),
       showNotification: showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION
