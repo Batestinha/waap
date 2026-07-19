@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { OperatorConsoleConfig } from './types';
@@ -10,7 +9,6 @@ const operatorConsoleEnvSchema = z.object({
   OPERATOR_CONSOLE_PORT: z.string().optional(),
   OPERATOR_CONSOLE_PUBLIC_ORIGIN: z.string().optional(),
   OPERATOR_CONSOLE_ADMIN_TOKEN: z.string().optional(),
-  OPERATOR_CONSOLE_ADMIN_TOKEN_FILE: z.string().optional(),
   OPERATOR_CONSOLE_SESSION_SECRET: z.string().optional(),
   OPERATOR_CONSOLE_ALLOWED_ORIGINS: z.string().optional(),
   OPERATOR_CONSOLE_ALLOW_BROAD_BIND: z.string().optional(),
@@ -37,14 +35,9 @@ export function loadOperatorConsoleConfig(input: {
     publicOrigin,
     ...(env.OPERATOR_CONSOLE_ALLOWED_ORIGINS || '').split(',').map((entry) => entry.trim()).filter(Boolean)
   ]);
-  const adminTokenFile = env.OPERATOR_CONSOLE_ADMIN_TOKEN_FILE?.trim() || undefined;
-  const adminToken = readAdminToken({
-    token: env.OPERATOR_CONSOLE_ADMIN_TOKEN,
-    tokenFile: adminTokenFile,
-    repoRoot: input.repoRoot
-  });
+  const adminToken = env.OPERATOR_CONSOLE_ADMIN_TOKEN?.trim() || undefined;
   if (!isLoopbackHost(host) && !adminToken) {
-    throw new Error('OPERATOR_CONSOLE_ADMIN_TOKEN or OPERATOR_CONSOLE_ADMIN_TOKEN_FILE is required when binding operator console outside loopback.');
+    throw new Error('OPERATOR_CONSOLE_ADMIN_TOKEN is required when binding operator console outside loopback.');
   }
 
   return {
@@ -54,7 +47,6 @@ export function loadOperatorConsoleConfig(input: {
     remoteEnabled: true,
     requireAuth: true,
     adminToken,
-    adminTokenFile,
     sessionSecret: env.OPERATOR_CONSOLE_SESSION_SECRET?.trim() || randomBytes(32).toString('base64url'),
     allowedOrigins,
     allowBroadBind,
@@ -69,29 +61,6 @@ export function loadOperatorConsoleConfig(input: {
       kill: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_KILL_STOP_MS, 1000)
     }
   };
-}
-
-function readAdminToken(input: {
-  token?: string | undefined;
-  tokenFile?: string | undefined;
-  repoRoot: string;
-}): string | undefined {
-  const fileToken = readSecretFile(input.tokenFile, input.repoRoot);
-  return fileToken || input.token?.trim() || undefined;
-}
-
-function readSecretFile(filePath: string | undefined, repoRoot: string): string | undefined {
-  const trimmedPath = filePath?.trim();
-  if (!trimmedPath) {
-    return undefined;
-  }
-  const resolvedPath = path.isAbsolute(trimmedPath) ? trimmedPath : path.resolve(repoRoot, trimmedPath);
-  try {
-    return readFileSync(resolvedPath, 'utf8').trim() || undefined;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Unable to read OPERATOR_CONSOLE_ADMIN_TOKEN_FILE at ${trimmedPath}: ${message}`);
-  }
 }
 
 export function isLoopbackHost(host: string): boolean {

@@ -194,7 +194,6 @@ services:
       OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_PUBLIC_ORIGIN:-http://localhost:3100}
       OPERATOR_CONSOLE_ADMIN_TOKEN: ${OPERATOR_CONSOLE_ADMIN_TOKEN:-dev-only-change-me-operator-console-token}
-      OPERATOR_CONSOLE_ADMIN_TOKEN_FILE: ${OPERATOR_CONSOLE_ADMIN_TOKEN_FILE:-/run/operator-console-admin-token.txt}
       OPERATOR_CONSOLE_SESSION_SECRET: ${OPERATOR_CONSOLE_SESSION_SECRET:-dev-only-change-me-operator-console-session-secret}
       OPERATOR_CONSOLE_ALLOWED_ORIGINS: ${OPERATOR_CONSOLE_ALLOWED_ORIGINS:-}
       OPERATOR_CONSOLE_ALLOW_BROAD_BIND: ${OPERATOR_CONSOLE_ALLOW_BROAD_BIND:-true}
@@ -213,7 +212,6 @@ services:
       - app-logs:/app/logs
       - app-tmp:/app/tmp
       - backups:/app/backups
-      - ${OPERATOR_CONSOLE_ADMIN_TOKEN_FILE_HOST:-/dev/null}:${OPERATOR_CONSOLE_ADMIN_TOKEN_FILE:-/run/operator-console-admin-token.txt}:ro
       - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:

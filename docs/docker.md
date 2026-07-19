@@ -122,7 +122,7 @@ Normal mutable configuration lives in the database. `.env.docker.example` is boo
 
 ## Security Notes
 
-The operator console binds to `0.0.0.0` inside the container so Docker can publish it to the host. Keep the host-side port bound to localhost or a private interface unless it sits behind a trusted private network, and always replace the placeholder operator-console token before use. Compose can read the operator token from a host file by setting `OPERATOR_CONSOLE_ADMIN_TOKEN_FILE_HOST` to the host path and `OPERATOR_CONSOLE_ADMIN_TOKEN_FILE` to the mounted container path.
+The operator console binds to `0.0.0.0` inside the container so Docker can publish it to the host. Keep the host-side port bound to localhost or a private interface unless it sits behind a trusted private network, and always replace the placeholder operator-console token before use.
 
 The operator-console service mounts `/var/run/docker.sock` so console lifecycle actions can start, stop, and migrate Compose services. Treat operator-console access as host-level administrative access.
 

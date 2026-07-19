@@ -8,7 +8,6 @@ export interface OperatorConsoleConfig {
   remoteEnabled: boolean;
   requireAuth: boolean;
   adminToken?: string | undefined;
-  adminTokenFile?: string | undefined;
   sessionSecret: string;
   allowedOrigins: string[];
   allowBroadBind: boolean;

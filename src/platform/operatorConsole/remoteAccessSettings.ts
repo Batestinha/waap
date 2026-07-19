@@ -7,8 +7,6 @@ export const REMOTE_ACCESS_ENV_KEYS = [
   'OPERATOR_CONSOLE_PORT',
   'OPERATOR_CONSOLE_PUBLIC_ORIGIN',
   'OPERATOR_CONSOLE_ADMIN_TOKEN',
-  'OPERATOR_CONSOLE_ADMIN_TOKEN_FILE',
-  'OPERATOR_CONSOLE_ADMIN_TOKEN_FILE_HOST',
   'OPERATOR_CONSOLE_ALLOWED_ORIGINS',
   'OPERATOR_CONSOLE_ALLOW_BROAD_BIND'
 ] as const;
@@ -45,7 +43,7 @@ export function remoteAccessViewFromEnvMap(envMap: Record<string, string>, start
     publicOrigin,
     remoteEnabled: true,
     requireAuth: true,
-    adminTokenConfigured: Boolean(envMap.OPERATOR_CONSOLE_ADMIN_TOKEN?.trim() || envMap.OPERATOR_CONSOLE_ADMIN_TOKEN_FILE?.trim()),
+    adminTokenConfigured: Boolean(envMap.OPERATOR_CONSOLE_ADMIN_TOKEN?.trim()),
     allowedOrigins,
     effectiveAllowedOrigins: unique([publicOrigin, ...originsFromList(allowedOrigins)]),
     allowBroadBind: booleanValue(envMap.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false),
@@ -86,12 +84,11 @@ export function normalizeRemoteAccessSettings(
   const startOnBoot = booleanValue(value.operatorConsoleStartOnBoot, current.startOnBoot);
 
   const existingToken = currentEnvMap.OPERATOR_CONSOLE_ADMIN_TOKEN?.trim() || '';
-  const existingTokenFile = currentEnvMap.OPERATOR_CONSOLE_ADMIN_TOKEN_FILE?.trim() || '';
   const tokenInput = stringValue(value.operatorConsoleAdminToken, '').trim();
   const clearToken = booleanValue(value.clearOperatorConsoleAdminToken, false);
   const nextToken = clearToken ? '' : tokenInput || existingToken;
-  if (remoteEnabled && requireAuth && !nextToken && !existingTokenFile) {
-    throw new Error('OPERATOR_CONSOLE_ADMIN_TOKEN or OPERATOR_CONSOLE_ADMIN_TOKEN_FILE is required when remote access and authentication are enabled.');
+  if (remoteEnabled && requireAuth && !nextToken) {
+    throw new Error('OPERATOR_CONSOLE_ADMIN_TOKEN is required when remote access and authentication are enabled.');
   }
 
   return {
@@ -101,7 +98,7 @@ export function normalizeRemoteAccessSettings(
       publicOrigin,
       remoteEnabled,
       requireAuth,
-      adminTokenConfigured: Boolean(nextToken || existingTokenFile),
+      adminTokenConfigured: Boolean(nextToken),
       allowedOrigins,
       effectiveAllowedOrigins: unique([publicOrigin, ...originsFromList(allowedOrigins)]),
       allowBroadBind,
