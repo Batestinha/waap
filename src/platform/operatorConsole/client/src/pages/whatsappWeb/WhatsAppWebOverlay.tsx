@@ -84,6 +84,7 @@ function WhatsAppWebFloatingWindow(props: {
 }): ReactElement {
   const [overlay, setOverlay] = useState<OverlayState>(() => readOverlayState());
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
+  const windowRef = useRef<HTMLElement | null>(null);
   const style: CSSProperties = {
     left: overlay.x,
     top: overlay.y,
@@ -94,6 +95,24 @@ function WhatsAppWebFloatingWindow(props: {
   useEffect(() => {
     writeOverlayState(overlay);
   }, [overlay]);
+
+  useEffect(() => {
+    const element = windowRef.current;
+    if (!element || overlay.minimized || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const width = Math.round(entry.contentRect.width);
+      const height = Math.round(entry.contentRect.height);
+      if (width <= 0 || height <= 0) return;
+      setOverlay((current) => current.minimized || (current.width === width && current.height === height)
+        ? current
+        : { ...current, width, height });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [overlay.minimized]);
 
   useEffect(() => {
     const onPointerMove = (event: PointerEvent) => {
@@ -117,7 +136,7 @@ function WhatsAppWebFloatingWindow(props: {
   }, []);
 
   return (
-    <section className={`whatsapp-web-floating ${overlay.minimized ? 'minimized' : ''}`} style={style}>
+    <section ref={windowRef} className={`whatsapp-web-floating ${overlay.minimized ? 'minimized' : ''}`} style={style}>
       <div
         className="whatsapp-web-floating-titlebar"
         onPointerDown={(event) => {

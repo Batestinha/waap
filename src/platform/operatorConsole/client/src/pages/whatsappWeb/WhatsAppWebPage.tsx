@@ -57,7 +57,6 @@ function WhatsAppWebSettingsPanel(props: {
         bodyJson: values
       });
       message.success('WhatsApp Web settings saved.');
-      props.onChanged();
     } catch (error) {
       message.error(errorMessage(error));
     }
