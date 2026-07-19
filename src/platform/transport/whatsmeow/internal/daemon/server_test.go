@@ -60,6 +60,11 @@ func TestSanitizeStoreDSN(t *testing.T) {
 			want: "postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?search_path=whatsmeow&sslmode=disable",
 		},
 		{
+			name: "disables ssl for scoped shared compose postgres aliases",
+			raw:  "postgresql://wa_bot:wa_bot@wabp-wa-bot-bot-wa-magn-lson-93ed63-postgres:5432/wa_bot?schema=whatsmeow",
+			want: "postgresql://wa_bot:wa_bot@wabp-wa-bot-bot-wa-magn-lson-93ed63-postgres:5432/wa_bot?search_path=whatsmeow&sslmode=disable",
+		},
+		{
 			name: "preserves explicit sslmode",
 			raw:  "postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?schema=public&sslmode=require",
 			want: "postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?search_path=public&sslmode=require",

@@ -1231,10 +1231,14 @@ func validPostgresIdentifier(value string) bool {
 }
 
 func shouldDisablePostgresSSLByDefault(hostname string) bool {
-	switch strings.ToLower(hostname) {
+	normalized := strings.ToLower(hostname)
+	switch normalized {
 	case "localhost", "127.0.0.1", "::1", "postgres", "wabp-postgres":
 		return true
 	default:
+		if strings.HasPrefix(normalized, "wabp-") && strings.HasSuffix(normalized, "-postgres") {
+			return true
+		}
 		return false
 	}
 }
