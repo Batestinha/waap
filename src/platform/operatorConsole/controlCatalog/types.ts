@@ -66,6 +66,15 @@ export interface ControlUiHint {
   builderId?: string | undefined;
   builderEndpoints?: Record<string, string> | undefined;
   hideWhenBuilderMounted?: boolean | undefined;
+  dynamicOptions?: ControlDynamicOptionsHint | undefined;
+}
+
+export interface ControlDynamicOptionsHint {
+  source: 'command-inventory' | 'command-families';
+  filter?: {
+    newcomerGuideEligible?: boolean | undefined;
+    includeDangerous?: boolean | undefined;
+  } | undefined;
 }
 
 export interface ConfirmationMetadata {

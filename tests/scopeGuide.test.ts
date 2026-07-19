@@ -165,4 +165,164 @@ describe('scope newcomer guide', () => {
 
     expect(guide).toEqual([]);
   });
+
+  it('limits newcomer guide entries to selected commands and families', async () => {
+    const guide = await buildScopeNewcomerGuideMessages({
+      commands: [
+        command('reader', 'show', {
+          plane: 'group_operation',
+          pluginId: 'official.reader',
+          permission: 'reader.use',
+          mutation: 'none',
+          help: {
+            familyKey: 'family.reader',
+            familyOrder: 20,
+            usage: '/reader show',
+            descriptionKey: 'description.read'
+          }
+        }, 0),
+        command('reader', 'config', {
+          plane: 'group_operation',
+          pluginId: 'official.reader',
+          permission: 'reader.use',
+          mutation: 'none',
+          help: {
+            familyKey: 'family.reader',
+            familyOrder: 20,
+            usage: '/reader config',
+            descriptionKey: 'description.admin'
+          }
+        }, 1),
+        command('whoami', '*', {
+          plane: 'system',
+          mutation: 'none',
+          help: {
+            familyKey: 'family.access',
+            familyOrder: 10,
+            usage: '/whoami',
+            descriptionKey: 'description.whoami',
+            knownTypes: ['bot_group']
+          }
+        }, 2)
+      ],
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      actorWid: 'new@c.us',
+      t,
+      catalog: {
+        listManifests: () => [],
+        enabledFor: async () => true,
+        configFor: async () => ({})
+      },
+      explainPermission: async () => ({ allowed: true, reasons: [] }),
+      exposure: {
+        exposureMode: 'selected',
+        includeCommands: ['reader show'],
+        includeFamilies: ['family.access']
+      }
+    });
+
+    expect(guide).toEqual([
+      'Access\n1. /whoami - Identify yourself.',
+      'Reader\n2. /reader show - Read scoped data.'
+    ]);
+  });
+
+  it('removes excluded newcomer guide commands and families', async () => {
+    const guide = await buildScopeNewcomerGuideMessages({
+      commands: [
+        command('reader', 'show', {
+          plane: 'group_operation',
+          pluginId: 'official.reader',
+          permission: 'reader.use',
+          mutation: 'none',
+          help: {
+            familyKey: 'family.reader',
+            familyOrder: 20,
+            usage: '/reader show',
+            descriptionKey: 'description.read'
+          }
+        }, 0),
+        command('reader', 'config', {
+          plane: 'group_operation',
+          pluginId: 'official.reader',
+          permission: 'reader.use',
+          mutation: 'none',
+          help: {
+            familyKey: 'family.reader',
+            familyOrder: 20,
+            usage: '/reader config',
+            descriptionKey: 'description.admin'
+          }
+        }, 1),
+        command('whoami', '*', {
+          plane: 'system',
+          mutation: 'none',
+          help: {
+            familyKey: 'family.access',
+            familyOrder: 10,
+            usage: '/whoami',
+            descriptionKey: 'description.whoami',
+            knownTypes: ['bot_group']
+          }
+        }, 2)
+      ],
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      actorWid: 'new@c.us',
+      t,
+      catalog: {
+        listManifests: () => [],
+        enabledFor: async () => true,
+        configFor: async () => ({})
+      },
+      explainPermission: async () => ({ allowed: true, reasons: [] }),
+      exposure: {
+        exposureMode: 'all-except',
+        excludeCommands: ['/reader config'],
+        excludeFamilies: ['family.access']
+      }
+    });
+
+    expect(guide).toEqual([
+      'Reader\n1. /reader show - Read scoped data.'
+    ]);
+  });
+
+  it('hides dangerous newcomer guide commands unless explicitly allowed', async () => {
+    const input = {
+      commands: [
+        command('reader', 'delete', {
+          plane: 'group_operation',
+          pluginId: 'official.reader',
+          permission: 'reader.use',
+          mutation: 'durable',
+          dangerous: true,
+          help: {
+            familyKey: 'family.reader',
+            usage: '/reader delete',
+            descriptionKey: 'description.admin'
+          }
+        }, 0)
+      ],
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      actorWid: 'new@c.us',
+      t,
+      catalog: {
+        listManifests: () => [],
+        enabledFor: async () => true,
+        configFor: async () => ({})
+      },
+      explainPermission: async () => ({ allowed: true, reasons: [] })
+    };
+
+    await expect(buildScopeNewcomerGuideMessages(input)).resolves.toEqual([]);
+    await expect(buildScopeNewcomerGuideMessages({
+      ...input,
+      exposure: { includeDangerous: true }
+    })).resolves.toEqual([
+      'Reader\n1. /reader delete - Configure scoped data. [dangerous]'
+    ]);
+  });
 });

@@ -22,6 +22,7 @@ import { prisma } from '../db/prisma';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { registerHelpCommand } from '../../adminBot/router/help';
+import { isCommandEligibleForNewcomerGuide, registeredCommandName } from '../../adminBot/router/scopeGuide';
 import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
 import { FlowEngine } from '../../adminBot/flows/flowEngine';
 import { OwnerManager } from '../governance/owners/ownerManager';
@@ -41,8 +42,10 @@ import { OutboxService } from '../outbox/outboxService';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { registerPluginCommands } from '../../adminBot/commands/pluginCommands';
 import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchiveCommands';
-import { pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
-import { BUNDLED_PLUGINS } from '../pluginRuntime/registry';
+import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
+import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
+import { BUNDLED_PLUGINS, BUNDLED_PLUGIN_SOURCES } from '../pluginRuntime/registry';
+import type { BotPlugin, PluginCommandContext } from '../pluginRuntime/types';
 import { OFFICIAL_PLUGINS } from '../../plugins/official';
 import {
   CORE_EN_MESSAGES,
@@ -3147,13 +3150,14 @@ export class OperatorConsoleOperationsService {
   async commandInventory(input: unknown = {}): Promise<OperatorConsoleCommandSummary[]> {
     const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
     const selectedConfig = this.configForRuntime(context);
+    const loadedPlugins = await this.loadedPluginsForCommandInventory(selectedConfig);
     const router = new CommandRouter(new CommandGuard(this.db, context.botProfileId, context.runtimeBindingId));
     const i18n = new I18nService({ db: this.db, botProfileId: context.botProfileId });
     const ownerManager = new OwnerManager(selectedConfig, this.db, new PrismaAuditLogger(this.db), i18n);
     const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId);
     const pluginManager = new PluginManager(
       this.db,
-      BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
+      loadedPlugins.map((plugin) => plugin.manifest),
       new PrismaAuditLogger(this.db),
       { ...pluginManagerOptionsFromConfig(selectedConfig), runtimeBindingId: context.runtimeBindingId }
     );
@@ -3183,28 +3187,90 @@ export class OperatorConsoleOperationsService {
     });
     registerPluginCommands(router, pluginManager, permissionManager);
     registerLanguageCommands(router, i18n);
+    for (const plugin of loadedPlugins) {
+      plugin.registerCommands?.(this.pluginCommandContextForInventory({
+        plugin,
+        router,
+        permissionManager,
+        selectedConfig,
+        flowEngine,
+        i18n,
+        loadedPlugins
+      }));
+    }
 
     const actionsByCommand = operatorConsoleActionsByCommand();
     return router.listCommands().map((command) => {
-      const commandName = `/${command.namespace}${command.subcommand === '*' ? '' : ` ${command.subcommand}`}`;
+      const commandName = registeredCommandName(command);
       const operatorConsoleActions = actionsByCommand.get(commandName) ?? [];
       return {
         command: commandName,
         namespace: command.namespace,
         subcommand: command.subcommand,
+        pluginId: command.metadata.pluginId,
         plane: command.metadata.plane,
+        invocation: command.metadata.invocation,
+        conversation: command.metadata.conversation,
         mutation: command.metadata.mutation,
         dangerous: command.metadata.dangerous ?? false,
         permission: command.metadata.permission,
         requiredAccessPlane: command.metadata.requiredAccessPlane,
+        requiredBotCapabilities: command.metadata.requiredBotCapabilities ?? [],
         auditAction: command.metadata.auditAction,
         usage: command.metadata.help?.usage,
         familyKey: command.metadata.help?.familyKey,
         descriptionKey: command.metadata.help?.descriptionKey,
+        newcomerGuideEligible: isCommandEligibleForNewcomerGuide(command),
         operatorConsoleStatus: operatorConsoleCommandStatus(command.metadata.plane, command.metadata.mutation, operatorConsoleActions),
         operatorConsoleActionIds: operatorConsoleActions.map((action) => action.id)
       };
     });
+  }
+
+  private async loadedPluginsForCommandInventory(selectedConfig: AppConfig): Promise<BotPlugin[]> {
+    try {
+      const runtime = await new PluginRuntimeLoader({
+        db: this.db,
+        bundledPlugins: BUNDLED_PLUGIN_SOURCES,
+        policy: pluginLoadPolicyFromConfig(selectedConfig)
+      }).loadPlugins();
+      return runtime.plugins;
+    } catch {
+      return BUNDLED_PLUGINS;
+    }
+  }
+
+  private pluginCommandContextForInventory(input: {
+    plugin: BotPlugin;
+    router: CommandRouter;
+    permissionManager: PermissionManager;
+    selectedConfig: AppConfig;
+    flowEngine: FlowEngine;
+    i18n: I18nService;
+    loadedPlugins: BotPlugin[];
+  }): PluginCommandContext {
+    const pluginId = input.plugin.manifest.pluginId;
+    return {
+      router: input.router,
+      permissions: input.permissionManager,
+      config: input.selectedConfig,
+      flowEngine: input.flowEngine,
+      queue: {} as never,
+      i18n: input.i18n,
+      pluginId,
+      manifest: input.plugin.manifest,
+      dataStore: {} as never,
+      ephemeralStore: {} as never,
+      configFor: async () => ({}),
+      enabledFor: async () => true,
+      setConfig: async () => {},
+      enqueuePluginJob: async () => {},
+      catalog: {
+        listManifests: () => input.loadedPlugins.map((plugin) => plugin.manifest),
+        enabledFor: async () => true,
+        configFor: async () => ({})
+      }
+    };
   }
 
   async auditOperatorConsoleSystemAction(actionId: string, body: unknown = {}): Promise<void> {

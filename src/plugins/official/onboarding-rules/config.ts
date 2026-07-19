@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const newcomerGuideExposureModes = ['available', 'selected', 'all-except'] as const;
+
 export const onboardingConfigSchema = z.object({
   enabled: z.boolean().default(false),
   welcome: z.object({
@@ -24,7 +26,13 @@ export const onboardingConfigSchema = z.object({
   newcomerGuide: z.object({
     enabled: z.boolean().default(false),
     delivery: z.enum(['private', 'group']).default('private'),
-    maxEntries: z.number().int().positive().max(50).default(20)
+    maxEntries: z.number().int().positive().max(50).default(20),
+    exposureMode: z.enum(newcomerGuideExposureModes).default('available'),
+    includeCommands: z.array(z.string().trim().min(1)).default([]),
+    excludeCommands: z.array(z.string().trim().min(1)).default([]),
+    includeFamilies: z.array(z.string().trim().min(1)).default([]),
+    excludeFamilies: z.array(z.string().trim().min(1)).default([]),
+    includeDangerous: z.boolean().default(false)
   }).default({}),
   membershipRequests: z.object({
     autoApprove: z.boolean().default(false),

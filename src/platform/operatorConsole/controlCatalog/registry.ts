@@ -2,7 +2,7 @@ import path from 'node:path';
 import { ConfigRestartRequirement, PluginInstallationStatus, Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { DEFAULT_BOT_ENV_FILE, normalizeComposeInfraMode, readEnvMap, readEnvText, selectedBotEnvFile, writeEnvFile } from '../envFile';
-import type { OperatorConsoleConfig } from '../types';
+import type { OperatorConsoleCommandSummary, OperatorConsoleConfig } from '../types';
 import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
@@ -19,6 +19,7 @@ import { PluginRuntimeLoader } from '../../pluginRuntime/manager/pluginRuntimeLo
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 import { defaultPiwigoAnnouncementGroupWidForScope } from '../../../plugins/official/piwigo-gallery/announcementDefaults';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../../plugins/official/piwigo-gallery/manifest';
+import { OperatorConsoleOperationsService } from '../operationsService';
 import { builtinActions } from './builtinActions';
 import { builtinControls } from './builtinControls';
 import { pluginPackageControlDescriptors } from './pluginPackageControls';
@@ -344,6 +345,12 @@ export class ControlCatalogService {
     runtime: RuntimeControlContext,
     scopeId: string
   ): Promise<ControlValueOption[] | undefined> {
+    if (descriptor.ui.dynamicOptions?.source === 'command-inventory') {
+      return this.commandInventoryOptions(runtime, descriptor.ui.dynamicOptions);
+    }
+    if (descriptor.ui.dynamicOptions?.source === 'command-families') {
+      return this.commandFamilyOptions(runtime, descriptor.ui.dynamicOptions);
+    }
     if (descriptor.ui.widget !== 'entity-picker' || descriptor.ui.label !== 'Group') {
       return undefined;
     }
@@ -361,6 +368,66 @@ export class ControlCatalogService {
         searchText: `${label} ${group.groupWid}`
       };
     });
+  }
+
+  private async commandInventoryOptions(
+    runtime: RuntimeControlContext,
+    hint: NonNullable<ControlDescriptor['ui']['dynamicOptions']>
+  ): Promise<ControlValueOption[]> {
+    const commands = await this.commandInventoryForOptions(runtime);
+    return commands
+      .filter((command) => commandMatchesDynamicOptionFilter(command, hint.filter))
+      .map((command) => ({
+        value: command.command,
+        label: command.command,
+        reference: [
+          command.familyKey,
+          command.permission,
+          command.dangerous ? 'dangerous' : ''
+        ].filter(Boolean).join(' · '),
+        searchText: [
+          command.command,
+          command.usage,
+          command.familyKey,
+          command.descriptionKey,
+          command.permission,
+          command.pluginId
+        ].filter(Boolean).join(' ')
+      }));
+  }
+
+  private async commandFamilyOptions(
+    runtime: RuntimeControlContext,
+    hint: NonNullable<ControlDescriptor['ui']['dynamicOptions']>
+  ): Promise<ControlValueOption[]> {
+    const commands = await this.commandInventoryForOptions(runtime);
+    const families = new Map<string, { count: number; dangerous: boolean }>();
+    for (const command of commands) {
+      if (!command.familyKey || !commandMatchesDynamicOptionFilter(command, hint.filter)) {
+        continue;
+      }
+      const existing = families.get(command.familyKey);
+      families.set(command.familyKey, {
+        count: (existing?.count ?? 0) + 1,
+        dangerous: existing?.dangerous === true || command.dangerous
+      });
+    }
+    return [...families.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([familyKey, summary]) => ({
+        value: familyKey,
+        label: familyKey,
+        reference: `${summary.count} ${summary.count === 1 ? 'command' : 'commands'}${summary.dangerous ? ' · includes dangerous' : ''}`,
+        searchText: familyKey
+      }));
+  }
+
+  private async commandInventoryForOptions(runtime: RuntimeControlContext) {
+    return new OperatorConsoleOperationsService(
+      this.db,
+      this.appConfigForRuntime(runtime),
+      this.config.repoRoot
+    ).commandInventory({ runtimeBindingId: runtime.runtimeBindingId }).catch(() => []);
   }
 
   private valueResponse(
@@ -755,6 +822,16 @@ function validateValue(descriptor: ControlDescriptor, value: unknown): unknown {
     throw httpError(400, `${descriptor.label} must be at least ${schema.min} characters.`);
   }
   return parsed;
+}
+
+function commandMatchesDynamicOptionFilter(
+  command: OperatorConsoleCommandSummary,
+  filter: NonNullable<ControlDescriptor['ui']['dynamicOptions']>['filter']
+): boolean {
+  if (filter?.newcomerGuideEligible && !command.newcomerGuideEligible) {
+    return false;
+  }
+  return filter?.includeDangerous === true || !command.dangerous;
 }
 
 function validationWarnings(descriptor: ControlDescriptor, value: unknown): string[] {

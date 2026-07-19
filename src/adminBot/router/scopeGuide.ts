@@ -13,6 +13,17 @@ const NEWCOMER_AUDIENCE: HelpAudience = {
   principals: []
 };
 
+export type NewcomerGuideExposureMode = 'available' | 'selected' | 'all-except';
+
+export interface NewcomerGuideExposureFilter {
+  exposureMode?: NewcomerGuideExposureMode | undefined;
+  includeCommands?: readonly string[] | undefined;
+  excludeCommands?: readonly string[] | undefined;
+  includeFamilies?: readonly string[] | undefined;
+  excludeFamilies?: readonly string[] | undefined;
+  includeDangerous?: boolean | undefined;
+}
+
 export interface ScopeNewcomerGuideInput {
   commands: RegisteredCommand[];
   scopeId: string;
@@ -33,6 +44,7 @@ export interface ScopeNewcomerGuideInput {
     allowCurrentManagedGroupMember?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
   maxEntries?: number | undefined;
+  exposure?: NewcomerGuideExposureFilter | undefined;
 }
 
 export async function buildScopeNewcomerGuideMessages(input: ScopeNewcomerGuideInput): Promise<string[]> {
@@ -43,13 +55,13 @@ export async function buildScopeNewcomerGuideMessages(input: ScopeNewcomerGuideI
   }
 
   for (const command of input.commands) {
-    if (!isCommandVisibleInHelp(command, NEWCOMER_AUDIENCE)) {
-      continue;
-    }
-    if (!canInvokeFromManagedGroup(command)) {
+    if (!isCommandEligibleForNewcomerGuide(command)) {
       continue;
     }
     if (!(await commandAvailableInScope(command, input))) {
+      continue;
+    }
+    if (!includedByExposureFilter(command, input.exposure)) {
       continue;
     }
     visibleCommands.push(command);
@@ -61,9 +73,68 @@ export async function buildScopeNewcomerGuideMessages(input: ScopeNewcomerGuideI
     : [];
 }
 
+export function registeredCommandName(command: RegisteredCommand): string {
+  return command.subcommand === '*' ? `/${command.namespace}` : `/${command.namespace} ${command.subcommand}`;
+}
+
+export function isCommandEligibleForNewcomerGuide(command: RegisteredCommand): boolean {
+  if (!isCommandVisibleInHelp(command, NEWCOMER_AUDIENCE)) {
+    return false;
+  }
+  return canInvokeFromManagedGroup(command);
+}
+
 function canInvokeFromManagedGroup(command: RegisteredCommand): boolean {
   return command.metadata.invocation !== 'private_only' &&
     (command.metadata.plane === 'group_operation' || command.metadata.plane === 'system');
+}
+
+function includedByExposureFilter(
+  command: RegisteredCommand,
+  filter: NewcomerGuideExposureFilter | undefined
+): boolean {
+  if (command.metadata.dangerous && filter?.includeDangerous !== true) {
+    return false;
+  }
+
+  const mode = filter?.exposureMode ?? 'available';
+  if (mode === 'available') {
+    return true;
+  }
+
+  const commandNames = commandFilterSet(filter?.includeCommands);
+  const excludedCommandNames = commandFilterSet(filter?.excludeCommands);
+  const families = filterSet(filter?.includeFamilies);
+  const excludedFamilies = filterSet(filter?.excludeFamilies);
+  const commandName = normalizeCommandFilterValue(registeredCommandName(command));
+  const familyKey = normalizeFilterValue(command.metadata.help?.familyKey);
+
+  if (mode === 'selected') {
+    return commandNames.has(commandName) || (familyKey !== undefined && families.has(familyKey));
+  }
+
+  return !excludedCommandNames.has(commandName) && (familyKey === undefined || !excludedFamilies.has(familyKey));
+}
+
+function commandFilterSet(values: readonly string[] | undefined): Set<string> {
+  return new Set((values ?? []).map(normalizeCommandFilterValue).filter(Boolean));
+}
+
+function filterSet(values: readonly string[] | undefined): Set<string> {
+  return new Set((values ?? []).map(normalizeFilterValue).filter((value): value is string => value !== undefined));
+}
+
+function normalizeCommandFilterValue(value: string): string {
+  const normalized = value.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!normalized) {
+    return '';
+  }
+  return normalized.startsWith('/') ? normalized : `/${normalized}`;
+}
+
+function normalizeFilterValue(value: string | undefined): string | undefined {
+  const normalized = value?.trim();
+  return normalized ? normalized.toLowerCase() : undefined;
 }
 
 async function commandAvailableInScope(

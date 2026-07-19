@@ -95,6 +95,27 @@ describe('operator console control catalog coverage', () => {
     })).toEqual([]);
   });
 
+  it('exposes newcomer guide command and family selectors through dynamic options', () => {
+    const controls = new Map(OFFICIAL_PLUGIN_CONTROLS.map((control) => [control.id, control]));
+
+    expect(controls.get('plugin.official.onboarding-rules.newcomerGuide.includeCommands')?.ui.dynamicOptions).toEqual({
+      source: 'command-inventory',
+      filter: { newcomerGuideEligible: true, includeDangerous: true }
+    });
+    expect(controls.get('plugin.official.onboarding-rules.newcomerGuide.excludeCommands')?.ui.dynamicOptions).toEqual({
+      source: 'command-inventory',
+      filter: { newcomerGuideEligible: true, includeDangerous: true }
+    });
+    expect(controls.get('plugin.official.onboarding-rules.newcomerGuide.includeFamilies')?.ui.dynamicOptions).toEqual({
+      source: 'command-families',
+      filter: { newcomerGuideEligible: true, includeDangerous: true }
+    });
+    expect(controls.get('plugin.official.onboarding-rules.newcomerGuide.excludeFamilies')?.ui.dynamicOptions).toEqual({
+      source: 'command-families',
+      filter: { newcomerGuideEligible: true, includeDangerous: true }
+    });
+  });
+
   it('keeps official catalog package metadata aligned with curated controls', () => {
     const index = pluginRegistryIndexSchema.parse(JSON.parse(readFileSync(
       path.join(process.cwd(), 'src/plugins/official-catalog/index.json'),

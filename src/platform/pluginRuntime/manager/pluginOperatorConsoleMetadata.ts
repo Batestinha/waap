@@ -29,6 +29,14 @@ export interface OperatorConsoleSchemaMetadata {
   items?: OperatorConsoleSchemaMetadata | undefined;
 }
 
+export interface OperatorConsoleDynamicOptionsHint {
+  source: 'command-inventory' | 'command-families';
+  filter?: {
+    newcomerGuideEligible?: boolean | undefined;
+    includeDangerous?: boolean | undefined;
+  } | undefined;
+}
+
 export const operatorConsoleSchemaMetadataSchema: z.ZodType<OperatorConsoleSchemaMetadata> = z.lazy(() =>
   z.object({
     type: z.enum(['string', 'number', 'boolean', 'array', 'object', 'enum', 'secret']),
@@ -52,6 +60,14 @@ export const operatorConsoleSchemaMetadataSchema: z.ZodType<OperatorConsoleSchem
     }
   })
 );
+
+const operatorConsoleDynamicOptionsHintSchema: z.ZodType<OperatorConsoleDynamicOptionsHint> = z.object({
+  source: z.enum(['command-inventory', 'command-families']),
+  filter: z.object({
+    newcomerGuideEligible: z.boolean().optional(),
+    includeDangerous: z.boolean().optional()
+  }).strict().optional()
+}).strict();
 
 const operatorConsoleUiHintSchema = z.object({
   widget: z.enum([
@@ -78,7 +94,8 @@ const operatorConsoleUiHintSchema = z.object({
   options: z.array(schemaEnumOptionSchema).optional(),
   builderId: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\.v[0-9]+$/).optional(),
   builderEndpoints: z.record(z.string().min(1), z.string().min(1)).optional(),
-  hideWhenBuilderMounted: z.boolean().optional()
+  hideWhenBuilderMounted: z.boolean().optional(),
+  dynamicOptions: operatorConsoleDynamicOptionsHintSchema.optional()
 }).strict();
 
 const operatorConsoleNavIconSchema = z.enum(['home', 'runtime', 'whatsapp', 'bot', 'database', 'plugins', 'developer']);

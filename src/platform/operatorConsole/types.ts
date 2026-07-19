@@ -432,15 +432,20 @@ export interface OperatorConsoleCommandSummary {
   command: string;
   namespace: string;
   subcommand: string;
+  pluginId?: string | undefined;
   plane: string;
+  invocation: string;
+  conversation: string;
   mutation: string;
   dangerous: boolean;
   permission?: string | undefined;
   requiredAccessPlane?: string | undefined;
+  requiredBotCapabilities: string[];
   auditAction?: string | undefined;
   usage?: string | undefined;
   familyKey?: string | undefined;
   descriptionKey?: string | undefined;
+  newcomerGuideEligible: boolean;
   operatorConsoleStatus: OperatorConsoleCommandSurfaceStatus;
   operatorConsoleActionIds: string[];
 }

@@ -2,7 +2,7 @@ import type { PluginAction } from '../../../platform/pluginRuntime/runtime/plugi
 import type { PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { PluginParticipantChangeEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
 import type { TranslateFn } from '../../../platform/i18n';
-import { buildScopeNewcomerGuideMessages } from '../../../adminBot/router/scopeGuide';
+import { buildScopeNewcomerGuideMessages, type NewcomerGuideExposureFilter } from '../../../adminBot/router/scopeGuide';
 import { addSeconds } from '../shared';
 import { generateCaptcha } from './captcha';
 import { parseOnboardingConfig } from './config';
@@ -97,7 +97,14 @@ export function createOnboardingHooks(context: PluginRuntimeContext): PluginRunt
             });
           }
           if (config.newcomerGuide.enabled) {
-            const guideMessages = await buildNewcomerGuideMessages(context, event, userWid, t, config.newcomerGuide.maxEntries);
+            const guideMessages = await buildNewcomerGuideMessages(context, event, userWid, t, config.newcomerGuide.maxEntries, {
+              exposureMode: config.newcomerGuide.exposureMode,
+              includeCommands: config.newcomerGuide.includeCommands,
+              excludeCommands: config.newcomerGuide.excludeCommands,
+              includeFamilies: config.newcomerGuide.includeFamilies,
+              excludeFamilies: config.newcomerGuide.excludeFamilies,
+              includeDangerous: config.newcomerGuide.includeDangerous
+            });
             if (guideMessages.length > 0) {
               actions.push({
                 type: 'message.sendText',
@@ -206,7 +213,8 @@ async function buildNewcomerGuideMessages(
   event: PluginParticipantChangeEvent,
   userWid: string,
   t: TranslateFn,
-  maxEntries: number
+  maxEntries: number,
+  exposure: NewcomerGuideExposureFilter
 ): Promise<string[]> {
   const commands = context.commandInventory?.() ?? [];
   if (commands.length === 0) {
@@ -225,7 +233,8 @@ async function buildNewcomerGuideMessages(
     ...(context.catalog ? { catalog: context.catalog } : {}),
     ...(botCapabilities ? { botCapabilities } : {}),
     ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
-    maxEntries
+    maxEntries,
+    exposure
   });
 }
 

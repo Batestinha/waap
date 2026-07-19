@@ -281,6 +281,44 @@ describe('official.onboarding-rules', () => {
     expect(guideAction).not.toHaveProperty('privateDeliveryFallback');
   });
 
+  it('applies newcomer guide exposure filters from plugin config', async () => {
+    const hooks = createOnboardingHooks(runtimeContext({
+      pluginId: onboardingManifest.pluginId,
+      manifest: onboardingManifest,
+      config: {
+        enabled: true,
+        welcome: { enabled: false },
+        rules: { enabled: false },
+        newcomerGuide: {
+          enabled: true,
+          exposureMode: 'selected',
+          includeCommands: ['/reader show']
+        }
+      },
+      commandInventory: () => [
+        guideCommand('reader', 'show', 'official.reader', 'scope.read', 0),
+        guideCommand('writer', 'show', 'official.writer', 'scope.read', 1)
+      ],
+      catalog: enabledCatalog(),
+      explainPermission: async (input) => ({ allowed: input.action === 'scope.read', reasons: [] })
+    }));
+
+    const actions = await hooks.onParticipantChange?.(arrivalEvent());
+    const guideAction = actions?.find((action) =>
+      action.type === 'message.sendText' &&
+      action.text.includes('Here are the things I can help with in this group:')
+    );
+
+    expect(guideAction).toEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: expect.stringContaining('/reader show')
+    }));
+    expect(guideAction).toEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: expect.not.stringContaining('/writer show')
+    }));
+  });
+
   it('does not send a newcomer guide when no commands are available to the user', async () => {
     const hooks = createOnboardingHooks(runtimeContext({
       pluginId: onboardingManifest.pluginId,
