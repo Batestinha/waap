@@ -572,8 +572,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
 
   action({
     id: 'chatArchive.replayNow',
-    title: 'Fetch pre-enrollment history',
-    description: 'Fetch eligible existing WhatsApp messages for selected managed groups and add them to the chat archive.',
+    title: 'Fetch history',
+    description: 'Fetch existing WhatsApp messages for selected conversations and add them to the chat archive.',
     domain: 'chat-archive',
     commands: [],
     mutation: 'durable',

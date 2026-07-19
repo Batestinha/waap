@@ -1032,8 +1032,8 @@ function SendGroupHistoryPreparePanel(props: {
       return;
     }
     modal.confirm({
-      title: 'Fetch pre-enrollment history',
-      content: `Fetch eligible existing WhatsApp messages for ${selectedChatIds.length} selected managed group${selectedChatIds.length === 1 ? '' : 's'}?`,
+      title: 'Fetch history',
+      content: `Fetch existing WhatsApp messages for ${selectedChatIds.length} selected managed group${selectedChatIds.length === 1 ? '' : 's'}?`,
       okButtonProps: { danger: true },
       onOk: async () => {
         setReplaying(true);
@@ -1162,7 +1162,7 @@ function SendGroupHistoryPreparePanel(props: {
                   }}
                 />
                 <Button type="primary" icon={<History size={15} />} loading={replaying} disabled={!selectedChatIds.length} onClick={replay}>
-                  Fetch pre-enrollment history
+                  Fetch history
                 </Button>
               </Space>
               <Drawer

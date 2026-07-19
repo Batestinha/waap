@@ -84,7 +84,7 @@ Safety defaults: `enabled=false`, `ensureArchivePolicy=true`, direct joins enabl
 
 Commands: none
 
-Notes: the plugin ignores `membership_request` and sends only after WhatsApp reports `join`, `add`, or `membership_approved`. It does not replay, sync, or backfill archive data when users arrive; it exports only retained archive messages that already exist and skips empty archives. The configured caption is sent on the PDF document message, not as a separate text message. Use the operator-console Prepare History panel or `/history fetch` to run the explicit pre-enrollment history fetch before relying on join delivery.
+Notes: the plugin ignores `membership_request` and sends only after WhatsApp reports `join`, `add`, or `membership_approved`. It does not replay, sync, or backfill archive data when users arrive; it exports only retained archive messages that already exist and skips empty archives. The configured caption is sent on the PDF document message, not as a separate text message. Use the operator-console Prepare History panel or `/history fetch` to run the explicit history fetch before relying on join delivery.
 
 ## `official.scheduler-announcements`
 

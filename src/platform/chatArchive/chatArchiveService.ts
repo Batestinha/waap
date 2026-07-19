@@ -41,6 +41,7 @@ export interface ChatArchiveMessageOptions {
   expiresAt?: Date | undefined;
   retentionDays?: number | undefined;
   language?: string | undefined;
+  allowUnmanagedGroupChats?: boolean | undefined;
   downloadMedia?: ((messageId: string) => Promise<DownloadedMedia | null>) | undefined;
 }
 
@@ -187,6 +188,7 @@ export interface ChatArchiveReplayOptions {
   fromMe?: boolean | undefined;
   syncHistory?: boolean | undefined;
   syncWaitMs?: number | undefined;
+  allowUnmanagedGroupChats?: boolean | undefined;
 }
 
 export interface ChatArchiveReplayResult {
@@ -242,7 +244,8 @@ export class ChatArchiveService {
     let matchedScopeIds: string[] = [];
     if (message.context === 'group') {
       const groupResolution = await this.resolveEligibleGroup(message.chatId, {
-        requireManagedGroup: true,
+        requireManagedGroup: options.allowUnmanagedGroupChats !== true,
+        allowUnknownGroup: options.allowUnmanagedGroupChats === true,
         requireScope: !archiveAllManagedGroups,
         boundScopeIds,
         archiveAllManagedGroups
@@ -310,6 +313,7 @@ export class ChatArchiveService {
       }
       considered += 1;
       const result = await this.archiveMessageIfEligible(message, policy, {
+        allowUnmanagedGroupChats: options.allowUnmanagedGroupChats,
         downloadMedia: (messageId) => transport.downloadMedia(messageId)
       });
       if (result.archived) {
@@ -1002,6 +1006,7 @@ export class ChatArchiveService {
     chatId: string,
     options: {
       requireManagedGroup: boolean;
+      allowUnknownGroup?: boolean | undefined;
       requireScope: boolean;
       boundScopeIds: string[];
       archiveAllManagedGroups?: boolean | undefined;
@@ -1031,6 +1036,13 @@ export class ChatArchiveService {
       return { eligible: false, reason: 'unmanaged-group' };
     }
     if (!group) {
+      if (options.allowUnknownGroup === true) {
+        return {
+          eligible: true,
+          scopeIds: [],
+          matchedScopeIds: []
+        };
+      }
       return { eligible: false, reason: 'unbound-scope' };
     }
     if (await this.isCommunityRootGroup(group.chatId, group.communityMetadata)) {
@@ -1466,7 +1478,7 @@ interface GroupCommunityMetadataShape {
 
 interface EligibleGroupContext {
   eligible: true;
-  groupId: string;
+  groupId?: string | undefined;
   displayName?: string | undefined;
   scopeIds: string[];
   matchedScopeIds: string[];

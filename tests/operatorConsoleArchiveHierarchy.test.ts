@@ -3,6 +3,7 @@ import {
   archiveChatSectionEntries,
   archiveChatSections,
   archiveChatSelectOptions,
+  archiveHistoryCandidates,
   managedArchiveGroups,
   type GroupTreeState
 } from '../src/platform/operatorConsole/client/src/pages/archive/archiveHierarchy';
@@ -174,7 +175,7 @@ describe('operator console archive hierarchy', () => {
     });
   });
 
-  it('keeps backfill selections limited to enrolled groups from the same tree', () => {
+  it('keeps fallback backfill selections limited to enrolled groups from the same tree', () => {
     const rows = managedArchiveGroups({
       communities: [{
         community: group('community@g.us', 'Community', 'ENROLLED'),
@@ -186,6 +187,47 @@ describe('operator console archive hierarchy', () => {
     expect(rows.map((row) => [row.section, row.displayName, row.chatId])).toEqual([
       ['Community', 'Child', 'child@g.us'],
       ['Standalone Groups', 'Standalone', 'standalone@g.us']
+    ]);
+  });
+
+  it('separates scoped and unscoped history candidates for backfill selection', () => {
+    const rows = archiveHistoryCandidates([
+      {
+        chatId: 'scoped@g.us',
+        chatDisplayName: 'Scoped Group',
+        context: 'group',
+        category: 'scoped',
+        scoped: true,
+        scopes: [{ id: 'scope-1', name: 'Scope One' }],
+        ledgerMessageCount: 10,
+        archivedMessageCount: 2
+      },
+      {
+        chatId: 'unmanaged@g.us',
+        chatDisplayName: 'Unmanaged Group',
+        context: 'group',
+        category: 'unmanaged-group',
+        scoped: false,
+        scopes: [],
+        ledgerMessageCount: 4,
+        archivedMessageCount: 0
+      },
+      {
+        chatId: 'alice@c.us',
+        chatDisplayName: 'Alice',
+        context: 'private',
+        category: 'private',
+        scoped: false,
+        scopes: [],
+        ledgerMessageCount: 1,
+        archivedMessageCount: 0
+      }
+    ], null, []);
+
+    expect(rows.map((row) => [row.section, row.displayName, row.scoped, row.kind, row.ledgerMessageCount])).toEqual([
+      ['Scoped Conversations', 'Scoped Group', true, 'Group', 10],
+      ['Unmanaged Group Chats', 'Unmanaged Group', false, 'Unmanaged group', 4],
+      ['Private Messages', 'Alice', false, 'Private chat', 1]
     ]);
   });
 });

@@ -14,9 +14,9 @@ import { asArray, asRecord, formatCell, stringValue } from '../../components/val
 import type { ChatArchiveState } from '../../types';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import {
+  archiveHistoryCandidates,
   archiveChatSections,
   archiveChatSelectOptions,
-  managedArchiveGroups,
   type ArchiveChatEntry,
   type ArchiveChatSection,
   type GroupTreeState,
@@ -43,9 +43,10 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     props.refreshKey,
     props.onAuthLost
   );
-  const historyGroups = useMemo(() => managedArchiveGroups(groupTree.data), [groupTree.data]);
-  const privateHistoryChats = useMemo(() => privateArchiveHistoryCandidates(archive.data?.privateChatCandidates), [archive.data]);
-  const historyConversations = useMemo(() => [...historyGroups, ...privateHistoryChats], [historyGroups, privateHistoryChats]);
+  const historyConversations = useMemo(
+    () => archiveHistoryCandidates(archive.data?.historyCandidates, groupTree.data, archive.data?.privateChatCandidates),
+    [archive.data, groupTree.data]
+  );
   const archiveActions = useOperatorActionRunner(() => {
     archive.reload();
   }, runtimeBindingId);
@@ -83,8 +84,8 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
         actionId: 'chatArchive.replayNow',
         body: replayRequestBody(selectedHistoryChatIds, historyReplayOptions),
         confirm: true,
-        confirmTitle: 'Fetch pre-enrollment history',
-        confirmContent: `Fetch eligible existing WhatsApp messages for ${selectedHistoryChatIds.length} selected conversation${selectedHistoryChatIds.length === 1 ? '' : 's'}?`,
+        confirmTitle: 'Fetch history',
+        confirmContent: `Fetch existing WhatsApp messages for ${selectedHistoryChatIds.length} selected conversation${selectedHistoryChatIds.length === 1 ? '' : 's'}?`,
         successMessage: 'History fetch completed.'
       });
     } finally {
@@ -205,8 +206,16 @@ function ArchiveHistoryBackfillCard(props: {
   onReplay: () => void;
 }): ReactElement {
   const allChatIds = props.groups.map((group) => group.chatId);
-  const groupOptions = archiveHistoryGroupOptions(props.groups);
+  const scopedGroups = props.groups.filter((group) => group.scoped);
+  const unscopedGroups = props.groups.filter((group) => !group.scoped);
   const updateOptions = (patch: Partial<HistoryReplayOptions>) => props.onOptionsChange({ ...props.options, ...patch });
+  const updateSectionSelection = (sectionChatIds: string[], nextSelectedChatIds: string[]) => {
+    const sectionChatIdSet = new Set(sectionChatIds);
+    props.onSelectionChange([
+      ...props.selectedChatIds.filter((chatId) => !sectionChatIdSet.has(chatId)),
+      ...nextSelectedChatIds
+    ]);
+  };
 
   return (
     <Card
@@ -216,19 +225,6 @@ function ArchiveHistoryBackfillCard(props: {
       <Space direction="vertical" size="middle" className="full-width">
         {props.error ? <Alert type="error" showIcon message={props.error} /> : null}
         <Space wrap className="operator-toolbar">
-          <StringListInput
-            mode="multiple"
-            allowClear
-            className="archive-history-backfill-select"
-            disabled={!groupOptions.length}
-            placeholder="Select conversations"
-            value={props.selectedChatIds}
-            options={groupOptions}
-            optionFilterProp="searchText"
-            popupMatchSelectWidth={420}
-            maxTagCount="responsive"
-            onChange={props.onSelectionChange}
-          />
           <Button
             size="small"
             icon={<CheckSquare size={15} />}
@@ -260,6 +256,20 @@ function ArchiveHistoryBackfillCard(props: {
               until: dates?.[1]?.toDate().toISOString() ?? ''
             })}
           />
+        </Space>
+        <ArchiveHistorySelectionSection
+          title="Scoped conversations"
+          groups={scopedGroups}
+          selectedChatIds={props.selectedChatIds}
+          onSelectionChange={(chatIds) => updateSectionSelection(scopedGroups.map((group) => group.chatId), chatIds)}
+        />
+        <ArchiveHistorySelectionSection
+          title="Unscoped conversations"
+          groups={unscopedGroups}
+          selectedChatIds={props.selectedChatIds}
+          onSelectionChange={(chatIds) => updateSectionSelection(unscopedGroups.map((group) => group.chatId), chatIds)}
+        />
+        <Space wrap className="operator-toolbar">
           <Button
             type="primary"
             icon={<History size={15} />}
@@ -267,7 +277,7 @@ function ArchiveHistoryBackfillCard(props: {
             disabled={!props.selectedChatIds.length}
             onClick={props.onReplay}
           >
-            Fetch pre-enrollment history
+            Fetch history
           </Button>
         </Space>
 
@@ -283,6 +293,56 @@ function ArchiveHistoryBackfillCard(props: {
   );
 }
 
+function ArchiveHistorySelectionSection(props: {
+  title: string;
+  groups: ManagedArchiveGroup[];
+  selectedChatIds: string[];
+  onSelectionChange: (chatIds: string[]) => void;
+}): ReactElement {
+  const chatIds = props.groups.map((group) => group.chatId);
+  const selected = props.selectedChatIds.filter((chatId) => chatIds.includes(chatId));
+  const options = archiveHistoryGroupOptions(props.groups);
+  return (
+    <section className="archive-history-candidate-section">
+      <Space direction="vertical" size="small" className="full-width">
+        <Space wrap className="operator-toolbar">
+          <Typography.Text strong>{props.title}</Typography.Text>
+          <Tag>{selected.length}/{chatIds.length}</Tag>
+          <Button
+            size="small"
+            icon={<CheckSquare size={15} />}
+            disabled={!chatIds.length}
+            onClick={() => props.onSelectionChange(chatIds)}
+          >
+            Select all
+          </Button>
+          <Button
+            size="small"
+            icon={<X size={15} />}
+            disabled={!selected.length}
+            onClick={() => props.onSelectionChange([])}
+          >
+            Clear
+          </Button>
+        </Space>
+        <StringListInput
+          mode="multiple"
+          allowClear
+          className="archive-history-backfill-select"
+          disabled={!options.length}
+          placeholder="Select conversations"
+          value={selected}
+          options={options}
+          optionFilterProp="searchText"
+          popupMatchSelectWidth={420}
+          maxTagCount="responsive"
+          onChange={props.onSelectionChange}
+        />
+      </Space>
+    </section>
+  );
+}
+
 function ArchiveReplaySummary(props: { result: unknown }): ReactElement | null {
   const result = asArchiveReplayResult(props.result);
   if (!result) {
@@ -290,7 +350,7 @@ function ArchiveReplaySummary(props: { result: unknown }): ReactElement | null {
   }
   return (
     <div className="archive-replay-summary">
-      <Statistic title="Groups" value={result.chatCount} />
+      <Statistic title="Conversations" value={result.chatCount} />
       <Statistic title="Fetched" value={result.totals.fetched} />
       <Statistic title="Archived" value={result.totals.archived} />
       <Statistic title="Skipped" value={result.totals.skipped} />
@@ -364,6 +424,7 @@ interface ArchiveReplayResult {
 function replayRequestBody(chatIds: string[], options: HistoryReplayOptions): Record<string, unknown> {
   return {
     chatIds,
+    mode: 'allKnownNonEmptyChats',
     limit: options.limit,
     ...(options.since ? { since: options.since } : {}),
     ...(options.until ? { until: options.until } : {})
@@ -372,7 +433,11 @@ function replayRequestBody(chatIds: string[], options: HistoryReplayOptions): Re
 
 function archiveHistoryGroupOptions(groups: ManagedArchiveGroup[]): StringListInputOption[] {
   return groups.map((group) => {
-    const context = [group.section, group.kind, ...group.scopes].filter(Boolean).join(' / ');
+    const messageCounts = [
+      group.ledgerMessageCount ? `ledger ${group.ledgerMessageCount}` : '',
+      group.archivedMessageCount ? `archived ${group.archivedMessageCount}` : ''
+    ].filter(Boolean).join(' / ');
+    const context = [group.section, group.kind, ...group.scopes, messageCounts].filter(Boolean).join(' / ');
     return {
       value: group.chatId,
       label: group.displayName,
@@ -380,24 +445,6 @@ function archiveHistoryGroupOptions(groups: ManagedArchiveGroup[]): StringListIn
       searchText: `${group.displayName} ${group.chatId} ${context}`.trim()
     };
   });
-}
-
-function privateArchiveHistoryCandidates(value: unknown): ManagedArchiveGroup[] {
-  const candidates: ManagedArchiveGroup[] = [];
-  for (const candidate of asArray(value).map(asRecord)) {
-    const chatId = stringValue(candidate.chatId).trim();
-    if (!chatId) {
-      continue;
-    }
-    candidates.push({
-      chatId,
-      displayName: stringValue(candidate.chatDisplayName ?? candidate.displayName, chatId),
-      kind: 'Private chat',
-      section: 'Private Messages',
-      scopes: []
-    });
-  }
-  return candidates.sort((left, right) => left.displayName.localeCompare(right.displayName) || left.chatId.localeCompare(right.chatId));
 }
 
 function asArchiveReplayResult(value: unknown): ArchiveReplayResult | null {

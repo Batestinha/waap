@@ -7,13 +7,13 @@ import {
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import {
+  ChatContext as PrismaChatContext,
   EnrollmentStatus,
   ManagementMode,
   OutboxStatus,
   PermissionEffect,
   PluginInstallationStatus,
   ScopeKind,
-  type Prisma,
   type PluginTrustLevel,
   type PrismaClient
 } from '@prisma/client';
@@ -118,7 +118,6 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
-const PRIVATE_CHAT_ID_SUFFIXES = ['@c.us', '@lid', '@s.whatsapp.net'] as const;
 
 const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1).optional())
   .transform((value) => value || undefined);
@@ -486,15 +485,29 @@ interface SelectedRuntimeContext {
   envFile?: string | undefined;
 }
 
-interface PrivateArchiveCandidate {
+interface ArchiveHistoryCandidateScope {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+type ArchiveHistoryCandidateCategory = 'scoped' | 'unscoped-managed' | 'unmanaged-group' | 'private';
+
+interface ArchiveHistoryCandidate {
   chatId: string;
   chatDisplayName: string;
-  context: 'private';
+  context: 'group' | 'private';
+  category: ArchiveHistoryCandidateCategory;
+  scoped: boolean;
+  scopes: ArchiveHistoryCandidateScope[];
   archivedMessageCount: number;
   ledgerMessageCount: number;
   firstMessageAt?: Date | null | undefined;
   lastMessageAt?: Date | null | undefined;
-  retired: false;
+  groupId?: string | undefined;
+  enrollmentStatus?: string | null | undefined;
+  managementMode?: string | null | undefined;
+  retired: boolean;
 }
 
 interface OperatorConsoleOperationsServiceDeps {
@@ -2495,11 +2508,12 @@ export class OperatorConsoleOperationsService {
     const selectedConfig = this.configForRuntime(context);
     const policy = await this.runtimeConfigForRuntime(context).chatArchivePolicy(selectedConfig);
     const chats = await this.chatArchiveForRuntime(context).listChats();
-    const privateChatCandidates = await this.privateArchiveCandidatesForRuntime(context);
+    const historyCandidates = await this.archiveHistoryCandidatesForRuntime(context);
+    const privateChatCandidates = historyCandidates.filter((candidate) => candidate.context === 'private');
     const results = parsed.query?.trim()
       ? await this.chatSearch(parsed)
       : [];
-    return { policy, chats, privateChatCandidates, results, database };
+    return { policy, chats, historyCandidates, privateChatCandidates, results, database };
   }
 
   async chatArchiveExport(input: unknown) {
@@ -3250,57 +3264,149 @@ export class OperatorConsoleOperationsService {
     } as TransportAdapter;
   }
 
-  private async privateArchiveCandidatesForRuntime(context: SelectedRuntimeContext): Promise<PrivateArchiveCandidate[]> {
-    const privateChatWhere = privateLedgerChatWhere(context.runtimeBindingId);
+  private async archiveHistoryCandidatesForRuntime(context: SelectedRuntimeContext): Promise<ArchiveHistoryCandidate[]> {
     const [ledgerRows, archivedRows] = await Promise.all([
       this.db.waMessage.groupBy({
         by: ['chatId'],
-        where: privateChatWhere,
+        where: {
+          runtimeBindingId: context.runtimeBindingId
+        },
         _count: { _all: true },
         _min: { timestamp: true },
         _max: { timestamp: true },
-        orderBy: { _max: { timestamp: 'desc' } },
-        take: 500
+        orderBy: { _max: { timestamp: 'desc' } }
       }),
       this.db.waMessageSearchDocument.groupBy({
         by: ['chatId'],
         where: {
-          ...privateArchiveDocumentWhere(context.runtimeBindingId),
+          runtimeBindingId: context.runtimeBindingId,
           redactedAt: null
         },
-        _count: { _all: true }
+        _count: { _all: true },
+        _min: { timestamp: true },
+        _max: { timestamp: true }
       })
     ]);
-    if (ledgerRows.length === 0) {
+    const chatIds = uniqueStrings([
+      ...ledgerRows.map((row) => row.chatId),
+      ...archivedRows.map((row) => row.chatId)
+    ].filter(Boolean));
+    if (chatIds.length === 0) {
       return [];
     }
-    const chatIds = ledgerRows.map((row) => row.chatId);
-    const contacts = await this.db.waContactSnapshot.findMany({
-      where: {
-        wid: { in: chatIds },
-        active: true
-      },
-      select: {
-        wid: true,
-        displayName: true
-      }
-    });
+
+    const groupChatIds = chatIds.filter(isGroupChatId);
+    const privateChatIds = chatIds.filter((chatId) => !isGroupChatId(chatId));
+    const [chatRows, groupRows, contacts] = await Promise.all([
+      this.db.waChat.findMany({
+        where: {
+          runtimeBindingId: context.runtimeBindingId,
+          chatId: { in: chatIds }
+        },
+        select: {
+          chatId: true,
+          context: true,
+          displayName: true,
+          lastMessageAt: true,
+          groupId: true
+        }
+      }),
+      groupChatIds.length > 0
+        ? this.db.groupRegistry.findMany({
+          where: {
+            runtimeBindingId: context.runtimeBindingId,
+            chatId: { in: groupChatIds }
+          },
+          include: {
+            communityMetadata: true,
+            scopes: {
+              orderBy: { id: 'asc' },
+              include: {
+                scope: {
+                  select: {
+                    id: true,
+                    name: true,
+                    kind: true
+                  }
+                }
+              }
+            }
+          }
+        })
+        : Promise.resolve([]),
+      privateChatIds.length > 0
+        ? this.db.waContactSnapshot.findMany({
+          where: {
+            wid: { in: privateChatIds },
+            active: true
+          },
+          select: {
+            wid: true,
+            displayName: true
+          }
+        })
+        : Promise.resolve([])
+    ]);
+
+    const chatsById = new Map(chatRows.map((row) => [row.chatId, row]));
+    const groupsByChatId = new Map(groupRows.map((row) => [row.chatId, row]));
     const contactNames = new Map(contacts.flatMap((contact) => {
       const displayName = contact.displayName?.trim();
       return displayName ? [[contact.wid, displayName] as const] : [];
     }));
-    const archivedCounts = new Map(archivedRows.map((row) => [row.chatId, row._count._all]));
+    const ledgerByChatId = new Map(ledgerRows.map((row) => [row.chatId, row]));
+    const archivedByChatId = new Map(archivedRows.map((row) => [row.chatId, row]));
 
-    return ledgerRows.map((row) => ({
-      chatId: row.chatId,
-      chatDisplayName: contactNames.get(row.chatId) ?? row.chatId,
-      context: 'private',
-      archivedMessageCount: archivedCounts.get(row.chatId) ?? 0,
-      ledgerMessageCount: row._count._all,
-      firstMessageAt: row._min.timestamp,
-      lastMessageAt: row._max.timestamp,
-      retired: false
-    }));
+    return chatIds
+      .flatMap((chatId): ArchiveHistoryCandidate[] => {
+        const chat = chatsById.get(chatId);
+        const group = groupsByChatId.get(chatId);
+        if (group?.communityMetadata?.isCommunity === true) {
+          return [];
+        }
+        const ledger = ledgerByChatId.get(chatId);
+        const archived = archivedByChatId.get(chatId);
+        const contextKind = isGroupChatId(chatId) || chat?.context === PrismaChatContext.GROUP ? 'group' : 'private';
+        const scopes = group?.scopes.map((row) => ({
+          id: row.scope.id,
+          name: row.scope.name,
+          kind: row.scope.kind
+        })) ?? [];
+        const scoped = scopes.length > 0;
+        const category: ArchiveHistoryCandidateCategory = contextKind === 'private'
+          ? 'private'
+          : scoped
+            ? 'scoped'
+            : group
+              ? 'unscoped-managed'
+              : 'unmanaged-group';
+        return [{
+          chatId,
+          chatDisplayName: chatDisplayNameForHistoryCandidate({
+            chatId,
+            chatDisplayName: chat?.displayName,
+            groupDisplayName: group?.displayName,
+            contactDisplayName: contactNames.get(chatId)
+          }),
+          context: contextKind,
+          category,
+          scoped,
+          scopes,
+          archivedMessageCount: archived?._count._all ?? 0,
+          ledgerMessageCount: ledger?._count._all ?? 0,
+          firstMessageAt: earliestDate(ledger?._min.timestamp, archived?._min.timestamp),
+          lastMessageAt: latestDate(ledger?._max.timestamp, archived?._max.timestamp, chat?.lastMessageAt),
+          ...(group?.id ? { groupId: group.id } : {}),
+          enrollmentStatus: group?.enrollmentStatus ?? null,
+          managementMode: group?.managementMode ?? null,
+          retired: group?.enrollmentStatus === EnrollmentStatus.LEFT
+        }];
+      })
+      .sort((left, right) =>
+        historyCandidateSortOrder(left) - historyCandidateSortOrder(right) ||
+        left.chatDisplayName.localeCompare(right.chatDisplayName) ||
+        left.chatId.localeCompare(right.chatId)
+      );
   }
 }
 
@@ -3355,6 +3461,53 @@ function uniqueStrings(values: string[]): string[] {
   return [...new Set(values)].sort((left, right) => left.localeCompare(right));
 }
 
+function isGroupChatId(chatId: string): boolean {
+  return chatId.trim().toLowerCase().endsWith('@g.us');
+}
+
+function chatDisplayNameForHistoryCandidate(input: {
+  chatId: string;
+  chatDisplayName?: string | null | undefined;
+  groupDisplayName?: string | null | undefined;
+  contactDisplayName?: string | null | undefined;
+}): string {
+  return input.chatDisplayName?.trim() ||
+    input.groupDisplayName?.trim() ||
+    input.contactDisplayName?.trim() ||
+    input.chatId;
+}
+
+function earliestDate(...values: Array<Date | null | undefined>): Date | null {
+  const dates = values.filter((value): value is Date => value instanceof Date && !Number.isNaN(value.getTime()));
+  if (dates.length === 0) {
+    return null;
+  }
+  return new Date(Math.min(...dates.map((date) => date.getTime())));
+}
+
+function latestDate(...values: Array<Date | null | undefined>): Date | null {
+  const dates = values.filter((value): value is Date => value instanceof Date && !Number.isNaN(value.getTime()));
+  if (dates.length === 0) {
+    return null;
+  }
+  return new Date(Math.max(...dates.map((date) => date.getTime())));
+}
+
+function historyCandidateSortOrder(candidate: ArchiveHistoryCandidate): number {
+  switch (candidate.category) {
+    case 'scoped':
+      return 0;
+    case 'unscoped-managed':
+      return 1;
+    case 'unmanaged-group':
+      return 2;
+    case 'private':
+      return 3;
+    default:
+      return 4;
+  }
+}
+
 function archivePolicyStatus(policy: ChatArchivePolicy, scopeLineageIds: string[]): Record<string, unknown> {
   if (policy.archiveAllManagedGroups !== false) {
     return {
@@ -3373,20 +3526,6 @@ function archivePolicyStatus(policy: ChatArchivePolicy, scopeLineageIds: string[
     retentionDays: policy.retentionDays ?? null,
     configuredScopeIds,
     matchedScopeIds
-  };
-}
-
-function privateLedgerChatWhere(runtimeBindingId: string): Prisma.WaMessageWhereInput {
-  return {
-    runtimeBindingId,
-    OR: PRIVATE_CHAT_ID_SUFFIXES.map((suffix) => ({ chatId: { endsWith: suffix } }))
-  };
-}
-
-function privateArchiveDocumentWhere(runtimeBindingId: string): Prisma.WaMessageSearchDocumentWhereInput {
-  return {
-    runtimeBindingId,
-    OR: PRIVATE_CHAT_ID_SUFFIXES.map((suffix) => ({ chatId: { endsWith: suffix } }))
   };
 }
 

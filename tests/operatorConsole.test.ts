@@ -216,7 +216,7 @@ describe('operator console', () => {
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({
         id: 'chatArchive.replayNow',
-        title: 'Fetch pre-enrollment history',
+        title: 'Fetch history',
         domain: 'chat-archive',
         runtime: 'bot',
         dangerous: true
@@ -2377,17 +2377,22 @@ describe('operator console', () => {
     expect(app).toContain('maxTagCount="responsive"');
     expect(css).toContain('width: min(420px, calc(100vw - 64px));');
     expect(app).toContain('Ensure archive policy');
-    expect(app).toContain('Fetch pre-enrollment history');
+    expect(app).toContain('Fetch history');
+    expect(app).toContain('Scoped conversations');
+    expect(app).toContain('Unscoped conversations');
     expect(app).toContain('function ArchiveChatCard');
     expect(app).toContain('Groups & Communities');
     expect(app).toContain('draftFilters');
     expect(app).toContain('appliedFilters');
     expect(app).toContain('sameArchiveFilters');
     expect(app).toContain("actionId: 'chatArchive.replayNow'");
+    expect(app).toContain("mode: 'allKnownNonEmptyChats'");
     expect(app).toContain("builderEndpoint(props.control, 'replay')");
     expect(app).toContain('selectedHistoryChatIds');
+    expect(app).toContain('archiveHistoryCandidates(archive.data?.historyCandidates');
     expect(app).toContain('archiveHistoryGroupOptions');
     expect(app).toContain('archive-history-backfill-select');
+    expect(app).toContain('archive-history-candidate-section');
     expect(app).toContain('<StringListInput');
     expect(app).toContain('archiveChatSections(groupTree.data, chats, privateChatCandidates)');
     expect(app).toContain('archiveChatSelectOptions(sections)');
@@ -3112,6 +3117,7 @@ describe('operator console', () => {
     });
     await expect(runtimeOperations.executeOperatorConsoleAction('chatArchive.replayNow', {
       chatIds: ['120363427548927966@g.us', 'alice@c.us'],
+      mode: 'allKnownNonEmptyChats',
       limit: 500,
       runtimeBindingId: 'docker-local',
       confirm: true
@@ -3146,6 +3152,7 @@ describe('operator console', () => {
       method: 'POST',
       body: JSON.stringify({
         chatIds: ['120363427548927966@g.us', 'alice@c.us'],
+        mode: 'allKnownNonEmptyChats',
         limit: 500
       }),
       headers: expect.objectContaining({
@@ -3214,6 +3221,91 @@ describe('operator console', () => {
 
     await operations.groupCommunityTree({ runtimeBindingId: 'docker-local', includeInactive: 'false' });
     expect(communityTree).toHaveBeenLastCalledWith(undefined, { includeInactive: false });
+  });
+
+  it('builds archive history candidates for scoped, unscoped, unmanaged, and private chats', async () => {
+    const db = {
+      waMessage: {
+        groupBy: vi.fn(async () => [
+          {
+            chatId: 'scoped@g.us',
+            _count: { _all: 10 },
+            _min: { timestamp: new Date('2026-06-01T09:00:00.000Z') },
+            _max: { timestamp: new Date('2026-06-02T09:00:00.000Z') }
+          },
+          {
+            chatId: 'unscoped@g.us',
+            _count: { _all: 5 },
+            _min: { timestamp: new Date('2026-06-03T09:00:00.000Z') },
+            _max: { timestamp: new Date('2026-06-04T09:00:00.000Z') }
+          },
+          {
+            chatId: 'unmanaged@g.us',
+            _count: { _all: 2 },
+            _min: { timestamp: new Date('2026-06-05T09:00:00.000Z') },
+            _max: { timestamp: new Date('2026-06-06T09:00:00.000Z') }
+          },
+          {
+            chatId: 'alice@c.us',
+            _count: { _all: 1 },
+            _min: { timestamp: new Date('2026-06-07T09:00:00.000Z') },
+            _max: { timestamp: new Date('2026-06-08T09:00:00.000Z') }
+          }
+        ])
+      },
+      waMessageSearchDocument: {
+        groupBy: vi.fn(async () => [
+          {
+            chatId: 'archived-only@g.us',
+            _count: { _all: 3 },
+            _min: { timestamp: new Date('2026-06-09T09:00:00.000Z') },
+            _max: { timestamp: new Date('2026-06-10T09:00:00.000Z') }
+          }
+        ])
+      },
+      waChat: {
+        findMany: vi.fn(async () => [
+          { chatId: 'alice@c.us', context: 'PRIVATE', displayName: null, lastMessageAt: null, groupId: null },
+          { chatId: 'archived-only@g.us', context: 'GROUP', displayName: 'Archived Only', lastMessageAt: null, groupId: null }
+        ])
+      },
+      groupRegistry: {
+        findMany: vi.fn(async () => [
+          {
+            id: 'group-scoped',
+            chatId: 'scoped@g.us',
+            displayName: 'Scoped Group',
+            enrollmentStatus: 'ENROLLED',
+            managementMode: 'OBSERVE',
+            communityMetadata: null,
+            scopes: [{ scope: { id: 'scope-1', name: 'Scope One', kind: 'TEAM' } }]
+          },
+          {
+            id: 'group-unscoped',
+            chatId: 'unscoped@g.us',
+            displayName: 'Unscoped Group',
+            enrollmentStatus: 'ENROLLED',
+            managementMode: 'OBSERVE',
+            communityMetadata: null,
+            scopes: []
+          }
+        ])
+      },
+      waContactSnapshot: {
+        findMany: vi.fn(async () => [{ wid: 'alice@c.us', displayName: 'Alice Example' }])
+      }
+    };
+    const operations = new OperatorConsoleOperationsService(db as never, {} as never) as unknown as {
+      archiveHistoryCandidatesForRuntime(context: { runtimeBindingId: string }): Promise<Array<Record<string, unknown>>>;
+    };
+
+    await expect(operations.archiveHistoryCandidatesForRuntime({ runtimeBindingId: 'docker-local' })).resolves.toMatchObject([
+      { chatId: 'scoped@g.us', category: 'scoped', scoped: true, chatDisplayName: 'Scoped Group', ledgerMessageCount: 10 },
+      { chatId: 'unscoped@g.us', category: 'unscoped-managed', scoped: false, chatDisplayName: 'Unscoped Group', ledgerMessageCount: 5 },
+      { chatId: 'archived-only@g.us', category: 'unmanaged-group', scoped: false, chatDisplayName: 'Archived Only', archivedMessageCount: 3 },
+      { chatId: 'unmanaged@g.us', category: 'unmanaged-group', scoped: false, chatDisplayName: 'unmanaged@g.us', ledgerMessageCount: 2 },
+      { chatId: 'alice@c.us', category: 'private', scoped: false, chatDisplayName: 'Alice Example', ledgerMessageCount: 1 }
+    ]);
   });
 
   it('routes runtime actions to the selected bot profile bridge', async () => {

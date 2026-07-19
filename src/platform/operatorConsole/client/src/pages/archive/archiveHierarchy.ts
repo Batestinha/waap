@@ -1,4 +1,4 @@
-export type ArchiveGroupKind = 'Announcement' | 'Child group' | 'Group' | 'Orphan child' | 'Private chat' | 'Archived chat';
+export type ArchiveGroupKind = 'Announcement' | 'Child group' | 'Group' | 'Orphan child' | 'Private chat' | 'Archived chat' | 'Unscoped group' | 'Unmanaged group';
 
 export interface GroupTreeState {
   groups?: GroupSummary[] | undefined;
@@ -27,6 +27,10 @@ export interface ManagedArchiveGroup {
   kind: string;
   section: string;
   scopes: string[];
+  scoped: boolean;
+  category?: string | undefined;
+  archivedMessageCount?: number | undefined;
+  ledgerMessageCount?: number | undefined;
 }
 
 export interface ArchiveChatEntry {
@@ -60,7 +64,9 @@ export function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiv
       displayName: displayNameForGroup(group),
       kind,
       section,
-      scopes: scopeLabels(group)
+      scopes: scopeLabels(group),
+      scoped: scopeLabels(group).length > 0,
+      category: scopeLabels(group).length > 0 ? 'scoped' : 'unscoped-managed'
     });
   };
 
@@ -90,6 +96,26 @@ export function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiv
     left.displayName.localeCompare(right.displayName) ||
     left.chatId.localeCompare(right.chatId)
   );
+}
+
+export function archiveHistoryCandidates(
+  candidates: unknown,
+  tree: GroupTreeState | null,
+  privateChatCandidates: unknown
+): ManagedArchiveGroup[] {
+  const candidateRows = arrayFromUnknown(candidates)
+    .map(recordFromUnknown)
+    .map(historyCandidateFromRecord)
+    .filter((entry): entry is ManagedArchiveGroup => Boolean(entry));
+  const candidateChatIds = new Set(candidateRows.map((entry) => entry.chatId));
+  const fallbackRows = [
+    ...managedArchiveGroups(tree),
+    ...privateArchiveHistoryCandidates(privateChatCandidates)
+  ].filter((entry) => !candidateChatIds.has(entry.chatId));
+  return [
+    ...candidateRows,
+    ...fallbackRows
+  ].sort(compareManagedArchiveGroups);
 }
 
 export function archiveChatSections(
@@ -244,6 +270,52 @@ function archiveEntryForUnmatchedChat(
   };
 }
 
+function privateArchiveHistoryCandidates(value: unknown): ManagedArchiveGroup[] {
+  return arrayFromUnknown(value)
+    .map(recordFromUnknown)
+    .map((chat): ManagedArchiveGroup | null => {
+      const chatId = stringFromUnknown(chat.chatId).trim();
+      if (!chatId) {
+        return null;
+      }
+      return {
+        chatId,
+        displayName: displayNameForArchivedChat(chat, chatId),
+        kind: 'Private chat',
+        section: 'Private Messages',
+        scopes: [],
+        scoped: false,
+        category: 'private',
+        archivedMessageCount: numberFromUnknown(chat.archivedMessageCount),
+        ledgerMessageCount: numberFromUnknown(chat.ledgerMessageCount)
+      };
+    })
+    .filter((entry): entry is ManagedArchiveGroup => Boolean(entry))
+    .sort(compareManagedArchiveGroups);
+}
+
+function historyCandidateFromRecord(candidate: Record<string, unknown>): ManagedArchiveGroup | null {
+  const chatId = stringFromUnknown(candidate.chatId).trim();
+  if (!chatId) {
+    return null;
+  }
+  const category = stringFromUnknown(candidate.category).trim();
+  const context = stringFromUnknown(candidate.context).trim().toLowerCase();
+  const scopes = scopeLabelsFromCandidate(candidate.scopes);
+  const scoped = candidate.scoped === true || scopes.length > 0;
+  return {
+    chatId,
+    displayName: displayNameForArchivedChat(candidate, chatId),
+    kind: historyCandidateKind(category, context, scoped),
+    section: historyCandidateSection(category, context, scoped),
+    scopes,
+    scoped,
+    category,
+    archivedMessageCount: numberFromUnknown(candidate.archivedMessageCount),
+    ledgerMessageCount: numberFromUnknown(candidate.ledgerMessageCount)
+  };
+}
+
 function isRetiredEntry(entry: ArchiveChatEntry): boolean {
   return entry.chat.retired === true || entry.group?.enrollmentStatus === 'LEFT';
 }
@@ -289,8 +361,75 @@ function scopeLabels(group: GroupSummary): string[] {
     .filter(Boolean);
 }
 
+function scopeLabelsFromCandidate(value: unknown): string[] {
+  return arrayFromUnknown(value)
+    .map(recordFromUnknown)
+    .map((scope) => stringFromUnknown(scope.name).trim() || stringFromUnknown(scope.id).trim())
+    .filter(Boolean);
+}
+
+function historyCandidateKind(category: string, context: string, scoped: boolean): string {
+  if (context === 'private' || category === 'private') {
+    return 'Private chat';
+  }
+  if (category === 'unmanaged-group') {
+    return 'Unmanaged group';
+  }
+  if (!scoped) {
+    return 'Unscoped group';
+  }
+  return 'Group';
+}
+
+function historyCandidateSection(category: string, context: string, scoped: boolean): string {
+  if (context === 'private' || category === 'private') {
+    return 'Private Messages';
+  }
+  if (category === 'unmanaged-group') {
+    return 'Unmanaged Group Chats';
+  }
+  if (!scoped) {
+    return 'Unscoped Managed Groups';
+  }
+  return 'Scoped Conversations';
+}
+
+function compareManagedArchiveGroups(left: ManagedArchiveGroup, right: ManagedArchiveGroup): number {
+  return managedArchiveGroupSortOrder(left) - managedArchiveGroupSortOrder(right) ||
+    left.section.localeCompare(right.section) ||
+    left.displayName.localeCompare(right.displayName) ||
+    left.chatId.localeCompare(right.chatId);
+}
+
+function managedArchiveGroupSortOrder(group: ManagedArchiveGroup): number {
+  switch (group.category) {
+    case 'scoped':
+      return 0;
+    case 'unscoped-managed':
+      return 1;
+    case 'unmanaged-group':
+      return 2;
+    case 'private':
+      return 3;
+    default:
+      return group.scoped ? 0 : 1;
+  }
+}
+
 function compareArchiveEntries(left: ArchiveChatEntry, right: ArchiveChatEntry): number {
   return left.displayName.localeCompare(right.displayName) || left.chatId.localeCompare(right.chatId);
+}
+
+function arrayFromUnknown(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function recordFromUnknown(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function numberFromUnknown(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 function stringFromUnknown(value: unknown): string {

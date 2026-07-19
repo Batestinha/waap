@@ -464,6 +464,41 @@ describe('ChatArchiveService', () => {
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
   });
 
+  it('archives unmanaged group chat history when manual replay allows all known chats', async () => {
+    const tx = transactionHarness();
+    const groupRegistryFindUnique = vi.fn(async () => null);
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: groupRegistryFindUnique
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: 'unmanaged@g.us' }));
+    const getChatMessages = vi.fn(async () => [
+      message({ id: 'unmanaged-msg', chatId: 'unmanaged@g.us', body: 'unmanaged group history' })
+    ]);
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      'unmanaged@g.us',
+      { archiveAllManagedGroups: true },
+      { limit: 25, allowUnmanagedGroupChats: true }
+    )).resolves.toMatchObject({
+      chatId: 'unmanaged@g.us',
+      fetched: 1,
+      considered: 1,
+      archived: 1,
+      skipped: 0
+    });
+    expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: 'unmanaged@g.us' } },
+      create: expect.objectContaining({
+        context: 'GROUP'
+      })
+    }));
+    expect(groupRegistryFindUnique).toHaveBeenCalled();
+  });
+
   it('prepares WhatsApp history before replaying fetched messages', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({
