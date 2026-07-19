@@ -139,6 +139,7 @@ describe('operator console', () => {
       'groups',
       'whatsapp-sessions',
       'bot-profiles',
+      'whatsapp-web',
       'scopes',
       'runtime-policy',
       'access-permissions',
