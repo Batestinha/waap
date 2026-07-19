@@ -523,7 +523,7 @@ describe('operator console container runtime catalog', () => {
     ]);
     expect(commands[0]?.env).toMatchObject({
       COMPOSE_INFRA_MODE: 'external',
-      DATABASE_URL: 'postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?schema=public',
+      DATABASE_URL: 'postgresql://wa_bot:wa_bot@wabp-whatsapp-bot-platform-postgres:5432/wa_bot?schema=public',
       WHATSAPP_SESSION_ID: 'account-a',
       RUNTIME_BINDING_ID: 'binding-a',
       BOT_PROFILE_ID: 'profile-a',
@@ -532,7 +532,7 @@ describe('operator console container runtime catalog', () => {
       WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth/sessions/account-a',
       ENABLE_WHATSAPP_RUNTIME: 'true'
     });
-    expect(commands[0]?.env?.REDIS_URL).toContain('wabp-redis');
+    expect(commands[0]?.env?.REDIS_URL).toContain('wabp-whatsapp-bot-platform-redis');
   });
 
   it('recreates profile bot containers so env file changes apply', async () => {
@@ -573,7 +573,7 @@ describe('operator console container runtime catalog', () => {
         COMPOSE_INFRA_MODE: 'external',
         WHATSAPP_SESSION_ID: 'account-a',
         RUNTIME_BINDING_ID: 'binding-a',
-        DATABASE_URL: 'postgresql://wa_bot:wa_bot@wabp-postgres:5432/wa_bot?schema=public',
+        DATABASE_URL: 'postgresql://wa_bot:wa_bot@wabp-whatsapp-bot-platform-postgres:5432/wa_bot?schema=public',
         ENABLE_WHATSAPP_RUNTIME: 'true'
       })
     });
@@ -693,7 +693,9 @@ describe('operator console container runtime catalog', () => {
       'APP_PORT=3000',
       'APP_BASE_URL=http://bot:3000',
       'PIWIGO_WABP_NETWORK=wabp-integration',
-      'WABP_BOT_NETWORK_ALIAS=wabp-bot',
+      'WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot',
+      'WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres',
+      'WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis',
       'PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config',
       ''
     ].join('\n'), 'utf8');
@@ -738,12 +740,14 @@ describe('operator console container runtime catalog', () => {
     expect(readFileSync(envPath, 'utf8')).toContain('WHATSAPP_SESSION_ID=account-a');
     expect(readFileSync(envPath, 'utf8')).toContain('RUNTIME_BINDING_ID=binding-a');
     expect(readFileSync(envPath, 'utf8')).toContain('COMPOSE_INFRA_MODE=external');
-    expect(readFileSync(envPath, 'utf8')).toContain('wabp-postgres');
-    expect(readFileSync(envPath, 'utf8')).toContain('REDIS_URL=redis://wabp-redis:6379');
+    expect(readFileSync(envPath, 'utf8')).toContain('wabp-whatsapp-bot-platform-postgres');
+    expect(readFileSync(envPath, 'utf8')).toContain('REDIS_URL=redis://wabp-whatsapp-bot-platform-redis:6379');
     expect(readFileSync(envPath, 'utf8')).toContain('APP_PORT=3210');
     expect(readFileSync(envPath, 'utf8')).toContain('ENABLE_WHATSAPP_RUNTIME=true');
     expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
-    expect(readFileSync(envPath, 'utf8')).toContain('WABP_BOT_NETWORK_ALIAS=wabp-bot');
+    expect(readFileSync(envPath, 'utf8')).toContain('WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot');
+    expect(readFileSync(envPath, 'utf8')).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
+    expect(readFileSync(envPath, 'utf8')).toContain('WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis');
     expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
     await expect(profiles.launcherState()).resolves.toMatchObject({
       profiles: expect.arrayContaining([expect.objectContaining({ envFile })]),
@@ -809,7 +813,9 @@ describe('operator console container runtime catalog', () => {
         'APP_PORT=3000',
         'APP_BASE_URL=http://localhost:3000',
         'PIWIGO_WABP_NETWORK=wabp-integration',
-        'WABP_BOT_NETWORK_ALIAS=wabp-bot',
+        'WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot',
+        'WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres',
+        'WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis',
         'PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config',
         ''
       ].join('\n'),
@@ -850,7 +856,9 @@ describe('operator console container runtime catalog', () => {
     expect(botEnv).toContain('BOT_PROFILE_ID=profile-account-a');
     expect(botEnv).toContain('ENABLE_WHATSAPP_RUNTIME=true');
     expect(botEnv).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
-    expect(botEnv).toContain('WABP_BOT_NETWORK_ALIAS=wabp-bot');
+    expect(botEnv).toContain('WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot');
+    expect(botEnv).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
+    expect(botEnv).toContain('WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis');
     expect(botEnv).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
   });
 

@@ -351,7 +351,9 @@ describe('tailscale operator-console access', () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), [
       'PIWIGO_WABP_NETWORK=wabp-integration',
-      'WABP_BOT_NETWORK_ALIAS=wabp-bot',
+      'WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot',
+      'WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres',
+      'WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis',
       'PIWIGO_WABP_CONFIG_DIR=/from-env-file',
       'TAILSCALE_AUTHKEY=tskey-shared'
     ].join('\n'), 'utf8');
@@ -380,7 +382,7 @@ describe('tailscale operator-console access', () => {
 
     expect(commandEnvs.length).toBeGreaterThan(0);
     expect(commandEnvs.every((env) => env.PIWIGO_WABP_NETWORK === 'wabp-integration')).toBe(true);
-    expect(commandEnvs.every((env) => env.WABP_BOT_NETWORK_ALIAS === 'wabp-bot')).toBe(true);
+    expect(commandEnvs.every((env) => env.WABP_BOT_NETWORK_ALIAS === 'wabp-whatsapp-bot-platform-bot')).toBe(true);
     expect(commandEnvs.every((env) => env.PIWIGO_WABP_CONFIG_DIR === '/from-process-env')).toBe(true);
     expect(commandEnvs.every((env) => env.TAILSCALE_CALENDAR_AUTHKEY === 'tskey-shared')).toBe(true);
   });

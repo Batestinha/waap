@@ -1380,17 +1380,21 @@ describe('operator console', () => {
   it('restores profile env files with live shared runtime infra instead of example placeholders', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env.docker.example'), [
-      'DATABASE_URL=postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public',
-      'REDIS_URL=redis://redis:6379',
+      'DATABASE_URL=postgresql://wa_bot:wa_bot@wabp-whatsapp-bot-platform-postgres:5432/wa_bot?schema=public',
+      'REDIS_URL=redis://wabp-whatsapp-bot-platform-redis:6379',
       'PIWIGO_WABP_NETWORK=wabp-integration',
-      'WABP_BOT_NETWORK_ALIAS=wabp-bot',
+      'WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot',
+      'WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres',
+      'WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis',
       'PIWIGO_WABP_CONFIG_DIR=/absolute/path/to/piwigo/local/config',
       'BOT_INTERNAL_ADMIN_TOKEN_FILE=/run/piwigo-wabp/wabp-bot-admin-token.txt'
     ].join('\n'), 'utf8');
     vi.stubEnv('DATABASE_URL', 'postgresql://custom_user:custom_pass@postgres:5432/custom_db?schema=public');
     vi.stubEnv('REDIS_URL', 'redis://redis:6379/2');
     vi.stubEnv('PIWIGO_WABP_NETWORK', 'wabp-integration');
-    vi.stubEnv('WABP_BOT_NETWORK_ALIAS', 'wabp-bot');
+    vi.stubEnv('WABP_BOT_NETWORK_ALIAS', 'wabp-live-bot');
+    vi.stubEnv('WABP_POSTGRES_NETWORK_ALIAS', 'wabp-live-postgres');
+    vi.stubEnv('WABP_REDIS_NETWORK_ALIAS', 'wabp-live-redis');
     vi.stubEnv('PIWIGO_WABP_CONFIG_DIR', '/srv/piwigo/piwigo-data/piwigo/local/config');
 
     const config = loadOperatorConsoleConfig({
@@ -1424,8 +1428,11 @@ describe('operator console', () => {
     const envText = readFileSync(path.join(repoRoot, '.env.bot-a'), 'utf8');
     expect(envText).toContain('PIWIGO_WABP_CONFIG_DIR=/srv/piwigo/piwigo-data/piwigo/local/config');
     expect(envText).not.toContain('/absolute/path/to/piwigo/local/config');
-    expect(envText).toContain('@wabp-postgres:5432/custom_db');
-    expect(envText).toContain('REDIS_URL=redis://wabp-redis:6379/2');
+    expect(envText).toContain('@wabp-live-postgres:5432/custom_db');
+    expect(envText).toContain('REDIS_URL=redis://wabp-live-redis:6379/2');
+    expect(envText).toContain('WABP_BOT_NETWORK_ALIAS=wabp-live-bot');
+    expect(envText).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-live-postgres');
+    expect(envText).toContain('WABP_REDIS_NETWORK_ALIAS=wabp-live-redis');
   });
 
   it('writes a browser-free user systemd service for operator console boot start', () => {

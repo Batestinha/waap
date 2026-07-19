@@ -21,7 +21,7 @@ docker compose --profile tools run --rm migrate
 docker compose up operator-console
 ```
 
-The bot runtime is published on `http://localhost:3000`, and the operator console is published on `http://localhost:3100`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the default project's Postgres and Redis through the shared Docker network aliases `wabp-postgres` and `wabp-redis`.
+The bot runtime is published on `http://localhost:3000`, and the operator console is published on `http://localhost:3100`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
 
 ## Development Runtime
 

@@ -73,10 +73,12 @@ import {
 
 const START_ON_OPERATOR_CONSOLE_BOOT_KEY = 'START_ON_OPERATOR_CONSOLE_BOOT';
 const SHARED_INFRA_COMPOSE_MODE = 'external';
+const DEFAULT_COMPOSE_PROJECT_NAME = 'whatsapp-bot-platform';
 const LOCAL_POSTGRES_HOST = 'postgres';
 const LOCAL_REDIS_HOST = 'redis';
-const SHARED_POSTGRES_HOST = 'wabp-postgres';
-const SHARED_REDIS_HOST = 'wabp-redis';
+const LEGACY_SHARED_BOT_HOST = 'wabp-bot';
+const LEGACY_SHARED_POSTGRES_HOST = 'wabp-postgres';
+const LEGACY_SHARED_REDIS_HOST = 'wabp-redis';
 const DEFAULT_LOCAL_DATABASE_URL = 'postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public';
 const DEFAULT_LOCAL_REDIS_URL = 'redis://redis:6379';
 
@@ -1648,24 +1650,52 @@ export class OperatorConsoleProfileService {
   }
 
   private sharedRuntimeInfraEnv(envMap: Record<string, string | undefined>): Record<string, string> {
-    const databaseUrl = sharedRuntimeValue(envMap.DATABASE_URL, process.env.DATABASE_URL, DEFAULT_LOCAL_DATABASE_URL);
-    const redisUrl = sharedRuntimeValue(envMap.REDIS_URL, process.env.REDIS_URL, DEFAULT_LOCAL_REDIS_URL);
+    const infraAliases = sharedNetworkAliases(envMap);
+    const defaultAliases = defaultSharedNetworkAliases(envMap);
+    const defaultSharedDatabaseUrl = rewriteUrlHost(
+      DEFAULT_LOCAL_DATABASE_URL,
+      [LOCAL_POSTGRES_HOST],
+      defaultAliases.postgres,
+      DEFAULT_LOCAL_DATABASE_URL
+    );
+    const defaultSharedRedisUrl = rewriteUrlHost(
+      DEFAULT_LOCAL_REDIS_URL,
+      [LOCAL_REDIS_HOST],
+      defaultAliases.redis,
+      DEFAULT_LOCAL_REDIS_URL
+    );
+    const databaseUrl = sharedRuntimeValue(
+      envMap.DATABASE_URL,
+      process.env.DATABASE_URL,
+      [DEFAULT_LOCAL_DATABASE_URL, defaultSharedDatabaseUrl]
+    );
+    const redisUrl = sharedRuntimeValue(
+      envMap.REDIS_URL,
+      process.env.REDIS_URL,
+      [DEFAULT_LOCAL_REDIS_URL, defaultSharedRedisUrl]
+    );
     const sharedEnv: Record<string, string> = {
       COMPOSE_INFRA_MODE: SHARED_INFRA_COMPOSE_MODE,
+      WABP_BOT_NETWORK_ALIAS: infraAliases.bot,
+      WABP_POSTGRES_NETWORK_ALIAS: infraAliases.postgres,
+      WABP_REDIS_NETWORK_ALIAS: infraAliases.redis,
       DATABASE_URL: rewriteUrlHost(
         databaseUrl,
-        LOCAL_POSTGRES_HOST,
-        SHARED_POSTGRES_HOST,
+        [LOCAL_POSTGRES_HOST, LEGACY_SHARED_POSTGRES_HOST],
+        infraAliases.postgres,
         DEFAULT_LOCAL_DATABASE_URL
       ),
       REDIS_URL: rewriteUrlHost(
         redisUrl,
-        LOCAL_REDIS_HOST,
-        SHARED_REDIS_HOST,
+        [LOCAL_REDIS_HOST, LEGACY_SHARED_REDIS_HOST],
+        infraAliases.redis,
         DEFAULT_LOCAL_REDIS_URL
       )
     };
     for (const key of SHARED_RUNTIME_DEPLOYMENT_KEYS) {
+      if (key === 'WABP_BOT_NETWORK_ALIAS' || key === 'WABP_POSTGRES_NETWORK_ALIAS' || key === 'WABP_REDIS_NETWORK_ALIAS') {
+        continue;
+      }
       const value = sharedRuntimeValue(envMap[key], process.env[key], sharedRuntimePlaceholderValue(key));
       if (value) {
         sharedEnv[key] = value;
@@ -2118,12 +2148,72 @@ function normalizeRouteMatchValue(kind: WhatsAppAccountRouteKind, value: unknown
   return matchValue;
 }
 
-function rewriteUrlHost(rawValue: string, localHost: string, sharedHost: string, fallbackValue: string): string {
+function sharedNetworkAliases(envMap: Record<string, string | undefined>): { bot: string; postgres: string; redis: string } {
+  const defaults = defaultSharedNetworkAliases(envMap);
+  return {
+    bot: configuredAliasOrDefault(
+      envMap.WABP_BOT_NETWORK_ALIAS,
+      process.env.WABP_BOT_NETWORK_ALIAS,
+      LEGACY_SHARED_BOT_HOST,
+      defaults.bot
+    ),
+    postgres: configuredAliasOrDefault(
+      envMap.WABP_POSTGRES_NETWORK_ALIAS,
+      process.env.WABP_POSTGRES_NETWORK_ALIAS,
+      LEGACY_SHARED_POSTGRES_HOST,
+      defaults.postgres
+    ),
+    redis: configuredAliasOrDefault(
+      envMap.WABP_REDIS_NETWORK_ALIAS,
+      process.env.WABP_REDIS_NETWORK_ALIAS,
+      LEGACY_SHARED_REDIS_HOST,
+      defaults.redis
+    )
+  };
+}
+
+function defaultSharedNetworkAliases(envMap: Record<string, string | undefined>): { bot: string; postgres: string; redis: string } {
+  const projectName = sharedAliasProjectName(envMap);
+  return {
+    bot: `wabp-${projectName}-bot`,
+    postgres: `wabp-${projectName}-postgres`,
+    redis: `wabp-${projectName}-redis`
+  };
+}
+
+function sharedAliasProjectName(envMap: Record<string, string | undefined>): string {
+  return safeNetworkAliasComponent(
+    envMap.COMPOSE_PROJECT_NAME?.trim()
+    || process.env.COMPOSE_PROJECT_NAME?.trim()
+    || DEFAULT_COMPOSE_PROJECT_NAME
+  );
+}
+
+function configuredAliasOrDefault(
+  configuredValue: string | undefined,
+  liveValue: string | undefined,
+  legacyValue: string,
+  defaultValue: string
+): string {
+  const value = sharedRuntimeValue(configuredValue, liveValue, [legacyValue, defaultValue]);
+  return value && value !== legacyValue ? value : defaultValue;
+}
+
+function safeNetworkAliasComponent(value: string): string {
+  return String(value || DEFAULT_COMPOSE_PROJECT_NAME)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    || DEFAULT_COMPOSE_PROJECT_NAME;
+}
+
+function rewriteUrlHost(rawValue: string, sourceHosts: readonly string[], targetHost: string, fallbackValue: string): string {
   const value = rawValue.trim() || fallbackValue;
   try {
     const url = new URL(value);
-    if (url.hostname === localHost) {
-      url.hostname = sharedHost;
+    if (sourceHosts.includes(url.hostname)) {
+      url.hostname = targetHost;
     }
     return url.toString();
   } catch {
@@ -2283,11 +2373,12 @@ function readEnvSecretFile(filePath?: string | undefined): string {
 function sharedRuntimeValue(
   configuredValue: string | undefined,
   liveValue: string | undefined,
-  placeholderValue: string
+  placeholderValue: string | readonly string[]
 ): string {
   const configured = configuredValue?.trim() ?? '';
   const live = liveValue?.trim() ?? '';
-  if (live && (!configured || configured === placeholderValue)) {
+  const placeholders = Array.isArray(placeholderValue) ? placeholderValue : [placeholderValue];
+  if (live && (!configured || placeholders.includes(configured))) {
     return live;
   }
   return configured || live;

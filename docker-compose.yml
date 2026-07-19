@@ -10,8 +10,8 @@ x-wa-bot-app: &wa-bot-app
     COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
     BOT_ENV_FILE: ${BOT_ENV_FILE:-}
     NODE_ENV: ${NODE_ENV:-production}
-    DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
-    REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+    DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}:5432/wa_bot?schema=public}"
+    REDIS_URL: "${REDIS_URL:-redis://${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}:6379}"
     WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-}
     RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:-}
     BOT_PROFILE_ID: ${BOT_PROFILE_ID:-operator-console}
@@ -35,7 +35,9 @@ x-wa-bot-app: &wa-bot-app
     APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
     OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_PUBLIC_ORIGIN:-http://localhost:3100}
     PIWIGO_WABP_NETWORK: ${PIWIGO_WABP_NETWORK:-}
-    WABP_BOT_NETWORK_ALIAS: ${WABP_BOT_NETWORK_ALIAS:-}
+    WABP_BOT_NETWORK_ALIAS: ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
+    WABP_POSTGRES_NETWORK_ALIAS: ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
+    WABP_REDIS_NETWORK_ALIAS: ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
     PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
     PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-}
     PIWIGO_GALLERY_DEFAULT_BOT_SECRET: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET:-}
@@ -85,7 +87,7 @@ services:
       default:
       wabp-integration:
         aliases:
-          - wabp-postgres
+          - ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U wa_bot -d wa_bot"]
       interval: 5s
@@ -100,7 +102,7 @@ services:
       default:
       wabp-integration:
         aliases:
-          - wabp-redis
+          - ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -124,7 +126,7 @@ services:
       default:
       wabp-integration:
         aliases:
-          - ${WABP_BOT_NETWORK_ALIAS:?WABP_BOT_NETWORK_ALIAS is required}
+          - ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
     ports:
       - "${APP_PORT:-3000}:${APP_PORT:-3000}"
     healthcheck:
@@ -143,8 +145,8 @@ services:
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
       BOT_ENV_FILE: ${BOT_ENV_FILE:-}
       NODE_ENV: ${NODE_ENV:-production}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}:5432/wa_bot?schema=public}"
+      REDIS_URL: "${REDIS_URL:-redis://${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}:6379}"
       WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-}
       RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:-}
       BOT_PROFILE_ID: ${BOT_PROFILE_ID:-operator-console}
@@ -167,7 +169,9 @@ services:
       APP_PORT: ${APP_PORT:-3000}
       APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
       PIWIGO_WABP_NETWORK: ${PIWIGO_WABP_NETWORK:-}
-      WABP_BOT_NETWORK_ALIAS: ${WABP_BOT_NETWORK_ALIAS:-}
+      WABP_BOT_NETWORK_ALIAS: ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
+      WABP_POSTGRES_NETWORK_ALIAS: ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
+      WABP_REDIS_NETWORK_ALIAS: ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
       PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
       PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-}
       PIWIGO_GALLERY_DEFAULT_BOT_SECRET: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET:-}
