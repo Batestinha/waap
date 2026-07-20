@@ -7,6 +7,13 @@ import { StatusTag } from '../../components/StatusTag';
 import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
 
 const MODE_STORAGE_KEY = 'operator-console.whatsapp-web.mode';
+const RESIZE_EPSILON_PX = 8;
+const VIEWPORT_LIMITS = {
+  minWidth: 320,
+  maxWidth: 3840,
+  minHeight: 240,
+  maxHeight: 2160
+};
 
 export function RemoteWhatsAppWeb(props: {
   surface: WhatsAppWebSurface;
@@ -19,6 +26,7 @@ export function RemoteWhatsAppWeb(props: {
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const mouseDownRef = useRef(false);
+  const lastResizeRef = useRef<{ width: number; height: number } | null>(null);
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [frame, setFrame] = useState<WhatsAppWebFrame | null>(null);
   const [streamError, setStreamError] = useState('');
@@ -35,16 +43,18 @@ export function RemoteWhatsAppWeb(props: {
     setStatus(null);
     setFrame(null);
     setStreamError('');
+    lastResizeRef.current = null;
   }, [props.whatsAppSessionId]);
 
   useEffect(() => {
-    const rect = frameBoxRef.current?.getBoundingClientRect();
+    const initialSize = viewportSizeFromElement(frameBoxRef.current);
+    lastResizeRef.current = initialSize;
     const source = new EventSource(withQueryParams('/api/v1/whatsapp-web/stream', {
       viewerId,
       whatsAppSessionId: props.whatsAppSessionId,
       surface: props.surface,
-      width: rect ? Math.round(rect.width) : undefined,
-      height: rect ? Math.round(rect.height) : undefined
+      width: initialSize?.width,
+      height: initialSize?.height
     }));
     source.addEventListener('status', (event) => updateStatus(JSON.parse((event as MessageEvent).data) as WhatsAppWebStatus));
     source.addEventListener('frame', (event) => {
@@ -64,6 +74,43 @@ export function RemoteWhatsAppWeb(props: {
       }).catch(() => undefined);
     };
   }, [props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
+
+  useEffect(() => {
+    const element = frameBoxRef.current;
+    if (!element) {
+      return;
+    }
+    let animationFrame = 0;
+    const sendResize = () => {
+      animationFrame = 0;
+      const nextSize = viewportSizeFromElement(element);
+      if (!nextSize || !viewportSizeChanged(lastResizeRef.current, nextSize)) {
+        return;
+      }
+      lastResizeRef.current = nextSize;
+      void api('/api/v1/whatsapp-web/input', {
+        method: 'POST',
+        bodyJson: { viewerId, kind: 'resize', width: nextSize.width, height: nextSize.height }
+      }).catch(() => undefined);
+    };
+    const scheduleResize = () => {
+      if (animationFrame) {
+        window.cancelAnimationFrame(animationFrame);
+      }
+      animationFrame = window.requestAnimationFrame(sendResize);
+    };
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleResize);
+    observer?.observe(element);
+    window.addEventListener('resize', scheduleResize);
+    scheduleResize();
+    return () => {
+      if (animationFrame) {
+        window.cancelAnimationFrame(animationFrame);
+      }
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleResize);
+    };
+  }, [viewerId]);
 
   useEffect(() => {
     if (mode === 'interactive') {
@@ -207,6 +254,30 @@ function randomId(): string {
   return typeof window.crypto?.randomUUID === 'function'
     ? window.crypto.randomUUID()
     : Math.random().toString(36).slice(2);
+}
+
+function viewportSizeFromElement(element: HTMLElement | null): { width: number; height: number } | null {
+  const rect = element?.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) {
+    return null;
+  }
+  return {
+    width: clamp(Math.round(rect.width), VIEWPORT_LIMITS.minWidth, VIEWPORT_LIMITS.maxWidth),
+    height: clamp(Math.round(rect.height), VIEWPORT_LIMITS.minHeight, VIEWPORT_LIMITS.maxHeight)
+  };
+}
+
+function viewportSizeChanged(
+  previous: { width: number; height: number } | null,
+  next: { width: number; height: number }
+): boolean {
+  return !previous ||
+    Math.abs(previous.width - next.width) >= RESIZE_EPSILON_PX ||
+    Math.abs(previous.height - next.height) >= RESIZE_EPSILON_PX;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
 }
 
 function postMouse(viewerId: string, event: MouseEvent<HTMLElement>, type: 'down' | 'up' | 'move'): Promise<unknown> | void {

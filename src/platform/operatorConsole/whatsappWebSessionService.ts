@@ -42,6 +42,7 @@ interface Viewer {
   viewerId: string;
   surface: WhatsAppWebSurface;
   whatsAppSessionId: string;
+  viewport: ViewportPatch;
   send: StreamSend;
 }
 
@@ -72,6 +73,8 @@ const DEFAULT_VIEWPORT = {
   width: 1280,
   height: 900
 };
+type BrowserViewport = typeof DEFAULT_VIEWPORT;
+type ViewportPatch = Partial<BrowserViewport>;
 
 const streamQuerySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
@@ -133,6 +136,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private frameSeq = 0;
   private lastError: string | null = null;
   private activeWhatsAppSessionId: string | null = null;
+  private currentViewport: BrowserViewport | null = null;
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -168,11 +172,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
     };
   }
 
-  async start(rawInput: unknown, source: WhatsAppWebSurface | 'manual' = 'manual', viewport: Partial<typeof DEFAULT_VIEWPORT> = {}): Promise<WhatsAppWebStatus> {
+  async start(rawInput: unknown, source: WhatsAppWebSurface | 'manual' = 'manual', viewport: ViewportPatch = {}): Promise<WhatsAppWebStatus> {
     const { whatsAppSessionId } = requiredSessionSchema.parse(rawInput ?? {});
     await this.switchActiveSession(whatsAppSessionId);
     if (this.browser && this.page) {
-      await this.applyViewport(viewport);
+      await this.applyViewport(this.preferredViewportForSession(whatsAppSessionId, viewport));
       return this.status();
     }
     if (this.starting) {
@@ -264,12 +268,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   async dispatchInput(rawInput: unknown): Promise<{ accepted: boolean }> {
     const input = inputBodySchema.parse(rawInput ?? {});
+    if (input.kind === 'resize') {
+      return { accepted: await this.resizeViewer(input.viewerId, viewportPatch(input.width, input.height)) };
+    }
     if (this.controllerViewerId !== input.viewerId || !this.cdp) {
       return { accepted: false };
-    }
-    if (input.kind === 'resize') {
-      await this.applyViewport(viewportPatch(input.width, input.height));
-      return { accepted: true };
     }
     if (!this.page) {
       return { accepted: false };
@@ -300,6 +303,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       viewerId: query.viewerId,
       surface: query.surface,
       whatsAppSessionId: query.whatsAppSessionId,
+      viewport: viewportPatch(query.width, query.height),
       send
     };
     this.viewers.set(query.viewerId, viewer);
@@ -315,7 +319,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.detachViewer(query.viewerId);
     });
 
-    void this.start({ whatsAppSessionId: query.whatsAppSessionId }, query.surface, viewportPatch(query.width, query.height)).catch((error) => {
+    void this.start(
+      { whatsAppSessionId: query.whatsAppSessionId },
+      query.surface,
+      this.preferredViewportForSession(query.whatsAppSessionId, viewer.viewport)
+    ).catch((error) => {
       send('error', { message: errorMessage(error) });
     });
   }
@@ -325,7 +333,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.activeWhatsAppSessionId = null;
   }
 
-  private async launchBrowser(whatsAppSessionId: string, source: WhatsAppWebSurface | 'manual', viewport: Partial<typeof DEFAULT_VIEWPORT>): Promise<void> {
+  private async launchBrowser(whatsAppSessionId: string, source: WhatsAppWebSurface | 'manual', viewport: ViewportPatch): Promise<void> {
     const profilePath = await this.profilePath(whatsAppSessionId);
     mkdirSync(profilePath, { recursive: true });
     removeStaleChromiumProfileLocks(profilePath);
@@ -355,7 +363,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.broadcastStatus();
     });
     await configureWhatsAppWebUserAgent(page, browser);
-    await this.applyViewport(viewport);
+    await this.applyViewport(this.preferredViewportForSession(whatsAppSessionId, viewport));
     await page.goto('https://web.whatsapp.com', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((error) => {
       this.lastError = errorMessage(error);
     });
@@ -456,16 +464,42 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
   }
 
-  private async applyViewport(viewport: Partial<typeof DEFAULT_VIEWPORT>): Promise<void> {
+  private async resizeViewer(viewerId: string, viewport: ViewportPatch): Promise<boolean> {
+    const viewer = this.viewers.get(viewerId);
+    if (!viewer || viewer.whatsAppSessionId !== this.activeWhatsAppSessionId) {
+      return false;
+    }
+    viewer.viewport = { ...viewer.viewport, ...viewport };
+    if (!this.page) {
+      return true;
+    }
+    await this.applyViewport(this.preferredViewportForSession(viewer.whatsAppSessionId, viewer.viewport));
+    return true;
+  }
+
+  private async applyViewport(viewport: ViewportPatch): Promise<void> {
     const page = this.page;
     if (!page) {
       return;
     }
+    const currentViewport = this.currentViewport ?? DEFAULT_VIEWPORT;
+    const nextViewport: BrowserViewport = {
+      width: viewport.width ?? currentViewport.width,
+      height: viewport.height ?? currentViewport.height
+    };
+    if (
+      this.currentViewport &&
+      nextViewport.width === this.currentViewport.width &&
+      nextViewport.height === this.currentViewport.height
+    ) {
+      return;
+    }
     await page.setViewport({
-      width: viewport.width ?? DEFAULT_VIEWPORT.width,
-      height: viewport.height ?? DEFAULT_VIEWPORT.height,
+      width: nextViewport.width,
+      height: nextViewport.height,
       deviceScaleFactor: 1
     });
+    this.currentViewport = nextViewport;
   }
 
   private detachViewer(viewerId: string): void {
@@ -483,6 +517,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const activeViewers = [...this.viewers.values()].filter((candidate) => candidate.whatsAppSessionId === viewer.whatsAppSessionId);
     if (activeViewers.length === 0) {
       void this.stop({ whatsAppSessionId: viewer.whatsAppSessionId }, 'last-viewer-left').catch(() => undefined);
+    } else {
+      void this.applyViewport(this.preferredViewportForSession(viewer.whatsAppSessionId)).catch(() => undefined);
     }
   }
 
@@ -491,6 +527,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.browser = null;
     this.page = null;
     this.cdp = null;
+    this.currentViewport = null;
     if (browser) {
       await browser.close().catch((error) => {
         this.lastError = errorMessage(error);
@@ -542,6 +579,19 @@ export class OperatorConsoleWhatsAppWebSessionService {
     if (this.activeWhatsAppSessionId !== whatsAppSessionId) {
       await this.stop({ whatsAppSessionId: this.activeWhatsAppSessionId }, 'session-switch');
     }
+  }
+
+  private preferredViewportForSession(whatsAppSessionId: string, fallback: ViewportPatch = {}): ViewportPatch {
+    const candidates = [...this.viewers.values()]
+      .filter((viewer) => viewer.whatsAppSessionId === whatsAppSessionId)
+      .map((viewer) => viewer.viewport)
+      .filter(completeViewport);
+    if (candidates.length === 0) {
+      return fallback;
+    }
+    return candidates.reduce((largest, candidate) =>
+      candidate.width * candidate.height > largest.width * largest.height ? candidate : largest
+    );
   }
 
   private async profilePath(whatsAppSessionId: string): Promise<string> {
@@ -638,8 +688,8 @@ function stringQueryValue(value: unknown): unknown {
   return Array.isArray(value) ? value[0] : value;
 }
 
-function viewportPatch(width: number | undefined, height: number | undefined): Partial<typeof DEFAULT_VIEWPORT> {
-  const patch: Partial<typeof DEFAULT_VIEWPORT> = {};
+function viewportPatch(width: number | undefined, height: number | undefined): ViewportPatch {
+  const patch: ViewportPatch = {};
   if (width !== undefined) {
     patch.width = width;
   }
@@ -647,6 +697,10 @@ function viewportPatch(width: number | undefined, height: number | undefined): P
     patch.height = height;
   }
   return patch;
+}
+
+function completeViewport(viewport: ViewportPatch): viewport is BrowserViewport {
+  return viewport.width !== undefined && viewport.height !== undefined;
 }
 
 function errorMessage(error: unknown): string {

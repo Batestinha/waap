@@ -58,6 +58,51 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       profilePath: '/app/data/wwebjs_auth/sessions/session-beta/operator-console-browser'
     });
   });
+
+  it('lets connected view-only canvases resize the browser viewport without shrinking larger surfaces', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const setViewport = vi.fn(async () => undefined);
+    const internals = service as unknown as {
+      activeWhatsAppSessionId: string | null;
+      currentViewport: { width: number; height: number } | null;
+      page: { setViewport: typeof setViewport } | null;
+      viewers: Map<string, {
+        viewerId: string;
+        surface: 'page' | 'overlay';
+        whatsAppSessionId: string;
+        viewport: { width?: number | undefined; height?: number | undefined };
+        send: ReturnType<typeof vi.fn>;
+      }>;
+    };
+    internals.activeWhatsAppSessionId = 'session-a';
+    internals.currentViewport = null;
+    internals.page = { setViewport };
+    internals.viewers.set('page-viewer', {
+      viewerId: 'page-viewer',
+      surface: 'page',
+      whatsAppSessionId: 'session-a',
+      viewport: { width: 1200, height: 700 },
+      send: vi.fn()
+    });
+    internals.viewers.set('overlay-viewer', {
+      viewerId: 'overlay-viewer',
+      surface: 'overlay',
+      whatsAppSessionId: 'session-a',
+      viewport: { width: 520, height: 480 },
+      send: vi.fn()
+    });
+
+    await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 640, height: 480 })).resolves.toEqual({ accepted: true });
+    expect(setViewport).toHaveBeenCalledWith({ width: 1200, height: 700, deviceScaleFactor: 1 });
+
+    setViewport.mockClear();
+    await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 700, height: 500 })).resolves.toEqual({ accepted: true });
+    expect(setViewport).not.toHaveBeenCalled();
+
+    await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 1300, height: 800 })).resolves.toEqual({ accepted: true });
+    expect(setViewport).toHaveBeenCalledWith({ width: 1300, height: 800, deviceScaleFactor: 1 });
+  });
 });
 
 type BotSettingRow = {
