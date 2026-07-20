@@ -474,6 +474,47 @@ describe('ChatArchiveService', () => {
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
   });
 
+  it('uses replay chat display name when archiving private chat history', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: '153176149872686@lid' }));
+    const getChatMessages = vi.fn(async () => [
+      message({
+        id: 'private-history-msg',
+        context: 'private',
+        chatId: '153176149872686@lid',
+        authorWid: '153176149872686@lid',
+        senderWid: '153176149872686@lid',
+        body: 'hello from history'
+      })
+    ]);
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      '153176149872686@lid',
+      {},
+      { limit: 25, chatDisplayName: 'Readable Contact' }
+    )).resolves.toMatchObject({
+      chatId: '153176149872686@lid',
+      fetched: 1,
+      considered: 1,
+      archived: 1,
+      skipped: 0
+    });
+    expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: '153176149872686@lid' } },
+      create: expect.objectContaining({
+        context: 'PRIVATE',
+        displayName: 'Readable Contact'
+      }),
+      update: expect.objectContaining({
+        displayName: 'Readable Contact'
+      })
+    }));
+  });
+
   it('archives unmanaged group chat history when manual replay allows all known chats', async () => {
     const tx = transactionHarness();
     const groupRegistryFindUnique = vi.fn(async () => null);

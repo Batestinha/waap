@@ -123,7 +123,7 @@ import {
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginCancellationRegistration, PluginCommandContext, PluginServiceRegistrationContext } from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
-import { replayTargetChatIds } from './chatArchiveReplayTargets';
+import { replayTargetChats } from './chatArchiveReplayTargets';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
@@ -2326,7 +2326,7 @@ function createRuntimeAdminActions(input: {
         }
         case 'chatArchive.replayNow': {
           const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
-          const chatIds = await replayTargetChatIds(input.groups, input.transport, parsed.mode, parsed.chatId, parsed.chatIds);
+          const replayTargets = await replayTargetChats(input.groups, input.transport, parsed.mode, parsed.chatId, parsed.chatIds);
           const policy = await input.runtimeConfig.chatArchivePolicy(input.config);
           const replayPolicy = parsed.mode === 'allKnownNonEmptyChats'
             ? { ...policy, archiveAllManagedGroups: true }
@@ -2339,13 +2339,16 @@ function createRuntimeAdminActions(input: {
             ...(parsed.mode === 'allKnownNonEmptyChats' ? { allowUnmanagedGroupChats: true } : {})
           };
           const results: ChatArchiveReplayResult[] = [];
-          for (const chatId of chatIds) {
+          for (const target of replayTargets) {
             try {
-              results.push(await input.chatArchive.replayChatHistoryIfEligible(input.transport, chatId, replayPolicy, options));
+              results.push(await input.chatArchive.replayChatHistoryIfEligible(input.transport, target.chatId, replayPolicy, {
+                ...options,
+                ...(target.displayName ? { chatDisplayName: target.displayName } : {})
+              }));
             } catch (error) {
-              logger.warn({ chatId, error: describeRuntimeError(error) }, 'Unable to replay chat archive history for chat');
+              logger.warn({ chatId: target.chatId, error: describeRuntimeError(error) }, 'Unable to replay chat archive history for chat');
               results.push({
-                chatId,
+                chatId: target.chatId,
                 error: errorMessage(error),
                 fetched: 0,
                 considered: 0,

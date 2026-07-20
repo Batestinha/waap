@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { replayTargetChatIds, uniqueRuntimeChatIds } from '../src/runtime/botProfile/chatArchiveReplayTargets';
+import { replayTargetChatIds, replayTargetChats, uniqueRuntimeChatIds, uniqueRuntimeChatTargets } from '../src/runtime/botProfile/chatArchiveReplayTargets';
 
 describe('chat archive replay targets', () => {
   it('uses explicit chat selections without live discovery', async () => {
@@ -59,6 +59,31 @@ describe('chat archive replay targets', () => {
     expect(groups.listGroups).not.toHaveBeenCalled();
     expect(transport.getKnownChats).toHaveBeenCalled();
     expect(transport.getKnownContacts).toHaveBeenCalled();
+  });
+
+  it('preserves display names from known chats for broad replay targets', async () => {
+    const groups = {
+      discover: vi.fn(async () => [
+        { chatId: 'group-a@g.us', displayName: 'Group A' }
+      ]),
+      listGroups: vi.fn()
+    };
+    const transport = {
+      getKnownChats: vi.fn(async () => [
+        { chatId: '153176149872686@lid', displayName: 'Readable Contact', context: 'private' },
+        { chatId: 'group-a@g.us', context: 'group' }
+      ]),
+      getKnownContacts: vi.fn(async () => [])
+    };
+
+    await expect(replayTargetChats(
+      groups as never,
+      transport as never,
+      'allKnownNonEmptyChats'
+    )).resolves.toEqual([
+      { chatId: 'group-a@g.us', displayName: 'Group A' },
+      { chatId: '153176149872686@lid', displayName: 'Readable Contact' }
+    ]);
   });
 
   it('falls back to private contacts when known chat discovery has no private chats', async () => {
@@ -147,5 +172,17 @@ describe('chat archive replay targets', () => {
 
   it('normalizes chat ids without reordering unique values', () => {
     expect(uniqueRuntimeChatIds([' a ', undefined, '', 'b', 'a'])).toEqual(['a', 'b']);
+  });
+
+  it('normalizes chat targets without losing later display names', () => {
+    expect(uniqueRuntimeChatTargets([
+      { chatId: ' alice@lid ' },
+      { chatId: 'bob@lid', displayName: 'Bob' },
+      { chatId: 'alice@lid', displayName: 'Alice' },
+      { chatId: 'bob@lid', displayName: 'Ignored Bob' }
+    ])).toEqual([
+      { chatId: 'alice@lid', displayName: 'Alice' },
+      { chatId: 'bob@lid', displayName: 'Bob' }
+    ]);
   });
 });

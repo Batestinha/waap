@@ -4,6 +4,11 @@ import type { TransportAdapter } from '../../platform/transport/transportTypes';
 
 export type ChatArchiveReplayMode = 'policy' | 'allKnownNonEmptyChats';
 
+export interface ChatArchiveReplayTarget {
+  chatId: string;
+  displayName?: string | undefined;
+}
+
 export async function replayTargetChatIds(
   groups: Pick<GroupManager, 'discover' | 'listGroups'>,
   transport: TransportAdapter,
@@ -11,9 +16,19 @@ export async function replayTargetChatIds(
   chatId?: string | undefined,
   chatIds: string[] = []
 ): Promise<string[]> {
+  return (await replayTargetChats(groups, transport, mode, chatId, chatIds)).map((target) => target.chatId);
+}
+
+export async function replayTargetChats(
+  groups: Pick<GroupManager, 'discover' | 'listGroups'>,
+  transport: TransportAdapter,
+  mode?: ChatArchiveReplayMode | undefined,
+  chatId?: string | undefined,
+  chatIds: string[] = []
+): Promise<ChatArchiveReplayTarget[]> {
   const requested = uniqueRuntimeChatIds([chatId, ...chatIds]);
   if (requested.length > 0) {
-    return requested;
+    return requested.map((requestedChatId) => ({ chatId: requestedChatId }));
   }
 
   if (mode === 'allKnownNonEmptyChats') {
@@ -23,9 +38,15 @@ export async function replayTargetChatIds(
       knownContactChatIds(transport)
     ]);
     const hasPrivateKnownChats = knownChats.some((chat) => isPrivateRuntimeChatId(chat.chatId));
-    return uniqueRuntimeChatIds([
-      ...discoveredGroups.map((group) => group.chatId),
-      ...knownChats.map((chat) => chat.chatId),
+    return uniqueRuntimeChatTargets([
+      ...discoveredGroups.map((group) => ({
+        chatId: group.chatId,
+        ...(group.displayName ? { displayName: group.displayName } : {})
+      })),
+      ...knownChats.map((chat) => ({
+        chatId: chat.chatId,
+        ...(chat.displayName ? { displayName: chat.displayName } : {})
+      })),
       ...(hasPrivateKnownChats ? [] : knownContacts)
     ]);
   }
@@ -34,11 +55,37 @@ export async function replayTargetChatIds(
   if (!listed.ok) {
     throw httpError(400, `Unable to list enrolled archive groups for filter "${listed.filter}".`);
   }
-  return uniqueRuntimeChatIds(listed.groups.map((group) => group.chatId));
+  return uniqueRuntimeChatTargets(listed.groups.map((group) => ({
+    chatId: group.chatId,
+    ...(group.displayName ? { displayName: group.displayName } : {})
+  })));
 }
 
 export function uniqueRuntimeChatIds(values: Array<string | undefined>): string[] {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
+}
+
+export function uniqueRuntimeChatTargets(values: ChatArchiveReplayTarget[]): ChatArchiveReplayTarget[] {
+  const targetsByChatId = new Map<string, ChatArchiveReplayTarget>();
+  for (const value of values) {
+    const chatId = value.chatId.trim();
+    if (!chatId) {
+      continue;
+    }
+    const displayName = cleanDisplayName(value.displayName);
+    const existing = targetsByChatId.get(chatId);
+    if (!existing) {
+      targetsByChatId.set(chatId, {
+        chatId,
+        ...(displayName ? { displayName } : {})
+      });
+      continue;
+    }
+    if (displayName && !existing.displayName) {
+      targetsByChatId.set(chatId, { ...existing, displayName });
+    }
+  }
+  return [...targetsByChatId.values()];
 }
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {
@@ -59,10 +106,14 @@ async function knownArchiveChats(transport: TransportAdapter) {
   }
 }
 
-async function knownContactChatIds(transport: TransportAdapter): Promise<string[]> {
+async function knownContactChatIds(transport: TransportAdapter): Promise<ChatArchiveReplayTarget[]> {
   try {
     return (await transport.getKnownContacts())
-      .flatMap((contact) => privateContactChatIdAliases(contact.wid));
+      .flatMap((contact) => privateContactChatIdAliases(contact.wid)
+        .map((alias) => ({
+          chatId: alias,
+          ...(contact.displayName ? { displayName: contact.displayName } : {})
+        })));
   } catch (error) {
     logger.warn({ error }, 'Unable to list known WhatsApp contacts for archive replay fallback');
     return [];
@@ -83,4 +134,9 @@ function privateContactChatIdAliases(chatId: string): string[] {
 function isPrivateRuntimeChatId(chatId: string): boolean {
   const value = chatId.trim();
   return Boolean(value) && !value.toLowerCase().endsWith('@g.us');
+}
+
+function cleanDisplayName(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
 }

@@ -187,6 +187,7 @@ export interface ChatArchiveReplayOptions {
   until?: Date | undefined;
   limit?: number | undefined;
   fromMe?: boolean | undefined;
+  chatDisplayName?: string | undefined;
   syncHistory?: boolean | undefined;
   syncWaitMs?: number | undefined;
   allowUnmanagedGroupChats?: boolean | undefined;
@@ -318,6 +319,7 @@ export class ChatArchiveService {
       }
       considered += 1;
       const result = await this.archiveMessageIfEligible(message, policy, {
+        chatDisplayName: options.chatDisplayName,
         allowUnmanagedGroupChats: options.allowUnmanagedGroupChats,
         downloadMedia: (messageId) => transport.downloadMedia(messageId)
       });
