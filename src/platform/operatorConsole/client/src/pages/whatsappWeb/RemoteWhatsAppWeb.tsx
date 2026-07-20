@@ -96,32 +96,37 @@ export function RemoteWhatsAppWeb(props: {
 
   return (
     <Space direction="vertical" size="middle" className={`whatsapp-web-remote ${props.compact ? 'compact' : ''}`}>
-      <Space wrap className="whatsapp-web-toolbar">
-        <StatusTag value={status?.state ?? 'loading'} positive={['running']} negative={['stopped', 'failed']} />
-        <Segmented
-          size="small"
-          value={mode}
-          onChange={(value) => setMode(value as WhatsAppWebControlMode)}
-          options={[
-            { value: 'view_only', icon: <Eye size={14} />, label: props.compact ? '' : 'View' },
-            { value: 'interactive', icon: <MousePointer2 size={14} />, label: props.compact ? '' : 'Interact' },
-            { value: 'locked', icon: <Lock size={14} />, label: props.compact ? '' : 'Locked' }
-          ]}
-        />
-        <Tooltip title="Start WhatsApp Web">
-          <Button size="small" icon={<Play size={14} />} disabled={Boolean(status?.running || status?.starting)} onClick={() => void run('/api/v1/whatsapp-web/start', 'WhatsApp Web started.')} />
-        </Tooltip>
-        <Tooltip title="Reload WhatsApp Web">
-          <Button size="small" icon={<RefreshCw size={14} />} disabled={!status?.running && !status?.starting} onClick={() => void run('/api/v1/whatsapp-web/reload', 'WhatsApp Web reloaded.')} />
-        </Tooltip>
-        <Tooltip title="Stop WhatsApp Web">
-          <Button size="small" icon={<Square size={14} />} disabled={!status?.running && !status?.starting} onClick={() => void run('/api/v1/whatsapp-web/stop', 'WhatsApp Web stopped.')} />
-        </Tooltip>
-        {mode === 'interactive' && status?.controllerViewerId && !controlledHere ? (
-          <Typography.Text type="secondary">Controlled by {status.interactiveSurface ?? 'another surface'}</Typography.Text>
-        ) : null}
-        {canSendInput ? <Typography.Text type="success">Input captured</Typography.Text> : null}
-      </Space>
+      <div className="whatsapp-web-toolbar">
+        <div className="whatsapp-web-toolbar-main">
+          <StatusTag value={status?.state ?? 'loading'} positive={['running']} negative={['stopped', 'failed']} />
+          <Segmented
+            className="whatsapp-web-mode-switch"
+            size="small"
+            value={mode}
+            onChange={(value) => setMode(value as WhatsAppWebControlMode)}
+            options={[
+              { value: 'view_only', icon: <Eye size={14} />, label: props.compact ? '' : 'View' },
+              { value: 'interactive', icon: <MousePointer2 size={14} />, label: props.compact ? '' : 'Interact' },
+              { value: 'locked', icon: <Lock size={14} />, label: props.compact ? '' : 'Locked' }
+            ]}
+          />
+          {mode === 'interactive' && status?.controllerViewerId && !controlledHere ? (
+            <Typography.Text type="secondary">Controlled by {status.interactiveSurface ?? 'another surface'}</Typography.Text>
+          ) : null}
+          {canSendInput ? <Typography.Text type="success">Input captured</Typography.Text> : null}
+        </div>
+        <div className="whatsapp-web-toolbar-actions" role="group" aria-label="WhatsApp Web session actions">
+          <Tooltip title="Start WhatsApp Web">
+            <Button aria-label="Start WhatsApp Web" size="small" icon={<Play size={14} />} disabled={Boolean(status?.running || status?.starting)} onClick={() => void run('/api/v1/whatsapp-web/start', 'WhatsApp Web started.')} />
+          </Tooltip>
+          <Tooltip title="Reload WhatsApp Web">
+            <Button aria-label="Reload WhatsApp Web" size="small" icon={<RefreshCw size={14} />} disabled={!status?.running && !status?.starting} onClick={() => void run('/api/v1/whatsapp-web/reload', 'WhatsApp Web reloaded.')} />
+          </Tooltip>
+          <Tooltip title="Stop WhatsApp Web">
+            <Button aria-label="Stop WhatsApp Web" size="small" icon={<Square size={14} />} disabled={!status?.running && !status?.starting} onClick={() => void run('/api/v1/whatsapp-web/stop', 'WhatsApp Web stopped.')} />
+          </Tooltip>
+        </div>
+      </div>
       {status?.lastError ? <Alert type="error" showIcon message={status.lastError} /> : null}
       {streamError ? <Alert type="warning" showIcon message={streamError} /> : null}
       <div

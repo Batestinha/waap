@@ -297,14 +297,54 @@ select {
 }
 
 .whatsapp-web-remote,
-.whatsapp-web-remote .ant-space-item {
+.whatsapp-web-remote > .ant-space-item {
   width: 100%;
   min-width: 0;
 }
 
 .whatsapp-web-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
   width: 100%;
   min-width: 0;
+}
+
+.whatsapp-web-toolbar-main,
+.whatsapp-web-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.whatsapp-web-toolbar-main {
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+}
+
+.whatsapp-web-toolbar-actions {
+  flex: 0 0 auto;
+}
+
+.whatsapp-web-mode-switch {
+  max-width: 100%;
+}
+
+.whatsapp-web-mode-switch .ant-segmented-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.whatsapp-web-remote.compact .whatsapp-web-toolbar {
+  gap: 6px;
+}
+
+.whatsapp-web-remote.compact .whatsapp-web-toolbar-main {
+  flex: 1 1 160px;
 }
 
 .whatsapp-web-frame-shell {
