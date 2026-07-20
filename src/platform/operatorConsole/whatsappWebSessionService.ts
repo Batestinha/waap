@@ -1,4 +1,5 @@
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readlinkSync, rmSync } from 'node:fs';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -314,6 +315,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private async launchBrowser(source: WhatsAppWebSurface | 'manual', viewport: Partial<typeof DEFAULT_VIEWPORT>): Promise<void> {
     const profilePath = this.profilePath();
     mkdirSync(profilePath, { recursive: true });
+    removeStaleChromiumProfileLocks(profilePath);
     const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH?.trim() || undefined;
     const browser = await puppeteer.launch({
       headless: true,
@@ -338,6 +340,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.cdp = null;
       this.broadcastStatus();
     });
+    await configureWhatsAppWebUserAgent(page, browser);
     await this.applyViewport(viewport);
     await page.goto('https://web.whatsapp.com', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((error) => {
       this.lastError = errorMessage(error);
@@ -567,6 +570,47 @@ function puppeteerArgs(): string[] {
     .filter(Boolean);
   const required = ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'];
   return [...new Set([...fromEnv, ...required])];
+}
+
+function removeStaleChromiumProfileLocks(profilePath: string): void {
+  if (chromiumProfileLockIsActive(path.join(profilePath, 'SingletonLock'))) {
+    return;
+  }
+  for (const entry of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
+    rmSync(path.join(profilePath, entry), { force: true });
+  }
+}
+
+function chromiumProfileLockIsActive(lockPath: string): boolean {
+  let target = '';
+  try {
+    target = readlinkSync(lockPath);
+  } catch {
+    return false;
+  }
+  const separator = target.lastIndexOf('-');
+  if (separator <= 0) {
+    return false;
+  }
+  const pid = Number(target.slice(separator + 1));
+  if (target.slice(0, separator) !== hostname() || !Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function configureWhatsAppWebUserAgent(page: Page, browser: Browser): Promise<void> {
+  const defaultUserAgent = await browser.userAgent();
+  const browserVersion = await browser.version();
+  const userAgent = defaultUserAgent.replace(/HeadlessChrome\/\S+/, browserVersion);
+  if (userAgent !== defaultUserAgent) {
+    await page.setUserAgent(userAgent);
+  }
 }
 
 function booleanQueryValue(value: unknown): unknown {
