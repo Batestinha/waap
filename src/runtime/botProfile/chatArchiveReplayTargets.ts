@@ -17,13 +17,16 @@ export async function replayTargetChatIds(
   }
 
   if (mode === 'allKnownNonEmptyChats') {
-    const [discoveredGroups, knownChats] = await Promise.all([
+    const [discoveredGroups, knownChats, knownContacts] = await Promise.all([
       groups.discover(transport),
-      knownArchiveChats(transport)
+      knownArchiveChats(transport),
+      knownContactChatIds(transport)
     ]);
+    const hasPrivateKnownChats = knownChats.some((chat) => isPrivateRuntimeChatId(chat.chatId));
     return uniqueRuntimeChatIds([
       ...discoveredGroups.map((group) => group.chatId),
-      ...knownChats.map((chat) => chat.chatId)
+      ...knownChats.map((chat) => chat.chatId),
+      ...(hasPrivateKnownChats ? [] : knownContacts)
     ]);
   }
 
@@ -54,4 +57,20 @@ async function knownArchiveChats(transport: TransportAdapter) {
     logger.warn({ error }, 'Unable to list known WhatsApp chats for archive replay; continuing with discovered groups');
     return [];
   }
+}
+
+async function knownContactChatIds(transport: TransportAdapter): Promise<string[]> {
+  try {
+    return (await transport.getKnownContacts())
+      .map((contact) => contact.wid)
+      .filter(isPrivateRuntimeChatId);
+  } catch (error) {
+    logger.warn({ error }, 'Unable to list known WhatsApp contacts for archive replay fallback');
+    return [];
+  }
+}
+
+function isPrivateRuntimeChatId(chatId: string): boolean {
+  const value = chatId.trim();
+  return Boolean(value) && !value.toLowerCase().endsWith('@g.us');
 }

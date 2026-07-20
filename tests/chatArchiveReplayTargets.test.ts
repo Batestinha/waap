@@ -8,7 +8,8 @@ describe('chat archive replay targets', () => {
       listGroups: vi.fn()
     };
     const transport = {
-      getKnownChats: vi.fn()
+      getKnownChats: vi.fn(),
+      getKnownContacts: vi.fn()
     };
 
     await expect(replayTargetChatIds(
@@ -20,6 +21,7 @@ describe('chat archive replay targets', () => {
     )).resolves.toEqual(['selected@g.us', 'alice@s.whatsapp.net']);
     expect(groups.discover).not.toHaveBeenCalled();
     expect(transport.getKnownChats).not.toHaveBeenCalled();
+    expect(transport.getKnownContacts).not.toHaveBeenCalled();
   });
 
   it('discovers groups and known chats for broad replay', async () => {
@@ -37,6 +39,9 @@ describe('chat archive replay targets', () => {
         { chatId: ' group-b@g.us ', context: 'group' },
         { chatId: 'bob@s.whatsapp.net', context: 'private' },
         { chatId: 'alice@s.whatsapp.net', context: 'private' }
+      ]),
+      getKnownContacts: vi.fn(async () => [
+        { wid: 'ignored-contact@s.whatsapp.net' }
       ])
     };
 
@@ -53,6 +58,37 @@ describe('chat archive replay targets', () => {
     expect(groups.discover).toHaveBeenCalledWith(transport);
     expect(groups.listGroups).not.toHaveBeenCalled();
     expect(transport.getKnownChats).toHaveBeenCalled();
+    expect(transport.getKnownContacts).toHaveBeenCalled();
+  });
+
+  it('falls back to private contacts when known chat discovery has no private chats', async () => {
+    const groups = {
+      discover: vi.fn(async () => [{ chatId: 'group-a@g.us' }]),
+      listGroups: vi.fn()
+    };
+    const transport = {
+      getKnownChats: vi.fn(async () => [
+        { chatId: 'group-a@g.us', context: 'group' },
+        { chatId: 'group-b@g.us', context: 'group' }
+      ]),
+      getKnownContacts: vi.fn(async () => [
+        { wid: 'alice@s.whatsapp.net' },
+        { wid: 'group-b@g.us' },
+        { wid: 'bob@s.whatsapp.net' },
+        { wid: 'alice@s.whatsapp.net' }
+      ])
+    };
+
+    await expect(replayTargetChatIds(
+      groups as never,
+      transport as never,
+      'allKnownNonEmptyChats'
+    )).resolves.toEqual([
+      'group-a@g.us',
+      'group-b@g.us',
+      'alice@s.whatsapp.net',
+      'bob@s.whatsapp.net'
+    ]);
   });
 
   it('continues broad replay with discovered groups when known chat discovery fails', async () => {
@@ -63,7 +99,8 @@ describe('chat archive replay targets', () => {
     const transport = {
       getKnownChats: vi.fn(async () => {
         throw new Error('web unavailable');
-      })
+      }),
+      getKnownContacts: vi.fn(async () => [])
     };
 
     await expect(replayTargetChatIds(
@@ -82,13 +119,15 @@ describe('chat archive replay targets', () => {
       }))
     };
     const transport = {
-      getKnownChats: vi.fn(async () => [{ chatId: 'alice@s.whatsapp.net', context: 'private' }])
+      getKnownChats: vi.fn(async () => [{ chatId: 'alice@s.whatsapp.net', context: 'private' }]),
+      getKnownContacts: vi.fn(async () => [{ wid: 'alice@s.whatsapp.net' }])
     };
 
     await expect(replayTargetChatIds(groups as never, transport as never, 'policy')).resolves.toEqual(['enrolled@g.us']);
     expect(groups.listGroups).toHaveBeenCalledWith('ENROLLED');
     expect(groups.discover).not.toHaveBeenCalled();
     expect(transport.getKnownChats).not.toHaveBeenCalled();
+    expect(transport.getKnownContacts).not.toHaveBeenCalled();
   });
 
   it('reports list failures as operator-facing bad requests', async () => {

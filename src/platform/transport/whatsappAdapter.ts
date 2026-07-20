@@ -828,6 +828,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async getKnownGroups(): Promise<KnownGroup[]> {
+    await this.waitForReady('getKnownGroups');
     const chats = await this.requireClient().getChats();
     return chats
       .filter((chat) => Boolean(chat.isGroup))
@@ -847,6 +848,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async getKnownChats(): Promise<KnownChat[]> {
+    await this.waitForReady('getKnownChats');
     const chats = await this.requireClient().getChats();
     return chats
       .map((chat) => {
@@ -1078,6 +1080,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
+    await this.waitForReady('getChatMessages');
     const chat = await this.requireClient().getChatById(chatId);
     if (typeof chat?.fetchMessages !== 'function') {
       throw new Error('Transport method not supported by current whatsapp-web.js Chat: fetchMessages');
@@ -1484,6 +1487,31 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error('WhatsApp client has not been started');
     }
     return this.client;
+  }
+
+  private async waitForReady(operation: string): Promise<void> {
+    if (this.readyDelivered) {
+      return;
+    }
+    const deadline = Date.now() + 30_000;
+    while (!this.readyDelivered && Date.now() < deadline) {
+      if (this.readyDeliveryInFlight) {
+        await this.readyDeliveryInFlight;
+        if (this.readyDelivered) {
+          return;
+        }
+      }
+      const wid = this.client?.info?.wid;
+      const serialized = wid?._serialized ?? (wid?.user ? `${wid.user}@c.us` : '');
+      if (serialized) {
+        await this.emitReadyOnce('client-info-fallback');
+        if (this.readyDelivered) {
+          return;
+        }
+      }
+      await sleep(250);
+    }
+    throw new Error(`WhatsApp Web transport is not ready for ${operation}.`);
   }
 
   private recordRawError(
