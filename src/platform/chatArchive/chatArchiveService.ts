@@ -13,6 +13,7 @@ export type ChatArchiveSkipReason =
   | 'bot-message'
   | 'command-message'
   | 'undecoded-placeholder'
+  | 'system-message'
   | 'community-root-group'
   | 'unmanaged-group'
   | 'unbound-scope';
@@ -232,6 +233,9 @@ export class ChatArchiveService {
     policy: ChatArchivePolicy = {},
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveEligibleWriteResult> {
+    if (isNonArchivableSystemMessage(message)) {
+      return skipped(message, 'system-message');
+    }
     if (isTransportUndecodedPlaceholder(message)) {
       return skipped(message, 'undecoded-placeholder');
     }
@@ -353,6 +357,9 @@ export class ChatArchiveService {
     message: NormalizedMessage,
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveWriteResult> {
+    if (isNonArchivableSystemMessage(message)) {
+      return skipped(message, 'system-message');
+    }
     if (isTransportUndecodedPlaceholder(message)) {
       return skipped(message, 'undecoded-placeholder');
     }
@@ -1748,6 +1755,10 @@ function messageTypeLabel(type: string): string {
     case 'template_button_reply': return 'template button response';
     default: return type.replace(/_/g, ' ');
   }
+}
+
+function isNonArchivableSystemMessage(message: NormalizedMessage): boolean {
+  return message.type.trim().toLowerCase() === 'e2e_notification';
 }
 
 function normalizeBodyText(value: string): string {

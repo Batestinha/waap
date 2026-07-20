@@ -32,6 +32,15 @@ describe('ChatArchiveService', () => {
       { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
     ))
       .resolves.toMatchObject({ archived: false, reason: 'undecoded-placeholder' });
+    await expect(service.archiveMessageIfEligible(
+      message({
+        type: 'e2e_notification',
+        body: '',
+        displayText: '[e2e notification]'
+      }),
+      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
+    ))
+      .resolves.toMatchObject({ archived: false, reason: 'system-message' });
 
     const unmanagedService = new ChatArchiveService({
       groupRegistry: {
@@ -434,6 +443,7 @@ describe('ChatArchiveService', () => {
       message({ id: 'old-msg', body: 'old', timestamp: new Date('2026-06-11T09:00:00.000Z') }),
       message({ id: 'recent-msg', body: 'recent archive', timestamp: new Date('2026-06-12T09:30:00.000Z') }),
       message({ id: 'command-msg', body: '/skip', timestamp: new Date('2026-06-12T09:45:00.000Z') }),
+      message({ id: 'e2e-msg', type: 'e2e_notification', body: '', displayText: '[e2e notification]', timestamp: new Date('2026-06-12T09:45:30.000Z') }),
       message({ id: 'placeholder-msg', body: '[text]', displayText: '[text]', timestamp: new Date('2026-06-12T09:46:00.000Z') }),
       message({ id: 'other-chat-msg', chatId: 'other@g.us', body: 'other', timestamp: new Date('2026-06-12T09:50:00.000Z') })
     ]);
@@ -450,11 +460,11 @@ describe('ChatArchiveService', () => {
       }
     )).resolves.toMatchObject({
       chatId: 'group@g.us',
-      fetched: 5,
-      considered: 3,
+      fetched: 6,
+      considered: 4,
       archived: 1,
-      skipped: 2,
-      skippedReasons: { 'command-message': 1, 'undecoded-placeholder': 1 }
+      skipped: 3,
+      skippedReasons: { 'command-message': 1, 'system-message': 1, 'undecoded-placeholder': 1 }
     });
     expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
       syncHistory: undefined,
