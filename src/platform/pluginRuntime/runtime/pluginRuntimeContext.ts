@@ -35,9 +35,11 @@ import type {
 import type { PluginAction } from './pluginActionTypes';
 import type {
   AssistantChatSurface,
+  AssistantAmbientConversationContext,
   AssistantConversationContext,
   AssistantInvocationKind,
   AssistantPlatformContext,
+  ResolveAssistantAmbientConversationInput,
   AssistantRunRegistry,
   AssistantTool
 } from '../../nlAssistant';
@@ -183,6 +185,9 @@ export interface PluginRuntimeContext {
     actor: MessageActor;
     question: string;
   }): Promise<AssistantConversationContext | undefined>;
+  resolveAssistantAmbientConversation?(
+    input: ResolveAssistantAmbientConversationInput
+  ): Promise<AssistantAmbientConversationContext | undefined>;
   rememberAssistantQuoteThreadMessage?(input: {
     scopeId: string;
     message: NormalizedMessage;

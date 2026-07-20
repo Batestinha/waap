@@ -1,4 +1,5 @@
 export * from './assistant';
+export * from './ambientContext';
 export * from './audit';
 export * from './cancellation';
 export * from './config';

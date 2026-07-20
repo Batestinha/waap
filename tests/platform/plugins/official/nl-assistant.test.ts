@@ -23,6 +23,7 @@ import {
   OpenAiAssistantModel,
   OpenRouterAssistantModel,
   AssistantRunRegistry,
+  MemoryAssistantAmbientContextStore,
   MemoryAssistantThreadStore,
   buildAssistantContext,
   commandInventoryForAssistant,
@@ -69,6 +70,12 @@ describe('official.nl-assistant', () => {
       model: {
         provider: 'deterministic',
         reasoningEffort: 'medium'
+      },
+      ambientContext: {
+        enabled: false,
+        maxMessages: 12,
+        lookbackMinutes: 20,
+        maxMessageCharacters: 500
       },
       quota: {
         enabled: true,
@@ -148,6 +155,105 @@ describe('official.nl-assistant', () => {
         })
       })
     }));
+  });
+
+  it('omits ambient group context unless the scoped setting enables it', async () => {
+    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
+    const resolveAssistantAmbientConversation = vi.fn(async () => ({
+      source: 'recent_group_messages' as const,
+      relevancePolicy: 'candidate_only' as const,
+      window: { maxMessages: 1, lookbackMinutes: 20 },
+      messages: []
+    }));
+    const enabled = createAssistantHooks({
+      ...assistantRuntime({ enabled: true }),
+      resolveAssistantAmbientConversation
+    }, { model });
+
+    await enabled.onMessage?.(messageEvent({
+      id: 'prompt-1',
+      body: '@bot what are we deciding?',
+      mentionedWids: ['bot@mock']
+    }));
+
+    expect(resolveAssistantAmbientConversation).not.toHaveBeenCalled();
+    expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
+      context: expect.not.objectContaining({
+        ambientConversation: expect.anything()
+      })
+    }));
+  });
+
+  it('passes bounded ambient group messages as candidate-only context when enabled', async () => {
+    const model = fakeModel({ kind: 'final', text: 'ambient answer' });
+    const ambientStore = new MemoryAssistantAmbientContextStore();
+    ambientStore.remember(normalizedMessage({
+      id: 'old-1',
+      body: 'old message outside the lookback',
+      timestamp: new Date('2026-06-12T11:30:00Z')
+    }));
+    ambientStore.remember(normalizedMessage({
+      id: 'command-1',
+      body: '/mod set links audit',
+      timestamp: new Date('2026-06-12T11:57:00Z')
+    }));
+    ambientStore.remember(normalizedMessage({
+      id: 'ambient-1',
+      body: 'Alice prefers Saturday',
+      timestamp: new Date('2026-06-12T11:58:00Z')
+    }));
+    ambientStore.remember(normalizedMessage({
+      id: 'ambient-2',
+      body: 'Bob prefers Sunday with a longer explanation',
+      timestamp: new Date('2026-06-12T11:59:00Z')
+    }));
+    ambientStore.remember(normalizedMessage({
+      id: 'other-chat-1',
+      chatId: 'other@g.us',
+      body: 'other group context',
+      timestamp: new Date('2026-06-12T11:59:30Z')
+    }));
+    ambientStore.remember(normalizedMessage({
+      id: 'prompt-1',
+      body: '@bot which day seems better?',
+      mentionedWids: ['bot@mock'],
+      timestamp: new Date('2026-06-12T12:00:00Z')
+    }));
+    const enabled = createAssistantHooks({
+      ...assistantRuntime({
+        enabled: true,
+        ambientContext: {
+          enabled: true,
+          maxMessages: 2,
+          lookbackMinutes: 20,
+          maxMessageCharacters: 24
+        }
+      }),
+      resolveAssistantAmbientConversation: (input) => Promise.resolve(ambientStore.resolve(input))
+    }, { model });
+
+    await enabled.onMessage?.(messageEvent({
+      id: 'prompt-1',
+      body: '@bot which day seems better?',
+      mentionedWids: ['bot@mock']
+    }));
+
+    const context = (model.decide as ReturnType<typeof vi.fn>).mock.calls[0]?.[0].context;
+    expect(context.ambientConversation).toMatchObject({
+      source: 'recent_group_messages',
+      relevancePolicy: 'candidate_only',
+      window: {
+        maxMessages: 2,
+        lookbackMinutes: 20
+      }
+    });
+    expect(context.ambientConversation.messages.map((message: { waMsgId: string }) => message.waMsgId))
+      .toEqual(['ambient-1', 'ambient-2']);
+    expect(context.ambientConversation.messages[1].text.length).toBeLessThanOrEqual(24);
+    expect(context.ambientConversation.messages[0]).toMatchObject({
+      role: 'other',
+      source: 'ambient_context_store'
+    });
   });
 
   it('executes known command tools from mentions without confirmation', async () => {
@@ -589,6 +695,95 @@ describe('official.nl-assistant', () => {
         }
       })
     }));
+  });
+
+  it('keeps quote-thread context separate from ambient group context', async () => {
+    const model = fakeModel({ kind: 'final', text: 'thread and ambient answer' });
+    const threadStore = new MemoryAssistantThreadStore(365 * 24 * 60 * 60);
+    const ambientStore = new MemoryAssistantAmbientContextStore();
+    const actor: MessageActor = { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false };
+    const original = normalizedMessage({
+      id: 'user-1',
+      chatId: 'group@g.us',
+      senderWid: 'admin@c.us',
+      authorWid: 'admin@c.us',
+      body: 'Should we use observe mode?',
+      displayText: 'Should we use observe mode?',
+      timestamp: new Date('2026-06-12T12:00:00Z')
+    });
+    const assistantReply = normalizedMessage({
+      id: 'assistant-1',
+      chatId: 'group@g.us',
+      senderWid: 'bot@mock',
+      authorWid: 'bot@mock',
+      fromMe: true,
+      body: 'Observe mode is the cautious first step.',
+      displayText: 'Observe mode is the cautious first step.',
+      quotedMsgId: 'user-1',
+      timestamp: new Date('2026-06-12T12:00:10Z')
+    });
+    await threadStore.remember({
+      scopeId: 'scope-1',
+      message: original,
+      role: 'user',
+      actor,
+      text: original.body,
+      source: 'group:mention',
+      invocation: 'mention',
+      chatSurface: 'group'
+    });
+    await threadStore.remember({ scopeId: 'scope-1', message: assistantReply, role: 'assistant', text: assistantReply.body, source: 'self_message' });
+    ambientStore.remember(normalizedMessage({
+      id: 'ambient-1',
+      body: 'The group also mentioned Sunday timing.',
+      timestamp: new Date('2026-06-12T11:59:30Z')
+    }));
+    const runtime = {
+      ...assistantRuntime({
+        enabled: true,
+        ambientContext: {
+          enabled: true,
+          maxMessages: 5,
+          lookbackMinutes: 30,
+          maxMessageCharacters: 200
+        }
+      }),
+      resolveAssistantQuoteThread: (input: {
+        scopeId: string;
+        message: NormalizedMessage;
+        actor: MessageActor;
+        question: string;
+      }) => resolveAssistantQuoteThread({ ...input, store: threadStore }),
+      resolveAssistantAmbientConversation: (input: Parameters<MemoryAssistantAmbientContextStore['resolve']>[0]) =>
+        Promise.resolve(ambientStore.resolve(input)),
+      rememberAssistantQuoteThreadMessage: async (input: Parameters<MemoryAssistantThreadStore['remember']>[0]) => {
+        await threadStore.remember(input);
+      }
+    };
+    const enabled = createAssistantHooks(runtime, { model });
+
+    await enabled.onMessage?.(messageEvent({
+      id: 'user-2',
+      body: 'what was your recommendation?',
+      mentionedWids: [],
+      quotedMsgId: 'assistant-1',
+      isQuoteReplyToBot: true
+    }));
+
+    const context = (model.decide as ReturnType<typeof vi.fn>).mock.calls[0]?.[0].context;
+    expect(context.conversation).toMatchObject({
+      source: 'quote_thread',
+      messages: expect.arrayContaining([
+        expect.objectContaining({ waMsgId: 'user-1' }),
+        expect.objectContaining({ waMsgId: 'assistant-1' }),
+        expect.objectContaining({ waMsgId: 'user-2' })
+      ])
+    });
+    expect(context.ambientConversation).toMatchObject({
+      source: 'recent_group_messages',
+      relevancePolicy: 'candidate_only',
+      messages: [expect.objectContaining({ waMsgId: 'ambient-1' })]
+    });
   });
 
   it('branches from the quoted assistant message instead of the latest thread message', async () => {
@@ -1632,6 +1827,8 @@ describe('official.nl-assistant', () => {
       role: 'developer',
       content: expect.stringContaining('never stop mid-sentence')
     });
+    expect(input[0]?.content).toEqual(expect.stringContaining('context.ambientConversation contains recent group messages supplied as candidate background only'));
+    expect(input[0]?.content).toEqual(expect.stringContaining('Before using context.ambientConversation, assess whether it is relevant to the latest question'));
     const userPayload = JSON.parse(String(input[1]?.content)) as Record<string, unknown>;
     expect(userPayload.context).toMatchObject({
       responseLocale

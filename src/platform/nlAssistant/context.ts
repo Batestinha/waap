@@ -35,6 +35,7 @@ export interface AssistantContext {
   };
   message?: AssistantMessageSummary | undefined;
   conversation?: AssistantConversationContext | undefined;
+  ambientConversation?: AssistantAmbientConversationContext | undefined;
   responseLocale?: AssistantResponseLocale | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   platform?: AssistantPlatformContext | undefined;
@@ -50,6 +51,16 @@ export interface AssistantConversationContext {
   missingQuotedMessageId?: string | undefined;
 }
 
+export interface AssistantAmbientConversationContext {
+  source: 'recent_group_messages';
+  relevancePolicy: 'candidate_only';
+  window: {
+    maxMessages: number;
+    lookbackMinutes: number;
+  };
+  messages: AssistantConversationMessage[];
+}
+
 export interface AssistantConversationMessage {
   role: 'user' | 'assistant' | 'other';
   waMsgId: string;
@@ -60,7 +71,7 @@ export interface AssistantConversationMessage {
   timestamp: string;
   type: string;
   text: string;
-  source: 'current_message' | 'transport' | 'assistant_thread_store';
+  source: 'current_message' | 'transport' | 'assistant_thread_store' | 'ambient_context_store';
 }
 
 export interface AssistantResponseLocale {
@@ -144,6 +155,7 @@ export async function buildAssistantContext(input: {
   platform?: AssistantPlatformContext | undefined;
   message?: NormalizedMessage | undefined;
   conversation?: AssistantConversationContext | undefined;
+  ambientConversation?: AssistantAmbientConversationContext | undefined;
   botWid?: string | undefined;
   botWids?: string[] | undefined;
   isQuoteReplyToBot?: boolean | undefined;
@@ -176,6 +188,7 @@ export async function buildAssistantContext(input: {
     },
     ...(input.message ? { message: summarizeMessage(input.message, input.botWid, input.botWids, input.isQuoteReplyToBot) } : {}),
     ...(input.conversation ? { conversation: input.conversation } : {}),
+    ...(input.ambientConversation ? { ambientConversation: input.ambientConversation } : {}),
     ...(input.responseLocale ? { responseLocale: summarizeResponseLocale(input.responseLocale) } : {}),
     ...(input.botCapabilities ? { botCapabilities: input.botCapabilities } : {}),
     ...(input.platform ? { platform: input.platform } : {}),

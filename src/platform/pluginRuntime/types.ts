@@ -29,9 +29,11 @@ import type { PluginDatabaseRegistry } from './runtime/pluginDatabase';
 import type { PluginCommunityOperations } from './runtime/pluginCommunityOperations';
 import type {
   AssistantChatSurface,
+  AssistantAmbientConversationContext,
   AssistantConversationContext,
   AssistantInvocationKind,
   AssistantPlatformContext,
+  ResolveAssistantAmbientConversationInput,
   AssistantRunRegistry,
   AssistantTool
 } from '../nlAssistant';
@@ -149,6 +151,9 @@ export interface PluginCommandContext {
     actor: MessageActor;
     question: string;
   }): Promise<AssistantConversationContext | undefined>;
+  resolveAssistantAmbientConversation?(
+    input: ResolveAssistantAmbientConversationInput
+  ): Promise<AssistantAmbientConversationContext | undefined>;
   rememberAssistantQuoteThreadMessage?(input: {
     scopeId: string;
     message: NormalizedMessage;

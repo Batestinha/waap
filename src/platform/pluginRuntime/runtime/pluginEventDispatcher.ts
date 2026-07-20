@@ -80,6 +80,9 @@ export interface PluginEventDispatcherDeps {
     actor: MessageActor;
     question: string;
   }) => Promise<AssistantConversationContext | undefined>) | undefined;
+  resolveAssistantAmbientConversation?: NonNullable<
+    PluginRuntimeContext['resolveAssistantAmbientConversation']
+  > | undefined;
   rememberAssistantQuoteThreadMessage?: ((input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -506,6 +509,7 @@ export class PluginEventDispatcher {
       ...(this.deps.assistantTools ? { assistantTools: this.deps.assistantTools } : {}),
       ...(this.deps.assistantRunRegistry ? { assistantRunRegistry: this.deps.assistantRunRegistry } : {}),
       ...(this.deps.resolveAssistantQuoteThread ? { resolveAssistantQuoteThread: this.deps.resolveAssistantQuoteThread } : {}),
+      ...(this.deps.resolveAssistantAmbientConversation ? { resolveAssistantAmbientConversation: this.deps.resolveAssistantAmbientConversation } : {}),
       ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
       ...(this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
       configFor: async (scopeId: string, actorWid?: string | undefined) =>

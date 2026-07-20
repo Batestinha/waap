@@ -58,13 +58,17 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('model.reasoningEffort', 'Reasoning effort', 'Reasoning effort hint for providers that support it.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),
   control('model.endpoint', 'Endpoint', 'Optional provider endpoint override. Leave empty to use the built-in provider endpoint.', 100, { type: 'string', format: 'url' }, { widget: 'url' }),
   control('maxQuestionLength', 'Max question length', 'Maximum accepted question length.', 110, { type: 'number', unit: 'items', min: 1, max: 4000 }, { widget: 'number' }),
-  control('quota.enabled', 'Quota enabled', 'Enable assistant quota enforcement and usage metering for external model providers.', 120, { type: 'boolean' }, { widget: 'toggle' }),
-  control('quota.mode', 'Quota mode', 'Choose whether external-provider quota breaches block requests or only write audit records.', 130, { type: 'enum', enum: optionValues(['enforce', 'audit']) }, { widget: 'segmented' }),
-  control('quota.accountDailyLimit', 'Account daily limit', 'Daily external-provider assistant requests per account.', 140, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
-  control('quota.accountMonthlyLimit', 'Account monthly limit', 'Monthly external-provider assistant requests per account.', 150, { type: 'number', unit: 'items', min: 0, max: 10000000 }, { widget: 'number' }),
-  control('quota.scopeDailyLimit', 'Scope daily limit', 'Daily external-provider assistant requests per scope. Empty disables the shared scope cap.', 160, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
-  control('audit.storeQuestionText', 'Store question text', 'Store assistant question text for audit. This has privacy impact.', 170, { type: 'boolean' }, { widget: 'toggle' }),
-  control('failure.text', 'Failure text', 'Message sent when the assistant provider or runtime call fails. Leave blank for the localized default.', 180, { type: 'string', max: 1000 }, {
+  control('ambientContext.enabled', 'Ambient context', 'Include recent group messages as optional candidate context when the assistant is prompted.', 120, { type: 'boolean' }, { widget: 'toggle' }),
+  control('ambientContext.maxMessages', 'Ambient messages', 'Maximum recent group messages supplied as optional assistant context.', 130, { type: 'number', unit: 'items', min: 0, max: 50 }, { widget: 'number' }),
+  control('ambientContext.lookbackMinutes', 'Ambient lookback', 'Only include recent group messages within this many minutes.', 140, { type: 'number', unit: 'minutes', min: 1, max: 1440 }, { widget: 'number' }),
+  control('ambientContext.maxMessageCharacters', 'Ambient message length', 'Maximum characters retained from each ambient group message.', 150, { type: 'number', unit: 'items', min: 1, max: 1000 }, { widget: 'number' }),
+  control('quota.enabled', 'Quota enabled', 'Enable assistant quota enforcement and usage metering for external model providers.', 160, { type: 'boolean' }, { widget: 'toggle' }),
+  control('quota.mode', 'Quota mode', 'Choose whether external-provider quota breaches block requests or only write audit records.', 170, { type: 'enum', enum: optionValues(['enforce', 'audit']) }, { widget: 'segmented' }),
+  control('quota.accountDailyLimit', 'Account daily limit', 'Daily external-provider assistant requests per account.', 180, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
+  control('quota.accountMonthlyLimit', 'Account monthly limit', 'Monthly external-provider assistant requests per account.', 190, { type: 'number', unit: 'items', min: 0, max: 10000000 }, { widget: 'number' }),
+  control('quota.scopeDailyLimit', 'Scope daily limit', 'Daily external-provider assistant requests per scope. Empty disables the shared scope cap.', 200, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
+  control('audit.storeQuestionText', 'Store question text', 'Store assistant question text for audit. This has privacy impact.', 210, { type: 'boolean' }, { widget: 'toggle' }),
+  control('failure.text', 'Failure text', 'Message sent when the assistant provider or runtime call fails. Leave blank for the localized default.', 220, { type: 'string', max: 1000 }, {
     widget: 'text',
     placeholder: 'I could not complete that assistant request. Please try again later.'
   })

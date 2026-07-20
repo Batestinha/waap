@@ -98,6 +98,7 @@ import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
 import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
 import {
   AssistantRunRegistry,
+  MemoryAssistantAmbientContextStore,
   PrismaAssistantThreadStore,
   parseAssistantConfig,
   rememberOutboundAssistantThreadMessage,
@@ -293,6 +294,7 @@ async function main(): Promise<void> {
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const assistantThreadStore = new PrismaAssistantThreadStore(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+  const assistantAmbientStore = new MemoryAssistantAmbientContextStore();
   await assistantThreadStore.deleteExpired().catch((error) => {
     logger.warn({ error }, 'Unable to delete expired assistant thread graph rows');
     return 0;
@@ -307,6 +309,8 @@ async function main(): Promise<void> {
     ...input,
     store: assistantThreadStore
   });
+  const resolveAssistantAmbientConversationForRuntime = (input: Parameters<MemoryAssistantAmbientContextStore['resolve']>[0]) =>
+    Promise.resolve(assistantAmbientStore.resolve(input));
   const rememberAssistantQuoteThreadMessageForRuntime = async (input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -446,6 +450,7 @@ async function main(): Promise<void> {
     assistantTools,
     assistantRunRegistry,
     resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
+    resolveAssistantAmbientConversation: resolveAssistantAmbientConversationForRuntime,
     rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
     sendAssistantStatusText: async (status) => {
       await transport.sendText(status.chatId, status.text, {
@@ -1804,6 +1809,7 @@ async function main(): Promise<void> {
               })
             : false;
           const botWids = currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined);
+          assistantAmbientStore.remember(actorMessage);
           await pluginEventDispatcher.dispatchMessage({
             message: actorMessage,
             actorWid: actorMessage.senderWid,

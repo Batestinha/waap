@@ -22,8 +22,10 @@ import {
   type AssistantPlane,
   type AssistantPlatformContext,
   type AssistantConversationContext,
+  type AssistantAmbientConversationContext,
   type AssistantInvocationKind,
   type AssistantQuotaStore,
+  type ResolveAssistantAmbientConversationInput,
   type AssistantTool,
   type AssistantToolContext,
   type AssistantThreadRole
@@ -73,6 +75,9 @@ export interface AssistantConversationRuntime {
     actor: MessageActor;
     question: string;
   }) => Promise<AssistantConversationContext | undefined>) | undefined;
+  resolveAmbientConversation?: ((
+    input: ResolveAssistantAmbientConversationInput
+  ) => Promise<AssistantAmbientConversationContext | undefined>) | undefined;
   rememberQuoteThreadMessage?: ((input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -196,6 +201,8 @@ async function askAssistantWithSignal(
       })
     : undefined;
   throwIfAborted(signal);
+  const ambientConversation = await resolveAmbientConversation(input, assistantConfig);
+  throwIfAborted(signal);
   const commandInventory = await commandInventoryForAssistant({
     commands: input.runtime.commandInventory?.() ?? [],
     plane: input.plane,
@@ -229,6 +236,7 @@ async function askAssistantWithSignal(
     commandInventory,
     message: input.message,
     ...(quoteThread ? { conversation: quoteThread } : {}),
+    ...(ambientConversation ? { ambientConversation } : {}),
     ...(input.botWid ? { botWid: input.botWid } : {}),
     ...(input.botWids ? { botWids: input.botWids } : {}),
     ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
@@ -361,6 +369,39 @@ async function askAssistantWithSignal(
 
 function assistantResultShouldReply(result: AssistantRunResult): boolean {
   return result.kind !== 'pending_approval' && result.kind !== 'tool_response_dispatched';
+}
+
+async function resolveAmbientConversation(
+  input: AssistantConversationInput,
+  config: AssistantConfig
+): Promise<AssistantAmbientConversationContext | undefined> {
+  if (
+    input.plane !== 'managed_group' ||
+    input.chatSurface !== 'group' ||
+    !config.ambientContext.enabled ||
+    config.ambientContext.maxMessages <= 0 ||
+    !input.runtime.resolveAmbientConversation
+  ) {
+    return undefined;
+  }
+  try {
+    return await input.runtime.resolveAmbientConversation({
+      scopeId: input.scopeId,
+      message: input.message,
+      maxMessages: config.ambientContext.maxMessages,
+      lookbackMinutes: config.ambientContext.lookbackMinutes,
+      maxMessageCharacters: config.ambientContext.maxMessageCharacters,
+      now: input.now ?? input.message.timestamp
+    });
+  } catch (error) {
+    logger.warn({
+      error,
+      pluginId,
+      scopeId: input.scopeId,
+      messageId: input.message.id
+    }, 'Assistant ambient context resolution failed');
+    return undefined;
+  }
 }
 
 function actorWids(actor: MessageActor): string[] {
