@@ -16,6 +16,8 @@ export type PrivateProbeId =
   | 'message.quote.inspect'
   | 'message.private.send'
   | 'chat.historySync.request'
+  | 'chat.list.read'
+  | 'chat.messages.read'
   | 'metadata.chatModel.read'
   | 'metadata.groupCollection.read'
   | 'community.linkedGroups.list'
@@ -111,6 +113,13 @@ export interface PrivateProbePollVote {
   interactedAt?: string | undefined;
 }
 
+export interface PrivateProbeKnownChat {
+  chatId: string;
+  displayName?: string | undefined;
+  isGroup: boolean;
+  lastMessageTimestamp?: number | undefined;
+}
+
 export interface SerializedPrivateProbeError {
   name?: string | undefined;
   message?: string | undefined;
@@ -192,6 +201,18 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'read-only',
     modules: ['WAWebWidFactory', 'WAWebCollections', 'WAWebSendNonMessageDataRequest'],
     fallback: 'Use already-loaded WhatsApp Web chat messages when peer history sync is unavailable.'
+  },
+  {
+    id: 'chat.list.read',
+    risk: 'read-only',
+    modules: ['WAWebCollections.Chat'],
+    fallback: 'Use whatsapp-web.js Client.getChats when direct ChatStore listing is unavailable.'
+  },
+  {
+    id: 'chat.messages.read',
+    risk: 'read-only',
+    modules: ['WAWebCollections.Chat', 'WAWebChatLoadMessages', 'WWebJS.getMessageModel'],
+    fallback: 'Use whatsapp-web.js Chat.fetchMessages when direct ChatStore message readback is unavailable.'
   },
   {
     id: 'metadata.chatModel.read',
@@ -563,6 +584,21 @@ export async function runPrivateProbeInPage(
           ['WAWebCollections', []],
           ['WAWebSendNonMessageDataRequest', ['sendPeerDataOperationRequest']]
         ]);
+      case 'chat.list.read':
+        return requireChatCollection();
+      case 'chat.messages.read': {
+        const runtime = globalThis as Record<string, any>;
+        if (typeof runtime.WWebJS?.getMessageModel !== 'function') {
+          return { status: 'degraded', detail: 'WWebJS.getMessageModel is unavailable.' };
+        }
+        const collection = requireChatCollection();
+        if (collection.status !== 'available') {
+          return collection;
+        }
+        return requireMethods([
+          ['WAWebChatLoadMessages', ['loadEarlierMsgs']]
+        ]);
+      }
       case 'metadata.chatModel.read': {
         const runtime = globalThis as Record<string, any>;
         const requireModule = runtime.require;
@@ -708,6 +744,10 @@ export async function runPrivateProbeInPage(
         return sendPrivateMessage(input);
       case 'chat.historySync.request':
         return requestChatHistorySync(input);
+      case 'chat.list.read':
+        return readChatList();
+      case 'chat.messages.read':
+        return readChatMessages(input);
       case 'metadata.chatModel.read':
         return readGroupMetadataFromChatModel(input);
       case 'metadata.groupCollection.read':
@@ -994,6 +1034,86 @@ export async function runPrivateProbeInPage(
       chat = findResult?.chat;
     }
     return chat ? wwebjs.getChatModel(chat) : null;
+  }
+
+  function readChatList(): PrivateProbeKnownChat[] {
+    const chats = chatModelsArray();
+    return chats.flatMap((chat) => {
+      const chatId = chatIdFromChat(chat);
+      if (!chatId) {
+        return [];
+      }
+      const displayName = cleanText(
+        chat?.name ??
+        chat?.formattedTitle ??
+        chat?.contact?.name ??
+        chat?.contact?.pushname ??
+        chat?.groupMetadata?.subject
+      );
+      const lastMessageTimestamp = numberValue(
+        chat?.timestamp ??
+        chat?.t ??
+        chat?.lastMessage?.timestamp ??
+        chat?.lastReceivedKey?.t
+      );
+      return [{
+        chatId,
+        ...(displayName ? { displayName } : {}),
+        isGroup: Boolean(chat?.isGroup || chat?.groupMetadata || chatId.endsWith('@g.us')),
+        ...(lastMessageTimestamp ? { lastMessageTimestamp } : {})
+      }];
+    });
+  }
+
+  async function readChatMessages(input: unknown): Promise<unknown[]> {
+    const targetChatId = String(isRecord(input) ? input.chatId ?? '' : '').trim();
+    const limit = positiveInteger(isRecord(input) ? input.limit : undefined);
+    const fromMe = typeof (isRecord(input) ? input.fromMe : undefined) === 'boolean'
+      ? Boolean((input as Record<string, any>).fromMe)
+      : undefined;
+    const runtime = globalThis as Record<string, any>;
+    const messageModel = runtime.WWebJS?.getMessageModel;
+    if (typeof messageModel !== 'function') {
+      throw new Error('WWebJS.getMessageModel is unavailable.');
+    }
+    const chat = findLoadedChat(targetChatId);
+    if (!chat?.msgs?.getModelsArray) {
+      return [];
+    }
+    const filter = (message: any) => {
+      if (message?.isNotification) {
+        return false;
+      }
+      if (fromMe !== undefined && message?.id?.fromMe !== fromMe) {
+        return false;
+      }
+      return true;
+    };
+    let messages = chat.msgs.getModelsArray().filter(filter);
+    if (limit && messages.length < limit) {
+      const loader = getRequire()?.('WAWebChatLoadMessages');
+      while (messages.length < limit && typeof loader?.loadEarlierMsgs === 'function') {
+        const loadedMessages = await loader.loadEarlierMsgs({ chat });
+        if (!Array.isArray(loadedMessages) || loadedMessages.length === 0) {
+          break;
+        }
+        messages = [...loadedMessages.filter(filter), ...messages];
+      }
+    }
+    if (limit && messages.length > limit) {
+      messages = messages
+        .slice()
+        .sort((left: any, right: any) => messageTimestamp(left) - messageTimestamp(right))
+        .slice(messages.length - limit);
+    }
+    return messages.flatMap((message: any) => {
+      try {
+        const model = messageModel(message);
+        return model ? [model] : [];
+      } catch {
+        return [];
+      }
+    });
   }
 
   async function readGroupMetadataFromCollection(input: unknown): Promise<unknown | null> {
@@ -2718,5 +2838,68 @@ export async function runPrivateProbeInPage(
 
   function isRecord(value: unknown): value is Record<string, any> {
     return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  }
+
+  function requireChatCollection(): PrivateProbeDetection {
+    const collections = requireOptional('WAWebCollections');
+    return collections?.Chat?.getModelsArray
+      ? { status: 'available' }
+      : { status: 'unsupported', detail: 'Missing module: WAWebCollections.Chat.' };
+  }
+
+  function chatModelsArray(): any[] {
+    const collections = getRequire()?.('WAWebCollections');
+    const chats = collections?.Chat?.getModelsArray?.();
+    return Array.isArray(chats) ? chats : [];
+  }
+
+  function findLoadedChat(chatId: string): any | undefined {
+    return chatModelsArray().find((chat) => chatIdFromChat(chat) === chatId);
+  }
+
+  function chatIdFromChat(chat: any): string {
+    const serialized = safeSerializeChat(chat);
+    return widSerialized(chat?.id) ||
+      widSerialized(serialized?.id) ||
+      '';
+  }
+
+  function safeSerializeChat(chat: any): any | undefined {
+    try {
+      return chat?.serialize?.();
+    } catch {
+      return undefined;
+    }
+  }
+
+  function widSerialized(value: unknown): string {
+    if (typeof value === 'string') {
+      return value.trim();
+    }
+    if (!isRecord(value)) {
+      return '';
+    }
+    return typeof value._serialized === 'string'
+      ? value._serialized.trim()
+      : typeof value.id === 'string' && typeof value.server === 'string'
+        ? `${value.id}@${value.server}`
+        : '';
+  }
+
+  function cleanText(value: unknown): string | undefined {
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  }
+
+  function numberValue(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+  }
+
+  function positiveInteger(value: unknown): number | undefined {
+    const numeric = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+    return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : undefined;
+  }
+
+  function messageTimestamp(message: any): number {
+    return numberValue(message?.t ?? message?.timestamp) ?? 0;
   }
 }

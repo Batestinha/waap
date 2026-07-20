@@ -711,6 +711,58 @@ describe('WhatsappWebJsAdapter', () => {
     ]);
   });
 
+  it('falls back to direct ChatStore listing when the public Web chat list fails', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatsError = new Error('r');
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({
+      require: webChatStoreRequire([{
+        id: { _serialized: 'alice@c.us' },
+        formattedTitle: 'Alice Example',
+        timestamp: 1784116800,
+        msgs: { getModelsArray: () => [] }
+      }])
+    }, async () => {
+      await adapter.start({});
+
+      await expect(adapter.getKnownChats()).resolves.toMatchObject([{
+        chatId: 'alice@c.us',
+        displayName: 'Alice Example',
+        context: 'private',
+        lastMessageAt: new Date('2026-07-15T12:00:00.000Z')
+      }]);
+    });
+  });
+
+  it('falls back to direct ChatStore messages when the public Web fetch fails', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdError = new Error('r');
+    const message = webChatStoreMessage('recent-message', 'hello from chat');
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({
+      WWebJS: {
+        getMessageModel: (raw: ReturnType<typeof webChatStoreMessage>) => raw.serialize()
+      },
+      require: webChatStoreRequire([{
+        id: { _serialized: 'alice@c.us' },
+        msgs: { getModelsArray: () => [message] }
+      }])
+    }, async () => {
+      await adapter.start({});
+
+      await expect(adapter.getChatMessages('alice@c.us', { limit: 20 })).resolves.toMatchObject([{
+        id: 'false_alice@c.us_recent-message',
+        chatId: 'alice@c.us',
+        senderWid: 'alice@c.us',
+        fromMe: false,
+        body: 'hello from chat',
+        context: 'private'
+      }]);
+    });
+  });
+
   it('reads linked parent metadata from chat groupMetadata', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.getChatByIdResult = {
@@ -2088,7 +2140,9 @@ class FakeWhatsappClient {
     participants: {}
   };
   getContactByIdResult: unknown = { isMyContact: true };
+  getChatsError: Error | undefined;
   getChatsResult: unknown[] = [];
+  getChatByIdError: Error | undefined;
   getChatByIdResult: unknown = { participants: [] };
   pupPage: { evaluate<T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> } | undefined = {
     evaluate: async <T>(
@@ -2250,10 +2304,16 @@ class FakeWhatsappClient {
   }
 
   async getChats(): Promise<unknown[]> {
+    if (this.getChatsError) {
+      throw this.getChatsError;
+    }
     return this.getChatsResult;
   }
 
   async getChatById(): Promise<unknown> {
+    if (this.getChatByIdError) {
+      throw this.getChatByIdError;
+    }
     return this.getChatByIdResult;
   }
 
@@ -2350,5 +2410,33 @@ function rawMediaMessage(id: string) {
       mimetype: 'text/plain',
       data: Buffer.from(id).toString('base64')
     })
+  };
+}
+
+function webChatStoreMessage(id: string, body: string) {
+  const serialized = rawMessage({
+    id,
+    from: 'alice@c.us',
+    to: 'owner@c.us',
+    fromMe: false,
+    body
+  });
+  return {
+    ...serialized,
+    t: serialized.timestamp,
+    serialize: () => serialized
+  };
+}
+
+function webChatStoreRequire(chats: unknown[]) {
+  return (moduleName: string) => {
+    switch (moduleName) {
+      case 'WAWebCollections':
+        return { Chat: { getModelsArray: () => chats } };
+      case 'WAWebChatLoadMessages':
+        return { loadEarlierMsgs: vi.fn(async () => []) };
+      default:
+        throw new Error(`Unexpected module ${moduleName}`);
+    }
   };
 }

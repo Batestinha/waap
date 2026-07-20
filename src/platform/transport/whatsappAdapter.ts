@@ -29,6 +29,7 @@ import {
   type PrivateProbeHistoryBundleCheckResult,
   type PrivateProbeHistoryBundleResult,
   type PrivateProbeId,
+  type PrivateProbeKnownChat,
   type PrivateProbePollVote,
   type PrivateProbeQuoteInspectResult,
   type PrivateProbeState
@@ -849,24 +850,30 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async getKnownChats(): Promise<KnownChat[]> {
     await this.waitForReady('getKnownChats');
-    const chats = await this.requireClient().getChats();
-    return chats
-      .map((chat) => {
-        const chatId = chat.id?._serialized ?? chat.id?.id ?? '';
-        const displayName = cleanDisplayName(chat.name) ??
-          cleanDisplayName(chat.formattedTitle) ??
-          cleanDisplayName(chat.contact?.name) ??
-          cleanDisplayName(chat.contact?.pushname) ??
-          cleanDisplayName(chat.groupMetadata?.subject);
-        const lastMessageAt = timestampDate(chat.timestamp ?? chat.lastMessage?.timestamp);
-        return {
-          chatId,
-          ...(displayName ? { displayName } : {}),
-          context: chat.isGroup || chatId.endsWith('@g.us') ? 'group' as const : 'private' as const,
-          ...(lastMessageAt ? { lastMessageAt } : {})
-        };
-      })
-      .filter((chat) => chat.chatId.length > 0);
+    try {
+      const chats = await this.requireClient().getChats();
+      return chats
+        .map((chat) => {
+          const chatId = chat.id?._serialized ?? chat.id?.id ?? '';
+          const displayName = cleanDisplayName(chat.name) ??
+            cleanDisplayName(chat.formattedTitle) ??
+            cleanDisplayName(chat.contact?.name) ??
+            cleanDisplayName(chat.contact?.pushname) ??
+            cleanDisplayName(chat.groupMetadata?.subject);
+          const lastMessageAt = timestampDate(chat.timestamp ?? chat.lastMessage?.timestamp);
+          return {
+            chatId,
+            ...(displayName ? { displayName } : {}),
+            context: chat.isGroup || chatId.endsWith('@g.us') ? 'group' as const : 'private' as const,
+            ...(lastMessageAt ? { lastMessageAt } : {})
+          };
+        })
+        .filter((chat) => chat.chatId.length > 0);
+    } catch (error) {
+      this.recordRawError('chat.list.read.public', error, undefined, 'debug');
+      logger.debug({ error }, 'Unable to list WhatsApp chats through public Web API; trying private read probe');
+      return this.getKnownChatsFromPrivateProbe();
+    }
   }
 
   async getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
@@ -885,6 +892,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async getKnownContacts(): Promise<KnownContact[]> {
+    await this.waitForReady('getKnownContacts');
     if (!this.requireClient().getContacts) {
       return [];
     }
@@ -1081,25 +1089,18 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
     await this.waitForReady('getChatMessages');
-    const chat = await this.requireClient().getChatById(chatId);
-    if (typeof chat?.fetchMessages !== 'function') {
-      throw new Error('Transport method not supported by current whatsapp-web.js Chat: fetchMessages');
+    try {
+      const chat = await this.requireClient().getChatById(chatId);
+      if (typeof chat?.fetchMessages !== 'function') {
+        throw new Error('Transport method not supported by current whatsapp-web.js Chat: fetchMessages');
+      }
+      const fetched = await chat.fetchMessages(chatMessageFetchOptions(options));
+      return this.normalizeFetchedMessages(fetched);
+    } catch (error) {
+      this.recordRawError('chat.messages.read.public', error, { chatId }, 'debug');
+      logger.debug({ error, chatId }, 'Unable to fetch WhatsApp chat messages through public Web API; trying private read probe');
+      return this.getChatMessagesFromPrivateProbe(chatId, options);
     }
-    const fetchOptions: { limit?: number; fromMe?: boolean } = {};
-    if (options.limit !== undefined) {
-      fetchOptions.limit = Math.max(0, Math.floor(options.limit));
-    }
-    if (options.fromMe !== undefined) {
-      fetchOptions.fromMe = options.fromMe;
-    }
-    const fetched = await chat.fetchMessages(fetchOptions);
-    const messages = Array.isArray(fetched) ? fetched : [];
-    const normalized = await Promise.all(messages.map(async (message) => {
-      const normalized = await this.normalizeMessage(message);
-      this.cacheMessage(normalized.id, message);
-      return normalized;
-    }));
-    return normalized.sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime());
   }
 
   async getQuotedMessageChain(
@@ -2278,6 +2279,43 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
+  private async getKnownChatsFromPrivateProbe(): Promise<KnownChat[]> {
+    const chats = await this.executePrivateProbe<PrivateProbeKnownChat[]>('chat.list.read');
+    return chats
+      .map((chat) => {
+        const displayName = cleanDisplayName(chat.displayName);
+        const lastMessageAt = timestampDate(chat.lastMessageTimestamp);
+        return {
+          chatId: chat.chatId,
+          ...(displayName ? { displayName } : {}),
+          context: chat.isGroup || chat.chatId.endsWith('@g.us') ? 'group' as const : 'private' as const,
+          ...(lastMessageAt ? { lastMessageAt } : {})
+        };
+      })
+      .filter((chat) => chat.chatId.length > 0);
+  }
+
+  private async getChatMessagesFromPrivateProbe(
+    chatId: string,
+    options: ChatMessageFetchOptions
+  ): Promise<NormalizedMessage[]> {
+    const fetched = await this.executePrivateProbe<any[]>('chat.messages.read', {
+      chatId,
+      ...chatMessageFetchOptions(options)
+    });
+    return this.normalizeFetchedMessages(fetched);
+  }
+
+  private async normalizeFetchedMessages(fetched: unknown): Promise<NormalizedMessage[]> {
+    const messages = Array.isArray(fetched) ? fetched : [];
+    const normalized = await Promise.all(messages.map(async (message) => {
+      const normalized = await this.normalizeMessage(message);
+      this.cacheMessage(normalized.id, message);
+      return normalized;
+    }));
+    return normalized.sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime());
+  }
+
   private async normalizeMessage(message: any) {
     return normalizeWhatsappWebMessage(message, {
       currentBotWid: await this.getCurrentBotWid()
@@ -2966,6 +3004,13 @@ function timestampDate(value: unknown): Date | undefined {
     return undefined;
   }
   return new Date(value * 1000);
+}
+
+function chatMessageFetchOptions(options: ChatMessageFetchOptions): { limit?: number; fromMe?: boolean } {
+  return {
+    ...(options.limit !== undefined ? { limit: Math.max(0, Math.floor(options.limit)) } : {}),
+    ...(options.fromMe !== undefined ? { fromMe: options.fromMe } : {})
+  };
 }
 
 function sanitizeWhatsAppFailureDetail(value: string): string {

@@ -484,6 +484,58 @@ describe('WhatsApp private probes', () => {
     expect(sendPeerDataOperationRequest).toHaveBeenCalledWith(3, { chatId: 'group@g.us' });
   });
 
+  it('lists loaded chats and reads recent messages directly from ChatStore', async () => {
+    const oldMessage = chatStoreMessage('old-message', 'hello before');
+    const recentMessage = chatStoreMessage('recent-message', 'hello now');
+    const loadEarlierMsgs = vi.fn(async () => [oldMessage]);
+    const chat = {
+      id: { _serialized: 'alice@c.us' },
+      formattedTitle: 'Alice Example',
+      timestamp: 1784116800,
+      msgs: {
+        getModelsArray: () => [recentMessage]
+      }
+    };
+
+    await withPageGlobals({
+      WWebJS: {
+        getMessageModel: (message: ReturnType<typeof chatStoreMessage>) => message.serialize()
+      },
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebCollections':
+            return { Chat: { getModelsArray: () => [chat] } };
+          case 'WAWebChatLoadMessages':
+            return { loadEarlierMsgs };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'chat.list.read')).resolves.toMatchObject({
+        status: 'available'
+      });
+      await expect(detectPrivateProbe(fakePage(), 'chat.messages.read')).resolves.toMatchObject({
+        status: 'available'
+      });
+      await expect(executePrivateProbe(fakePage(), 'chat.list.read')).resolves.toEqual([{
+        chatId: 'alice@c.us',
+        displayName: 'Alice Example',
+        isGroup: false,
+        lastMessageTimestamp: 1784116800
+      }]);
+      await expect(executePrivateProbe(fakePage(), 'chat.messages.read', {
+        chatId: 'alice@c.us',
+        limit: 2
+      })).resolves.toEqual([
+        oldMessage.serialize(),
+        recentMessage.serialize()
+      ]);
+    });
+
+    expect(loadEarlierMsgs).toHaveBeenCalledWith({ chat });
+  });
+
   it('sends a group history bundle through the managed probe', async () => {
     const sendHistoryBundleAction = vi.fn(async () => undefined);
     await withPageGlobals({
@@ -738,6 +790,30 @@ function historyBundleMessage(bundleId: string) {
     groupHistoryBundleMetadata: {
       historyReceivers: ['bot@c.us']
     }
+  };
+}
+
+function chatStoreMessage(id: string, body: string) {
+  const serialized = {
+    id: {
+      id,
+      fromMe: false,
+      remote: { _serialized: 'alice@c.us' }
+    },
+    from: 'alice@c.us',
+    to: 'owner@c.us',
+    fromMe: false,
+    timestamp: 1784116800,
+    type: 'chat',
+    body,
+    hasMedia: false,
+    links: [],
+    mentionedIds: []
+  };
+  return {
+    ...serialized,
+    t: serialized.timestamp,
+    serialize: () => serialized
   };
 }
 
