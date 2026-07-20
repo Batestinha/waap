@@ -52,7 +52,24 @@ const EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS = [
   { token: 'calendarDisplayName', label: 'Calendar display name' },
   { token: 'calendarSubscriptionUrl', label: 'Calendar subscription URL' }
 ];
+const EVENTS_WEATHER_TEMPLATE_TOKENS = [
+  { token: 'eventId', label: 'Event ID' },
+  { token: 'groupDisplayName', label: 'Group display name' },
+  { token: 'subgroupChatId', label: 'Subgroup chat ID' },
+  { token: 'weatherDate', label: 'Weather date' },
+  { token: 'weatherLocation', label: 'Weather location' },
+  { token: 'weatherSummary', label: 'Weather summary' },
+  { token: 'temperatureMax', label: 'High temperature' },
+  { token: 'temperatureMin', label: 'Low temperature' },
+  { token: 'precipitation', label: 'Precipitation' },
+  { token: 'precipitationProbability', label: 'Precipitation chance' },
+  { token: 'windSpeed', label: 'Wind speed' },
+  { token: 'windGust', label: 'Wind gust' },
+  { token: 'windDirection', label: 'Wind direction' },
+  { token: 'weatherCode', label: 'Weather code' }
+];
 const DEFAULT_EVENTS_CALENDAR_HINT_TEMPLATE = "Event created by {creatorDisplayName}. Subscribe to {calendarDisplayName}'s calendar by tapping this link: {calendarSubscriptionUrl}";
+const DEFAULT_EVENTS_WEATHER_TEMPLATE = 'Weather for {groupDisplayName} on {weatherDate}: {weatherSummary}';
 
 type EventQuestionType = 'text' | 'date' | 'time' | 'choice';
 
@@ -118,6 +135,24 @@ interface EventsProfileDraft {
       sendOnUnplannedCreated: boolean;
       template: string;
     };
+  };
+  weather: {
+    enabled: boolean;
+    sendAtLocalTime: string;
+    locationSource: 'weather-scope' | 'profile-override';
+    location: {
+      label: string;
+      latitude: number | null;
+      longitude: number | null;
+      timezone: string;
+    };
+    metrics: {
+      temperature: boolean;
+      precipitation: boolean;
+      wind: boolean;
+      weatherCode: boolean;
+    };
+    template: string;
   };
 }
 
@@ -1338,6 +1373,24 @@ function OfficialEventsProfileBuilder(props: {
     ...current,
     calendar: { ...current.calendar, ...patch }
   }));
+  const updateWeather = (patch: Partial<EventsProfileDraft['weather']>) => setDraft((current) => ({
+    ...current,
+    weather: { ...current.weather, ...patch }
+  }));
+  const updateWeatherLocation = (patch: Partial<EventsProfileDraft['weather']['location']>) => setDraft((current) => ({
+    ...current,
+    weather: {
+      ...current.weather,
+      location: { ...current.weather.location, ...patch }
+    }
+  }));
+  const updateWeatherMetrics = (patch: Partial<EventsProfileDraft['weather']['metrics']>) => setDraft((current) => ({
+    ...current,
+    weather: {
+      ...current.weather,
+      metrics: { ...current.weather.metrics, ...patch }
+    }
+  }));
   const updateCalendarResource = (patch: Partial<EventCalendarDraft>) => {
     if (!selectedCalendar) return;
     setCalendars((current) => current.map((calendar) => calendar.id === selectedCalendar.id ? { ...calendar, ...patch } : calendar));
@@ -1712,6 +1765,97 @@ function OfficialEventsProfileBuilder(props: {
               ) : (
                 <Alert type="info" showIcon message="Select or generate a calendar export for this profile." />
               )}
+            </BuilderSection>
+
+            <BuilderSection
+              title="Weather"
+              description="Queues an event-day forecast message into the event subgroup when official.weather is installed and enabled for the scope."
+            >
+              <Space direction="vertical" size="middle" className="full-width">
+                <Space wrap>
+                  <Checkbox
+                    checked={draft.weather.enabled}
+                    onChange={(event) => updateWeather({ enabled: event.target.checked })}
+                  >
+                    Send event-day forecast
+                  </Checkbox>
+                  <label className="events-field">
+                    <span>Send time</span>
+                    <Input
+                      type="time"
+                      value={draft.weather.sendAtLocalTime}
+                      onChange={(event) => updateWeather({ sendAtLocalTime: event.target.value })}
+                    />
+                  </label>
+                </Space>
+                <div className="page-grid two-column">
+                  <label className="events-field">
+                    <span>Location source</span>
+                    <Select
+                      value={draft.weather.locationSource}
+                      options={[
+                        { value: 'weather-scope', label: 'Scope weather location' },
+                        { value: 'profile-override', label: 'Profile weather location' }
+                      ]}
+                      onChange={(value) => updateWeather({ locationSource: value })}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>Location label</span>
+                    <Input
+                      disabled={draft.weather.locationSource !== 'profile-override'}
+                      value={draft.weather.location.label}
+                      placeholder="Lisbon"
+                      onChange={(event) => updateWeatherLocation({ label: event.target.value })}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>Latitude</span>
+                    <InputNumber
+                      disabled={draft.weather.locationSource !== 'profile-override'}
+                      min={-90}
+                      max={90}
+                      value={draft.weather.location.latitude}
+                      className="full-width"
+                      onChange={(value) => updateWeatherLocation({ latitude: typeof value === 'number' ? value : null })}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>Longitude</span>
+                    <InputNumber
+                      disabled={draft.weather.locationSource !== 'profile-override'}
+                      min={-180}
+                      max={180}
+                      value={draft.weather.location.longitude}
+                      className="full-width"
+                      onChange={(value) => updateWeatherLocation({ longitude: typeof value === 'number' ? value : null })}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>Weather timezone</span>
+                    <Input
+                      disabled={draft.weather.locationSource !== 'profile-override'}
+                      value={draft.weather.location.timezone}
+                      placeholder="Europe/Lisbon"
+                      onChange={(event) => updateWeatherLocation({ timezone: event.target.value })}
+                    />
+                  </label>
+                </div>
+                <Space wrap>
+                  <Checkbox checked={draft.weather.metrics.temperature} onChange={(event) => updateWeatherMetrics({ temperature: event.target.checked })}>Temperature</Checkbox>
+                  <Checkbox checked={draft.weather.metrics.precipitation} onChange={(event) => updateWeatherMetrics({ precipitation: event.target.checked })}>Precipitation</Checkbox>
+                  <Checkbox checked={draft.weather.metrics.wind} onChange={(event) => updateWeatherMetrics({ wind: event.target.checked })}>Wind</Checkbox>
+                  <Checkbox checked={draft.weather.metrics.weatherCode} onChange={(event) => updateWeatherMetrics({ weatherCode: event.target.checked })}>Weather code</Checkbox>
+                </Space>
+                <EventsTemplateBuilder
+                  profile={draft}
+                  label="Weather forecast template"
+                  value={draft.weather.template}
+                  multiline
+                  extraVariables={EVENTS_WEATHER_TEMPLATE_TOKENS}
+                  onChange={(template) => updateWeather({ template })}
+                />
+              </Space>
             </BuilderSection>
 
             {profileSaveError ? (
@@ -2394,6 +2538,10 @@ function configPositiveNumberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : null;
 }
 
+function numberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 function sendGroupHistoryGroupOptions(groups: JsonRecord[], selectedChatIds: string[]): SendGroupHistoryGroupOption[] {
   const options = groups
     .map((group) => {
@@ -2507,6 +2655,9 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   const unplanned = asRecord(profile.unplanned);
   const calendar = asRecord(profile.calendar);
   const calendarHint = asRecord(calendar.hint);
+  const weather = asRecord(profile.weather);
+  const weatherLocation = asRecord(weather.location);
+  const weatherMetrics = asRecord(weather.metrics);
   const questions = asArray(profile.questions)
     .map(asRecord)
     .map((question, index) => {
@@ -2579,6 +2730,24 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
         sendOnUnplannedCreated: calendarHint.sendOnUnplannedCreated === true,
         template: stringValue(calendarHint.template, fallback.calendar.hint.template)
       }
+    },
+    weather: {
+      enabled: weather.enabled === true,
+      sendAtLocalTime: stringValue(weather.sendAtLocalTime, fallback.weather.sendAtLocalTime),
+      locationSource: weather.locationSource === 'profile-override' ? 'profile-override' : 'weather-scope',
+      location: {
+        label: stringValue(weatherLocation.label, fallback.weather.location.label),
+        latitude: numberOrNull(weatherLocation.latitude),
+        longitude: numberOrNull(weatherLocation.longitude),
+        timezone: stringValue(weatherLocation.timezone, fallback.weather.location.timezone)
+      },
+      metrics: {
+        temperature: weatherMetrics.temperature !== false,
+        precipitation: weatherMetrics.precipitation !== false,
+        wind: weatherMetrics.wind !== false,
+        weatherCode: weatherMetrics.weatherCode !== false
+      },
+      template: stringValue(weather.template, fallback.weather.template)
     }
   };
 }
@@ -2593,6 +2762,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const unplannedAnnouncementTemplate = authoredEventText(draft.unplanned.announcementTemplate);
   const calendarDescriptionTemplate = authoredEventText(draft.calendar.descriptionTemplate);
   const calendarHintTemplate = authoredEventText(draft.calendar.hint.template);
+  const weatherTemplate = authoredEventText(draft.weather.template);
   const questions = draft.questions.map((question) => ({
     draftId: question.draftId,
     key: question.key.trim(),
@@ -2657,6 +2827,19 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
         sendOnUnplannedCreated: draft.calendar.hint.sendOnUnplannedCreated,
         template: calendarHintTemplate
       }
+    },
+    weather: {
+      enabled: draft.weather.enabled,
+      sendAtLocalTime: draft.weather.sendAtLocalTime.trim(),
+      locationSource: draft.weather.locationSource,
+      location: {
+        label: draft.weather.location.label.trim(),
+        latitude: draft.weather.location.latitude,
+        longitude: draft.weather.location.longitude,
+        timezone: draft.weather.location.timezone.trim()
+      },
+      metrics: draft.weather.metrics,
+      template: weatherTemplate
     }
   }, responseClassIds, calendarIds);
   const calendar: JsonRecord = {
@@ -2674,6 +2857,16 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     sendOnUnplannedCreated: draft.calendar.hint.sendOnUnplannedCreated,
     template: calendarHintTemplate
   };
+  const weatherLocation: JsonRecord = {
+    label: draft.weather.location.label.trim(),
+    timezone: draft.weather.location.timezone.trim()
+  };
+  if (draft.weather.location.latitude !== null) {
+    weatherLocation.latitude = draft.weather.location.latitude;
+  }
+  if (draft.weather.location.longitude !== null) {
+    weatherLocation.longitude = draft.weather.location.longitude;
+  }
   const record: JsonRecord = {
     id,
     label,
@@ -2700,6 +2893,19 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       sendForPlannedEvents: draft.unplanned.sendForPlannedEvents
     },
     calendar
+  };
+  record.weather = {
+    enabled: draft.weather.enabled,
+    sendAtLocalTime: draft.weather.sendAtLocalTime.trim(),
+    locationSource: draft.weather.locationSource,
+    location: weatherLocation,
+    metrics: {
+      temperature: draft.weather.metrics.temperature,
+      precipitation: draft.weather.metrics.precipitation,
+      wind: draft.weather.metrics.wind,
+      weatherCode: draft.weather.metrics.weatherCode
+    },
+    template: weatherTemplate
   };
   return record;
 }
@@ -2748,6 +2954,24 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
         sendOnUnplannedCreated: false,
         template: DEFAULT_EVENTS_CALENDAR_HINT_TEMPLATE
       }
+    },
+    weather: {
+      enabled: false,
+      sendAtLocalTime: '07:00',
+      locationSource: 'weather-scope',
+      location: {
+        label: '',
+        latitude: null,
+        longitude: null,
+        timezone: ''
+      },
+      metrics: {
+        temperature: true,
+        precipitation: true,
+        wind: true,
+        weatherCode: true
+      },
+      template: DEFAULT_EVENTS_WEATHER_TEMPLATE
     }
   };
 }
@@ -3106,6 +3330,17 @@ function renderEventsTemplatePreview(template: string, profile: EventsProfileDra
     ['calendarId', calendarId],
     ['calendarDisplayName', calendar?.label || calendarId],
     ['calendarSubscriptionUrl', 'https://calendar.example/events.ics?token=example'],
+    ['weatherDate', '2026-07-18'],
+    ['weatherLocation', 'Lisbon'],
+    ['weatherSummary', 'High: 28 °C, Low: 18 °C, Precipitation: 0 mm, Wind speed: 14 km/h'],
+    ['temperatureMax', '28 °C'],
+    ['temperatureMin', '18 °C'],
+    ['precipitation', '0 mm'],
+    ['precipitationProbability', '10 %'],
+    ['windSpeed', '14 km/h'],
+    ['windGust', '22 km/h'],
+    ['windDirection', '315 °'],
+    ['weatherCode', '1'],
     ['weekday', sampleDate.weekday],
     ['dd', sampleDate.dd],
     ['mm', sampleDate.mm],
@@ -3365,9 +3600,30 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (draft.calendar.locationQuestionKey && !questionKeys.has(draft.calendar.locationQuestionKey)) {
     throw new Error('Calendar location question must reference an existing question.');
   }
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.weather.sendAtLocalTime)) {
+    throw new Error('Weather send time must use HH:mm in 24-hour time.');
+  }
+  if (!draft.weather.template.trim()) {
+    throw new Error('Weather forecast template is required.');
+  }
+  if (draft.weather.enabled && draft.weather.locationSource === 'profile-override') {
+    if (!draft.weather.location.label.trim()) {
+      throw new Error('Weather location label is required when using a profile weather location.');
+    }
+    if (draft.weather.location.latitude === null || draft.weather.location.latitude < -90 || draft.weather.location.latitude > 90) {
+      throw new Error('Weather latitude must be between -90 and 90.');
+    }
+    if (draft.weather.location.longitude === null || draft.weather.location.longitude < -180 || draft.weather.location.longitude > 180) {
+      throw new Error('Weather longitude must be between -180 and 180.');
+    }
+    if (!draft.weather.location.timezone.trim()) {
+      throw new Error('Weather timezone is required when using a profile weather location.');
+    }
+  }
   const allowedTokens = new Set([...questionKeys, ...EVENTS_PROFILE_TEMPLATE_TOKENS.map((item) => item.token), ...EVENTS_DATE_TEMPLATE_TOKENS.map((item) => item.token)]);
   const unplannedTokens = new Set([...allowedTokens, ...EVENTS_UNPLANNED_TEMPLATE_TOKENS.map((item) => item.token)]);
   const calendarHintTokens = new Set([...allowedTokens, ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
+  const weatherTokens = new Set([...allowedTokens, ...EVENTS_WEATHER_TEMPLATE_TOKENS.map((item) => item.token)]);
   for (const [label, template] of [
     ['Poll title template', draft.poll.titleTemplate],
     ['Group title template', draft.group.titleTemplate],
@@ -3390,6 +3646,12 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     const tokenName = token[1] ?? '';
     if (!calendarHintTokens.has(tokenName)) {
       throw new Error(`Calendar hint template references unknown token {${tokenName}}.`);
+    }
+  }
+  for (const token of draft.weather.template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+    const tokenName = token[1] ?? '';
+    if (!weatherTokens.has(tokenName)) {
+      throw new Error(`Weather forecast template references unknown token {${tokenName}}.`);
     }
   }
 }

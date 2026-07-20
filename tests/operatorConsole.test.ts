@@ -16,7 +16,11 @@ import { whatsappSessionLocalAuthPath, loadProfileSettings, normalizeCreateProfi
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
-import { DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE, parseEventsConfig } from '../src/plugins/official/community-events/config';
+import {
+  DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE,
+  DEFAULT_EVENT_WEATHER_TEMPLATE,
+  parseEventsConfig
+} from '../src/plugins/official/community-events/config';
 
 const tempDirs: string[] = [];
 
@@ -758,6 +762,22 @@ describe('operator console', () => {
           sendOnUnplannedCreated: false,
           template: DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE
         }
+      },
+      weather: {
+        enabled: false,
+        sendAtLocalTime: '07:00',
+        locationSource: 'weather-scope',
+        location: {
+          label: '',
+          timezone: ''
+        },
+        metrics: {
+          temperature: true,
+          precipitation: true,
+          wind: true,
+          weatherCode: true
+        },
+        template: DEFAULT_EVENT_WEATHER_TEMPLATE
       }
     }]);
     expect(permissionUpsert).toHaveBeenCalledWith(expect.objectContaining({

@@ -31,12 +31,18 @@ import {
   eventsDatabase,
   getEvent,
   getEventByPoll,
+  getEventWeatherDelivery,
   insertEvent,
   listCalendarEvents,
   listVotes,
   newEventId,
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
+import {
+  WEATHER_FORECAST_METHOD,
+  WEATHER_SERVICE_ID,
+  type WeatherForecastOutput
+} from '../../../../src/plugins/official/weather/serviceApi';
 
 const eventFlowTestT = (key: string, params?: Record<string, unknown>) => {
   if (key === 'official.community-events.flow.datePrompt') return `${params?.prompt} (date?)`;
@@ -130,6 +136,58 @@ describe('official.community-events', () => {
       profile: 'climbing',
       'q-climbing-place': 'Sintra'
     });
+  });
+
+  it('validates event profile weather configuration', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const configured = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        weather: {
+          enabled: true,
+          sendAtLocalTime: '07:15',
+          locationSource: 'profile-override',
+          location: {
+            label: 'Sintra',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon'
+          },
+          metrics: {
+            temperature: true,
+            precipitation: true,
+            wind: false,
+            weatherCode: true
+          },
+          template: 'Weather for {groupDisplayName}: {weatherSummary}'
+        }
+      }]
+    });
+
+    expect(configured.eventProfiles[0]?.weather).toMatchObject({
+      enabled: true,
+      sendAtLocalTime: '07:15',
+      locationSource: 'profile-override'
+    });
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        weather: {
+          enabled: true,
+          locationSource: 'profile-override',
+          location: { label: 'Sintra', timezone: 'Europe/Lisbon' }
+        }
+      }]
+    })).toThrow(/weather\.location\.latitude/);
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        weather: {
+          enabled: true,
+          template: 'Weather: {unknownWeatherToken}'
+        }
+      }]
+    })).toThrow(/unknown template variable/);
   });
 
   it('localizes the built-in climbing event profile before building the flow', () => {
@@ -1255,6 +1313,138 @@ describe('official.community-events', () => {
         } as never, 'scope-1'), 'utf8');
         expect(jsonLog).toContain('"action":"event.closed"');
         expect(jsonLog).toContain('"action":"event.cleaned"');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('queues a configured weather forecast for an event subgroup once', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const localDate = todayInTimezone('Europe/Lisbon');
+        const startsAt = new Date(Date.now() + 2 * 3_600_000).toISOString();
+        const eventId = 'evt-weather';
+        insertEvent(db, eventFixture({
+          id: eventId,
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          startsAt,
+          startsAtUtc: startsAt,
+          localDate,
+          localTime: '18:30',
+          cleanupAt: new Date(Date.now() + 48 * 3_600_000).toISOString(),
+          closedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }));
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const profile = baseConfig.eventProfiles[0]!;
+        const config = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...profile,
+            weather: {
+              ...profile.weather,
+              enabled: true,
+              sendAtLocalTime: '00:00',
+              template: 'Forecast {weatherDate} {weatherLocation}: {weatherSummary}'
+            }
+          }]
+        });
+        const forecast: WeatherForecastOutput = {
+          provider: 'open-meteo',
+          fetchedAt: new Date().toISOString(),
+          location: { label: 'Lisbon', latitude: 38.7223, longitude: -9.1393, timezone: 'Europe/Lisbon' },
+          units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
+          days: [{
+            date: localDate,
+            temperatureMax: { value: 28, unit: '°C' },
+            temperatureMin: { value: 18, unit: '°C' },
+            precipitationSum: { value: 0, unit: 'mm' },
+            windSpeedMax: { value: 14, unit: 'km/h' },
+            weatherCode: 1
+          }]
+        };
+        const weatherServiceCall = vi.fn(async (_request: PluginServiceCallInput) => forecast);
+        const i18n = new I18nService();
+        i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          services: {
+            call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+              weatherServiceCall(request) as Promise<Output>
+          },
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n,
+          configFor: vi.fn().mockResolvedValue(config),
+          enabledFor: vi.fn().mockResolvedValue(true)
+        };
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+
+        const actions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.weatherForecast,
+          payload: { eventId },
+          runAt: new Date()
+        });
+        const duplicateActions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.weatherForecast,
+          payload: { eventId },
+          runAt: new Date()
+        });
+
+        expect(weatherServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: WEATHER_SERVICE_ID,
+          method: WEATHER_FORECAST_METHOD,
+          scopeId: 'scope-1',
+          input: expect.objectContaining({ days: 1 })
+        }));
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'message.sendText',
+          chatId: 'event-group@g.us',
+          text: expect.stringContaining(`Forecast ${localDate} Lisbon`)
+        }));
+        expect(getEventWeatherDelivery(db, eventId, 'forecast')).toMatchObject({
+          status: 'queued'
+        });
+        expect(duplicateActions).not.toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
       } finally {
         registry.closeAll();
       }
@@ -2411,6 +2601,17 @@ function eventInputDateHoursFromNow(hours: number): { startDate: string; startTi
     startDate: `${value('year')}-${value('month')}-${value('day')}`,
     startTime: `${value('hour')}:${value('minute')}`
   };
+}
+
+function todayInTimezone(timezone: string): string {
+  const parts = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date());
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${value('year')}-${value('month')}-${value('day')}`;
 }
 
 function adoptionContext(input: {
