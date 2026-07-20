@@ -83,7 +83,13 @@ import { PrivateRecipientResolver } from '../../platform/identity/privateRecipie
 import { MessageLedger } from '../../platform/transport/messageLedger';
 import { isTransportUndecodedPlaceholder } from '../../platform/transport/messageSemantics';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
-import { ChatArchiveAccessService, ChatArchiveExportService, ChatArchiveService, LocalChatArchiveMediaStore } from '../../platform/chatArchive';
+import {
+  ChatArchiveAccessService,
+  ChatArchiveExportService,
+  ChatArchiveService,
+  LocalChatArchiveMediaStore,
+  type ChatArchiveReplayResult
+} from '../../platform/chatArchive';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import { prisma } from '../../platform/db/prisma';
 import { I18nService, registerLanguageCommands } from '../../platform/i18n';
@@ -2332,9 +2338,24 @@ function createRuntimeAdminActions(input: {
             ...(parsed.fromMe !== undefined ? { fromMe: parsed.fromMe } : {}),
             ...(parsed.mode === 'allKnownNonEmptyChats' ? { allowUnmanagedGroupChats: true } : {})
           };
-          const results = [];
+          const results: ChatArchiveReplayResult[] = [];
           for (const chatId of chatIds) {
-            results.push(await input.chatArchive.replayChatHistoryIfEligible(input.transport, chatId, replayPolicy, options));
+            try {
+              results.push(await input.chatArchive.replayChatHistoryIfEligible(input.transport, chatId, replayPolicy, options));
+            } catch (error) {
+              logger.warn({ chatId, error: describeRuntimeError(error) }, 'Unable to replay chat archive history for chat');
+              results.push({
+                chatId,
+                error: errorMessage(error),
+                fetched: 0,
+                considered: 0,
+                archived: 0,
+                skipped: 0,
+                skippedReasons: {},
+                ...(options.since ? { since: options.since } : {}),
+                ...(options.until ? { until: options.until } : {})
+              });
+            }
           }
           return {
             chatCount: results.length,
@@ -3129,20 +3150,22 @@ function stringArrayValue(value: unknown): string[] {
     .filter(Boolean))];
 }
 
-function summarizeChatArchiveReplay(
-  results: Array<Awaited<ReturnType<ChatArchiveService['replayChatHistoryIfEligible']>>>
-) {
+function summarizeChatArchiveReplay(results: ChatArchiveReplayResult[]) {
   const skippedReasons: Record<string, number> = {};
   let fetched = 0;
   let considered = 0;
   let archived = 0;
   let skipped = 0;
+  let failed = 0;
 
   for (const result of results) {
     fetched += result.fetched;
     considered += result.considered;
     archived += result.archived;
     skipped += result.skipped;
+    if (result.error) {
+      failed += 1;
+    }
     for (const [reason, count] of Object.entries(result.skippedReasons)) {
       skippedReasons[reason] = (skippedReasons[reason] ?? 0) + count;
     }
@@ -3153,6 +3176,7 @@ function summarizeChatArchiveReplay(
     considered,
     archived,
     skipped,
+    failed,
     skippedReasons
   };
 }

@@ -195,6 +195,7 @@ export interface ChatArchiveReplayResult {
   chatId: string;
   historyPreparation?: ChatHistoryPreparationResult | undefined;
   historySync?: ChatHistorySyncResult | undefined;
+  error?: string | undefined;
   fetched: number;
   considered: number;
   archived: number;
