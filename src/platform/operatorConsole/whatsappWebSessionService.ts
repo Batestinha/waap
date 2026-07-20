@@ -141,6 +141,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private frameSeq = 0;
   private lastError: string | null = null;
   private activeWhatsAppSessionId: string | null = null;
+  private browserWhatsAppSessionId: string | null = null;
   private currentViewport: BrowserViewport | null = null;
 
   constructor(
@@ -153,7 +154,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   async status(rawInput: unknown = {}): Promise<WhatsAppWebStatus> {
     const input = optionalSessionSchema.parse(rawInput ?? {});
-    return this.statusWithSettings(await this.getSettings(), input.whatsAppSessionId ?? this.activeWhatsAppSessionId);
+    return this.statusWithSettings(await this.getSettings(), input.whatsAppSessionId ?? this.currentWhatsAppSessionId());
   }
 
   async getSettings(): Promise<WhatsAppWebSettings> {
@@ -173,20 +174,31 @@ export class OperatorConsoleWhatsAppWebSessionService {
     await this.auditEvent('operator_console.whatsapp_web.settings.updated', { updatedKeys: Object.keys(patch) });
     return {
       settings: next,
-      status: await this.statusWithSettings(next, this.activeWhatsAppSessionId)
+      status: await this.statusWithSettings(next, this.currentWhatsAppSessionId())
     };
   }
 
   async start(rawInput: unknown, source: WhatsAppWebSurface | 'manual' = 'manual', viewport: ViewportPatch = {}): Promise<WhatsAppWebStatus> {
     const { whatsAppSessionId } = requiredSessionSchema.parse(rawInput ?? {});
     await this.switchActiveSession(whatsAppSessionId);
-    if (this.browser && this.page) {
-      await this.applyViewport(this.preferredViewportForSession(whatsAppSessionId, viewport));
-      return this.status();
-    }
+    const requestedViewport = this.preferredViewportForSession(whatsAppSessionId, viewport);
+
     if (this.starting) {
       await this.starting;
-      return this.status();
+    }
+
+    if (this.browser && this.page) {
+      if (this.browserSessionMatches(whatsAppSessionId)) {
+        this.activeWhatsAppSessionId = whatsAppSessionId;
+        await this.applyViewport(requestedViewport);
+        this.broadcastStatus();
+        return this.status({ whatsAppSessionId });
+      }
+      await this.closeBrowser();
+      this.activeWhatsAppSessionId = null;
+    } else if (this.browser || this.page || this.cdp) {
+      await this.closeBrowser();
+      this.activeWhatsAppSessionId = null;
     }
 
     this.lastError = null;
@@ -203,18 +215,22 @@ export class OperatorConsoleWhatsAppWebSessionService {
       });
     this.broadcastStatus();
     await this.starting;
-    return this.status();
+    if (source !== 'manual' && !this.hasViewersForSession(whatsAppSessionId) && this.currentWhatsAppSessionId() === whatsAppSessionId) {
+      await this.stop({ whatsAppSessionId }, 'viewer-left-during-start');
+    }
+    return this.status({ whatsAppSessionId });
   }
 
   async stop(rawInput: unknown = {}, reason = 'manual'): Promise<WhatsAppWebStatus> {
     const input = optionalSessionSchema.parse(rawInput ?? {});
-    const requestedWhatsAppSessionId = input.whatsAppSessionId ?? this.activeWhatsAppSessionId;
-    if (input.whatsAppSessionId && input.whatsAppSessionId !== this.activeWhatsAppSessionId) {
+    const currentWhatsAppSessionId = this.currentWhatsAppSessionId();
+    const requestedWhatsAppSessionId = input.whatsAppSessionId ?? currentWhatsAppSessionId;
+    if (input.whatsAppSessionId && input.whatsAppSessionId !== currentWhatsAppSessionId) {
       return this.status(input);
     }
     this.controllerViewerId = null;
     this.interactiveSurface = null;
-    await this.auditEvent('operator_console.whatsapp_web.stopped', { reason, whatsAppSessionId: this.activeWhatsAppSessionId });
+    await this.auditEvent('operator_console.whatsapp_web.stopped', { reason, whatsAppSessionId: currentWhatsAppSessionId });
     await this.closeBrowser();
     this.activeWhatsAppSessionId = null;
     this.lastFrame = null;
@@ -248,7 +264,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   async setControl(rawInput: unknown): Promise<WhatsAppWebStatus> {
     const input = controlBodySchema.parse(rawInput ?? {});
-    if (this.activeWhatsAppSessionId && input.whatsAppSessionId !== this.activeWhatsAppSessionId) {
+    const currentWhatsAppSessionId = this.currentWhatsAppSessionId();
+    if (currentWhatsAppSessionId && input.whatsAppSessionId !== currentWhatsAppSessionId) {
       return this.status(input);
     }
     if (input.mode === 'interactive') {
@@ -320,7 +337,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     };
     this.viewers.set(query.viewerId, viewer);
     send('status', await this.statusWithSettings(await this.getSettings(), query.whatsAppSessionId));
-    if (this.lastFrame && query.whatsAppSessionId === this.activeWhatsAppSessionId) {
+    if (this.lastFrame && query.whatsAppSessionId === this.currentWhatsAppSessionId()) {
       send('frame', this.lastFrame);
     }
 
@@ -360,18 +377,29 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const page = existingPage ?? await browser.newPage();
     this.browser = browser;
     this.page = page;
+    this.browserWhatsAppSessionId = whatsAppSessionId;
+    this.activeWhatsAppSessionId = whatsAppSessionId;
     browser.on('disconnected', () => {
+      if (this.browser !== browser) {
+        return;
+      }
       this.browser = null;
       this.page = null;
       this.cdp = null;
       this.controllerViewerId = null;
       this.interactiveSurface = null;
       this.activeWhatsAppSessionId = null;
+      this.browserWhatsAppSessionId = null;
+      this.currentViewport = null;
       this.broadcastStatus();
     });
     page.on('close', () => {
+      if (this.page !== page) {
+        return;
+      }
       this.page = null;
       this.cdp = null;
+      this.currentViewport = null;
       this.broadcastStatus();
     });
     await configureWhatsAppWebUserAgent(page, browser);
@@ -407,8 +435,9 @@ export class OperatorConsoleWhatsAppWebSessionService {
       receivedAt: new Date().toISOString()
     };
     this.lastFrame = frame;
+    const currentWhatsAppSessionId = this.currentWhatsAppSessionId();
     for (const viewer of this.viewers.values()) {
-      if (viewer.whatsAppSessionId !== this.activeWhatsAppSessionId) {
+      if (viewer.whatsAppSessionId !== currentWhatsAppSessionId) {
         continue;
       }
       viewer.send('frame', frame);
@@ -494,7 +523,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private async resizeViewer(viewerId: string, viewport: ViewportPatch): Promise<boolean> {
     const viewer = this.viewers.get(viewerId);
-    if (!viewer || viewer.whatsAppSessionId !== this.activeWhatsAppSessionId) {
+    if (!viewer || viewer.whatsAppSessionId !== this.currentWhatsAppSessionId()) {
       return false;
     }
     viewer.viewport = { ...viewer.viewport, ...viewport };
@@ -539,7 +568,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       void this.auditEvent('operator_console.whatsapp_web.control.released', { viewerId, reason: 'viewer-disconnected' });
     }
     this.broadcastStatus();
-    if (!viewer || viewer.whatsAppSessionId !== this.activeWhatsAppSessionId) {
+    if (!viewer || viewer.whatsAppSessionId !== this.currentWhatsAppSessionId()) {
       return;
     }
     const activeViewers = [...this.viewers.values()].filter((candidate) => candidate.whatsAppSessionId === viewer.whatsAppSessionId);
@@ -556,6 +585,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.page = null;
     this.cdp = null;
     this.currentViewport = null;
+    this.browserWhatsAppSessionId = null;
     if (browser) {
       await browser.close().catch((error) => {
         this.lastError = errorMessage(error);
@@ -574,7 +604,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private async statusWithSettings(settings: WhatsAppWebSettings, whatsAppSessionId: string | null | undefined): Promise<WhatsAppWebStatus> {
     const selectedWhatsAppSessionId = whatsAppSessionId ?? null;
-    const selectedSessionIsActive = Boolean(selectedWhatsAppSessionId && selectedWhatsAppSessionId === this.activeWhatsAppSessionId);
+    const currentWhatsAppSessionId = this.currentWhatsAppSessionId();
+    const selectedSessionIsActive = Boolean(selectedWhatsAppSessionId && selectedWhatsAppSessionId === currentWhatsAppSessionId);
     const running = selectedSessionIsActive && Boolean(this.browser && this.page);
     const starting = Boolean(this.starting);
     return {
@@ -582,7 +613,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       running,
       starting: selectedSessionIsActive && starting,
       whatsAppSessionId: selectedWhatsAppSessionId,
-      activeWhatsAppSessionId: this.activeWhatsAppSessionId,
+      activeWhatsAppSessionId: currentWhatsAppSessionId,
       viewerCount: selectedWhatsAppSessionId
         ? [...this.viewers.values()].filter((viewer) => viewer.whatsAppSessionId === selectedWhatsAppSessionId).length
         : this.viewers.size,
@@ -598,15 +629,32 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   private async switchActiveSession(whatsAppSessionId: string): Promise<void> {
-    if (!this.activeWhatsAppSessionId || this.activeWhatsAppSessionId === whatsAppSessionId) {
+    const currentWhatsAppSessionId = this.currentWhatsAppSessionId();
+    if (!currentWhatsAppSessionId || currentWhatsAppSessionId === whatsAppSessionId) {
       return;
     }
     if (this.starting) {
       await this.starting.catch(() => undefined);
     }
-    if (this.activeWhatsAppSessionId !== whatsAppSessionId) {
-      await this.stop({ whatsAppSessionId: this.activeWhatsAppSessionId }, 'session-switch');
+    if (this.currentWhatsAppSessionId() !== whatsAppSessionId) {
+      await this.stop({ whatsAppSessionId: currentWhatsAppSessionId }, 'session-switch');
     }
+  }
+
+  private currentWhatsAppSessionId(): string | null {
+    if (this.browser && this.page && this.browserWhatsAppSessionId) {
+      return this.browserWhatsAppSessionId;
+    }
+    return this.activeWhatsAppSessionId;
+  }
+
+  private browserSessionMatches(whatsAppSessionId: string): boolean {
+    const browserWhatsAppSessionId = this.browserWhatsAppSessionId ?? this.activeWhatsAppSessionId;
+    return browserWhatsAppSessionId === whatsAppSessionId;
+  }
+
+  private hasViewersForSession(whatsAppSessionId: string): boolean {
+    return [...this.viewers.values()].some((viewer) => viewer.whatsAppSessionId === whatsAppSessionId);
   }
 
   private preferredViewportForSession(whatsAppSessionId: string, fallback: ViewportPatch = {}): ViewportPatch {
