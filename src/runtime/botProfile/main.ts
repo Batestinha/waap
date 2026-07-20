@@ -13,6 +13,7 @@ import {
   requiredQuotePolicy,
   type TransportAdapter,
   type TransportFile,
+  type TransportStatusSnapshot,
   type TransportPrivateProbeHealthReport
 } from '../../platform/transport/transportTypes';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
@@ -553,10 +554,11 @@ async function main(): Promise<void> {
     config,
     runtimeStatus: async () => {
       const refreshed = await refreshPrimaryTransportProviderFromDb('status');
+      const transportStatus = refreshed.transport ?? await transport.getTransportStatus?.();
+      await reconcileRuntimeReadinessFromTransportStatus(transportStatus, 'status');
       return {
         ...runtimeStatus,
-        ...refreshed,
-        ...(transport.getTransportStatus && !refreshed.transport ? { transport: await transport.getTransportStatus() } : {})
+        ...(transportStatus ? { transport: transportStatus } : {})
       };
     },
     runtimeActions: createRuntimeAdminActions({
@@ -728,6 +730,31 @@ async function main(): Promise<void> {
       return {};
     } finally {
       primaryProviderRefreshInFlight = false;
+    }
+  };
+
+  const reconcileRuntimeReadinessFromTransportStatus = async (
+    status: TransportStatusSnapshot | undefined,
+    source: string
+  ): Promise<void> => {
+    const primaryProviderId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
+    const primary = status?.components.find((component) => component.providerId === primaryProviderId);
+    if (!primary?.ready) {
+      return;
+    }
+    if (primary.userWid) {
+      if (!runtimeStatus.whatsappReady || runtimeStatus.botWid !== primary.userWid) {
+        await handleTransportReady(primary.userWid, `transport-status-${source}`);
+      }
+      return;
+    }
+    if (!runtimeStatus.whatsappReady) {
+      runtimeStatus.whatsappReady = true;
+      runtimeStatus.state = 'ready';
+      runtimeStatus.lastReadyAt = new Date().toISOString();
+      delete runtimeStatus.pairingCode;
+      delete runtimeStatus.qrCode;
+      delete runtimeStatus.lastError;
     }
   };
 
