@@ -929,6 +929,7 @@ function SessionLinkingPanel(props: {
               profile={props.selectedProfile}
               connectionState={runtimeConnection}
               transportProviders={props.transportProviders}
+              linkProviders={providers}
               onRuntimeAction={refresh}
               onChanged={props.onChanged}
             />
@@ -1111,7 +1112,7 @@ function WebFeatureProviderPanel(props: {
     <Card
       title={`${providerLabel} Feature Provider`}
       size="small"
-      extra={<StatusTag value={providerStatusLabel(provider.status)} positive={['linked']} negative={['unlinked', 'unlinking']} />}
+      extra={<StatusTag value={providerStatusLabel(provider.status)} positive={['linked', 'on demand']} negative={['unlinked', 'unlinking']} />}
     >
       <Space direction="vertical" size="middle" className="full-width">
         <Descriptions bordered size="small" column={1}>
@@ -1688,6 +1689,7 @@ function SelectedProfileLinkPanel(props: {
   profile: BotProfileState | null;
   connectionState: AsyncState<WhatsappConnectionState>;
   transportProviders: TransportProviderMetadata[];
+  linkProviders: WhatsAppSessionProviderLinkState[];
   onRuntimeAction: () => void;
   onChanged: () => void;
 }): ReactElement {
@@ -1705,6 +1707,8 @@ function SelectedProfileLinkPanel(props: {
       <SessionRuntimeControls
         profile={props.profile}
         connectionState={props.connectionState}
+        transportProviders={props.transportProviders}
+        linkProviders={props.linkProviders}
         onRuntimeAction={props.onRuntimeAction}
         onChanged={props.onChanged}
       />
@@ -1718,6 +1722,8 @@ function SelectedProfileLinkPanel(props: {
 function SessionRuntimeControls(props: {
   profile: BotProfileState;
   connectionState: AsyncState<WhatsappConnectionState>;
+  transportProviders: TransportProviderMetadata[];
+  linkProviders: WhatsAppSessionProviderLinkState[];
   onRuntimeAction: () => void;
   onChanged: () => void;
 }): ReactElement {
@@ -1756,6 +1762,8 @@ function SessionRuntimeControls(props: {
           {(connection) => (
             <RuntimeTransportStatus
               connection={connection}
+              transportProviders={props.transportProviders}
+              linkProviders={props.linkProviders}
             />
           )}
         </AsyncBoundary>
@@ -1766,6 +1774,8 @@ function SessionRuntimeControls(props: {
 
 function RuntimeTransportStatus(props: {
   connection: WhatsappConnectionState;
+  transportProviders: TransportProviderMetadata[];
+  linkProviders: WhatsAppSessionProviderLinkState[];
 }): ReactElement {
   const status = props.connection.runtimeStatus;
   if (!status) {
@@ -1784,6 +1794,8 @@ function RuntimeTransportStatus(props: {
         status={status.transport}
         whatsappReady={status.whatsappReady}
         runtime={status.runtime}
+        transportProviders={props.transportProviders}
+        linkProviders={props.linkProviders}
       />
     </Space>
   );
@@ -1793,6 +1805,8 @@ function TransportStatusSnapshotView(props: {
   status: TransportStatusSnapshot;
   whatsappReady: boolean;
   runtime: string;
+  transportProviders: TransportProviderMetadata[];
+  linkProviders: WhatsAppSessionProviderLinkState[];
 }): ReactElement {
   return (
     <Space direction="vertical" size="middle" className="full-width">
@@ -1815,6 +1829,8 @@ function TransportStatusSnapshotView(props: {
           <TransportProviderStatusRow
             key={`${component.providerId}-${component.role}`}
             component={component}
+            transportProviders={props.transportProviders}
+            linkProvider={props.linkProviders.find((provider) => provider.providerId === component.providerId)}
           />
         ))}
       </Space>
@@ -1824,12 +1840,21 @@ function TransportStatusSnapshotView(props: {
 
 function TransportProviderStatusRow(props: {
   component: TransportProviderStatus;
+  transportProviders: TransportProviderMetadata[];
+  linkProvider?: WhatsAppSessionProviderLinkState | undefined;
 }): ReactElement {
   const component = props.component;
-  const readinessLabel = component.ready ? 'ready' : 'not ready';
-  const connectionLabel = component.state === 'idle'
-    ? 'on demand'
-    : component.connected ? 'connected' : 'not connected';
+  const provider = providerMetadataOrDefault(component.providerId, props.transportProviders);
+  const linkedOnDemand = component.state === 'idle' && Boolean(props.linkProvider?.linked);
+  const roleLabel = component.role === 'primary'
+    ? 'primary'
+    : component.role === 'mock'
+      ? 'mock'
+      : `secondary (${provider.kind})`;
+  const readinessLabel = component.ready
+    ? 'ready'
+    : linkedOnDemand ? 'ready (on demand)' : 'not ready';
+  const linkLabel = component.connected ? 'connected' : linkedOnDemand ? 'linked' : 'not linked';
   const renderedFeatures = component.role === 'feature' || component.role === 'fallback'
     ? component.effectiveFeatures ?? []
     : [];
@@ -1837,11 +1862,10 @@ function TransportProviderStatusRow(props: {
     <div className="transport-provider-row">
       <Space direction="vertical" size={2} className="full-width">
         <Space size={6} wrap>
-          <Typography.Text strong>{transportProviderLabel(component.providerId)}</Typography.Text>
-          <StatusTag value={component.role} positive={['primary', 'fallback', 'feature', 'mock']} />
-          <StatusTag value={component.state} positive={['ready', 'mock', 'idle']} negative={['unavailable', 'disconnected']} />
-          <StatusTag value={readinessLabel} positive={['ready']} negative={['not ready']} />
-          <StatusTag value={connectionLabel} positive={['connected', 'on demand']} negative={['not connected']} />
+          <Typography.Text strong>{transportProviderLabel(component.providerId, props.transportProviders)}</Typography.Text>
+          <StatusTag value={roleLabel} positive={['primary', 'secondary (socket)', 'secondary (web)', 'mock']} />
+          <StatusTag value={linkLabel} positive={['connected', 'linked']} negative={['not linked']} />
+          <StatusTag value={readinessLabel} positive={['ready', 'ready (on demand)']} negative={['not ready']} />
         </Space>
         {renderedFeatures.length ? (
           <Typography.Text type="secondary">
@@ -1973,18 +1997,21 @@ function mergeLiveProviderStatus(
   const providerLabel = transportProviderLabel(provider.providerId, transportProviders);
   if (!runtimeProvider.ready) {
     const hasSavedAuth = provider.status === 'linked' || provider.status === 'saved_credentials' || provider.linked || Boolean(provider.userWid);
+    const savedAuthIdle = provider.role === 'feature' && runtimeProvider.state === 'idle' && hasSavedAuth;
     return {
       ...provider,
-      status: hasSavedAuth ? 'saved_credentials' : 'unlinked',
-      linked: false,
+      status: savedAuthIdle ? 'on_demand' : hasSavedAuth ? 'saved_credentials' : 'unlinked',
+      linked: savedAuthIdle,
       active: false,
-      canLink: true,
+      canLink: !savedAuthIdle,
       canUnlink: provider.canUnlink || hasSavedAuth,
       ...(runtimeProvider.capabilities ? { capabilities: runtimeProvider.capabilities } : {}),
       ...(runtimeProvider.features ? { features: runtimeProvider.features } : {}),
       ...(runtimeProvider.effectiveFeatures ? { effectiveFeatures: runtimeProvider.effectiveFeatures } : {}),
       ...(runtimeProvider.coveredByHigherPriorityFeatures ? { coveredByHigherPriorityFeatures: runtimeProvider.coveredByHigherPriorityFeatures } : {}),
-      message: runtimeProvider.message
+      message: savedAuthIdle
+        ? `${providerLabel} feature provider is linked and idle; it starts on demand for routed features.`
+        : runtimeProvider.message
         ? `${providerLabel} live runtime provider is not ready: ${runtimeProvider.message}`
         : `${providerLabel} live runtime provider is ${runtimeProvider.state}.`
     };
@@ -2306,6 +2333,9 @@ function PairingCodeRequestForm(props: {
 function providerStatusLabel(status: WhatsAppSessionProviderLinkState['status']): string {
   if (status === 'saved_credentials') {
     return 'saved auth';
+  }
+  if (status === 'on_demand') {
+    return 'on demand';
   }
   return status;
 }

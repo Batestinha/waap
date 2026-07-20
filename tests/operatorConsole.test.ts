@@ -1133,6 +1133,14 @@ describe('operator console', () => {
     expect(app).toContain('providerLinkRows');
     expect(app).toContain('runtimeConnection.data?.runtimeStatus?.transport');
     expect(app).toContain('live runtime provider is connected');
+    expect(app).toContain("status: savedAuthIdle ? 'on_demand'");
+    expect(app).toContain("provider.role === 'feature' && runtimeProvider.state === 'idle' && hasSavedAuth");
+    expect(app).toContain("return 'on demand';");
+    expect(app).toContain("`secondary (${provider.kind})`");
+    expect(app).toContain("'ready (on demand)'");
+    expect(app).toContain('linkProviders={providers}');
+    expect(app).toContain("const linkedOnDemand = component.state === 'idle' && Boolean(props.linkProvider?.linked);");
+    expect(app).toContain("component.connected ? 'connected' : linkedOnDemand ? 'linked' : 'not linked'");
     expect(app).toContain('Cancel linking');
     expect(app).toContain('Set up {providerLabel}');
     expect(app).toContain('Stop ${botText} for ${action}?');

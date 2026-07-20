@@ -237,7 +237,7 @@ export interface WhatsAppSessionLinkState {
 export interface WhatsAppSessionProviderLinkState {
   providerId: LinkableTransportProviderId;
   role: 'primary' | 'feature';
-  status: 'linked' | 'saved_credentials' | 'unlinked' | 'linking' | 'unlinking';
+  status: 'linked' | 'saved_credentials' | 'on_demand' | 'unlinked' | 'linking' | 'unlinking';
   linked: boolean;
   active: boolean;
   canLink: boolean;
