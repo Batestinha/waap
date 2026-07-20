@@ -62,12 +62,22 @@ async function knownArchiveChats(transport: TransportAdapter) {
 async function knownContactChatIds(transport: TransportAdapter): Promise<string[]> {
   try {
     return (await transport.getKnownContacts())
-      .map((contact) => contact.wid)
-      .filter(isPrivateRuntimeChatId);
+      .flatMap((contact) => privateContactChatIdAliases(contact.wid));
   } catch (error) {
     logger.warn({ error }, 'Unable to list known WhatsApp contacts for archive replay fallback');
     return [];
   }
+}
+
+function privateContactChatIdAliases(chatId: string): string[] {
+  const value = chatId.trim();
+  if (!isPrivateRuntimeChatId(value)) {
+    return [];
+  }
+  if (value.toLowerCase().endsWith('@s.whatsapp.net')) {
+    return [value, `${value.slice(0, -'@s.whatsapp.net'.length)}@c.us`];
+  }
+  return [value];
 }
 
 function isPrivateRuntimeChatId(chatId: string): boolean {

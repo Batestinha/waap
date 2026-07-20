@@ -87,7 +87,9 @@ describe('chat archive replay targets', () => {
       'group-a@g.us',
       'group-b@g.us',
       'alice@s.whatsapp.net',
-      'bob@s.whatsapp.net'
+      'alice@c.us',
+      'bob@s.whatsapp.net',
+      'bob@c.us'
     ]);
   });
 
