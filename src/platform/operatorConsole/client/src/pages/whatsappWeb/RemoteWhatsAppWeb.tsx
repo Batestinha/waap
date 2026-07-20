@@ -1,7 +1,7 @@
 import type { KeyboardEvent, MouseEvent, ReactElement, WheelEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Empty, Segmented, Space, Tooltip, Typography } from 'antd';
-import { Eye, Lock, MousePointer2, Play, RefreshCw, Square } from 'lucide-react';
+import { Eye, KeyRound, Lock, MousePointer2, Play, QrCode, RefreshCw, Square } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { StatusTag } from '../../components/StatusTag';
 import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
@@ -94,6 +94,24 @@ export function RemoteWhatsAppWeb(props: {
     }
   };
 
+  const openLinkPath = async (nextMode: WhatsAppWebControlMode, success: string) => {
+    setMode(nextMode);
+    try {
+      updateStatus(await api<WhatsAppWebStatus>('/api/v1/whatsapp-web/control', {
+        method: 'POST',
+        bodyJson: { viewerId, surface: props.surface, mode: nextMode }
+      }));
+      updateStatus(await api<WhatsAppWebStatus>('/api/v1/whatsapp-web/start', { method: 'POST' }));
+      frameBoxRef.current?.focus();
+      message.success(success);
+    } catch (error) {
+      if (nextMode === 'interactive') {
+        setMode('view_only');
+      }
+      message.error(errorMessage(error));
+    }
+  };
+
   return (
     <Space direction="vertical" size="middle" className={`whatsapp-web-remote ${props.compact ? 'compact' : ''}`}>
       <div className="whatsapp-web-toolbar">
@@ -127,6 +145,25 @@ export function RemoteWhatsAppWeb(props: {
           </Tooltip>
         </div>
       </div>
+      {!props.compact ? (
+        <div className="whatsapp-web-link-actions" role="group" aria-label="WhatsApp Web connection methods">
+          <Button
+            type="primary"
+            icon={<QrCode size={15} />}
+            loading={Boolean(status?.starting)}
+            onClick={() => void openLinkPath('view_only', 'WhatsApp Web QR path opened.')}
+          >
+            Scan QR
+          </Button>
+          <Button
+            icon={<KeyRound size={15} />}
+            loading={Boolean(status?.starting)}
+            onClick={() => void openLinkPath('interactive', 'WhatsApp Web code pairing path opened.')}
+          >
+            Pair with code
+          </Button>
+        </div>
+      ) : null}
       {status?.lastError ? <Alert type="error" showIcon message={status.lastError} /> : null}
       {streamError ? <Alert type="warning" showIcon message={streamError} /> : null}
       <div
