@@ -48,6 +48,30 @@ describe('normalizeWhatsappWebMessage', () => {
     expect(message.quotedMsgId).toBe('false_120363425587996803@g.us_3EB0CA2AFE00A035A3411F_219606660714619@lid');
   });
 
+  it('normalizes object-shaped from and to WIDs from fetched Web models', () => {
+    const message = normalizeWhatsappWebMessage({
+      id: {
+        id: 'RECENT',
+        fromMe: false,
+        remote: { _serialized: '93467279667268@lid' }
+      },
+      from: { user: '93467279667268', server: 'lid' },
+      to: { _serialized: '351920121402@c.us' },
+      body: 'hello'
+    }, {
+      currentBotWid: '351920121402@c.us'
+    });
+
+    expect(message).toMatchObject({
+      id: 'false_93467279667268@lid_RECENT',
+      chatId: '93467279667268@lid',
+      authorWid: '93467279667268@lid',
+      senderWid: '93467279667268@lid',
+      context: 'private',
+      body: 'hello'
+    });
+  });
+
   it('normalizes object-shaped mentioned IDs from fetched history', () => {
     const message = normalizeWhatsappWebMessage({
       id: { _serialized: 'msg-with-mentions' },

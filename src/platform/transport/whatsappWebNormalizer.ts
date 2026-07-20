@@ -17,9 +17,9 @@ type RawMessageLike = {
     remote?: unknown;
     participant?: unknown;
   };
-  from?: string;
-  to?: string;
-  author?: string;
+  from?: unknown;
+  to?: unknown;
+  author?: unknown;
   fromMe?: boolean;
   timestamp?: number;
   type?: string;
@@ -105,8 +105,11 @@ export function normalizeWhatsappWebMessage(
   raw: RawMessageLike,
   options: NormalizeWhatsappWebMessageOptions = {}
 ): NormalizedMessage {
-  const chatId = raw.fromMe ? raw.to ?? raw.from ?? '' : raw.from ?? raw.to ?? '';
-  const authorWid = raw.author ?? (raw.fromMe ? options.currentBotWid ?? raw.from ?? raw.to : raw.from) ?? '';
+  const fromWid = jidString(raw.from);
+  const toWid = jidString(raw.to);
+  const rawAuthorWid = jidString(raw.author);
+  const chatId = raw.fromMe ? toWid ?? fromWid ?? '' : fromWid ?? toWid ?? '';
+  const authorWid = rawAuthorWid ?? (raw.fromMe ? options.currentBotWid ?? fromWid ?? toWid : fromWid) ?? '';
   const id = normalizeMessageKey({
     raw,
     chatId,
