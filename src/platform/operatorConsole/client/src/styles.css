@@ -33,6 +33,39 @@ select {
   overscroll-behavior: contain;
 }
 
+.operator-nav-menu.ant-menu {
+  background: transparent;
+  border-inline-end: 0;
+}
+
+.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline {
+  position: relative;
+  background: transparent;
+}
+
+.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 36px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-item,
+.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-submenu-title {
+  padding-inline-start: 64px !important;
+}
+
+.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-sub.ant-menu-inline::before {
+  inset-inline-start: 52px;
+}
+
+.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-item,
+.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-submenu-title {
+  padding-inline-start: 80px !important;
+}
+
 .operator-brand {
   display: flex;
   align-items: center;

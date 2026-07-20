@@ -49,6 +49,7 @@ export function OperatorLayout(props: {
         ) : null}
       </div>
       <Menu
+        className="operator-nav-menu"
         theme="dark"
         mode="inline"
         selectedKeys={[activePageId]}
