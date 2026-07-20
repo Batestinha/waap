@@ -43,7 +43,7 @@ COPY package.json package-lock.json .npmrc ./
 COPY vendor ./vendor
 RUN npm ci
 
-COPY Dockerfile docker-compose.yml docker-compose.dev.yml docker-compose.external-infra.yml docker-compose.host-ports.yml .dockerignore .env.docker.example tsconfig.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md ./
+COPY Dockerfile docker-compose.yml docker-compose.dev.yml docker-compose.external-infra.yml docker-compose.host-ports.yml .dockerignore .env.docker.example tsconfig.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md AGENTS.md ./
 COPY prisma ./prisma
 COPY docs ./docs
 COPY language-packs ./language-packs
@@ -64,4 +64,4 @@ USER node
 EXPOSE 3000 3100
 
 ENTRYPOINT ["dumb-init", "--"]
-CMD ["node", "--expose-gc", "dist/src/runtime/botInstance/main.js"]
+CMD ["node", "--expose-gc", "dist/src/runtime/botProfile/main.js"]

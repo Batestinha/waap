@@ -37,7 +37,7 @@
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",
     "prisma:migrate": "XDG_CACHE_HOME=.cache prisma migrate deploy",
     "prisma:migrate:dev": "XDG_CACHE_HOME=.cache prisma migrate dev",
-    "start": "node dist/src/runtime/botInstance/main.js",
+    "start": "node dist/src/runtime/botProfile/main.js",
     "test": "npm run operator-console:build && vitest run && npm run language-pack:completeness",
     "typecheck": "tsc --noEmit && npm run operator-console:typecheck",
     "worker": "docker compose --profile worker up worker",
