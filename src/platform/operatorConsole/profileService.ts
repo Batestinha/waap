@@ -1213,7 +1213,7 @@ export class OperatorConsoleProfileService {
     this.pushBounded(this.launcherLogs, normalizeLogLine(message));
   }
 
-  private assertUniqueProfileConfig(input: CreateBotProfileInput): void {
+  private async assertUniqueProfileConfig(input: CreateBotProfileInput): Promise<void> {
     const requestedAuthPath = input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId);
     const requestedAppBaseUrl = input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`;
     const requestedBindingId = input.runtimeBindingId ?? input.botProfileId;
@@ -1237,6 +1237,9 @@ export class OperatorConsoleProfileService {
       if (composeProjectName(metadata.safeBindingId) === requestedProjectName) {
         throw new Error(`Compose project ${requestedProjectName} is already used by ${metadata.runtimeBindingId} (${envFile}).`);
       }
+    }
+    if (await this.portHasRespondingRuntime(input.appPort)) {
+      throw new Error(`APP_PORT ${input.appPort} already has a responding bot runtime on the host. Stop the stale runtime or choose another port.`);
     }
   }
 
@@ -1283,10 +1286,27 @@ export class OperatorConsoleProfileService {
     }
     for (let port = startPort; port <= 65535; port += 1) {
       if (!used.has(port)) {
+        if (await this.portHasRespondingRuntime(port)) {
+          used.add(port);
+          continue;
+        }
         return port;
       }
     }
     throw new Error('No available app port was found for the new bot.');
+  }
+
+  private async portHasRespondingRuntime(port: number): Promise<boolean> {
+    for (const host of runtimePortProbeHosts()) {
+      try {
+        if (await this.healthResponding({ host, port })) {
+          return true;
+        }
+      } catch {
+        // Port probes are best-effort; failed host views should not mask a later responding view.
+      }
+    }
+    return false;
   }
 
   private async createNormalizedProfile(input: CreateBotProfileInput): Promise<void> {
@@ -1304,7 +1324,7 @@ export class OperatorConsoleProfileService {
     if (this.listEnvFiles().includes(input.envFile)) {
       throw new Error(`${input.envFile} already exists.`);
     }
-    this.assertUniqueProfileConfig(input);
+    await this.assertUniqueProfileConfig(input);
     const updates = {
       BOT_ENV_FILE: input.envFile,
       ...this.sharedRuntimeInfraEnv(this.readEnvMap(DEFAULT_BOT_ENV_FILE)),
@@ -2356,6 +2376,10 @@ export function botHealthProbeTargets(metadata: BotProfileMetadata): HealthProbe
 
 function normalizeHealthHost(host: string): string {
   return host === 'localhost' ? '127.0.0.1' : host;
+}
+
+function runtimePortProbeHosts(): string[] {
+  return ['host.docker.internal', '127.0.0.1', 'localhost'];
 }
 
 function readEnvSecretFile(filePath?: string | undefined): string {

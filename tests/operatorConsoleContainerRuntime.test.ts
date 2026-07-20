@@ -862,6 +862,41 @@ describe('operator console container runtime catalog', () => {
     expect(botEnv).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
   });
 
+  it('skips host ports with a responding stale runtime when creating a linked-session bot', async () => {
+    const db = fakeDb();
+    db.state.whatsAppSessions.push({
+      id: 'account-a',
+      displayName: 'Support WA',
+      wid: '15551234567@c.us',
+      state: 'READY',
+      readyAt: new Date('2026-07-01T11:00:00Z'),
+      localAuthPath: '/app/data/wwebjs_auth/sessions/account-a'
+    });
+    const probes: Array<{ host?: string; port: number }> = [];
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_PROFILE_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      db,
+      healthResponding: async (input) => {
+        probes.push({ ...(input.host ? { host: input.host } : {}), port: input.port });
+        return input.host === 'host.docker.internal' && input.port === 3200;
+      }
+    });
+
+    const state = await profiles.createBotForLinkedSession('account-a');
+
+    expect(state).toMatchObject({
+      envFile: '.env.bot-account-a',
+      appPort: 3201,
+      appBaseUrl: 'http://host.docker.internal:3201'
+    });
+    expect(db.state.botProfileBindings).toEqual([expect.objectContaining({
+      id: 'bot-account-a',
+      appPort: 3201,
+      appBaseUrl: 'http://host.docker.internal:3201'
+    })]);
+    expect(probes).toContainEqual({ host: 'host.docker.internal', port: 3200 });
+  });
+
   it('creates reusable bot profiles without creating runtime bindings', async () => {
     const db = fakeDb();
     const { profiles } = fixtureInstances({
@@ -1022,6 +1057,27 @@ describe('operator console container runtime catalog', () => {
         waPairingCodeIntervalMs: 180000
       }
     })).rejects.toThrow('Compose project wa-bot-bot-a is already used');
+  });
+
+  it('rejects explicit profile ports with a responding stale runtime', async () => {
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_PROFILE_ID=docker-local\nWHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nAPP_PORT=3000\n',
+      db: fakeDb({ botProfiles: [{ id: 'support', displayName: 'Support' }] }),
+      healthResponding: async (input) => input.host === 'host.docker.internal' && input.port === 3210
+    });
+
+    await expect(profiles.createProfile({
+      botProfileId: 'support',
+      appPort: 3210,
+      settings: {
+        enableWhatsappRuntime: false,
+        startOnOperatorConsoleBoot: true,
+        waLinkMethod: 'qr',
+        waPairingPhoneNumber: '',
+        waPairingCodeShowNotification: true,
+        waPairingCodeIntervalMs: 180000
+      }
+    })).rejects.toThrow('APP_PORT 3210 already has a responding bot runtime on the host');
   });
 });
 
@@ -1474,8 +1530,8 @@ function fakeDb(seed: {
           : state.botProfileBindings;
         return rows[0] ?? null;
       },
-      findMany: async () => state.botProfileBindings
-        .filter((binding) => binding.envFile)
+      findMany: async (input?: { where?: { appPort?: { not: null } } }) => state.botProfileBindings
+        .filter((binding) => input?.where?.appPort ? binding.appPort !== null && binding.appPort !== undefined : binding.envFile)
         .map((binding) => {
           const session = state.whatsAppSessions.find((row) => row.id === binding.whatsAppSessionId);
           return {
