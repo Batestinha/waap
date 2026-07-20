@@ -15,6 +15,7 @@ tmp/
 .wwebjs_cache/
 media-storage/
 backups/
+recovery-snapshots/
 
 *.log
 .DS_Store
