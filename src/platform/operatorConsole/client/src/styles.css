@@ -482,8 +482,9 @@ select {
   position: fixed;
   display: flex;
   flex-direction: column;
-  min-width: 360px;
-  min-height: 360px;
+  box-sizing: border-box;
+  min-width: 520px;
+  min-height: 480px;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -491,13 +492,11 @@ select {
   background: #101720;
   box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
   pointer-events: auto;
-  resize: both;
   overflow: hidden;
 }
 
 .whatsapp-web-floating.minimized {
   min-height: 48px;
-  resize: none;
 }
 
 .whatsapp-web-floating-titlebar {
@@ -515,8 +514,32 @@ select {
 .whatsapp-web-floating-body {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 10px;
+  padding: 10px 14px 14px 10px;
   overflow: hidden;
+}
+
+.whatsapp-web-floating-resize-grip {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: rgba(255, 255, 255, 0.58);
+  background: transparent;
+  border: 0;
+  cursor: nwse-resize;
+  pointer-events: auto;
+}
+
+.whatsapp-web-floating-resize-grip:hover,
+.whatsapp-web-floating-resize-grip:focus-visible {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  outline: none;
 }
 
 .transport-provider-row .ant-typography {

@@ -2,13 +2,16 @@ import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { App, Button, Form, Popconfirm, Popover, Select, Space, Switch, Tooltip, Typography } from 'antd';
-import { Minus, Settings, Trash2, X } from 'lucide-react';
+import { Minus, MoveDiagonal2, Settings, Trash2, X } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebSettings, WhatsAppWebStatus } from '../../types';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
 
 const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay';
+const OVERLAY_MIN_WIDTH = 520;
+const OVERLAY_MIN_HEIGHT = 480;
+const OVERLAY_MARGIN = 8;
 
 interface OverlayState {
   x: number;
@@ -21,8 +24,8 @@ interface OverlayState {
 const DEFAULT_OVERLAY: OverlayState = {
   x: 72,
   y: 96,
-  width: 520,
-  height: 620,
+  width: 860,
+  height: 720,
   minimized: false
 };
 
@@ -212,6 +215,7 @@ function WhatsAppWebFloatingWindow(props: {
 }): ReactElement {
   const [overlay, setOverlay] = useState<OverlayState>(() => readOverlayState());
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
+  const resizeRef = useRef<{ startX: number; startY: number; originWidth: number; originHeight: number } | null>(null);
   const windowRef = useRef<HTMLElement | null>(null);
   const style: CSSProperties = {
     left: overlay.x,
@@ -225,35 +229,27 @@ function WhatsAppWebFloatingWindow(props: {
   }, [overlay]);
 
   useEffect(() => {
-    const element = windowRef.current;
-    if (!element || overlay.minimized || typeof ResizeObserver === 'undefined') {
-      return;
-    }
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      const width = Math.round(entry.contentRect.width);
-      const height = Math.round(entry.contentRect.height);
-      if (width <= 0 || height <= 0) return;
-      setOverlay((current) => current.minimized || (current.width === width && current.height === height)
-        ? current
-        : { ...current, width, height });
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [overlay.minimized]);
-
-  useEffect(() => {
     const onPointerMove = (event: PointerEvent) => {
+      const resize = resizeRef.current;
+      if (resize) {
+        setOverlay((current) => normalizeOverlayState({
+          ...current,
+          width: resize.originWidth + event.clientX - resize.startX,
+          height: resize.originHeight + event.clientY - resize.startY
+        }));
+        return;
+      }
       const drag = dragRef.current;
       if (!drag) return;
-      setOverlay((current) => ({
+      setOverlay((current) => normalizeOverlayState({
         ...current,
-        x: Math.max(8, drag.originX + event.clientX - drag.startX),
-        y: Math.max(8, drag.originY + event.clientY - drag.startY)
+        x: drag.originX + event.clientX - drag.startX,
+        y: drag.originY + event.clientY - drag.startY
       }));
     };
     const onPointerUp = () => {
       dragRef.current = null;
+      resizeRef.current = null;
     };
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
@@ -311,6 +307,25 @@ function WhatsAppWebFloatingWindow(props: {
           />
         </div>
       ) : null}
+      {!overlay.minimized ? (
+        <button
+          type="button"
+          className="whatsapp-web-floating-resize-grip"
+          aria-label="Resize WhatsApp Web overlay"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            resizeRef.current = {
+              startX: event.clientX,
+              startY: event.clientY,
+              originWidth: overlay.width,
+              originHeight: overlay.height
+            };
+          }}
+        >
+          <MoveDiagonal2 size={14} />
+        </button>
+      ) : null}
     </section>
   );
 }
@@ -326,17 +341,17 @@ function selectedRuntimeBot(runtimeContext: RuntimeContextSelection): RuntimeCon
 function readOverlayState(): OverlayState {
   try {
     const raw = window.localStorage.getItem(OVERLAY_STORAGE_KEY);
-    if (!raw) return DEFAULT_OVERLAY;
+    if (!raw) return normalizeOverlayState(DEFAULT_OVERLAY);
     const parsed = JSON.parse(raw) as Partial<OverlayState>;
-    return {
+    return normalizeOverlayState({
       x: numberOr(parsed.x, DEFAULT_OVERLAY.x),
       y: numberOr(parsed.y, DEFAULT_OVERLAY.y),
       width: numberOr(parsed.width, DEFAULT_OVERLAY.width),
       height: numberOr(parsed.height, DEFAULT_OVERLAY.height),
       minimized: parsed.minimized === true
-    };
+    });
   } catch {
-    return DEFAULT_OVERLAY;
+    return normalizeOverlayState(DEFAULT_OVERLAY);
   }
 }
 
@@ -351,4 +366,29 @@ function writeOverlayState(state: OverlayState): void {
 function numberOr(value: unknown, fallback: number): number {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
+}
+
+function normalizeOverlayState(state: OverlayState): OverlayState {
+  const maxWidth = typeof window === 'undefined'
+    ? DEFAULT_OVERLAY.width
+    : Math.max(OVERLAY_MIN_WIDTH, window.innerWidth - (OVERLAY_MARGIN * 2));
+  const maxHeight = typeof window === 'undefined'
+    ? DEFAULT_OVERLAY.height
+    : Math.max(OVERLAY_MIN_HEIGHT, window.innerHeight - (OVERLAY_MARGIN * 2));
+  const width = clamp(Math.round(state.width), OVERLAY_MIN_WIDTH, maxWidth);
+  const height = clamp(Math.round(state.height), OVERLAY_MIN_HEIGHT, maxHeight);
+  const renderedHeight = state.minimized ? 48 : height;
+  const maxX = typeof window === 'undefined' ? state.x : Math.max(OVERLAY_MARGIN, window.innerWidth - width - OVERLAY_MARGIN);
+  const maxY = typeof window === 'undefined' ? state.y : Math.max(OVERLAY_MARGIN, window.innerHeight - renderedHeight - OVERLAY_MARGIN);
+  return {
+    x: clamp(Math.round(state.x), OVERLAY_MARGIN, maxX),
+    y: clamp(Math.round(state.y), OVERLAY_MARGIN, maxY),
+    width,
+    height,
+    minimized: state.minimized
+  };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
 }

@@ -103,6 +103,24 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 1300, height: 800 })).resolves.toEqual({ accepted: true });
     expect(setViewport).toHaveBeenCalledWith({ width: 1300, height: 800, deviceScaleFactor: 1 });
   });
+
+  it('returns selected remote text only to the active controller', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const evaluate = vi.fn(async () => 'selected text');
+    const internals = service as unknown as {
+      controllerViewerId: string | null;
+      page: { evaluate: typeof evaluate } | null;
+    };
+    internals.controllerViewerId = 'controller';
+    internals.page = { evaluate };
+
+    await expect(service.dispatchInput({ viewerId: 'viewer', kind: 'copySelection' })).resolves.toEqual({ accepted: false });
+    await expect(service.dispatchInput({ viewerId: 'controller', kind: 'copySelection' })).resolves.toEqual({
+      accepted: true,
+      text: 'selected text'
+    });
+  });
 });
 
 type BotSettingRow = {

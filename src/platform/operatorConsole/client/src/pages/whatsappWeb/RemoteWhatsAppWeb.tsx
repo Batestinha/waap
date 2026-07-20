@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, ReactElement, WheelEvent } from 'react';
+import type { KeyboardEvent, MouseEvent, MutableRefObject, ReactElement, WheelEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Empty, Segmented, Typography } from 'antd';
 import { Eye, Lock, MousePointer2 } from 'lucide-react';
@@ -14,6 +14,16 @@ const VIEWPORT_LIMITS = {
   minHeight: 240,
   maxHeight: 2160
 };
+const PASTE_FALLBACK_DELAY_MS = 80;
+
+interface WhatsAppWebInputResponse {
+  accepted: boolean;
+  text?: string | undefined;
+}
+
+interface MessageNotifier {
+  error: (content: string) => void;
+}
 
 export function RemoteWhatsAppWeb(props: {
   surface: WhatsAppWebSurface;
@@ -27,6 +37,7 @@ export function RemoteWhatsAppWeb(props: {
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const mouseDownRef = useRef(false);
   const lastResizeRef = useRef<{ width: number; height: number } | null>(null);
+  const pasteFallbackTimerRef = useRef<number | null>(null);
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [frame, setFrame] = useState<WhatsAppWebFrame | null>(null);
   const [streamError, setStreamError] = useState('');
@@ -45,6 +56,10 @@ export function RemoteWhatsAppWeb(props: {
     setStreamError('');
     lastResizeRef.current = null;
   }, [props.whatsAppSessionId]);
+
+  useEffect(() => () => {
+    clearPasteFallback(pasteFallbackTimerRef);
+  }, []);
 
   useEffect(() => {
     const initialSize = viewportSizeFromElement(frameBoxRef.current);
@@ -196,12 +211,18 @@ export function RemoteWhatsAppWeb(props: {
         }}
         onKeyDown={(event) => {
           if (!canSendInput) return;
+          if (isPasteShortcut(event)) {
+            schedulePasteFallback(pasteFallbackTimerRef, viewerId);
+            return;
+          }
+          if (isCopyShortcut(event)) {
+            event.preventDefault();
+            void copyRemoteSelection(viewerId, message);
+            return;
+          }
           event.preventDefault();
           if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-            void api('/api/v1/whatsapp-web/input', {
-              method: 'POST',
-              bodyJson: { viewerId, kind: 'insertText', text: event.key }
-            }).catch(() => undefined);
+            void insertRemoteText(viewerId, event.key);
             return;
           }
           void api('/api/v1/whatsapp-web/input', {
@@ -219,13 +240,11 @@ export function RemoteWhatsAppWeb(props: {
         }}
         onPaste={(event) => {
           if (!canSendInput) return;
+          clearPasteFallback(pasteFallbackTimerRef);
           const text = event.clipboardData.getData('text');
           if (!text) return;
           event.preventDefault();
-          void api('/api/v1/whatsapp-web/input', {
-            method: 'POST',
-            bodyJson: { viewerId, kind: 'insertText', text }
-          }).catch(() => undefined);
+          void insertRemoteText(viewerId, text);
         }}
       >
         {frame ? (
@@ -278,6 +297,68 @@ function viewportSizeChanged(
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function isPasteShortcut(event: KeyboardEvent<HTMLElement>): boolean {
+  const key = event.key.toLowerCase();
+  return key === 'v' && (event.ctrlKey || event.metaKey) && !event.altKey;
+}
+
+function isCopyShortcut(event: KeyboardEvent<HTMLElement>): boolean {
+  const key = event.key.toLowerCase();
+  return key === 'c' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+}
+
+function clearPasteFallback(ref: MutableRefObject<number | null>): void {
+  if (ref.current !== null) {
+    window.clearTimeout(ref.current);
+    ref.current = null;
+  }
+}
+
+function schedulePasteFallback(ref: MutableRefObject<number | null>, viewerId: string): void {
+  clearPasteFallback(ref);
+  ref.current = window.setTimeout(() => {
+    ref.current = null;
+    void pasteLocalClipboard(viewerId);
+  }, PASTE_FALLBACK_DELAY_MS);
+}
+
+async function pasteLocalClipboard(viewerId: string): Promise<void> {
+  if (!navigator.clipboard?.readText) {
+    return;
+  }
+  const text = await navigator.clipboard.readText().catch(() => '');
+  if (text) {
+    await insertRemoteText(viewerId, text);
+  }
+}
+
+async function copyRemoteSelection(viewerId: string, message: MessageNotifier): Promise<void> {
+  const result = await api<WhatsAppWebInputResponse>('/api/v1/whatsapp-web/input', {
+    method: 'POST',
+    bodyJson: { viewerId, kind: 'copySelection' }
+  }).catch((error) => {
+    message.error(errorMessage(error));
+    return null;
+  });
+  if (!result?.accepted || !result.text) {
+    return;
+  }
+  if (!navigator.clipboard?.writeText) {
+    message.error('Browser clipboard write is unavailable.');
+    return;
+  }
+  await navigator.clipboard.writeText(result.text).catch((error) => {
+    message.error(errorMessage(error));
+  });
+}
+
+function insertRemoteText(viewerId: string, text: string): Promise<unknown> {
+  return api('/api/v1/whatsapp-web/input', {
+    method: 'POST',
+    bodyJson: { viewerId, kind: 'insertText', text }
+  }).catch(() => undefined);
 }
 
 function postMouse(viewerId: string, event: MouseEvent<HTMLElement>, type: 'down' | 'up' | 'move'): Promise<unknown> | void {

@@ -36,6 +36,11 @@ export interface WhatsAppWebStatus {
   settings: WhatsAppWebSettings;
 }
 
+export interface WhatsAppWebInputResult {
+  accepted: boolean;
+  text?: string;
+}
+
 type StreamSend = (event: string, data: unknown) => void;
 
 interface Viewer {
@@ -106,7 +111,7 @@ const requiredSessionSchema = z.object({
 
 const inputBodySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
-  kind: z.enum(['mouse', 'wheel', 'key', 'insertText', 'resize']),
+  kind: z.enum(['mouse', 'wheel', 'key', 'insertText', 'resize', 'copySelection']),
   type: z.string().trim().optional(),
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),
@@ -266,12 +271,19 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return this.status(input);
   }
 
-  async dispatchInput(rawInput: unknown): Promise<{ accepted: boolean }> {
+  async dispatchInput(rawInput: unknown): Promise<WhatsAppWebInputResult> {
     const input = inputBodySchema.parse(rawInput ?? {});
     if (input.kind === 'resize') {
       return { accepted: await this.resizeViewer(input.viewerId, viewportPatch(input.width, input.height)) };
     }
-    if (this.controllerViewerId !== input.viewerId || !this.cdp) {
+    if (this.controllerViewerId !== input.viewerId) {
+      return { accepted: false };
+    }
+    if (input.kind === 'copySelection') {
+      const text = await this.readSelectionText();
+      return text ? { accepted: true, text } : { accepted: true };
+    }
+    if (!this.cdp) {
       return { accepted: false };
     }
     if (!this.page) {
@@ -462,6 +474,22 @@ export class OperatorConsoleWhatsAppWebSessionService {
       }
       await cdp.send('Input.dispatchKeyEvent', payload);
     }
+  }
+
+  private async readSelectionText(): Promise<string> {
+    const page = this.page;
+    if (!page) {
+      return '';
+    }
+    return page.evaluate(() => {
+      const activeElement = document.activeElement;
+      if (activeElement instanceof HTMLInputElement || activeElement instanceof HTMLTextAreaElement) {
+        const start = activeElement.selectionStart ?? 0;
+        const end = activeElement.selectionEnd ?? start;
+        return activeElement.value.slice(Math.min(start, end), Math.max(start, end));
+      }
+      return window.getSelection()?.toString() ?? '';
+    }).catch(() => '');
   }
 
   private async resizeViewer(viewerId: string, viewport: ViewportPatch): Promise<boolean> {
