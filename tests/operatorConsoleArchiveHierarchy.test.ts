@@ -175,8 +175,9 @@ describe('operator console archive hierarchy', () => {
     });
   });
 
-  it('keeps fallback backfill selections limited to enrolled groups from the same tree', () => {
+  it('keeps fallback backfill selections limited to discovered and enrolled groups from the same tree', () => {
     const rows = managedArchiveGroups({
+      groups: [group('discovered@g.us', 'Discovered', 'DISCOVERED')],
       communities: [{
         community: group('community@g.us', 'Community', 'ENROLLED'),
         childGroups: [group('child@g.us', 'Child', 'ENROLLED'), group('left@g.us', 'Left Child', 'LEFT')]
@@ -186,6 +187,7 @@ describe('operator console archive hierarchy', () => {
 
     expect(rows.map((row) => [row.section, row.displayName, row.chatId])).toEqual([
       ['Community', 'Child', 'child@g.us'],
+      ['Managed Groups', 'Discovered', 'discovered@g.us'],
       ['Standalone Groups', 'Standalone', 'standalone@g.us']
     ]);
   });

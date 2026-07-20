@@ -2441,6 +2441,9 @@ describe('operator console', () => {
     expect(css).toContain('width: min(420px, calc(100vw - 64px));');
     expect(app).toContain('Ensure archive policy');
     expect(app).toContain('Fetch history');
+    expect(app).toContain('Fetch all known');
+    expect(app).toContain('onReplayAllKnown');
+    expect(app).toContain('await runHistoryReplay(');
     expect(app).toContain('Scoped conversations');
     expect(app).toContain('Unscoped conversations');
     expect(app).toContain('function ArchiveChatCard');
@@ -3361,6 +3364,15 @@ describe('operator console', () => {
             managementMode: 'OBSERVE',
             communityMetadata: null,
             scopes: []
+          },
+          {
+            id: 'group-discovered',
+            chatId: 'discovered@g.us',
+            displayName: 'Discovered Group',
+            enrollmentStatus: 'DISCOVERED',
+            managementMode: 'OBSERVE',
+            communityMetadata: null,
+            scopes: []
           }
         ])
       },
@@ -3374,6 +3386,7 @@ describe('operator console', () => {
 
     await expect(operations.archiveHistoryCandidatesForRuntime({ runtimeBindingId: 'docker-local' })).resolves.toMatchObject([
       { chatId: 'scoped@g.us', category: 'scoped', scoped: true, chatDisplayName: 'Scoped Group', ledgerMessageCount: 10 },
+      { chatId: 'discovered@g.us', category: 'unscoped-managed', scoped: false, chatDisplayName: 'Discovered Group', ledgerMessageCount: 0 },
       { chatId: 'unscoped@g.us', category: 'unscoped-managed', scoped: false, chatDisplayName: 'Unscoped Group', ledgerMessageCount: 5 },
       { chatId: 'archived-only@g.us', category: 'unmanaged-group', scoped: false, chatDisplayName: 'Archived Only', archivedMessageCount: 3 },
       { chatId: 'unmanaged@g.us', category: 'unmanaged-group', scoped: false, chatDisplayName: 'unmanaged@g.us', ledgerMessageCount: 2 },

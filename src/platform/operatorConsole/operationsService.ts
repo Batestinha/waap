@@ -3353,17 +3353,46 @@ export class OperatorConsoleOperationsService {
         _max: { timestamp: true }
       })
     ]);
-    const chatIds = uniqueStrings([
+    const persistedChatIds = uniqueStrings([
       ...ledgerRows.map((row) => row.chatId),
       ...archivedRows.map((row) => row.chatId)
     ].filter(Boolean));
+    const persistedGroupChatIds = persistedChatIds.filter(isGroupChatId);
+
+    const groupRows = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        OR: [
+          ...(persistedGroupChatIds.length > 0 ? [{ chatId: { in: persistedGroupChatIds } }] : []),
+          { enrollmentStatus: { in: [EnrollmentStatus.DISCOVERED, EnrollmentStatus.ENROLLED] } }
+        ]
+      },
+      include: {
+        communityMetadata: true,
+        scopes: {
+          orderBy: { id: 'asc' },
+          include: {
+            scope: {
+              select: {
+                id: true,
+                name: true,
+                kind: true
+              }
+            }
+          }
+        }
+      }
+    });
+    const chatIds = uniqueStrings([
+      ...persistedChatIds,
+      ...groupRows.map((row) => row.chatId)
+    ]);
     if (chatIds.length === 0) {
       return [];
     }
 
-    const groupChatIds = chatIds.filter(isGroupChatId);
     const privateChatIds = chatIds.filter((chatId) => !isGroupChatId(chatId));
-    const [chatRows, groupRows, contacts] = await Promise.all([
+    const [chatRows, contacts] = await Promise.all([
       this.db.waChat.findMany({
         where: {
           runtimeBindingId: context.runtimeBindingId,
@@ -3377,29 +3406,6 @@ export class OperatorConsoleOperationsService {
           groupId: true
         }
       }),
-      groupChatIds.length > 0
-        ? this.db.groupRegistry.findMany({
-          where: {
-            runtimeBindingId: context.runtimeBindingId,
-            chatId: { in: groupChatIds }
-          },
-          include: {
-            communityMetadata: true,
-            scopes: {
-              orderBy: { id: 'asc' },
-              include: {
-                scope: {
-                  select: {
-                    id: true,
-                    name: true,
-                    kind: true
-                  }
-                }
-              }
-            }
-          }
-        })
-        : Promise.resolve([]),
       privateChatIds.length > 0
         ? this.db.waContactSnapshot.findMany({
           where: {

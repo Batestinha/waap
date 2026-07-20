@@ -74,23 +74,37 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     setSelectedHistoryChatIds((current) => current.filter((chatId) => available.has(chatId)));
   }, [historyConversations]);
 
-  const replaySelectedHistory = async (): Promise<void> => {
-    if (!selectedHistoryChatIds.length) {
-      return;
-    }
+  const runHistoryReplay = async (chatIds: string[], confirmContent: string, successMessage: string): Promise<void> => {
     setHistoryReplayRunning(true);
     try {
       await archiveActions.runAction<ArchiveReplayResult>({
         actionId: 'chatArchive.replayNow',
-        body: replayRequestBody(selectedHistoryChatIds, historyReplayOptions),
+        body: replayRequestBody(chatIds, historyReplayOptions),
         confirm: true,
         confirmTitle: 'Fetch history',
-        confirmContent: `Fetch existing WhatsApp messages for ${selectedHistoryChatIds.length} selected conversation${selectedHistoryChatIds.length === 1 ? '' : 's'}?`,
-        successMessage: 'History fetch completed.'
+        confirmContent,
+        successMessage
       });
     } finally {
       setHistoryReplayRunning(false);
     }
+  };
+  const replaySelectedHistory = async (): Promise<void> => {
+    if (!selectedHistoryChatIds.length) {
+      return;
+    }
+    await runHistoryReplay(
+      selectedHistoryChatIds,
+      `Fetch existing WhatsApp messages for ${selectedHistoryChatIds.length} selected conversation${selectedHistoryChatIds.length === 1 ? '' : 's'}?`,
+      'History fetch completed.'
+    );
+  };
+  const replayAllKnownHistory = async (): Promise<void> => {
+    await runHistoryReplay(
+      [],
+      'Discover WhatsApp groups for this bot and fetch existing messages for every known group conversation?',
+      'All known history fetch completed.'
+    );
   };
 
   if (!runtimeBindingId) {
@@ -127,6 +141,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                         onOptionsChange={setHistoryReplayOptions}
                         onReloadGroups={groupTree.reload}
                         onReplay={() => void replaySelectedHistory()}
+                        onReplayAllKnown={() => void replayAllKnownHistory()}
                       />
                       <ArchiveSearchCard chatOptions={chatOptions} filters={draftFilters} setFilters={setDraftFilters} onSearch={() => applyFilters()} onClear={clearFilters} />
                       <Card title="Archived Chats">
@@ -204,6 +219,7 @@ function ArchiveHistoryBackfillCard(props: {
   onOptionsChange: (options: HistoryReplayOptions) => void;
   onReloadGroups: () => void;
   onReplay: () => void;
+  onReplayAllKnown: () => void;
 }): ReactElement {
   const allChatIds = props.groups.map((group) => group.chatId);
   const scopedGroups = props.groups.filter((group) => group.scoped);
@@ -278,6 +294,13 @@ function ArchiveHistoryBackfillCard(props: {
             onClick={props.onReplay}
           >
             Fetch history
+          </Button>
+          <Button
+            icon={<History size={15} />}
+            loading={props.running}
+            onClick={props.onReplayAllKnown}
+          >
+            Fetch all known
           </Button>
         </Space>
 
@@ -423,9 +446,9 @@ interface ArchiveReplayResult {
 
 function replayRequestBody(chatIds: string[], options: HistoryReplayOptions): Record<string, unknown> {
   return {
-    chatIds,
     mode: 'allKnownNonEmptyChats',
     limit: options.limit,
+    ...(chatIds.length > 0 ? { chatIds } : {}),
     ...(options.since ? { since: options.since } : {}),
     ...(options.until ? { until: options.until } : {})
   };

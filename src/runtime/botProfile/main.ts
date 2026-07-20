@@ -2319,7 +2319,7 @@ function createRuntimeAdminActions(input: {
         }
         case 'chatArchive.replayNow': {
           const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
-          const chatIds = await replayTargetChatIds(input.groups, parsed.chatId, parsed.chatIds);
+          const chatIds = await replayTargetChatIds(input.groups, input.transport, parsed.mode, parsed.chatId, parsed.chatIds);
           const policy = await input.runtimeConfig.chatArchivePolicy(input.config);
           const replayPolicy = parsed.mode === 'allKnownNonEmptyChats'
             ? { ...policy, archiveAllManagedGroups: true }
@@ -2799,12 +2799,19 @@ function isWhatsappRuntimeNotReadyError(message: string): boolean {
 
 async function replayTargetChatIds(
   groups: GroupManager,
+  transport: TransportAdapter,
+  mode?: 'policy' | 'allKnownNonEmptyChats' | undefined,
   chatId?: string | undefined,
   chatIds: string[] = []
 ): Promise<string[]> {
   const requested = uniqueRuntimeChatIds([chatId, ...chatIds]);
   if (requested.length > 0) {
     return requested;
+  }
+
+  if (mode === 'allKnownNonEmptyChats') {
+    const discovered = await groups.discover(transport);
+    return uniqueRuntimeChatIds(discovered.map((group) => group.chatId));
   }
 
   const listed = await groups.listGroups('ENROLLED');

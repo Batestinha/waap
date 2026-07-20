@@ -56,7 +56,7 @@ export function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiv
   }
   const rows = new Map<string, ManagedArchiveGroup>();
   const add = (group: GroupSummary | undefined, kind: string, section: string) => {
-    if (!group?.chatId || group.enrollmentStatus !== 'ENROLLED') {
+    if (!group?.chatId || !['DISCOVERED', 'ENROLLED'].includes(group.enrollmentStatus ?? '')) {
       return;
     }
     rows.set(group.chatId, {
