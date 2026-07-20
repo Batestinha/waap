@@ -312,8 +312,7 @@ select {
   min-width: 0;
 }
 
-.whatsapp-web-toolbar-main,
-.whatsapp-web-toolbar-actions {
+.whatsapp-web-toolbar-main {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -323,10 +322,6 @@ select {
 .whatsapp-web-toolbar-main {
   flex: 1 1 320px;
   flex-wrap: wrap;
-}
-
-.whatsapp-web-toolbar-actions {
-  flex: 0 0 auto;
 }
 
 .whatsapp-web-mode-switch {
@@ -345,15 +340,6 @@ select {
 
 .whatsapp-web-remote.compact .whatsapp-web-toolbar-main {
   flex: 1 1 160px;
-}
-
-.whatsapp-web-link-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  width: 100%;
-  min-width: 0;
 }
 
 .whatsapp-web-frame-shell {

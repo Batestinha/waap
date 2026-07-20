@@ -382,21 +382,19 @@ export interface ChatArchiveState {
 }
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
-export type WhatsAppWebStartMode = 'manual' | 'on_page_open' | 'on_overlay_open';
 export type WhatsAppWebSurface = 'page' | 'overlay';
 
 export interface WhatsAppWebSettings {
   overlayEnabled: boolean;
   defaultMode: WhatsAppWebControlMode;
-  startMode: WhatsAppWebStartMode;
-  idleTimeoutMs: number;
-  keepRunningWhileHidden: boolean;
 }
 
 export interface WhatsAppWebStatus {
   state: 'stopped' | 'starting' | 'running' | 'failed';
   running: boolean;
   starting: boolean;
+  whatsAppSessionId: string | null;
+  activeWhatsAppSessionId: string | null;
   viewerCount: number;
   controllerViewerId: string | null;
   interactiveSurface: WhatsAppWebSurface | null;
@@ -404,7 +402,7 @@ export interface WhatsAppWebStatus {
   lastError: string | null;
   url: string | null;
   title: string | null;
-  profilePath: string;
+  profilePath: string | null;
   settings: WhatsAppWebSettings;
 }
 

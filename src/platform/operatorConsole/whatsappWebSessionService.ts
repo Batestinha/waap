@@ -9,23 +9,22 @@ import { prisma } from '../db/prisma';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { BotSettingsService } from '../settings';
 import type { OperatorConsoleConfig } from './types';
+import { whatsappSessionLocalAuthPath } from './envFile';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
-export type WhatsAppWebStartMode = 'manual' | 'on_page_open' | 'on_overlay_open';
 export type WhatsAppWebSurface = 'page' | 'overlay';
 
 export interface WhatsAppWebSettings {
   overlayEnabled: boolean;
   defaultMode: WhatsAppWebControlMode;
-  startMode: WhatsAppWebStartMode;
-  idleTimeoutMs: number;
-  keepRunningWhileHidden: boolean;
 }
 
 export interface WhatsAppWebStatus {
   state: 'stopped' | 'starting' | 'running' | 'failed';
   running: boolean;
   starting: boolean;
+  whatsAppSessionId: string | null;
+  activeWhatsAppSessionId: string | null;
   viewerCount: number;
   controllerViewerId: string | null;
   interactiveSurface: WhatsAppWebSurface | null;
@@ -33,7 +32,7 @@ export interface WhatsAppWebStatus {
   lastError: string | null;
   url: string | null;
   title: string | null;
-  profilePath: string;
+  profilePath: string | null;
   settings: WhatsAppWebSettings;
 }
 
@@ -42,6 +41,7 @@ type StreamSend = (event: string, data: unknown) => void;
 interface Viewer {
   viewerId: string;
   surface: WhatsAppWebSurface;
+  whatsAppSessionId: string;
   send: StreamSend;
 }
 
@@ -65,10 +65,7 @@ type ScreencastFrameEvent = {
 const SETTINGS_KEY = 'operatorConsole.whatsappWeb';
 const DEFAULT_SETTINGS: WhatsAppWebSettings = {
   overlayEnabled: false,
-  defaultMode: 'view_only',
-  startMode: 'manual',
-  idleTimeoutMs: 300000,
-  keepRunningWhileHidden: false
+  defaultMode: 'view_only'
 };
 
 const DEFAULT_VIEWPORT = {
@@ -78,25 +75,31 @@ const DEFAULT_VIEWPORT = {
 
 const streamQuerySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
+  whatsAppSessionId: z.preprocess(stringQueryValue, z.string().trim().min(1).max(128)),
   surface: z.enum(['page', 'overlay']).default('page'),
-  autostart: z.preprocess(booleanQueryValue, z.boolean().default(false)),
   width: z.preprocess(numberQueryValue, z.number().int().min(320).max(3840).optional()),
   height: z.preprocess(numberQueryValue, z.number().int().min(240).max(2160).optional())
 });
 
 const settingsPatchSchema = z.object({
   overlayEnabled: z.boolean().optional(),
-  defaultMode: z.enum(['view_only', 'interactive', 'locked']).optional(),
-  startMode: z.enum(['manual', 'on_page_open', 'on_overlay_open']).optional(),
-  idleTimeoutMs: z.number().int().min(0).max(86400000).optional(),
-  keepRunningWhileHidden: z.boolean().optional()
+  defaultMode: z.enum(['view_only', 'interactive', 'locked']).optional()
 }).strict();
 
 const controlBodySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
+  whatsAppSessionId: z.string().trim().min(1).max(128),
   surface: z.enum(['page', 'overlay']).default('page'),
   mode: z.enum(['view_only', 'interactive', 'locked'])
 });
+
+const optionalSessionSchema = z.object({
+  whatsAppSessionId: z.preprocess(stringQueryValue, z.string().trim().min(1).max(128).optional())
+}).passthrough();
+
+const requiredSessionSchema = z.object({
+  whatsAppSessionId: z.preprocess(stringQueryValue, z.string().trim().min(1).max(128))
+}).passthrough();
 
 const inputBodySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
@@ -124,12 +127,12 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private page: Page | null = null;
   private cdp: CDPSession | null = null;
   private starting: Promise<void> | null = null;
-  private idleTimer: NodeJS.Timeout | null = null;
   private controllerViewerId: string | null = null;
   private interactiveSurface: WhatsAppWebSurface | null = null;
   private lastFrame: LastFrame | null = null;
   private frameSeq = 0;
   private lastError: string | null = null;
+  private activeWhatsAppSessionId: string | null = null;
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -139,8 +142,9 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.audit = new PrismaAuditLogger(db);
   }
 
-  async status(): Promise<WhatsAppWebStatus> {
-    return this.statusWithSettings(await this.getSettings());
+  async status(rawInput: unknown = {}): Promise<WhatsAppWebStatus> {
+    const input = optionalSessionSchema.parse(rawInput ?? {});
+    return this.statusWithSettings(await this.getSettings(), input.whatsAppSessionId ?? this.activeWhatsAppSessionId);
   }
 
   async getSettings(): Promise<WhatsAppWebSettings> {
@@ -158,28 +162,27 @@ export class OperatorConsoleWhatsAppWebSessionService {
       'Operator-console plain WhatsApp Web page and floating overlay settings.'
     );
     await this.auditEvent('operator_console.whatsapp_web.settings.updated', { updatedKeys: Object.keys(patch) });
-    this.scheduleIdleStop(next);
     return {
       settings: next,
-      status: this.statusWithSettings(next)
+      status: await this.statusWithSettings(next, this.activeWhatsAppSessionId)
     };
   }
 
-  async start(source: WhatsAppWebSurface | 'manual' = 'manual', viewport: Partial<typeof DEFAULT_VIEWPORT> = {}): Promise<WhatsAppWebStatus> {
+  async start(rawInput: unknown, source: WhatsAppWebSurface | 'manual' = 'manual', viewport: Partial<typeof DEFAULT_VIEWPORT> = {}): Promise<WhatsAppWebStatus> {
+    const { whatsAppSessionId } = requiredSessionSchema.parse(rawInput ?? {});
+    await this.switchActiveSession(whatsAppSessionId);
     if (this.browser && this.page) {
       await this.applyViewport(viewport);
-      await this.scheduleIdleStopFromCurrentSettings();
       return this.status();
     }
     if (this.starting) {
       await this.starting;
-      await this.scheduleIdleStopFromCurrentSettings();
       return this.status();
     }
 
     this.lastError = null;
-    this.clearIdleTimer();
-    this.starting = this.launchBrowser(source, viewport)
+    this.activeWhatsAppSessionId = whatsAppSessionId;
+    this.starting = this.launchBrowser(whatsAppSessionId, source, viewport)
       .catch((error) => {
         this.lastError = errorMessage(error);
         this.broadcastStatus();
@@ -191,45 +194,54 @@ export class OperatorConsoleWhatsAppWebSessionService {
       });
     this.broadcastStatus();
     await this.starting;
-    await this.scheduleIdleStopFromCurrentSettings();
     return this.status();
   }
 
-  async stop(reason = 'manual'): Promise<WhatsAppWebStatus> {
-    this.clearIdleTimer();
+  async stop(rawInput: unknown = {}, reason = 'manual'): Promise<WhatsAppWebStatus> {
+    const input = optionalSessionSchema.parse(rawInput ?? {});
+    const requestedWhatsAppSessionId = input.whatsAppSessionId ?? this.activeWhatsAppSessionId;
+    if (input.whatsAppSessionId && input.whatsAppSessionId !== this.activeWhatsAppSessionId) {
+      return this.status(input);
+    }
     this.controllerViewerId = null;
     this.interactiveSurface = null;
-    await this.auditEvent('operator_console.whatsapp_web.stopped', { reason });
+    await this.auditEvent('operator_console.whatsapp_web.stopped', { reason, whatsAppSessionId: this.activeWhatsAppSessionId });
     await this.closeBrowser();
+    this.activeWhatsAppSessionId = null;
+    this.lastFrame = null;
     this.broadcastStatus();
-    return this.status();
+    return this.statusWithSettings(await this.getSettings(), requestedWhatsAppSessionId);
   }
 
-  async reload(): Promise<WhatsAppWebStatus> {
-    await this.start('manual');
+  async reload(rawInput: unknown): Promise<WhatsAppWebStatus> {
+    const { whatsAppSessionId } = requiredSessionSchema.parse(rawInput ?? {});
+    await this.start({ whatsAppSessionId }, 'manual');
     await this.page?.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch((error) => {
       this.lastError = errorMessage(error);
     });
-    await this.auditEvent('operator_console.whatsapp_web.reloaded');
+    await this.auditEvent('operator_console.whatsapp_web.reloaded', { whatsAppSessionId });
     this.broadcastStatus();
     return this.status();
   }
 
   async clearProfile(rawInput: unknown): Promise<{ cleared: true; status: WhatsAppWebStatus }> {
-    const input = z.object({ confirm: z.literal(true) }).parse(rawInput ?? {});
-    void input;
-    await this.stop('profile-clear');
-    rmSync(this.profilePath(), { recursive: true, force: true });
-    mkdirSync(this.profilePath(), { recursive: true });
+    const input = requiredSessionSchema.extend({ confirm: z.literal(true) }).parse(rawInput ?? {});
+    await this.stop({ whatsAppSessionId: input.whatsAppSessionId }, 'profile-clear');
+    const profilePath = await this.profilePath(input.whatsAppSessionId);
+    rmSync(profilePath, { recursive: true, force: true });
+    mkdirSync(profilePath, { recursive: true });
     this.lastFrame = null;
     this.lastError = null;
-    await this.auditEvent('operator_console.whatsapp_web.profile.cleared');
+    await this.auditEvent('operator_console.whatsapp_web.profile.cleared', { whatsAppSessionId: input.whatsAppSessionId });
     this.broadcastStatus();
-    return { cleared: true, status: await this.status() };
+    return { cleared: true, status: await this.status({ whatsAppSessionId: input.whatsAppSessionId }) };
   }
 
   async setControl(rawInput: unknown): Promise<WhatsAppWebStatus> {
     const input = controlBodySchema.parse(rawInput ?? {});
+    if (this.activeWhatsAppSessionId && input.whatsAppSessionId !== this.activeWhatsAppSessionId) {
+      return this.status(input);
+    }
     if (input.mode === 'interactive') {
       this.controllerViewerId = input.viewerId;
       this.interactiveSurface = input.surface;
@@ -247,7 +259,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.interactiveSurface = null;
     }
     this.broadcastStatus();
-    return this.status();
+    return this.status(input);
   }
 
   async dispatchInput(rawInput: unknown): Promise<{ accepted: boolean }> {
@@ -287,12 +299,12 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const viewer: Viewer = {
       viewerId: query.viewerId,
       surface: query.surface,
+      whatsAppSessionId: query.whatsAppSessionId,
       send
     };
     this.viewers.set(query.viewerId, viewer);
-    this.clearIdleTimer();
-    send('status', this.statusWithSettings(await this.getSettings()));
-    if (this.lastFrame) {
+    send('status', await this.statusWithSettings(await this.getSettings(), query.whatsAppSessionId));
+    if (this.lastFrame && query.whatsAppSessionId === this.activeWhatsAppSessionId) {
       send('frame', this.lastFrame);
     }
 
@@ -303,20 +315,18 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.detachViewer(query.viewerId);
     });
 
-    if (query.autostart) {
-      void this.start(query.surface, viewportPatch(query.width, query.height)).catch((error) => {
-        send('error', { message: errorMessage(error) });
-      });
-    }
+    void this.start({ whatsAppSessionId: query.whatsAppSessionId }, query.surface, viewportPatch(query.width, query.height)).catch((error) => {
+      send('error', { message: errorMessage(error) });
+    });
   }
 
   async shutdown(): Promise<void> {
-    this.clearIdleTimer();
     await this.closeBrowser();
+    this.activeWhatsAppSessionId = null;
   }
 
-  private async launchBrowser(source: WhatsAppWebSurface | 'manual', viewport: Partial<typeof DEFAULT_VIEWPORT>): Promise<void> {
-    const profilePath = this.profilePath();
+  private async launchBrowser(whatsAppSessionId: string, source: WhatsAppWebSurface | 'manual', viewport: Partial<typeof DEFAULT_VIEWPORT>): Promise<void> {
+    const profilePath = await this.profilePath(whatsAppSessionId);
     mkdirSync(profilePath, { recursive: true });
     removeStaleChromiumProfileLocks(profilePath);
     const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH?.trim() || undefined;
@@ -336,6 +346,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.cdp = null;
       this.controllerViewerId = null;
       this.interactiveSurface = null;
+      this.activeWhatsAppSessionId = null;
       this.broadcastStatus();
     });
     page.on('close', () => {
@@ -349,7 +360,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.lastError = errorMessage(error);
     });
     await this.startScreencast(page);
-    await this.auditEvent('operator_console.whatsapp_web.started', { source });
+    await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId });
   }
 
   private async startScreencast(page: Page): Promise<void> {
@@ -377,6 +388,9 @@ export class OperatorConsoleWhatsAppWebSessionService {
     };
     this.lastFrame = frame;
     for (const viewer of this.viewers.values()) {
+      if (viewer.whatsAppSessionId !== this.activeWhatsAppSessionId) {
+        continue;
+      }
       viewer.send('frame', frame);
     }
   }
@@ -455,6 +469,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   private detachViewer(viewerId: string): void {
+    const viewer = this.viewers.get(viewerId);
     this.viewers.delete(viewerId);
     if (this.controllerViewerId === viewerId) {
       this.controllerViewerId = null;
@@ -462,30 +477,13 @@ export class OperatorConsoleWhatsAppWebSessionService {
       void this.auditEvent('operator_console.whatsapp_web.control.released', { viewerId, reason: 'viewer-disconnected' });
     }
     this.broadcastStatus();
-    void this.getSettings().then((settings) => this.scheduleIdleStop(settings)).catch(() => undefined);
-  }
-
-  private scheduleIdleStop(settings: WhatsAppWebSettings): void {
-    this.clearIdleTimer();
-    if (this.viewers.size > 0 || settings.keepRunningWhileHidden || settings.idleTimeoutMs <= 0 || !this.browser) {
+    if (!viewer || viewer.whatsAppSessionId !== this.activeWhatsAppSessionId) {
       return;
     }
-    this.idleTimer = setTimeout(() => {
-      void this.stop('idle-timeout').catch(() => undefined);
-    }, settings.idleTimeoutMs);
-    this.idleTimer.unref();
-  }
-
-  private async scheduleIdleStopFromCurrentSettings(): Promise<void> {
-    this.scheduleIdleStop(await this.getSettings());
-  }
-
-  private clearIdleTimer(): void {
-    if (!this.idleTimer) {
-      return;
+    const activeViewers = [...this.viewers.values()].filter((candidate) => candidate.whatsAppSessionId === viewer.whatsAppSessionId);
+    if (activeViewers.length === 0) {
+      void this.stop({ whatsAppSessionId: viewer.whatsAppSessionId }, 'last-viewer-left').catch(() => undefined);
     }
-    clearTimeout(this.idleTimer);
-    this.idleTimer = null;
   }
 
   private async closeBrowser(): Promise<void> {
@@ -502,40 +500,65 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private broadcastStatus(): void {
     void this.getSettings().then((settings) => {
-      const status = this.statusWithSettings(settings);
-      for (const viewer of this.viewers.values()) {
+      void Promise.all([...this.viewers.values()].map(async (viewer) => {
+        const status = await this.statusWithSettings(settings, viewer.whatsAppSessionId);
         viewer.send('status', status);
-      }
+      }));
     }).catch(() => undefined);
   }
 
-  private statusWithSettings(settings: WhatsAppWebSettings): WhatsAppWebStatus {
-    const running = Boolean(this.browser && this.page);
+  private async statusWithSettings(settings: WhatsAppWebSettings, whatsAppSessionId: string | null | undefined): Promise<WhatsAppWebStatus> {
+    const selectedWhatsAppSessionId = whatsAppSessionId ?? null;
+    const selectedSessionIsActive = Boolean(selectedWhatsAppSessionId && selectedWhatsAppSessionId === this.activeWhatsAppSessionId);
+    const running = selectedSessionIsActive && Boolean(this.browser && this.page);
     const starting = Boolean(this.starting);
     return {
-      state: starting ? 'starting' : running ? 'running' : this.lastError ? 'failed' : 'stopped',
+      state: selectedSessionIsActive && starting ? 'starting' : running ? 'running' : selectedSessionIsActive && this.lastError ? 'failed' : 'stopped',
       running,
-      starting,
-      viewerCount: this.viewers.size,
-      controllerViewerId: this.controllerViewerId,
-      interactiveSurface: this.interactiveSurface,
-      lastFrameAt: this.lastFrame?.receivedAt ?? null,
-      lastError: this.lastError,
-      url: this.page?.url() ?? null,
+      starting: selectedSessionIsActive && starting,
+      whatsAppSessionId: selectedWhatsAppSessionId,
+      activeWhatsAppSessionId: this.activeWhatsAppSessionId,
+      viewerCount: selectedWhatsAppSessionId
+        ? [...this.viewers.values()].filter((viewer) => viewer.whatsAppSessionId === selectedWhatsAppSessionId).length
+        : this.viewers.size,
+      controllerViewerId: selectedSessionIsActive ? this.controllerViewerId : null,
+      interactiveSurface: selectedSessionIsActive ? this.interactiveSurface : null,
+      lastFrameAt: selectedSessionIsActive ? this.lastFrame?.receivedAt ?? null : null,
+      lastError: selectedSessionIsActive ? this.lastError : null,
+      url: selectedSessionIsActive ? this.page?.url() ?? null : null,
       title: null,
-      profilePath: this.profilePath(),
+      profilePath: selectedWhatsAppSessionId ? await this.profilePath(selectedWhatsAppSessionId) : null,
       settings
     };
   }
 
-  private profilePath(): string {
-    return path.join('/app/data/operator-console-whatsapp-web', 'default');
+  private async switchActiveSession(whatsAppSessionId: string): Promise<void> {
+    if (!this.activeWhatsAppSessionId || this.activeWhatsAppSessionId === whatsAppSessionId) {
+      return;
+    }
+    if (this.starting) {
+      await this.starting.catch(() => undefined);
+    }
+    if (this.activeWhatsAppSessionId !== whatsAppSessionId) {
+      await this.stop({ whatsAppSessionId: this.activeWhatsAppSessionId }, 'session-switch');
+    }
+  }
+
+  private async profilePath(whatsAppSessionId: string): Promise<string> {
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: whatsAppSessionId },
+      select: { localAuthPath: true }
+    }).catch(() => null);
+    return path.join(session?.localAuthPath || whatsappSessionLocalAuthPath(whatsAppSessionId), 'operator-console-browser');
   }
 
   private async auditEvent(action: string, metadataJson: Record<string, unknown> = {}): Promise<void> {
     await this.audit.record({
       action,
-      targetJson: { feature: 'operator-console-whatsapp-web' },
+      targetJson: {
+        feature: 'operator-console-whatsapp-web',
+        ...(metadataJson.whatsAppSessionId ? { whatsAppSessionId: metadataJson.whatsAppSessionId } : {})
+      },
       metadataJson
     }).catch(() => undefined);
   }
@@ -545,29 +568,12 @@ function normalizeSettings(value: unknown): WhatsAppWebSettings {
   const record = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
   return {
     overlayEnabled: typeof record.overlayEnabled === 'boolean' ? record.overlayEnabled : DEFAULT_SETTINGS.overlayEnabled,
-    defaultMode: isControlMode(record.defaultMode) ? record.defaultMode : DEFAULT_SETTINGS.defaultMode,
-    startMode: isStartMode(record.startMode) ? record.startMode : DEFAULT_SETTINGS.startMode,
-    idleTimeoutMs: normalizeIdleTimeout(record.idleTimeoutMs),
-    keepRunningWhileHidden: typeof record.keepRunningWhileHidden === 'boolean'
-      ? record.keepRunningWhileHidden
-      : DEFAULT_SETTINGS.keepRunningWhileHidden
+    defaultMode: isControlMode(record.defaultMode) ? record.defaultMode : DEFAULT_SETTINGS.defaultMode
   };
 }
 
 function isControlMode(value: unknown): value is WhatsAppWebControlMode {
   return value === 'view_only' || value === 'interactive' || value === 'locked';
-}
-
-function isStartMode(value: unknown): value is WhatsAppWebStartMode {
-  return value === 'manual' || value === 'on_page_open' || value === 'on_overlay_open';
-}
-
-function normalizeIdleTimeout(value: unknown): number {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric) || numeric < 0) {
-    return DEFAULT_SETTINGS.idleTimeoutMs;
-  }
-  return Math.min(86400000, Math.trunc(numeric));
 }
 
 function puppeteerArgs(): string[] {
@@ -620,23 +626,16 @@ async function configureWhatsAppWebUserAgent(page: Page, browser: Browser): Prom
   }
 }
 
-function booleanQueryValue(value: unknown): unknown {
-  const raw = Array.isArray(value) ? value[0] : value;
-  if (raw === 'true' || raw === '1' || raw === true) {
-    return true;
-  }
-  if (raw === 'false' || raw === '0' || raw === false || raw === undefined) {
-    return false;
-  }
-  return raw;
-}
-
 function numberQueryValue(value: unknown): unknown {
   const raw = Array.isArray(value) ? value[0] : value;
   if (raw === undefined || raw === null || raw === '') {
     return undefined;
   }
   return Number(raw);
+}
+
+function stringQueryValue(value: unknown): unknown {
+  return Array.isArray(value) ? value[0] : value;
 }
 
 function viewportPatch(width: number | undefined, height: number | undefined): Partial<typeof DEFAULT_VIEWPORT> {

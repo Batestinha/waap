@@ -1,7 +1,7 @@
 import type { KeyboardEvent, MouseEvent, ReactElement, WheelEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Empty, Segmented, Space, Tooltip, Typography } from 'antd';
-import { Eye, KeyRound, Lock, MousePointer2, Play, QrCode, RefreshCw, Square } from 'lucide-react';
+import { Alert, App, Empty, Segmented, Space, Typography } from 'antd';
+import { Eye, Lock, MousePointer2 } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { StatusTag } from '../../components/StatusTag';
 import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
@@ -11,12 +11,12 @@ const MODE_STORAGE_KEY = 'operator-console.whatsapp-web.mode';
 export function RemoteWhatsAppWeb(props: {
   surface: WhatsAppWebSurface;
   compact?: boolean | undefined;
-  autostart: boolean;
+  whatsAppSessionId: string;
   defaultMode: WhatsAppWebControlMode;
   onStatus?: (status: WhatsAppWebStatus) => void;
 }): ReactElement {
   const { message } = App.useApp();
-  const viewerId = useMemo(() => `wa-web-${props.surface}-${randomId()}`, [props.surface]);
+  const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const mouseDownRef = useRef(false);
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
@@ -32,11 +32,17 @@ export function RemoteWhatsAppWeb(props: {
   }, [props.onStatus]);
 
   useEffect(() => {
+    setStatus(null);
+    setFrame(null);
+    setStreamError('');
+  }, [props.whatsAppSessionId]);
+
+  useEffect(() => {
     const rect = frameBoxRef.current?.getBoundingClientRect();
     const source = new EventSource(withQueryParams('/api/v1/whatsapp-web/stream', {
       viewerId,
+      whatsAppSessionId: props.whatsAppSessionId,
       surface: props.surface,
-      autostart: props.autostart,
       width: rect ? Math.round(rect.width) : undefined,
       height: rect ? Math.round(rect.height) : undefined
     }));
@@ -54,16 +60,16 @@ export function RemoteWhatsAppWeb(props: {
       source.close();
       void api('/api/v1/whatsapp-web/control', {
         method: 'POST',
-        bodyJson: { viewerId, surface: props.surface, mode: 'view_only' }
+        bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode: 'view_only' }
       }).catch(() => undefined);
     };
-  }, [props.autostart, props.surface, updateStatus, viewerId]);
+  }, [props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
 
   useEffect(() => {
     if (mode === 'interactive') {
       void api<WhatsAppWebStatus>('/api/v1/whatsapp-web/control', {
         method: 'POST',
-        bodyJson: { viewerId, surface: props.surface, mode }
+        bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
       }).then(updateStatus).catch((error) => {
         setMode('view_only');
         message.error(errorMessage(error));
@@ -72,9 +78,9 @@ export function RemoteWhatsAppWeb(props: {
     }
     void api<WhatsAppWebStatus>('/api/v1/whatsapp-web/control', {
       method: 'POST',
-      bodyJson: { viewerId, surface: props.surface, mode }
+      bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
     }).then(updateStatus).catch(() => undefined);
-  }, [message, mode, props.surface, updateStatus, viewerId]);
+  }, [message, mode, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
 
   const setMode = (nextMode: WhatsAppWebControlMode) => {
     setModeState(nextMode);
@@ -82,33 +88,6 @@ export function RemoteWhatsAppWeb(props: {
       window.localStorage.setItem(MODE_STORAGE_KEY, nextMode);
     } catch {
       // Local storage may be unavailable.
-    }
-  };
-
-  const run = async (path: string, success: string) => {
-    try {
-      updateStatus(await api<WhatsAppWebStatus>(path, { method: 'POST' }));
-      message.success(success);
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-
-  const openLinkPath = async (nextMode: WhatsAppWebControlMode, success: string) => {
-    setMode(nextMode);
-    try {
-      updateStatus(await api<WhatsAppWebStatus>('/api/v1/whatsapp-web/control', {
-        method: 'POST',
-        bodyJson: { viewerId, surface: props.surface, mode: nextMode }
-      }));
-      updateStatus(await api<WhatsAppWebStatus>('/api/v1/whatsapp-web/start', { method: 'POST' }));
-      frameBoxRef.current?.focus();
-      message.success(success);
-    } catch (error) {
-      if (nextMode === 'interactive') {
-        setMode('view_only');
-      }
-      message.error(errorMessage(error));
     }
   };
 
@@ -133,37 +112,7 @@ export function RemoteWhatsAppWeb(props: {
           ) : null}
           {canSendInput ? <Typography.Text type="success">Input captured</Typography.Text> : null}
         </div>
-        <div className="whatsapp-web-toolbar-actions" role="group" aria-label="WhatsApp Web session actions">
-          <Tooltip title="Start WhatsApp Web">
-            <Button aria-label="Start WhatsApp Web" size="small" icon={<Play size={14} />} disabled={Boolean(status?.running || status?.starting)} onClick={() => void run('/api/v1/whatsapp-web/start', 'WhatsApp Web started.')} />
-          </Tooltip>
-          <Tooltip title="Reload WhatsApp Web">
-            <Button aria-label="Reload WhatsApp Web" size="small" icon={<RefreshCw size={14} />} disabled={!status?.running && !status?.starting} onClick={() => void run('/api/v1/whatsapp-web/reload', 'WhatsApp Web reloaded.')} />
-          </Tooltip>
-          <Tooltip title="Stop WhatsApp Web">
-            <Button aria-label="Stop WhatsApp Web" size="small" icon={<Square size={14} />} disabled={!status?.running && !status?.starting} onClick={() => void run('/api/v1/whatsapp-web/stop', 'WhatsApp Web stopped.')} />
-          </Tooltip>
-        </div>
       </div>
-      {!props.compact ? (
-        <div className="whatsapp-web-link-actions" role="group" aria-label="WhatsApp Web connection methods">
-          <Button
-            type="primary"
-            icon={<QrCode size={15} />}
-            loading={Boolean(status?.starting)}
-            onClick={() => void openLinkPath('view_only', 'WhatsApp Web QR path opened.')}
-          >
-            Scan QR
-          </Button>
-          <Button
-            icon={<KeyRound size={15} />}
-            loading={Boolean(status?.starting)}
-            onClick={() => void openLinkPath('interactive', 'WhatsApp Web code pairing path opened.')}
-          >
-            Pair with code
-          </Button>
-        </div>
-      ) : null}
       {status?.lastError ? <Alert type="error" showIcon message={status.lastError} /> : null}
       {streamError ? <Alert type="warning" showIcon message={streamError} /> : null}
       <div
@@ -235,7 +184,7 @@ export function RemoteWhatsAppWeb(props: {
         {frame ? (
           <img src={frame.dataUrl} alt="WhatsApp Web remote browser" className="whatsapp-web-frame" draggable={false} />
         ) : (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={status?.starting ? 'Starting WhatsApp Web' : 'No WhatsApp Web frame'} />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={status?.starting ? 'Starting WhatsApp Web' : 'Waiting for WhatsApp Web frame'} />
         )}
       </div>
     </Space>

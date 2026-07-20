@@ -218,7 +218,7 @@ function OperatorConsoleApp(): ReactElement {
         logout={() => void authProvider.logout({})}
         runtimeContext={runtimeSelection}
       >
-        <WhatsAppWebOverlayProvider>
+        <WhatsAppWebOverlayProvider runtimeContext={runtimeSelection}>
           <Routes>
             <Route path="/" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
             <Route path="/login" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />

@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Space, Tooltip } from 'antd';
 import { MessageCircle, Minus, X } from 'lucide-react';
-import { api } from '../../api/client';
-import type { WhatsAppWebStatus } from '../../types';
+import { api, withQueryParams } from '../../api/client';
+import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
 
 const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay';
@@ -25,14 +25,20 @@ const DEFAULT_OVERLAY: OverlayState = {
   minimized: false
 };
 
-export function WhatsAppWebOverlayProvider(props: { children: ReactNode }): ReactElement {
+export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtimeContext: RuntimeContextSelection }): ReactElement {
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [open, setOpen] = useState(false);
+  const selectedBot = selectedRuntimeBot(props.runtimeContext);
+  const whatsAppSessionId = selectedBot?.whatsAppSessionId ?? '';
 
   useEffect(() => {
+    if (!whatsAppSessionId) {
+      setStatus(null);
+      return;
+    }
     let cancelled = false;
     const load = () => {
-      void api<WhatsAppWebStatus>('/api/v1/whatsapp-web/status')
+      void api<WhatsAppWebStatus>(withQueryParams('/api/v1/whatsapp-web/status', { whatsAppSessionId }))
         .then((next) => {
           if (!cancelled) setStatus(next);
         })
@@ -46,12 +52,16 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode }): Reac
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, []);
+  }, [whatsAppSessionId]);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [whatsAppSessionId]);
 
   return (
     <>
       {props.children}
-      {status?.settings.overlayEnabled ? createPortal(
+      {status?.settings.overlayEnabled && selectedBot ? createPortal(
         <div className="whatsapp-web-overlay-root">
           <Tooltip title="WhatsApp Web">
             <Button
@@ -66,6 +76,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode }): Reac
           {open ? (
             <WhatsAppWebFloatingWindow
               status={status}
+              selectedBot={selectedBot}
               onClose={() => setOpen(false)}
               onStatus={setStatus}
             />
@@ -79,6 +90,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode }): Reac
 
 function WhatsAppWebFloatingWindow(props: {
   status: WhatsAppWebStatus;
+  selectedBot: RuntimeContextBot;
   onClose: () => void;
   onStatus: (status: WhatsAppWebStatus) => void;
 }): ReactElement {
@@ -177,7 +189,7 @@ function WhatsAppWebFloatingWindow(props: {
           <RemoteWhatsAppWeb
             surface="overlay"
             compact
-            autostart={props.status.settings.startMode === 'on_overlay_open'}
+            whatsAppSessionId={props.selectedBot.whatsAppSessionId}
             defaultMode={props.status.settings.defaultMode}
             onStatus={props.onStatus}
           />
@@ -185,6 +197,14 @@ function WhatsAppWebFloatingWindow(props: {
       ) : null}
     </section>
   );
+}
+
+function selectedRuntimeBot(runtimeContext: RuntimeContextSelection): RuntimeContextBot | null {
+  const bots = runtimeContext.state?.bots ?? [];
+  const selected = runtimeContext.selectedRuntimeBindingId
+    ? bots.find((bot) => bot.runtimeBindingId === runtimeContext.selectedRuntimeBindingId)
+    : undefined;
+  return selected ?? (bots.length === 1 ? bots[0] ?? null : null);
 }
 
 function readOverlayState(): OverlayState {
