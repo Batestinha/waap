@@ -1,6 +1,6 @@
 import type { KeyboardEvent, MouseEvent, ReactElement, WheelEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Empty, Segmented, Space, Typography } from 'antd';
+import { Alert, App, Empty, Segmented, Typography } from 'antd';
 import { Eye, Lock, MousePointer2 } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { StatusTag } from '../../components/StatusTag';
@@ -92,7 +92,7 @@ export function RemoteWhatsAppWeb(props: {
   };
 
   return (
-    <Space direction="vertical" size="middle" className={`whatsapp-web-remote ${props.compact ? 'compact' : ''}`}>
+    <div className={`whatsapp-web-remote ${props.compact ? 'compact' : ''}`}>
       <div className="whatsapp-web-toolbar">
         <div className="whatsapp-web-toolbar-main">
           <StatusTag value={status?.state ?? 'loading'} positive={['running']} negative={['stopped', 'failed']} />
@@ -187,7 +187,7 @@ export function RemoteWhatsAppWeb(props: {
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={status?.starting ? 'Starting WhatsApp Web' : 'Waiting for WhatsApp Web frame'} />
         )}
       </div>
-    </Space>
+    </div>
   );
 }
 
