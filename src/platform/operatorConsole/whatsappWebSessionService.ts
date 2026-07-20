@@ -81,6 +81,16 @@ const DEFAULT_VIEWPORT = {
 type BrowserViewport = typeof DEFAULT_VIEWPORT;
 type ViewportPatch = Partial<BrowserViewport>;
 
+const WHATSAPP_WEB_MIN_VIEWPORT: BrowserViewport = {
+  width: 1280,
+  height: 720
+};
+
+const MAX_BROWSER_VIEWPORT: BrowserViewport = {
+  width: 3840,
+  height: 2160
+};
+
 const streamQuerySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
   whatsAppSessionId: z.preprocess(stringQueryValue, z.string().trim().min(1).max(128)),
@@ -142,6 +152,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private lastError: string | null = null;
   private activeWhatsAppSessionId: string | null = null;
   private browserWhatsAppSessionId: string | null = null;
+  private currentDisplayViewport: BrowserViewport | null = null;
   private currentViewport: BrowserViewport | null = null;
 
   constructor(
@@ -390,6 +401,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.interactiveSurface = null;
       this.activeWhatsAppSessionId = null;
       this.browserWhatsAppSessionId = null;
+      this.currentDisplayViewport = null;
       this.currentViewport = null;
       this.broadcastStatus();
     });
@@ -399,6 +411,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       }
       this.page = null;
       this.cdp = null;
+      this.currentDisplayViewport = null;
       this.currentViewport = null;
       this.broadcastStatus();
     });
@@ -539,16 +552,18 @@ export class OperatorConsoleWhatsAppWebSessionService {
     if (!page) {
       return;
     }
-    const currentViewport = this.currentViewport ?? DEFAULT_VIEWPORT;
-    const nextViewport: BrowserViewport = {
-      width: viewport.width ?? currentViewport.width,
-      height: viewport.height ?? currentViewport.height
+    const currentDisplayViewport = this.currentDisplayViewport ?? DEFAULT_VIEWPORT;
+    const nextDisplayViewport: BrowserViewport = {
+      width: viewport.width ?? currentDisplayViewport.width,
+      height: viewport.height ?? currentDisplayViewport.height
     };
+    const nextViewport = browserViewportForDisplay(nextDisplayViewport);
     if (
       this.currentViewport &&
       nextViewport.width === this.currentViewport.width &&
       nextViewport.height === this.currentViewport.height
     ) {
+      this.currentDisplayViewport = nextDisplayViewport;
       return;
     }
     await page.setViewport({
@@ -556,6 +571,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       height: nextViewport.height,
       deviceScaleFactor: 1
     });
+    this.currentDisplayViewport = nextDisplayViewport;
     this.currentViewport = nextViewport;
   }
 
@@ -584,6 +600,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.browser = null;
     this.page = null;
     this.cdp = null;
+    this.currentDisplayViewport = null;
     this.currentViewport = null;
     this.browserWhatsAppSessionId = null;
     if (browser) {
@@ -775,8 +792,25 @@ function viewportPatch(width: number | undefined, height: number | undefined): V
   return patch;
 }
 
+function browserViewportForDisplay(displayViewport: BrowserViewport): BrowserViewport {
+  const scale = Math.min(
+    1,
+    displayViewport.width / WHATSAPP_WEB_MIN_VIEWPORT.width,
+    displayViewport.height / WHATSAPP_WEB_MIN_VIEWPORT.height
+  );
+  const safeScale = scale > 0 ? scale : 1;
+  return {
+    width: clampInteger(Math.round(displayViewport.width / safeScale), WHATSAPP_WEB_MIN_VIEWPORT.width, MAX_BROWSER_VIEWPORT.width),
+    height: clampInteger(Math.round(displayViewport.height / safeScale), WHATSAPP_WEB_MIN_VIEWPORT.height, MAX_BROWSER_VIEWPORT.height)
+  };
+}
+
 function completeViewport(viewport: ViewportPatch): viewport is BrowserViewport {
   return viewport.width !== undefined && viewport.height !== undefined;
+}
+
+function clampInteger(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }
 
 function errorMessage(error: unknown): string {

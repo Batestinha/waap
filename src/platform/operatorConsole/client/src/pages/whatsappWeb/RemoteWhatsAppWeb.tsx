@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, MutableRefObject, ReactElement, WheelEvent } from 'react';
+import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Empty, Segmented, Typography } from 'antd';
 import { Eye, Lock, MousePointer2 } from 'lucide-react';
@@ -14,7 +14,6 @@ const VIEWPORT_LIMITS = {
   minHeight: 240,
   maxHeight: 2160
 };
-const PASTE_FALLBACK_DELAY_MS = 80;
 
 interface WhatsAppWebInputResponse {
   accepted: boolean;
@@ -35,9 +34,9 @@ export function RemoteWhatsAppWeb(props: {
   const { message } = App.useApp();
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
+  const keyboardBridgeRef = useRef<HTMLTextAreaElement | null>(null);
   const mouseDownRef = useRef(false);
   const lastResizeRef = useRef<{ width: number; height: number } | null>(null);
-  const pasteFallbackTimerRef = useRef<number | null>(null);
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [frame, setFrame] = useState<WhatsAppWebFrame | null>(null);
   const [streamError, setStreamError] = useState('');
@@ -56,10 +55,6 @@ export function RemoteWhatsAppWeb(props: {
     setStreamError('');
     lastResizeRef.current = null;
   }, [props.whatsAppSessionId]);
-
-  useEffect(() => () => {
-    clearPasteFallback(pasteFallbackTimerRef);
-  }, []);
 
   useEffect(() => {
     const initialSize = viewportSizeFromElement(frameBoxRef.current);
@@ -144,6 +139,29 @@ export function RemoteWhatsAppWeb(props: {
     }).then(updateStatus).catch(() => undefined);
   }, [message, mode, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
 
+  useEffect(() => {
+    if (canSendInput) {
+      focusKeyboardBridge(keyboardBridgeRef.current);
+    }
+  }, [canSendInput]);
+
+  useEffect(() => {
+    const element = frameBoxRef.current;
+    if (!element || !canSendInput) {
+      return;
+    }
+    const onWheel = (event: globalThis.WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void postWheel(viewerId, element, event);
+    };
+    const options: AddEventListenerOptions = { capture: true, passive: false };
+    element.addEventListener('wheel', onWheel, options);
+    return () => {
+      element.removeEventListener('wheel', onWheel, { capture: true });
+    };
+  }, [canSendInput, viewerId]);
+
   const setMode = (nextMode: WhatsAppWebControlMode) => {
     setModeState(nextMode);
     try {
@@ -184,46 +202,35 @@ export function RemoteWhatsAppWeb(props: {
         onMouseDown={(event) => {
           if (!canSendInput) return;
           mouseDownRef.current = true;
-          frameBoxRef.current?.focus();
+          focusKeyboardBridge(keyboardBridgeRef.current);
           event.preventDefault();
+          event.stopPropagation();
           void postMouse(viewerId, event, 'down');
         }}
         onMouseUp={(event) => {
           if (!canSendInput) return;
           mouseDownRef.current = false;
           event.preventDefault();
+          event.stopPropagation();
           void postMouse(viewerId, event, 'up');
         }}
         onMouseMove={(event) => {
           if (!canSendInput || !mouseDownRef.current) return;
           event.preventDefault();
+          event.stopPropagation();
           void postMouse(viewerId, event, 'move');
-        }}
-        onWheel={(event) => {
-          if (!canSendInput) return;
-          event.preventDefault();
-          const point = imagePoint(event);
-          if (!point) return;
-          void api('/api/v1/whatsapp-web/input', {
-            method: 'POST',
-            bodyJson: { viewerId, kind: 'wheel', x: point.x, y: point.y, deltaX: event.deltaX, deltaY: event.deltaY }
-          }).catch(() => undefined);
         }}
         onKeyDown={(event) => {
           if (!canSendInput) return;
-          if (isPasteShortcut(event)) {
-            schedulePasteFallback(pasteFallbackTimerRef, viewerId);
-            return;
-          }
-          if (isCopyShortcut(event)) {
-            event.preventDefault();
-            void copyRemoteSelection(viewerId, message);
-            return;
-          }
-          event.preventDefault();
+          event.stopPropagation();
+          focusKeyboardBridge(keyboardBridgeRef.current);
           if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault();
             void insertRemoteText(viewerId, event.key);
             return;
+          }
+          if (!event.ctrlKey && !event.metaKey) {
+            event.preventDefault();
           }
           void api('/api/v1/whatsapp-web/input', {
             method: 'POST',
@@ -231,8 +238,12 @@ export function RemoteWhatsAppWeb(props: {
           }).catch(() => undefined);
         }}
         onKeyUp={(event) => {
-          if (!canSendInput || event.key.length === 1) return;
-          event.preventDefault();
+          if (!canSendInput) return;
+          event.stopPropagation();
+          if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) return;
+          if (!event.ctrlKey && !event.metaKey) {
+            event.preventDefault();
+          }
           void api('/api/v1/whatsapp-web/input', {
             method: 'POST',
             bodyJson: { viewerId, kind: 'key', type: 'up', key: event.key, code: event.code, modifiers: keyModifiers(event) }
@@ -240,13 +251,31 @@ export function RemoteWhatsAppWeb(props: {
         }}
         onPaste={(event) => {
           if (!canSendInput) return;
-          clearPasteFallback(pasteFallbackTimerRef);
-          const text = event.clipboardData.getData('text');
-          if (!text) return;
           event.preventDefault();
-          void insertRemoteText(viewerId, text);
+          event.stopPropagation();
+          const text = event.clipboardData.getData('text');
+          clearKeyboardBridge(keyboardBridgeRef.current);
+          if (text) {
+            void insertRemoteText(viewerId, text);
+          }
+        }}
+        onCopy={(event) => {
+          if (!canSendInput) return;
+          event.preventDefault();
+          event.stopPropagation();
+          void copyRemoteSelection(viewerId, message);
         }}
       >
+        <textarea
+          ref={keyboardBridgeRef}
+          className="whatsapp-web-keyboard-bridge"
+          aria-label="WhatsApp Web keyboard input"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          tabIndex={-1}
+          onChange={(event) => clearKeyboardBridge(event.currentTarget)}
+        />
         {frame ? (
           <img src={frame.dataUrl} alt="WhatsApp Web remote browser" className="whatsapp-web-frame" draggable={false} />
         ) : (
@@ -299,41 +328,6 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function isPasteShortcut(event: KeyboardEvent<HTMLElement>): boolean {
-  const key = event.key.toLowerCase();
-  return key === 'v' && (event.ctrlKey || event.metaKey) && !event.altKey;
-}
-
-function isCopyShortcut(event: KeyboardEvent<HTMLElement>): boolean {
-  const key = event.key.toLowerCase();
-  return key === 'c' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
-}
-
-function clearPasteFallback(ref: MutableRefObject<number | null>): void {
-  if (ref.current !== null) {
-    window.clearTimeout(ref.current);
-    ref.current = null;
-  }
-}
-
-function schedulePasteFallback(ref: MutableRefObject<number | null>, viewerId: string): void {
-  clearPasteFallback(ref);
-  ref.current = window.setTimeout(() => {
-    ref.current = null;
-    void pasteLocalClipboard(viewerId);
-  }, PASTE_FALLBACK_DELAY_MS);
-}
-
-async function pasteLocalClipboard(viewerId: string): Promise<void> {
-  if (!navigator.clipboard?.readText) {
-    return;
-  }
-  const text = await navigator.clipboard.readText().catch(() => '');
-  if (text) {
-    await insertRemoteText(viewerId, text);
-  }
-}
-
 async function copyRemoteSelection(viewerId: string, message: MessageNotifier): Promise<void> {
   const result = await api<WhatsAppWebInputResponse>('/api/v1/whatsapp-web/input', {
     method: 'POST',
@@ -373,20 +367,33 @@ function postMouse(viewerId: string, event: MouseEvent<HTMLElement>, type: 'down
       x: point.x,
       y: point.y,
       button: mouseButton(event.button),
-      clickCount: type === 'move' ? 0 : 1
+      clickCount: type === 'move' ? 0 : clamp(event.detail || 1, 1, 3)
     }
   }).catch(() => undefined);
 }
 
-function imagePoint(event: MouseEvent<HTMLElement> | WheelEvent<HTMLElement>): { x: number; y: number } | null {
-  const image = event.currentTarget.querySelector('img.whatsapp-web-frame') as HTMLImageElement | null;
+function postWheel(viewerId: string, element: HTMLElement, event: globalThis.WheelEvent): Promise<unknown> | void {
+  const point = imagePointFromElement(element, event.clientX, event.clientY);
+  if (!point) return;
+  return api('/api/v1/whatsapp-web/input', {
+    method: 'POST',
+    bodyJson: { viewerId, kind: 'wheel', x: point.x, y: point.y, deltaX: event.deltaX, deltaY: event.deltaY }
+  }).catch(() => undefined);
+}
+
+function imagePoint(event: MouseEvent<HTMLElement>): { x: number; y: number } | null {
+  return imagePointFromElement(event.currentTarget, event.clientX, event.clientY);
+}
+
+function imagePointFromElement(element: HTMLElement, clientX: number, clientY: number): { x: number; y: number } | null {
+  const image = element.querySelector('img.whatsapp-web-frame') as HTMLImageElement | null;
   if (!image) return null;
   const rect = image.getBoundingClientRect();
   const naturalWidth = image.naturalWidth || rect.width;
   const naturalHeight = image.naturalHeight || rect.height;
   return {
-    x: Math.max(0, Math.min(naturalWidth, (event.clientX - rect.left) * (naturalWidth / rect.width))),
-    y: Math.max(0, Math.min(naturalHeight, (event.clientY - rect.top) * (naturalHeight / rect.height)))
+    x: Math.max(0, Math.min(naturalWidth, (clientX - rect.left) * (naturalWidth / rect.width))),
+    y: Math.max(0, Math.min(naturalHeight, (clientY - rect.top) * (naturalHeight / rect.height)))
   };
 }
 
@@ -401,4 +408,14 @@ function keyModifiers(event: KeyboardEvent<HTMLElement>): number {
     (event.ctrlKey ? 2 : 0) |
     (event.metaKey ? 4 : 0) |
     (event.shiftKey ? 8 : 0);
+}
+
+function focusKeyboardBridge(element: HTMLTextAreaElement | null): void {
+  element?.focus({ preventScroll: true });
+}
+
+function clearKeyboardBridge(element: HTMLTextAreaElement | null): void {
+  if (element) {
+    element.value = '';
+  }
 }
