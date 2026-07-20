@@ -168,10 +168,12 @@ export class OperatorConsoleWhatsAppWebSessionService {
   async start(source: WhatsAppWebSurface | 'manual' = 'manual', viewport: Partial<typeof DEFAULT_VIEWPORT> = {}): Promise<WhatsAppWebStatus> {
     if (this.browser && this.page) {
       await this.applyViewport(viewport);
+      await this.scheduleIdleStopFromCurrentSettings();
       return this.status();
     }
     if (this.starting) {
       await this.starting;
+      await this.scheduleIdleStopFromCurrentSettings();
       return this.status();
     }
 
@@ -189,6 +191,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       });
     this.broadcastStatus();
     await this.starting;
+    await this.scheduleIdleStopFromCurrentSettings();
     return this.status();
   }
 
@@ -471,6 +474,10 @@ export class OperatorConsoleWhatsAppWebSessionService {
       void this.stop('idle-timeout').catch(() => undefined);
     }, settings.idleTimeoutMs);
     this.idleTimer.unref();
+  }
+
+  private async scheduleIdleStopFromCurrentSettings(): Promise<void> {
+    this.scheduleIdleStop(await this.getSettings());
   }
 
   private clearIdleTimer(): void {
