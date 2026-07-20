@@ -31,6 +31,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'getKnownGroups',
   'getCommunityLinkedGroups',
   'getKnownContacts',
+  'getKnownChats',
   'isKnownContact',
   'saveContactToAddressBook',
   'createGroup',
@@ -74,7 +75,8 @@ export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
   'unpair',
   'getPrivateProbeStatuses',
   'syncChatHistory',
-  'getQuotedMessageChain'
+  'getQuotedMessageChain',
+  'getKnownChats'
 ] as const satisfies readonly TransportMethodName[];
 
 export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
@@ -87,6 +89,8 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'stop',
   'getPrivateProbeStatuses',
   'getPollVotes',
+  'getChatMessages',
+  'getKnownChats',
   'deactivateCommunity',
   'canSendGroupHistoryBundle',
   'addParticipantsWithHistory',

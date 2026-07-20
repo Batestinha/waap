@@ -52,6 +52,7 @@ import type {
   GroupMetadataSnapshot,
   GroupParticipant,
   JsonValue,
+  KnownChat,
   KnownContact,
   KnownGroup,
   NormalizedMessage,
@@ -843,6 +844,27 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         };
       })
       .filter((group) => group.chatId.length > 0);
+  }
+
+  async getKnownChats(): Promise<KnownChat[]> {
+    const chats = await this.requireClient().getChats();
+    return chats
+      .map((chat) => {
+        const chatId = chat.id?._serialized ?? chat.id?.id ?? '';
+        const displayName = cleanDisplayName(chat.name) ??
+          cleanDisplayName(chat.formattedTitle) ??
+          cleanDisplayName(chat.contact?.name) ??
+          cleanDisplayName(chat.contact?.pushname) ??
+          cleanDisplayName(chat.groupMetadata?.subject);
+        const lastMessageAt = timestampDate(chat.timestamp ?? chat.lastMessage?.timestamp);
+        return {
+          chatId,
+          ...(displayName ? { displayName } : {}),
+          context: chat.isGroup || chatId.endsWith('@g.us') ? 'group' as const : 'private' as const,
+          ...(lastMessageAt ? { lastMessageAt } : {})
+        };
+      })
+      .filter((chat) => chat.chatId.length > 0);
   }
 
   async getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
@@ -2904,6 +2926,18 @@ function widString(value: unknown): string | undefined {
 
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+function cleanDisplayName(value: unknown): string | undefined {
+  const clean = stringValue(value);
+  return clean || undefined;
+}
+
+function timestampDate(value: unknown): Date | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  return new Date(value * 1000);
 }
 
 function sanitizeWhatsAppFailureDetail(value: string): string {

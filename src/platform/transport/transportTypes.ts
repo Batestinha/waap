@@ -349,6 +349,13 @@ export interface KnownContact {
   displayName?: string | undefined;
 }
 
+export interface KnownChat {
+  chatId: string;
+  displayName?: string | undefined;
+  context: ChatContext;
+  lastMessageAt?: Date | undefined;
+}
+
 export interface GroupParticipant {
   wid: string;
   displayName?: string;
@@ -531,6 +538,7 @@ export interface TransportAdapter {
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
   canSendGroupHistoryBundle(chatId: string): Promise<boolean>;
+  getKnownChats?(): Promise<KnownChat[]>;
   addParticipant(chatId: string, participantWid: string): Promise<void>;
   addParticipantsWithHistory(chatId: string, participantWids: string[], options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
@@ -811,6 +819,23 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async getKnownGroups(): Promise<KnownGroup[]> {
     return this.groups;
+  }
+
+  async getKnownChats(): Promise<KnownChat[]> {
+    const groupNames = new Map(this.groups.map((group) => [group.chatId, group.displayName]));
+    return unique([
+      ...this.groups.map((group) => group.chatId),
+      ...this.chatMessages.keys()
+    ]).map((chatId) => {
+      const messages = [...(this.chatMessages.get(chatId) ?? [])].sort(compareMessagesByTimestamp);
+      const lastMessage = messages[messages.length - 1];
+      return {
+        chatId,
+        ...(groupNames.get(chatId) ? { displayName: groupNames.get(chatId) } : {}),
+        context: chatId.endsWith('@g.us') ? 'group' as const : 'private' as const,
+        ...(lastMessage ? { lastMessageAt: new Date(lastMessage.timestamp) } : {})
+      };
+    });
   }
 
   async getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {

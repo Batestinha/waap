@@ -117,6 +117,7 @@ import {
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginCancellationRegistration, PluginCommandContext, PluginServiceRegistrationContext } from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
+import { replayTargetChatIds } from './chatArchiveReplayTargets';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
@@ -2797,30 +2798,6 @@ function isWhatsappRuntimeNotReadyError(message: string): boolean {
   return /Cannot read properties of undefined \(reading 'getChat'\)|not ready|not linked|Session closed|Target closed|Protocol error/i.test(message);
 }
 
-async function replayTargetChatIds(
-  groups: GroupManager,
-  transport: TransportAdapter,
-  mode?: 'policy' | 'allKnownNonEmptyChats' | undefined,
-  chatId?: string | undefined,
-  chatIds: string[] = []
-): Promise<string[]> {
-  const requested = uniqueRuntimeChatIds([chatId, ...chatIds]);
-  if (requested.length > 0) {
-    return requested;
-  }
-
-  if (mode === 'allKnownNonEmptyChats') {
-    const discovered = await groups.discover(transport);
-    return uniqueRuntimeChatIds(discovered.map((group) => group.chatId));
-  }
-
-  const listed = await groups.listGroups('ENROLLED');
-  if (!listed.ok) {
-    throw httpError(400, `Unable to list enrolled archive groups for filter "${listed.filter}".`);
-  }
-  return uniqueRuntimeChatIds(listed.groups.map((group) => group.chatId));
-}
-
 async function executeNativeControlMutation(
   actionId: string,
   body: unknown,
@@ -3178,10 +3155,6 @@ function summarizeChatArchiveReplay(
     skipped,
     skippedReasons
   };
-}
-
-function uniqueRuntimeChatIds(values: Array<string | undefined>): string[] {
-  return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
 
 async function groupBelongsToResolvedScope(

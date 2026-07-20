@@ -678,6 +678,39 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('lists known chats from the WhatsApp Web chat list', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatsResult = [
+      {
+        id: { _serialized: 'alice@s.whatsapp.net' },
+        name: 'Alice Example',
+        timestamp: 1784116800
+      },
+      {
+        id: { _serialized: 'group@g.us' },
+        isGroup: true,
+        name: 'Ops Group'
+      }
+    ];
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.getKnownChats()).resolves.toMatchObject([
+      {
+        chatId: 'alice@s.whatsapp.net',
+        displayName: 'Alice Example',
+        context: 'private',
+        lastMessageAt: new Date('2026-07-15T12:00:00.000Z')
+      },
+      {
+        chatId: 'group@g.us',
+        displayName: 'Ops Group',
+        context: 'group'
+      }
+    ]);
+  });
+
   it('reads linked parent metadata from chat groupMetadata', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.getChatByIdResult = {
@@ -2055,6 +2088,7 @@ class FakeWhatsappClient {
     participants: {}
   };
   getContactByIdResult: unknown = { isMyContact: true };
+  getChatsResult: unknown[] = [];
   getChatByIdResult: unknown = { participants: [] };
   pupPage: { evaluate<T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> } | undefined = {
     evaluate: async <T>(
@@ -2216,7 +2250,7 @@ class FakeWhatsappClient {
   }
 
   async getChats(): Promise<unknown[]> {
-    return [];
+    return this.getChatsResult;
   }
 
   async getChatById(): Promise<unknown> {

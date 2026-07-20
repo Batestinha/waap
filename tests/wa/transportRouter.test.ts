@@ -5,6 +5,8 @@ import { createTransportRouter, TransportCapabilityError } from '../../src/platf
 import { TransportPairingCodeNotAcknowledgedError, TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
 import {
   MockTransportAdapter,
+  type ChatMessageFetchOptions,
+  type NormalizedMessage,
   type PollVoteUpdate,
   type SendTextOptions,
   type TransportProviderRuntimeId,
@@ -82,6 +84,73 @@ describe('createTransportRouter', () => {
     expect(primary.calls).toEqual(['start', 'getPollVotes:poll-1']);
     expect(baileysFeatures.calls).toEqual([]);
     expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
+  });
+
+  it('falls back to WhatsApp Web chat messages for empty private primary history', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new RecordingTransport('web@mock');
+    webFeatures.seedChatMessages('alice@s.whatsapp.net', [
+      message({
+        id: 'web-private-msg',
+        chatId: 'alice@s.whatsapp.net',
+        authorWid: 'alice@s.whatsapp.net',
+        senderWid: 'alice@s.whatsapp.net',
+        body: 'from web history',
+        context: 'private'
+      })
+    ]);
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+
+    await expect(transport.getChatMessages('alice@s.whatsapp.net', { limit: 20 })).resolves.toMatchObject([
+      { id: 'web-private-msg', body: 'from web history' }
+    ]);
+    expect(primary.calls).toEqual(['start', 'getChatMessages:alice@s.whatsapp.net:20']);
+    expect(webFeatures.calls).toEqual(['start', 'getChatMessages:alice@s.whatsapp.net:20']);
+  });
+
+  it('does not use Web message readback for empty group primary history', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new RecordingTransport('web@mock');
+    webFeatures.seedChatMessages('group@g.us', [
+      message({ id: 'web-group-msg', chatId: 'group@g.us', body: 'group from web', context: 'group' })
+    ]);
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+
+    await expect(transport.getChatMessages('group@g.us', { limit: 20 })).resolves.toEqual([]);
+    expect(primary.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
+    expect(webFeatures.calls).toEqual([]);
   });
 
   it('merges poll vote snapshots by voter and lets WhatsApp Web refresh primary cache entries', async () => {
@@ -1095,6 +1164,11 @@ class RecordingTransport extends MockTransportAdapter {
     return this.options.pollVotes ?? super.getPollVotes(pollWaMsgId);
   }
 
+  override async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
+    this.calls.push(`getChatMessages:${chatId}:${options.limit ?? ''}`);
+    return super.getChatMessages(chatId, options);
+  }
+
   override async deleteChat(chatId: string): Promise<boolean> {
     this.calls.push(`deleteChat:${chatId}`);
     return super.deleteChat(chatId);
@@ -1188,6 +1262,24 @@ function pollVote(
     selectedOptionIds: [],
     selectedOptionNames: selectedOptions.flatMap((option) => option.name ? [option.name] : []),
     selectedOptionNumbers: selectedOptions.flatMap((option) => typeof option.number === 'number' ? [option.number] : [])
+  };
+}
+
+function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
+  return {
+    id: 'msg',
+    chatId: 'group@g.us',
+    authorWid: 'alice@mock',
+    senderWid: 'alice@mock',
+    fromMe: false,
+    timestamp: new Date('2026-06-12T09:00:00.000Z'),
+    type: 'chat',
+    body: 'hello',
+    hasMedia: false,
+    links: [],
+    mentionedWids: [],
+    context: 'group',
+    ...overrides
   };
 }
 

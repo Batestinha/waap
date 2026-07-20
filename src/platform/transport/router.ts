@@ -1,6 +1,7 @@
 import type {
   CommunityLinkedGroup,
   GroupMetadataSnapshot,
+  NormalizedMessage,
   PollVoteUpdate,
   TransportAdapter,
   TransportEventHandlers,
@@ -293,6 +294,9 @@ class TransportRouterCore {
     if (methodName === 'getPollVotes') {
       return this.collectPollVotes(args);
     }
+    if (methodName === 'getChatMessages') {
+      return this.getChatMessagesWithPrivateReadback(args);
+    }
     if (methodName === 'createGroup') {
       return this.createGroupWithSocketFallback(args);
     }
@@ -354,6 +358,62 @@ class TransportRouterCore {
       throw unavailableError;
     }
     throw new TransportCapabilityError('getPollVotes', this.providers.map((entry) => entry.id));
+  }
+
+  private async getChatMessagesWithPrivateReadback(args: readonly unknown[]): Promise<NormalizedMessage[]> {
+    const chatId = String(args[0] ?? '');
+    const providers = this.providersFor('getChatMessages');
+    let unavailableError: unknown;
+    let emptyPrimaryPrivateResult: NormalizedMessage[] | undefined;
+    for (const provider of providers) {
+      const index = this.providers.indexOf(provider);
+      if (emptyPrimaryPrivateResult && !this.privateChatReadbackProvider(provider, index)) {
+        continue;
+      }
+      try {
+        const messages = await this.invokeProviderMethod<NormalizedMessage[]>(
+          provider,
+          index,
+          'getChatMessages',
+          args
+        );
+        if (
+          this.mode === 'hybrid' &&
+          this.providerRole(provider, index) === 'primary' &&
+          !isGroupChatId(chatId) &&
+          Array.isArray(messages) &&
+          messages.length === 0 &&
+          this.hasPrivateChatReadbackProvider(providers)
+        ) {
+          emptyPrimaryPrivateResult = messages;
+          continue;
+        }
+        return messages;
+      } catch (error) {
+        if (!isTransportProviderUnavailableError(error)) {
+          throw error;
+        }
+        unavailableError = error;
+      }
+    }
+    if (emptyPrimaryPrivateResult) {
+      return emptyPrimaryPrivateResult;
+    }
+    if (unavailableError) {
+      throw unavailableError;
+    }
+    throw new TransportCapabilityError('getChatMessages', this.providers.map((entry) => entry.id));
+  }
+
+  private hasPrivateChatReadbackProvider(providers: readonly TransportProviderBinding[]): boolean {
+    return providers.some((provider) => {
+      const index = this.providers.indexOf(provider);
+      return this.providerRole(provider, index) !== 'primary' && this.privateChatReadbackProvider(provider, index);
+    });
+  }
+
+  private privateChatReadbackProvider(provider: TransportProviderBinding, index: number): boolean {
+    return (provider.kind ?? transportProviderKind(provider.id)) === 'web' || this.startedProviders.includes(provider);
   }
 
   private async createGroupWithSocketFallback(args: readonly unknown[]): Promise<unknown> {
@@ -1003,6 +1063,10 @@ function communityLinkProviderId(input: unknown): string | undefined {
   }
   const value = (input as { providerId?: unknown }).providerId;
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function isGroupChatId(chatId: string): boolean {
+  return chatId.trim().toLowerCase().endsWith('@g.us');
 }
 
 async function sleep(ms: number): Promise<void> {
