@@ -1,12 +1,9 @@
 import type { ReactElement } from 'react';
 import { ArchivePage } from '../pages/archive/ArchivePage';
 import { AccessPage } from '../pages/access/AccessPage';
-import { DeveloperToolsPage } from '../pages/developer/DeveloperToolsPage';
 import { PluginSideloadPage } from '../pages/developer/PluginSideloadPage';
 import { GroupsPage } from '../pages/groups/GroupsPage';
 import { ScopesPage } from '../pages/groups/ScopesPage';
-import { HomePage } from '../pages/home/HomePage';
-import { ObservabilityPage } from '../pages/observability/ObservabilityPage';
 import { PluginsPage } from '../pages/plugins/PluginsPage';
 import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
@@ -22,7 +19,6 @@ import type { RoutedPageProps } from './routes';
 export type OperatorPageRenderer = (props: RoutedPageProps) => ReactElement;
 
 const PAGE_RENDERERS = {
-  overview: (props) => <HomePage {...props} />,
   controls: (props) => <ControlsPage {...props} />,
   resource: (props) => <ResourcePage {...props} />,
   workbench: (props) => <WorkbenchPage {...props} />,
@@ -33,10 +29,8 @@ const PAGE_RENDERERS = {
   scopes: (props) => <ScopesPage {...props} />,
   pluginCatalog: (props) => <PluginsPage {...props} mode="catalog" />,
   permissions: (props) => <AccessPage {...props} />,
-  auditOps: (props) => <ObservabilityPage {...props} />,
   language: (props) => <LanguagePage {...props} />,
   pluginSideload: (props) => <PluginSideloadPage {...props} />,
-  developerActions: (props) => <DeveloperToolsPage {...props} mode="actions" />,
   chatArchive: (props) => <ArchivePage {...props} />,
   whatsAppWeb: (props) => <WhatsAppWebPage {...props} />
 } satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;

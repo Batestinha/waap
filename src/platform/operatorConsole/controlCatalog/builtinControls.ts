@@ -312,7 +312,7 @@ export const builtinControls: ControlDescriptor[] = [
   runtimeBindingConfigControl({ key: 'WA_BAILEYS_PASSKEY_SIGNER_MODULE', label: 'Baileys passkey signer module', description: 'Optional module exporting a Baileys WebAuthn assertion signer for passkey-enforced linking.', order: 105, schema: { type: 'string' }, ui: { widget: 'text' }, sensitive: true }),
   runtimeBindingConfigControl({ key: 'PUPPETEER_EXECUTABLE_PATH', description: 'Chromium executable path inside the app image.', order: 110, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/usr/bin/chromium' }),
   runtimeBindingConfigControl({ key: 'PUPPETEER_ARGS', description: 'Chromium launch arguments inside the app image.', order: 120, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'tags' }, defaultValue: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] }),
-  runtimeBindingConfigControl({ key: 'MEDIA_STORAGE_DIR', description: 'Media storage directory inside the named volume.', order: 130, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/media-storage', domain: 'advanced-catalog', section: 'Storage' }),
+  runtimeBindingConfigControl({ key: 'MEDIA_STORAGE_DIR', description: 'Media storage directory inside the named volume.', order: 130, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/media-storage', domain: 'container-runtime', section: 'Storage' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_INSTALL_DIR', description: 'Trusted plugin installation directory inside the named volume.', order: 140, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-installations', domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_DATABASE_DIR', description: 'Plugin-owned SQLite database directory inside the named volume.', order: 150, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-databases', domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_OFFICIAL_REGISTRY_URL', description: 'Default official plugin registry index URL shown in Plugin Catalog.', order: 160, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: 'file:///app/src/plugins/official-catalog/index.json', domain: 'plugins', section: 'Plugin Runtime' }),
@@ -356,7 +356,7 @@ export const builtinControls: ControlDescriptor[] = [
 
 function bootstrapSection(key: string): string {
   if (key.startsWith('OPERATOR_CONSOLE_')) return 'Operator Console Settings';
-  if (key.startsWith('VAULT_') || key.startsWith('SECRET_')) return 'Secret Resolution';
+  if (key.startsWith('VAULT_') || key.startsWith('SECRET_')) return 'Bootstrap Secrets';
   if (key === 'DATABASE_URL' || key === 'REDIS_URL' || key === 'COMPOSE_INFRA_MODE') return 'Database Settings';
   return 'App Bootstrap';
 }

@@ -24,7 +24,6 @@ export function PageRouter(props: {
   const location = useLocation();
   const pageId = pageIdForPath(location.pathname, props.pages);
   const page = props.pages.find((candidate) => candidate.id === pageId)
-    ?? props.pages.find((candidate) => candidate.id === 'overview')
     ?? props.pages[0];
 
   if (!page) {

@@ -10,7 +10,7 @@ export function routeForPage(page: OperatorConsolePageDescriptor | string): stri
 export function pageIdForPath(pathname: string, pages: OperatorConsolePageDescriptor[]): string {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   if (normalized === '/') {
-    return 'overview';
+    return '';
   }
   const matched = pages.find((page) => routeForPage(page) === normalized);
   if (matched) {

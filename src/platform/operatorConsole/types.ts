@@ -1,4 +1,3 @@
-import type { EnrollmentStatus, ManagementMode, OutboxStatus, PluginTrustLevel } from '@prisma/client';
 import type { ControlSchemaMetadata } from './controlCatalog/types';
 
 export interface OperatorConsoleConfig {
@@ -471,45 +470,6 @@ export interface TailscaleCalendarFunnelState {
   lastError: string | null;
 }
 
-export interface OperatorConsoleOverview {
-  generatedAt: string;
-  metrics: OperatorConsoleOverviewMetric[];
-  database: OperatorConsoleDatabaseStatus;
-  bots: {
-    total: number;
-    running: number;
-    linked: number;
-    whatsappRuntimeEnabled: number;
-  };
-  runtimes: {
-    total: number;
-    running: number;
-    whatsappRuntimeEnabled: number;
-  };
-  groups: {
-    total: number;
-    byEnrollmentStatus: Record<EnrollmentStatus, number>;
-    byManagementMode: Record<ManagementMode, number>;
-  };
-  plugins: {
-    installed: number;
-    installationRows?: number | undefined;
-    enabledInstances: number;
-    trust: Partial<Record<PluginTrustLevel, number>>;
-  };
-  outbox: {
-    byStatus: Record<OutboxStatus, number>;
-  };
-  recentAuditCount: number;
-}
-
-export interface OperatorConsoleOverviewMetric {
-  id: string;
-  label: string;
-  value: number;
-  detail?: string | undefined;
-}
-
 export type OperatorConsoleDatabaseStatus =
   | {
       ok: true;
@@ -649,7 +609,6 @@ export interface OperatorConsoleNavSection {
 export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | 'database' | 'plugins' | 'developer';
 
 export type OperatorConsolePageRenderer =
-  | 'overview'
   | 'controls'
   | 'resource'
   | 'workbench'
@@ -660,9 +619,7 @@ export type OperatorConsolePageRenderer =
   | 'scopes'
   | 'pluginCatalog'
   | 'permissions'
-  | 'auditOps'
   | 'language'
   | 'pluginSideload'
-  | 'developerActions'
   | 'chatArchive'
   | 'whatsAppWeb';

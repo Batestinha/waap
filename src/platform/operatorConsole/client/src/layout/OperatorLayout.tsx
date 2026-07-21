@@ -25,7 +25,7 @@ export function OperatorLayout(props: {
   const isMobile = screens.md === false || (screens.md === undefined && window.innerWidth < 768);
   const location = useLocation();
   const navigate = useNavigate();
-  const activePageId = pageIdForPath(location.pathname, props.pages) || 'overview';
+  const activePageId = pageIdForPath(location.pathname, props.pages) || props.pages[0]?.id || '';
   const activePage = props.pages.find((page) => page.id === activePageId);
   const menuItems = useMemo<NonNullable<MenuProps['items']>>(
     () => navigationItems(props.pages, props.runtimeContext),

@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { OutboxStatus } from '@prisma/client';
 import type { OperatorConsoleModule } from './moduleRegistry';
 import type { OperatorConsoleNavGroup, OperatorConsoleNavSection } from './types';
 import { operatorConsoleActionsForDomain } from './actionDefinitions';
@@ -156,8 +155,7 @@ const NAV_GROUPS = {
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const NAV_SECTIONS = {
-  people: { id: 'people', label: 'People', order: 20, icon: 'whatsapp' },
-  developerTools: { id: 'developer-tools', label: 'Developer Tools', order: 90, icon: 'developer' }
+  people: { id: 'people', label: 'People', order: 20, icon: 'whatsapp' }
 } satisfies Record<string, OperatorConsoleNavSection>;
 
 function fallbackPagePath(id: string): string {
@@ -166,7 +164,6 @@ function fallbackPagePath(id: string): string {
 
 export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
   return [
-    overviewModule(),
     platformSettingsModule(),
     containerRuntimeModule(),
     whatsAppAccountsProvidersModule(),
@@ -174,10 +171,7 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     groupsModule(),
     scopesModule(),
     accessPermissionsModule(),
-    pluginsModule(),
-    auditOpsModule(),
-    commandParityModule(),
-    advancedCatalogModule()
+    pluginsModule()
   ];
 }
 
@@ -207,21 +201,13 @@ function platformSettingsModule(): OperatorConsoleModule {
       order: 22.5,
       renderer: 'chatArchive' as const,
       refreshIntervalMs: 15000
-    },
-    {
-      id: 'secret-resolution',
-      title: 'Secret Resolution',
-      description: 'Secret provider and encryption bootstrap settings.',
-      path: '/runtime/secrets',
-      order: 23,
-      controlFilter: { sections: ['Secret Resolution'] }
     }
   ];
   return {
     manifest: {
       id: 'platform-settings',
       title: 'Platform Settings',
-      description: 'Private remote access, language, chat archive, and secret resolution settings.',
+      description: 'Private remote access, language, and chat archive settings.',
       navOrder: 20,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions: [
@@ -236,7 +222,6 @@ function platformSettingsModule(): OperatorConsoleModule {
         path: page.path,
         apiPath: page.id === 'chat-archive' ? '/api/v1/chat/archive' : '/api/v1/operator-console/controls',
         renderer: page.renderer ?? 'controls',
-        ...(page.controlFilter ? { controlFilter: page.controlFilter } : {}),
         order: page.order,
         navGroup: page.id === 'chat-archive' || page.id === 'platform-language' ? NAV_GROUPS.bot : NAV_GROUPS.operatorConsole,
         ...(page.id === 'chat-archive' ? { navSection: NAV_SECTIONS.people } : {}),
@@ -638,212 +623,6 @@ function accessPermissionsModule(): OperatorConsoleModule {
   });
 }
 
-function auditOpsModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'audit-ops',
-    title: 'Audit & Ops',
-    description: 'Recent audit events, outbox state, retries, and operational command surfaces.',
-    navOrder: 120,
-    path: '/bot/developer/audit-ops',
-    apiPath: '/api/v1/audit',
-    renderer: 'auditOps',
-    navGroup: NAV_GROUPS.bot,
-    navSection: NAV_SECTIONS.developerTools,
-    permissions: ['operator_console.read', 'audit.inspect', 'ops.inspect'],
-    runtimeContext: 'single-required',
-    actions: [
-      ...operatorConsoleActionsForDomain('audit'),
-      ...operatorConsoleActionsForDomain('outbox')
-    ],
-    register(server, deps) {
-      server.get('/api/v1/audit', async (request) => {
-        const query = request.query as { action?: string | undefined; limit?: string | undefined };
-        return deps.operations.auditRecent({ action: query.action, limit: parseOptionalInt(query.limit) });
-      });
-      server.get('/api/v1/outbox', async (request) => {
-        const query = request.query as { status?: string | undefined; limit?: string | undefined; runtimeBindingId?: string | undefined };
-        return deps.operations.outbox({
-          runtimeBindingId: runtimeBindingQuerySchema.parse(query).runtimeBindingId,
-          status: parseOutboxStatus(query.status),
-          limit: parseOptionalInt(query.limit)
-        });
-      });
-    }
-  });
-}
-
-function commandParityModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'command-parity',
-    title: 'Command Parity',
-    description: 'Parity dashboard for registered bot-admin commands and dedicated console/action coverage.',
-    navOrder: 140,
-    path: '/bot/developer/command-parity',
-    apiPath: '/api/v1/commands',
-    renderer: 'workbench',
-    rendererOptions: {
-      sections: [{
-        kind: 'list',
-        title: 'Command Parity',
-        preferredColumns: ['command', 'plane', 'mutation', 'operatorConsoleStatus', 'operatorConsoleActionIds']
-      }]
-    },
-    navGroup: NAV_GROUPS.bot,
-    navSection: NAV_SECTIONS.developerTools,
-    runtimeContext: 'single-required',
-    actions: [
-      ...operatorConsoleActionsForDomain('owners'),
-      ...operatorConsoleActionsForDomain('subowners'),
-      ...operatorConsoleActionsForDomain('accounts')
-    ],
-    register(server, deps) {
-      server.get('/api/v1/commands', async (request) => deps.operations.commandInventory(request.query ?? {}));
-    }
-  });
-}
-
-function advancedCatalogModule(): OperatorConsoleModule {
-  return {
-    manifest: {
-      id: 'advanced-catalog',
-      title: 'Developer Tools',
-      description: 'Advanced catalog and generated action surfaces for development and emergency operations.',
-      navOrder: 150,
-      permissions: ['operator_console.read'],
-      pages: [
-        {
-          id: 'advanced-catalog',
-          title: 'Advanced Catalog',
-          navLabel: 'Control Catalog',
-          description: 'Searchable control/action catalog and internal classifications.',
-          path: '/bot/developer/catalog',
-          apiPath: '/api/v1/operator-console/catalog',
-          renderer: 'workbench',
-          rendererOptions: {
-            sections: [
-              {
-                kind: 'list',
-                title: 'Controls',
-                valuePath: 'controls',
-                preferredColumns: ['id', 'label', 'domain', 'section', 'plane', 'visibility', 'configurable', 'dangerous']
-              },
-              {
-                kind: 'list',
-                title: 'Actions',
-                valuePath: 'actions',
-                preferredColumns: ['id', 'label', 'domain', 'section', 'plane', 'visibility', 'dangerous']
-              },
-              { kind: 'resource', title: 'Catalog Metadata', valuePath: 'planes' }
-            ]
-          },
-          order: 150,
-          navGroup: NAV_GROUPS.bot,
-          navSection: NAV_SECTIONS.developerTools,
-          mutation: 'none'
-        },
-        {
-          id: 'developer-actions',
-          title: 'Action Runner',
-          navLabel: 'Action Runner',
-          description: 'Developer-only generated action forms for low-level operator-console APIs.',
-          path: '/bot/developer/actions',
-          apiPath: '/api/v1/operator-console/catalog',
-          renderer: 'developerActions',
-          order: 151,
-          navGroup: NAV_GROUPS.bot,
-          navSection: NAV_SECTIONS.developerTools,
-          mutation: 'durable',
-          dangerous: true
-        }
-      ]
-    },
-    registerRoutes() {}
-  };
-}
-
-function overviewModule(): OperatorConsoleModule {
-  return {
-    manifest: {
-      id: 'overview',
-      title: 'Overview',
-      description: 'Health, workload, and operational state at a glance.',
-      navOrder: 10,
-      permissions: ['operator_console.read'],
-      pages: [{
-        id: 'overview',
-        title: 'Overview',
-        navLabel: 'Overview',
-        description: 'Health, workload, and operational state at a glance.',
-        path: '/home',
-        apiPath: '/api/v1/overview',
-        renderer: 'overview',
-        order: 10,
-        refreshIntervalMs: 15000,
-        mutation: 'none'
-      }]
-    },
-    registerRoutes(server, deps) {
-      server.get('/api/v1/overview', async () => {
-        const [overview, state] = await Promise.all([
-          deps.operations.overview(),
-          deps.accountRuntimes.launcherState()
-        ]);
-        const runningWhatsAppAccountIds = new Set(
-          state.runtimes
-            .filter((runtime) => runtime.bot.running)
-            .map((runtime) => runtime.whatsAppAccountId)
-        );
-        const accountIds = new Set(
-          state.sessions.map((session) => session.whatsAppAccountId ?? session.whatsAppSessionId)
-        );
-        const linkedAccountIds = new Set(
-          state.sessions
-            .filter((session) => session.whatsAppAccountWid || session.whatsAppSessionWid)
-            .map((session) => session.whatsAppAccountId ?? session.whatsAppSessionId)
-        );
-        return {
-          ...overview,
-          bots: {
-            total: accountIds.size,
-            running: runningWhatsAppAccountIds.size,
-            linked: linkedAccountIds.size,
-            whatsappRuntimeEnabled: new Set(
-              state.runtimes
-                .filter((runtime) => runtime.settings.enableWhatsappRuntime)
-                .map((runtime) => runtime.whatsAppSessionId)
-            ).size
-          },
-          runtimes: {
-            total: state.runtimes.length,
-            running: state.runtimes.filter((runtime) => runtime.bot.running).length,
-            whatsappRuntimeEnabled: state.runtimes.filter((runtime) => runtime.settings.enableWhatsappRuntime).length
-          },
-          metrics: operatorOverviewMetrics({
-            bots: {
-              total: accountIds.size,
-              running: runningWhatsAppAccountIds.size,
-              linked: linkedAccountIds.size,
-              whatsappRuntimeEnabled: new Set(
-                state.runtimes
-                  .filter((runtime) => runtime.settings.enableWhatsappRuntime)
-                  .map((runtime) => runtime.whatsAppSessionId)
-              ).size
-            },
-            runtimes: {
-              total: state.runtimes.length,
-              running: state.runtimes.filter((runtime) => runtime.bot.running).length,
-              whatsappRuntimeEnabled: state.runtimes.filter((runtime) => runtime.settings.enableWhatsappRuntime).length
-            },
-            groups: overview.groups,
-            plugins: overview.plugins,
-            recentAuditCount: overview.recentAuditCount
-          })
-        };
-      });
-    }
-  };
-}
-
 function groupsModule(): OperatorConsoleModule {
   return dataModule({
     id: 'groups',
@@ -1123,66 +902,6 @@ function pluginsModule(): OperatorConsoleModule {
   };
 }
 
-function operatorOverviewMetrics(input: {
-  bots: { total: number; running: number; linked: number; whatsappRuntimeEnabled: number };
-  runtimes: { total: number; running: number; whatsappRuntimeEnabled: number };
-  groups: { total: number };
-  plugins: { installed: number; installationRows?: number | undefined; enabledInstances: number };
-  recentAuditCount: number;
-}) {
-  return [
-    {
-      id: 'bots-running',
-      label: 'Bots Running',
-      value: input.bots.running,
-      detail: `${input.bots.total} WhatsApp accounts, ${input.runtimes.total} runtimes`
-    },
-    {
-      id: 'groups',
-      label: 'Groups',
-      value: input.groups.total
-    },
-    {
-      id: 'installed-plugins',
-      label: 'Installed Plugins',
-      value: input.plugins.installed,
-      detail: `${input.plugins.enabledInstances} enabled scope instances, ${input.plugins.installationRows ?? input.plugins.installed} install rows`
-    },
-    {
-      id: 'recent-audit',
-      label: 'Recent Audit',
-      value: input.recentAuditCount
-    }
-  ];
-}
-
-function catalogPageModule(input: {
-  id: string;
-  title: string;
-  description: string;
-  navOrder: number;
-  path?: string | undefined;
-  renderer: OperatorConsoleModule['manifest']['pages'][number]['renderer'];
-  rendererOptions?: OperatorConsoleModule['manifest']['pages'][number]['rendererOptions'] | undefined;
-  navGroup?: OperatorConsoleNavGroup | undefined;
-  navSection?: OperatorConsoleNavSection | undefined;
-}): OperatorConsoleModule {
-  return dataModule({
-    id: input.id,
-    title: input.title,
-    description: input.description,
-    navOrder: input.navOrder,
-    path: input.path,
-    apiPath: '/api/v1/operator-console/catalog',
-    renderer: input.renderer,
-    rendererOptions: input.rendererOptions,
-    navGroup: input.navGroup,
-    navSection: input.navSection,
-    permissions: ['operator_console.read'],
-    register() {}
-  });
-}
-
 function dataModule(input: {
   id: string;
   title: string;
@@ -1229,20 +948,4 @@ function dataModule(input: {
     },
     registerRoutes: input.register
   };
-}
-
-function parseOptionalInt(value: string | undefined): number | undefined {
-  if (!value) {
-    return undefined;
-  }
-  const parsed = Number.parseInt(value, 10);
-  return Number.isInteger(parsed) ? parsed : undefined;
-}
-
-function parseOutboxStatus(value: string | undefined): OutboxStatus | undefined {
-  const normalized = value?.trim().toUpperCase();
-  if (!normalized) {
-    return undefined;
-  }
-  return Object.values(OutboxStatus).find((status) => status === normalized);
 }

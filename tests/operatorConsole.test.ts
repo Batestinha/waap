@@ -129,11 +129,9 @@ describe('operator console', () => {
 
     expect(manifest.remote.mode).toBe('private');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
-      'overview',
       'platform-remote-access',
       'platform-language',
       'chat-archive',
-      'secret-resolution',
       'container-runtime',
       'groups',
       'whatsapp-accounts-providers',
@@ -141,12 +139,14 @@ describe('operator console', () => {
       'scopes',
       'access-permissions',
       'plugin-catalog',
-      'plugin-sideload',
-      'audit-ops',
-      'command-parity',
-      'advanced-catalog',
-      'developer-actions'
+      'plugin-sideload'
     ]);
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('overview');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('secret-resolution');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('audit-ops');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('command-parity');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('advanced-catalog');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('developer-actions');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('platform-settings');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('database');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('model-providers');
@@ -173,8 +173,7 @@ describe('operator console', () => {
       renderer: 'language'
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([
-      'Remote Access',
-      'Secret Resolution'
+      'Remote Access'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform').map((page) => page.title)).toEqual(expect.arrayContaining([
       'Container Runtime',
@@ -242,12 +241,6 @@ describe('operator console', () => {
       path: '/plugins/sideload',
       renderer: 'pluginSideload',
       navGroup: { label: 'Plugins' }
-    });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'developer-actions')).toMatchObject({
-      title: 'Action Runner',
-      path: '/bot/developer/actions',
-      renderer: 'developerActions',
-      navSection: { label: 'Developer Tools' }
     });
     expect(manifest.modules.find((module) => module.id === 'whatsapp-accounts-providers')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
@@ -328,12 +321,16 @@ describe('operator console', () => {
         expect.objectContaining({ id: 'whatsapp-accounts-providers' })
       ])
     });
-    expect(response.json().modules.map((module: { id: string }) => module.id)).toEqual(expect.arrayContaining([
+    const moduleIds = response.json().modules.map((module: { id: string }) => module.id);
+    expect(moduleIds).toEqual(expect.arrayContaining([
+      'platform-settings',
       'container-runtime',
-      'audit-ops',
-      'command-parity',
-      'advanced-catalog'
+      'whatsapp-accounts-providers'
     ]));
+    expect(moduleIds).not.toContain('overview');
+    expect(moduleIds).not.toContain('audit-ops');
+    expect(moduleIds).not.toContain('command-parity');
+    expect(moduleIds).not.toContain('advanced-catalog');
   });
 
   it('marks API responses when the frontend build header is stale', async () => {
@@ -434,71 +431,6 @@ describe('operator console', () => {
         pages: [expect.objectContaining({ id: 'vendor.plugin.status', renderer: 'workbench' })]
       })
     ]));
-  });
-
-  it('serves overview metric cards from the backend contract', async () => {
-    const repoRoot = makeTempDir();
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: consoleEnv()
-    });
-    const operations = {
-      overview: vi.fn(async () => ({
-        generatedAt: '2026-06-30T00:00:00.000Z',
-        metrics: [],
-        database: { ok: true, connected: true, migrated: true },
-        bots: { total: 0, running: 0, linked: 0, whatsappRuntimeEnabled: 0 },
-        runtimes: { total: 0, running: 0, whatsappRuntimeEnabled: 0 },
-        groups: { total: 3, byEnrollmentStatus: {}, byManagementMode: {} },
-        plugins: { installed: 2, installationRows: 5, enabledInstances: 4, trust: {} },
-        outbox: { byStatus: {} },
-        recentAuditCount: 7
-      }))
-    };
-    const accountRuntimes = {
-      launcherState: vi.fn(async () => ({
-        sessions: [
-          { whatsAppSessionId: 'account-a', whatsAppSessionWid: '111@c.us' },
-          { whatsAppSessionId: 'account-b', whatsAppSessionWid: null }
-        ],
-        runtimes: [
-          { whatsAppAccountId: 'account-a', whatsAppSessionId: 'account-a', bot: { running: true }, settings: { enableWhatsappRuntime: true } },
-          { whatsAppAccountId: 'account-a', whatsAppSessionId: 'account-a', bot: { running: true }, settings: { enableWhatsappRuntime: true } },
-          { whatsAppAccountId: 'account-b', whatsAppSessionId: 'account-b', bot: { running: false }, settings: { enableWhatsappRuntime: false } }
-        ]
-      }))
-    };
-    const server = createOperatorConsoleServer({
-      config,
-      auth: new OperatorConsoleAuth(config),
-      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      accountRuntimes: accountRuntimes as never,
-      operations: operations as never
-    });
-
-    const response = await server.inject({ method: 'GET', url: '/api/v1/overview', headers: await authenticatedHeaders(server) });
-    await server.close();
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      bots: {
-        total: 2,
-        running: 1,
-        linked: 1
-      },
-      runtimes: {
-        total: 3,
-        running: 2
-      },
-      metrics: [
-        { id: 'bots-running', label: 'Bots Running', value: 1, detail: '2 WhatsApp accounts, 3 runtimes' },
-        { id: 'groups', label: 'Groups', value: 3 },
-        { id: 'installed-plugins', label: 'Installed Plugins', value: 2, detail: '4 enabled scope instances, 5 install rows' },
-        { id: 'recent-audit', label: 'Recent Audit', value: 7 }
-      ]
-    });
-    expect(operations.overview).toHaveBeenCalledOnce();
-    expect(accountRuntimes.launcherState).toHaveBeenCalledOnce();
   });
 
   it('serves the built React shell for login and app routes', async () => {
@@ -1241,11 +1173,11 @@ describe('operator console', () => {
   });
 
   it('renders access permissions as Ant resource surfaces', () => {
-    const app = operatorClientSource();
+    const app = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/access/AccessPage.tsx'), 'utf8');
     const actions = readFileSync(path.resolve('src/platform/operatorConsole/actionDefinitions.ts'), 'utf8');
 
     expect(app).toContain('AccessPage');
-    expect(app).toContain("usePageData<Record<string, unknown>>(props.page.apiPath");
+    expect(app).toContain("useOptionalPageData<Record<string, unknown>>");
     expect(app).toContain("key: 'roles'");
     expect(app).toContain("key: 'assignments'");
     expect(app).toContain("key: 'overrides'");
@@ -1579,20 +1511,6 @@ describe('operator console', () => {
       migrated: false,
       reason: 'schema-missing',
       missingTables: expect.arrayContaining(['PluginInstallation'])
-    });
-    await expect(operations.overview()).resolves.toMatchObject({
-      database: {
-        ok: false,
-        reason: 'schema-missing'
-      },
-      metrics: [],
-      bots: {
-        total: 0,
-        running: 0
-      },
-      plugins: {
-        installed: 0
-      }
     });
   });
 
@@ -2323,14 +2241,10 @@ describe('operator console', () => {
 
     expect(app).toContain('function ResourceList');
     expect(app).toContain('<ResourceList');
-    expect(app).toContain('ResourceList rows={data.controls}');
     expect(app).toContain('Search by name, label, or ID');
     expect(app).not.toContain('function ResourceTable');
     expect(app).not.toContain('ResourceTable rows=');
-    expect(modules).toContain("kind: 'list'");
     expect(modules).not.toContain("kind: 'table'");
-    expect(app).toContain('data.metrics');
-    expect(app).toContain('MetricCard title={stringValue(metric.label)}');
     expect(app).not.toContain('MetricCard title="Bots Running"');
     expect(app).not.toContain('WhatsApp sessions,');
     expect(app).not.toContain('MetricCard title="Profiles"');
@@ -2365,8 +2279,8 @@ describe('operator console', () => {
 
     expect(app).toContain('Plugin Sideload');
     expect(modules).toContain("path: '/plugins/sideload'");
-    expect(app).toContain('Action Runner');
-    expect(modules).toContain("path: '/bot/developer/actions'");
+    expect(app).not.toContain('Action Runner');
+    expect(modules).not.toContain("path: '/bot/developer/actions'");
     expect(app).not.toContain("props.mode === 'pluginCatalog' ? <ActionRunner");
     expect(css).toContain('.login-card');
   });
@@ -2594,38 +2508,40 @@ describe('operator console', () => {
     expect(operations.scopesDump).toHaveBeenCalledOnce();
   });
 
-  it('exposes command parity and catalog action forms in the operator-console UI', () => {
+  it('does not expose removed overview or developer workflows in the operator-console UI', () => {
     const app = operatorClientSource();
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(app).toContain('function ActionRunner');
     expect(app).toContain('function QuickActions');
     expect(app).toContain('function WorkbenchPage');
-    expect(modules).toContain("renderer: 'workbench'");
-    expect(modules).toContain("title: 'Command Parity'");
-    expect(modules).toContain("valuePath: 'controls'");
+    expect(modules).not.toContain("title: 'Command Parity'");
+    expect(modules).not.toContain("valuePath: 'controls'");
     expect(modules).not.toContain("path: '/runtime/policy'");
-    expect(app).toContain('auditOps:');
+    expect(app).not.toContain('auditOps:');
     expect(app).not.toContain('audit:');
     expect(app).not.toContain('outbox:');
-    expect(app).toContain('function ObservabilityPage');
-    expect(app).toContain("runOperatorAction('outbox.show'");
-    expect(app).toContain("runOperatorAction('outbox.retry'");
+    expect(app).not.toContain('function ObservabilityPage');
+    expect(app).not.toContain("runOperatorAction('outbox.show'");
+    expect(app).not.toContain("runOperatorAction('outbox.retry'");
     expect(app).toContain('/api/v1/operator-console/actions/');
-    expect(app).toContain('Action Runner');
+    expect(app).not.toContain('Action Runner');
     expect(app).toContain('SchemaValueInput');
-    expect(app).not.toContain('Raw Action Runner');
     expect(app).not.toContain('JSON body');
     expect(modules).not.toContain('operator-console-settings');
     expect(modules).toContain('platform-language');
     expect(modules).toContain('platform-remote-access');
-    expect(modules).toContain('secret-resolution');
+    expect(modules).not.toContain('secret-resolution');
+    expect(modules).not.toContain("id: 'overview'");
+    expect(modules).not.toContain("id: 'developer-actions'");
+    expect(modules).not.toContain("id: 'advanced-catalog'");
+    expect(modules).not.toContain("id: 'audit-ops'");
     expect(modules).not.toContain('app-bootstrap');
     expect(modules).not.toContain('database-settings');
     expect(app).not.toContain("page === 'platform-settings'");
     expect(app).not.toContain("page === 'language'");
-    expect(app).toContain('DeveloperToolsPage');
-    expect(app).toContain('ResourceList rows={data.controls}');
+    expect(app).not.toContain('DeveloperToolsPage');
+    expect(app).not.toContain('HomePage');
+    expect(app).not.toContain('ResourceList rows={data.controls}');
     expect(app).not.toContain('refreshContactsButton');
     expect(app).not.toContain('account.refreshContacts');
   });

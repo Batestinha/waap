@@ -157,9 +157,9 @@ function OperatorConsoleApp(): ReactElement {
   }, [selectedRuntimeBindingId]);
 
   const pages = useMemo(() => allPages(manifest), [manifest]);
-  const activePageId = pageIdForPath(location.pathname, pages) || 'overview';
+  const defaultPage = pages[0];
+  const activePageId = pageIdForPath(location.pathname, pages) || defaultPage?.id || '';
   const activePage = pages.find((page) => page.id === activePageId);
-  const overviewPage = pages.find((page) => page.id === 'overview') ?? pages[0];
 
   useEffect(() => {
     const interval = activePage?.refreshIntervalMs;
@@ -220,8 +220,8 @@ function OperatorConsoleApp(): ReactElement {
       >
         <WhatsAppWebOverlayProvider runtimeContext={runtimeSelection}>
           <Routes>
-            <Route path="/" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
-            <Route path="/login" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
+            <Route path="/" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
+            <Route path="/login" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
             <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={runtimeSelection} onAuthLost={() => setAuthenticated(false)} />} />
           </Routes>
         </WhatsAppWebOverlayProvider>

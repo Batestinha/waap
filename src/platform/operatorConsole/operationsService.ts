@@ -12,9 +12,7 @@ import {
   ManagementMode,
   OutboxStatus,
   PermissionEffect,
-  PluginInstallationStatus,
   ScopeKind,
-  type PluginTrustLevel,
   type PrismaClient
 } from '@prisma/client';
 import { z } from 'zod';
@@ -78,7 +76,7 @@ import {
 } from '../chatArchive';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { RuntimeConfigService } from '../config/configModel';
-import type { OperatorConsoleCommandSummary, OperatorConsoleCommandSurfaceStatus, OperatorConsoleDatabaseStatus, OperatorConsoleOverview } from './types';
+import type { OperatorConsoleCommandSummary, OperatorConsoleCommandSurfaceStatus, OperatorConsoleDatabaseStatus } from './types';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
@@ -639,84 +637,6 @@ export class OperatorConsoleOperationsService {
         message: error instanceof Error ? error.message : String(error)
       };
     }
-  }
-
-  async overview(): Promise<OperatorConsoleOverview> {
-    const database = await this.databaseStatus();
-    if (!database.ok) {
-      return emptyOverview(database);
-    }
-
-    const [
-      groups,
-      enabledPluginInstances,
-      pluginInstallations,
-      outboxCounts,
-      auditCount
-    ] = await Promise.all([
-      this.db.groupRegistry.findMany({
-        select: { enrollmentStatus: true, managementMode: true }
-      }),
-      this.db.pluginInstance.count({
-        where: { enabled: true }
-      }),
-      this.db.pluginInstallation.findMany({
-        where: { status: PluginInstallationStatus.INSTALLED },
-        select: { pluginId: true, trustLevel: true, installedAt: true },
-        orderBy: { installedAt: 'desc' }
-      }),
-      this.db.outboxMessage.groupBy({
-        by: ['status'],
-        _count: { status: true }
-      }),
-      this.db.auditLog.count({
-        where: {
-          createdAt: {
-            gte: new Date(Date.now() - 24 * 60 * 60 * 1000)
-          }
-        }
-      })
-    ]);
-
-    const installedPlugins = uniqueInstalledPlugins(pluginInstallations);
-
-    return {
-      generatedAt: new Date().toISOString(),
-      metrics: [],
-      database,
-      bots: {
-        total: 0,
-        running: 0,
-        linked: 0,
-        whatsappRuntimeEnabled: 0
-      },
-      runtimes: {
-        total: 0,
-        running: 0,
-        whatsappRuntimeEnabled: 0
-      },
-      groups: {
-        total: groups.length,
-        byEnrollmentStatus: enumCounts(EnrollmentStatus, groups.map((group) => group.enrollmentStatus)),
-        byManagementMode: enumCounts(ManagementMode, groups.map((group) => group.managementMode))
-      },
-      plugins: {
-        installed: installedPlugins.length,
-        installationRows: pluginInstallations.length,
-        enabledInstances: enabledPluginInstances,
-        trust: installedPlugins.reduce<Record<string, number>>((counts, installation) => {
-          counts[installation.trustLevel] = (counts[installation.trustLevel] ?? 0) + 1;
-          return counts;
-        }, {})
-      },
-      outbox: {
-        byStatus: {
-          ...enumCounts(OutboxStatus, []),
-          ...Object.fromEntries(outboxCounts.map((entry) => [entry.status, entry._count.status]))
-        }
-      },
-      recentAuditCount: auditCount
-    };
   }
 
   async groupsList(input: unknown = {}) {
@@ -3971,58 +3891,6 @@ function httpError(statusCode: number, message: string): Error & { statusCode: n
   const error = new Error(message) as Error & { statusCode: number };
   error.statusCode = statusCode;
   return error;
-}
-
-function emptyOverview(database: OperatorConsoleDatabaseStatus): OperatorConsoleOverview {
-  return {
-    generatedAt: new Date().toISOString(),
-    metrics: [],
-    database,
-    bots: {
-      total: 0,
-      running: 0,
-      linked: 0,
-      whatsappRuntimeEnabled: 0
-    },
-    runtimes: {
-      total: 0,
-      running: 0,
-      whatsappRuntimeEnabled: 0
-    },
-    groups: {
-      total: 0,
-      byEnrollmentStatus: enumCounts(EnrollmentStatus, []),
-      byManagementMode: enumCounts(ManagementMode, [])
-    },
-    plugins: {
-      installed: 0,
-      installationRows: 0,
-      enabledInstances: 0,
-      trust: {}
-    },
-    outbox: {
-      byStatus: enumCounts(OutboxStatus, [])
-    },
-    recentAuditCount: 0
-  };
-}
-
-function enumCounts<T extends string>(values: Record<string, T>, entries: T[]): Record<T, number> {
-  const counts = Object.fromEntries(Object.values(values).map((value) => [value, 0])) as Record<T, number>;
-  for (const entry of entries) {
-    counts[entry] = (counts[entry] ?? 0) + 1;
-  }
-  return counts;
-}
-
-function uniqueInstalledPlugins<T extends { pluginId: string; trustLevel: PluginTrustLevel }>(installations: T[]): T[] {
-  const byPluginId = new Map<string, T>();
-  for (const installation of installations) {
-    if (!byPluginId.has(installation.pluginId)) {
-      byPluginId.set(installation.pluginId, installation);
-    }
-  }
-  return [...byPluginId.values()];
 }
 
 function boundedLimit(value: number | undefined, fallback: number, max: number): number {
