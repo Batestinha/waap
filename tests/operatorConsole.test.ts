@@ -618,6 +618,60 @@ describe('operator console', () => {
     })).rejects.toThrow('Timezone must be a valid IANA timezone.');
   });
 
+  it('applies the host boot service when the operator-console start-on-boot control is patched', async () => {
+    const repoRoot = makeTempDir();
+    vi.stubEnv('BOT_ENV_FILE', '.env');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const rows = new Map<string, { valueJson: unknown; updatedAt: Date }>();
+    const db = {
+      pluginInstallation: {
+        findMany: vi.fn(async () => [])
+      },
+      botSetting: {
+        findUnique: vi.fn(async ({ where }: { where: { key: string } }) => rows.get(where.key) ?? null),
+        upsert: vi.fn(async (input: {
+          where: { key: string };
+          create: { key: string; valueJson: unknown };
+          update: { valueJson: unknown };
+        }) => {
+          const row = { valueJson: input.update.valueJson ?? input.create.valueJson, updatedAt: new Date('2026-07-01T00:00:00.000Z') };
+          rows.set(input.where.key, row);
+          return row;
+        }),
+        deleteMany: vi.fn(async ({ where }: { where: { key: string } }) => {
+          rows.delete(where.key);
+          return { count: 1 };
+        })
+      }
+    };
+    const setBootServiceEnabled = vi.fn(() => ({
+      serviceName: 'wa-bot-operator-console-default.service',
+      unitPath: path.join(repoRoot, 'user.service'),
+      warnings: []
+    }));
+    const service = new ControlCatalogService(config, db as never, undefined, { setBootServiceEnabled });
+
+    const disabled = await service.patchControl('botSetting.operatorConsole.startOnBoot', { value: false });
+    const enabled = await service.patchControl('botSetting.operatorConsole.startOnBoot', { value: true });
+
+    expect(disabled.effectiveValue).toBe(false);
+    expect(enabled.effectiveValue).toBe(true);
+    expect(setBootServiceEnabled).toHaveBeenNthCalledWith(1, {
+      repoRoot,
+      envFile: '.env',
+      enabled: false
+    });
+    expect(setBootServiceEnabled).toHaveBeenNthCalledWith(2, {
+      repoRoot,
+      envFile: '.env',
+      enabled: true
+    });
+    expect(rows.get('operatorConsole.startOnBoot')?.valueJson).toBe(true);
+  });
+
   it('populates newcomer guide command dynamic options from command inventory', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({

@@ -7,7 +7,7 @@ import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
-import { BotSettingsService } from '../../settings';
+import { BotSettingsService, OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { eventProfilePermission, parseEventsConfig } from '../../../plugins/official/community-events/config';
 import { BUNDLED_PLUGIN_SOURCES, getOfficialPluginManifest, getPluginManifest } from '../../pluginRuntime/registry';
@@ -17,6 +17,7 @@ import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../.
 import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
 import { PluginRuntimeLoader } from '../../pluginRuntime/manager/pluginRuntimeLoader';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
+import { setOperatorConsoleBootServiceEnabled } from '../bootService';
 import { defaultPiwigoAnnouncementGroupWidForScope } from '../../../plugins/official/piwigo-gallery/announcementDefaults';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../../plugins/official/piwigo-gallery/manifest';
 import { OperatorConsoleOperationsService } from '../operationsService';
@@ -52,6 +53,10 @@ interface RuntimeControlContext {
   envMap: Record<string, string>;
 }
 
+interface ControlCatalogServiceDeps {
+  setBootServiceEnabled?: typeof setOperatorConsoleBootServiceEnabled | undefined;
+}
+
 const PLATFORMS = [
   'compose-bootstrap',
   'container-runtime',
@@ -69,13 +74,16 @@ export class ControlCatalogService {
   private readonly appConfig: AppConfig;
   private readonly staticControls: ControlDescriptor[];
   private readonly actions: ActionDescriptor[];
+  private readonly setBootServiceEnabled: typeof setOperatorConsoleBootServiceEnabled;
 
   constructor(
     private readonly config: OperatorConsoleConfig,
     private readonly db: PrismaClient = prisma,
-    appConfig: AppConfig = loadConfig()
+    appConfig: AppConfig = loadConfig(),
+    deps: ControlCatalogServiceDeps = {}
   ) {
     this.appConfig = appConfig;
+    this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
     this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS].sort(byOrder);
     this.actions = [...builtinActions].sort(byOrder);
   }
@@ -551,6 +559,13 @@ export class ControlCatalogService {
   private async patchBotSetting(descriptor: ControlDescriptor, value: unknown): Promise<void> {
     if (descriptor.storage.kind !== 'bot-setting') return;
     const key = descriptor.storage.key;
+    if (key === OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY) {
+      this.setBootServiceEnabled({
+        repoRoot: this.config.repoRoot,
+        envFile: selectedBotEnvFile(process.env),
+        enabled: operatorConsoleStartOnBootValue(descriptor, value)
+      });
+    }
     if (value === undefined) {
       await this.db.botSetting.deleteMany({ where: { key } });
       return;
@@ -822,6 +837,14 @@ function validateValue(descriptor: ControlDescriptor, value: unknown): unknown {
     throw httpError(400, `${descriptor.label} must be at least ${schema.min} characters.`);
   }
   return parsed;
+}
+
+function operatorConsoleStartOnBootValue(descriptor: ControlDescriptor, value: unknown): boolean {
+  const effective = value ?? descriptor.defaultValue;
+  if (typeof effective !== 'boolean') {
+    throw httpError(400, 'Operator console start-on-boot must be a boolean value.');
+  }
+  return effective;
 }
 
 function commandMatchesDynamicOptionFilter(
