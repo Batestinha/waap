@@ -172,7 +172,7 @@ function ProviderWorkspace(props: {
         />
       </Space>
       {!props.accounts.length ? (
-        <Alert type="info" showIcon message="Save a WhatsApp account before configuring provider method policy." />
+        <Alert type="info" showIcon message="Link a primary provider before configuring provider method policy." />
       ) : null}
       <AsyncBoundary state={policy}>
         {(policyData) => (
