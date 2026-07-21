@@ -1,6 +1,6 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../../platform/db/prisma';
-import { resolveRuntimeBindingId, resolveBotProfileId } from '../../../platform/tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../../platform/tenancy/accountTenant';
 import type { DoasExecutionTarget } from './actionPlanner';
 
 export type DoasFanoutMode = 'children' | 'all';
@@ -10,7 +10,7 @@ export interface ResolveDoasFanoutInput {
   mode: DoasFanoutMode;
   includeParentByDefault: boolean;
   db?: PrismaClient | undefined;
-  botProfileId?: string | undefined;
+  whatsAppAccountId?: string | undefined;
   runtimeBindingId?: string | undefined;
 }
 
@@ -25,8 +25,8 @@ interface DoasGroupRecord {
 
 export async function resolveDoasFanoutTargets(input: ResolveDoasFanoutInput): Promise<DoasExecutionTarget[]> {
   const db = input.db ?? prisma;
-  const botProfileId = input.botProfileId ?? resolveBotProfileId();
-  const runtimeBindingId = resolveRuntimeBindingId(input.runtimeBindingId, botProfileId);
+  const whatsAppAccountId = input.whatsAppAccountId ?? resolveWhatsAppAccountId();
+  const runtimeBindingId = resolveRuntimeBindingId(input.runtimeBindingId, whatsAppAccountId);
   const root = await db.groupRegistry.findUnique({
     where: {
       runtimeBindingId_chatId: {

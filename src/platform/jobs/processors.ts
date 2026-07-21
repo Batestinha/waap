@@ -43,13 +43,13 @@ async function main(): Promise<void> {
   const transport: TransportAdapter = createRuntimeTransport(config, { mockBotWid: 'bot@mock' });
 
   const ownerManager = new OwnerManager(config);
-  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
-  const i18n = new I18nService({ db: prisma, botProfileId: config.BOT_PROFILE_ID });
+  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
   await migrateOfficialPluginIds(prisma, {
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
-    botProfileId: config.BOT_PROFILE_ID
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
   });
-  await i18n.refreshSourceBackedLanguagePacks({ allBotProfiles: true });
+  await i18n.refreshSourceBackedLanguagePacks({ allAccounts: true });
   await i18n.loadInstalledLanguagePacks();
   const officialCatalogPlugins = await installedOfficialCatalogPluginSources(prisma);
   const pluginRuntime = await new PluginRuntimeLoader({
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
   }).loadPlugins();
   await migrateRuntimePluginDatabases({
     rootDir: config.PLUGIN_DATABASE_DIR,
-    botProfileId: config.BOT_PROFILE_ID,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
     plugins: pluginRuntime.pluginRecords,
     logger
   });
@@ -72,7 +72,7 @@ async function main(): Promise<void> {
     new PrismaAuditLogger(prisma),
     { ...pluginManagerOptionsFromConfig(config), runtimeBindingId: config.RUNTIME_BINDING_ID }
   );
-  const pluginPolicy = new PolicyEngine(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+  const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const pluginMediaStore = new LocalPluginMediaStore({
     rootDir: config.MEDIA_STORAGE_DIR,
     transport,
@@ -89,15 +89,15 @@ async function main(): Promise<void> {
     async ({ session }) => i18n.translatorForIdentity(session.identityId, session.scopeId)
   );
   const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID);
-  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
-  const runtimeConfig = new RuntimeConfigService(prisma, config.BOT_PROFILE_ID);
-  const chatArchive = new ChatArchiveService(prisma, config.BOT_PROFILE_ID, {
+  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
     runtimeBindingId: config.RUNTIME_BINDING_ID
   });
   const pluginCommunityOperations = createPluginCommunityOperations({
     db: prisma,
-    botProfileId: config.BOT_PROFILE_ID,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     config,
     runtimeConfig,
@@ -110,7 +110,7 @@ async function main(): Promise<void> {
   const databaseRegistryFor = (plugin: (typeof pluginRuntime.plugins)[number]) => (plugin.manifest.databases ?? []).length > 0
     ? createPluginDatabaseRegistry({
         rootDir: config.PLUGIN_DATABASE_DIR,
-        botProfileId: config.BOT_PROFILE_ID,
+        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
         pluginId: plugin.manifest.pluginId,
         declarations: plugin.manifest.databases ?? [],
         logger
@@ -190,7 +190,7 @@ async function main(): Promise<void> {
       groups: groupManager,
       privateRecipientResolver
     }),
-    scopeResolver: new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID),
+    scopeResolver: new PluginScopeResolver(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID),
     logger,
     audit: new PrismaAuditLogger(prisma),
     queue,

@@ -175,7 +175,7 @@ describe('I18nService', () => {
     expect(runtime.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
   });
 
-  it('can refresh source-backed language pack rows across bot profiles during startup', async () => {
+  it('can refresh source-backed language pack rows across accounts during startup', async () => {
     const db = createI18nDb();
     const sourcePath = await createLanguagePack({
       packId: 'community.pt',
@@ -185,8 +185,8 @@ describe('I18nService', () => {
         'router.unknownCommand': 'Comando antigo.'
       }
     });
-    const currentInstaller = new I18nService({ db, botProfileId: 'current-profile' });
-    const otherInstaller = new I18nService({ db, botProfileId: 'other-profile' });
+    const currentInstaller = new I18nService({ db, whatsAppAccountId: 'current-profile' });
+    const otherInstaller = new I18nService({ db, whatsAppAccountId: 'other-profile' });
 
     await currentInstaller.installFromDirectory(sourcePath);
     await otherInstaller.installFromDirectory(sourcePath);
@@ -194,9 +194,9 @@ describe('I18nService', () => {
       'router.unknownCommand': 'Comando atualizado.'
     }), 'utf8');
 
-    const startup = new I18nService({ db, botProfileId: 'current-profile' });
-    await startup.refreshSourceBackedLanguagePacks({ allBotProfiles: true });
-    const otherRuntime = new I18nService({ db, botProfileId: 'other-profile' });
+    const startup = new I18nService({ db, whatsAppAccountId: 'current-profile' });
+    await startup.refreshSourceBackedLanguagePacks({ allAccounts: true });
+    const otherRuntime = new I18nService({ db, whatsAppAccountId: 'other-profile' });
     await otherRuntime.loadInstalledLanguagePacks();
 
     expect(otherRuntime.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
@@ -271,7 +271,7 @@ async function createLanguagePack(input: {
 function createI18nDb(): PrismaClient {
   const packs: Array<{
     id: string;
-    botProfileId?: string | undefined;
+    whatsAppAccountId?: string | undefined;
     scopeKind: LocalePreferenceSubjectKind;
     scopeId: string;
     packId: string;
@@ -292,9 +292,9 @@ function createI18nDb(): PrismaClient {
   return {
     languagePackInstallation: {
       upsert: vi.fn(async ({ where, create, update }) => {
-        const key = where.botProfileId_scopeKind_scopeId_packId_version_locale ?? where.scopeKind_scopeId_packId_version_locale;
+        const key = where.whatsAppAccountId_scopeKind_scopeId_packId_version_locale ?? where.scopeKind_scopeId_packId_version_locale;
         const existing = packs.find((pack) =>
-          (key.botProfileId === undefined || pack.botProfileId === key.botProfileId) &&
+          (key.whatsAppAccountId === undefined || pack.whatsAppAccountId === key.whatsAppAccountId) &&
           pack.scopeKind === key.scopeKind &&
           pack.scopeId === key.scopeId &&
           pack.packId === key.packId &&
@@ -311,7 +311,7 @@ function createI18nDb(): PrismaClient {
       }),
       findMany: vi.fn(async ({ where, orderBy }: {
         where?: {
-          botProfileId?: string;
+          whatsAppAccountId?: string;
           enabled?: boolean;
           locale?: string;
           scopeKind?: LocalePreferenceSubjectKind;
@@ -321,7 +321,7 @@ function createI18nDb(): PrismaClient {
         orderBy?: unknown;
       } = {}) => {
         const rows = packs.filter((pack) =>
-          (where?.botProfileId === undefined || pack.botProfileId === where.botProfileId) &&
+          (where?.whatsAppAccountId === undefined || pack.whatsAppAccountId === where.whatsAppAccountId) &&
           (where?.enabled === undefined || pack.enabled === where.enabled) &&
           (where?.locale === undefined || pack.locale === where.locale) &&
           (where?.scopeKind === undefined || pack.scopeKind === where.scopeKind) &&
@@ -362,7 +362,7 @@ function createI18nDb(): PrismaClient {
     },
     localePreference: {
       upsert: vi.fn(async ({ where, create, update }) => {
-        const key = where.botProfileId_subjectKind_subjectId ?? where.subjectKind_subjectId;
+        const key = where.whatsAppAccountId_subjectKind_subjectId ?? where.subjectKind_subjectId;
         const existing = preferences.find((preference) =>
           preference.subjectKind === key.subjectKind &&
           preference.subjectId === key.subjectId
@@ -381,7 +381,7 @@ function createI18nDb(): PrismaClient {
         )
       ),
       findUnique: vi.fn(async ({ where }) => {
-        const key = where.botProfileId_subjectKind_subjectId ?? where.subjectKind_subjectId;
+        const key = where.whatsAppAccountId_subjectKind_subjectId ?? where.subjectKind_subjectId;
         return preferences.find((preference) =>
           preference.subjectKind === key.subjectKind &&
           preference.subjectId === key.subjectId

@@ -10,7 +10,7 @@ import type { CreatedGroup, TransportAdapter } from '../../transport/transportTy
 
 export interface PluginCommunityOperationsDeps {
   db: PrismaClient;
-  botProfileId: string;
+  whatsAppAccountId: string;
   runtimeBindingId?: string | undefined;
   config: AppConfig;
   runtimeConfig: RuntimeConfigService;

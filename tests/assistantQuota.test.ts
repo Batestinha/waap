@@ -18,12 +18,12 @@ describe('PrismaAssistantQuotaStore', () => {
     const querySql: string[] = [];
     const db = {
       scope: {
-        findUnique: vi.fn(async () => ({ botProfileId: 'profile-1' }))
+        findUnique: vi.fn(async () => ({ whatsAppAccountId: 'profile-1' }))
       },
       whatsAppSession: {
         upsert: vi.fn(async () => ({}))
       },
-      botProfile: {
+      whatsAppAccount: {
         upsert: vi.fn(async () => ({}))
       },
       runtimeBinding: {
@@ -62,11 +62,11 @@ describe('PrismaAssistantQuotaStore', () => {
 
     expect(db.runtimeBinding.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'runtime-1' },
-      create: expect.objectContaining({ id: 'runtime-1', botProfileId: 'profile-1' }),
-      update: expect.objectContaining({ botProfileId: 'profile-1' })
+      create: expect.objectContaining({ id: 'runtime-1', whatsAppAccountId: 'profile-1' }),
+      update: expect.objectContaining({ whatsAppAccountId: 'profile-1' })
     }));
     expect(querySql).not.toHaveLength(0);
     expect(querySql.every((sql) => sql.includes('"runtimeBindingId"'))).toBe(true);
-    expect(querySql.some((sql) => sql.includes('"botProfileId"'))).toBe(false);
+    expect(querySql.some((sql) => sql.includes('"whatsAppAccountId"'))).toBe(false);
   });
 });

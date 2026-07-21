@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import { resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId } from '../tenancy/accountTenant';
 
 export interface RateLimitDecision {
   allowed: boolean;

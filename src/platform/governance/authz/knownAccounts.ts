@@ -4,7 +4,7 @@ import type { TransportAdapter } from '../../transport/transportTypes';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { IdentityAccessService, type AccessPlane } from './accessPlanes';
 import { ContactCacheService } from './contactCache';
-import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 export type KnownAccountType = 'bot_admin' | 'bot_group' | 'bot_contact';
 
@@ -22,10 +22,10 @@ export class KnownAccountService {
     private readonly db: PrismaClient = prisma,
     access?: IdentityAccessService,
     private readonly contacts: ContactCacheService = new ContactCacheService(db),
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
-    this.access = access ?? new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
+    this.access = access ?? new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.identityResolver = new IdentityResolver(db);
   }
 

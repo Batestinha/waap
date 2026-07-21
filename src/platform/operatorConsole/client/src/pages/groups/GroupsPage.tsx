@@ -19,7 +19,7 @@ type GroupInventoryView = 'current' | 'managed' | 'discovered' | 'ignored' | 'le
 interface GroupBindingOption {
   runtimeBindingId: string;
   whatsAppSessionId: string;
-  botProfileId: string;
+  whatsAppAccountId: string;
   envFile?: string | undefined;
   label: string;
 }

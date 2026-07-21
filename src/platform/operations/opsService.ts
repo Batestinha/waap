@@ -1,7 +1,7 @@
 import { OutboxStatus, type OutboxMessage, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { redactAuditValue } from '../audit/redaction';
-import { resolveRuntimeBindingId, resolveBotProfileId } from '../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 
 export const OUTBOX_STATUS_VALUES = Object.values(OutboxStatus) as readonly OutboxStatus[];
 
@@ -29,8 +29,8 @@ export interface OutboxPayloadSummary {
 export class OpsService {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {}
 
   async listOutbox(input: {

@@ -42,7 +42,7 @@
     {
       "name": "catalog",
       "engine": "sqlite",
-      "scope": "botProfile",
+      "scope": "account",
       "migrations": "migrations/catalog"
     }
   ],

@@ -83,7 +83,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                   {(data) => (
                     <ResourceList
                       rows={data}
-                      preferredColumns={['id', 'kind', 'name', 'parentId', 'botProfileId', 'createdAt']}
+                      preferredColumns={['id', 'kind', 'name', 'parentId', 'whatsAppAccountId', 'createdAt']}
                       onInspect={setSelected}
                     />
                   )}

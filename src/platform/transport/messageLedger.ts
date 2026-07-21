@@ -2,17 +2,17 @@ import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { NormalizedMessage } from './transportTypes';
-import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveBotProfileId } from '../tenancy/botProfileTenant';
+import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 
 export class MessageLedger {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {}
 
   async remember(message: NormalizedMessage): Promise<void> {
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.db.waMessage.upsert({
       where: {
         runtimeBindingId_waMsgId: {

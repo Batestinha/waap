@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { executeVerifiedAdminRoleMutation } from '../src/runtime/botProfile/adminRoleMutation';
+import { executeVerifiedAdminRoleMutation } from '../src/runtime/accountRuntime/adminRoleMutation';
 import type { GroupParticipant } from '../src/platform/transport/transportTypes';
 
 describe('admin role mutation verification', () => {

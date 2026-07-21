@@ -6,7 +6,7 @@ import { IdentityAccessService } from '../authz/accessPlanes';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { logger } from '../../logging/logger';
-import { ensureRuntimeBinding, ensureBotProfile, resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { ensureRuntimeBinding, ensureWhatsAppAccount, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 export const GROUP_ENROLLMENT_STATUSES = Object.values(EnrollmentStatus);
 
@@ -215,12 +215,12 @@ export class GroupManager {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId),
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
     private readonly options: GroupManagerOptions = {}
   ) {
     this.identities = new IdentityRepository(db);
-    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
+    this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async listGroups(filterInput?: string | undefined, options: GroupListOptions = { includeInactive: true }): Promise<GroupListResult> {
@@ -511,7 +511,7 @@ export class GroupManager {
     const [group, scope] = await Promise.all([
       this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) }),
       this.db.scope.findFirst({
-        where: { id: scopeId, botProfileId: this.botProfileId },
+        where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
         select: { id: true, name: true, kind: true }
       })
     ]);
@@ -555,7 +555,7 @@ export class GroupManager {
   }
 
   async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     const groups = await transport.getKnownGroups();
     const suppressedChatIds = await this.suppressedDiscoveryChatIds(groups.map((group) => group.chatId));
     const discoverableGroups = groups.filter((group) => !suppressedChatIds.has(group.chatId));
@@ -591,7 +591,7 @@ export class GroupManager {
     if (await this.isDiscoverySuppressed(announcementGroupChatId)) {
       return null;
     }
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     const normalizedDisplayName = cleanGroupDisplayName(announcementGroupChatId, displayName) ?? announcementGroupChatId;
     const group = await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(announcementGroupChatId),
@@ -642,7 +642,7 @@ export class GroupManager {
   }
 
   async addCurrentGroup(actorWid: string, chatId: string, displayName?: string | undefined): Promise<string> {
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.clearDiscoverySuppression(chatId);
     const actor = await this.identities.ensureIdentity(actorWid);
     const existing = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
@@ -663,7 +663,7 @@ export class GroupManager {
     });
     const scope = await this.db.scope.create({
       data: {
-        botProfileId: this.botProfileId,
+        whatsAppAccountId: this.whatsAppAccountId,
         kind: ScopeKind.SINGLE_GROUP,
         name: effectiveDisplayName,
         createdByIdentityId: actor.id,
@@ -683,7 +683,7 @@ export class GroupManager {
   }
 
   async registerManagedGroup(chatId: string, actorWid: string, displayName?: string | undefined): Promise<GroupInspectionSummary> {
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.clearDiscoverySuppression(chatId);
     const actor = await this.identities.ensureIdentity(actorWid);
     const existing = await this.db.groupRegistry.findUnique({
@@ -759,7 +759,7 @@ export class GroupManager {
     if (await this.isDiscoverySuppressed(chatId)) {
       return null;
     }
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     const requestedDisplayName = displayName?.trim();
     const group = await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(chatId),
@@ -788,7 +788,7 @@ export class GroupManager {
       throw new Error('Child group chat ID cannot match parent community chat ID.');
     }
 
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.clearDiscoverySuppression(childChatId);
     if (input.transport) {
       await this.ensureParentCommunityGroup(parentCommunityChatId, childChatId, input.transport);
@@ -846,10 +846,10 @@ export class GroupManager {
   }
 
   async newScope(actorWid: string, kind: ScopeKind, name: string): Promise<string> {
-    await ensureBotProfile(this.db, this.botProfileId);
+    await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
     const actor = await this.identities.ensureIdentity(actorWid);
     const scope = await this.db.scope.create({
-      data: { botProfileId: this.botProfileId, kind, name, createdByIdentityId: actor.id }
+      data: { whatsAppAccountId: this.whatsAppAccountId, kind, name, createdByIdentityId: actor.id }
     });
     await this.audit.record({
       actorIdentityId: actor.id,
@@ -861,10 +861,10 @@ export class GroupManager {
   }
 
   async attach(scopeId: string, chatId: string, displayName?: string | undefined): Promise<void> {
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.clearDiscoverySuppression(chatId);
     const scope = await this.db.scope.findFirst({
-      where: { id: scopeId, botProfileId: this.botProfileId },
+      where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
       select: { id: true }
     });
     if (!scope) {
@@ -892,13 +892,13 @@ export class GroupManager {
       return 0;
     }
     const deleted = await this.db.scopeGroup.deleteMany({
-      where: { scopeId, groupId: group.id, scope: { botProfileId: this.botProfileId } }
+      where: { scopeId, groupId: group.id, scope: { whatsAppAccountId: this.whatsAppAccountId } }
     });
     return deleted.count;
   }
 
   async setMode(chatId: string, mode: ManagementMode): Promise<void> {
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     const group = await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(chatId),
       create: {
@@ -1464,7 +1464,7 @@ export class GroupManager {
               communityScope: {
                 select: {
                   id: true,
-                  botProfileId: true
+                  whatsAppAccountId: true
                 }
               }
             }
@@ -1480,7 +1480,7 @@ export class GroupManager {
       !policy?.enabled ||
       !policy.communityScopeId ||
       !communityScope ||
-      communityScope.botProfileId !== this.botProfileId
+      communityScope.whatsAppAccountId !== this.whatsAppAccountId
     ) {
       return;
     }
@@ -1574,7 +1574,7 @@ export class GroupManager {
     }
 
     const scope = await this.db.scope.findFirst({
-      where: { id: filter, botProfileId: this.botProfileId },
+      where: { id: filter, whatsAppAccountId: this.whatsAppAccountId },
       select: { id: true }
     });
     if (scope) {

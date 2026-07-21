@@ -382,7 +382,7 @@ async function createLanguagePack(input: {
 function createI18nDb(seed: {
   packs?: Array<{
     id?: string;
-    botProfileId?: string;
+    whatsAppAccountId?: string;
     scopeKind: 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
     scopeId: string;
     packId: string;
@@ -409,7 +409,7 @@ function createI18nDb(seed: {
     db: {
       languagePackInstallation: {
         upsert: vi.fn(async ({ where, create, update }) => {
-          const key = where.botProfileId_scopeKind_scopeId_packId_version_locale ?? where.scopeKind_scopeId_packId_version_locale;
+          const key = where.whatsAppAccountId_scopeKind_scopeId_packId_version_locale ?? where.scopeKind_scopeId_packId_version_locale;
           const existing = packs.find((pack) =>
             pack.scopeKind === key.scopeKind &&
             pack.scopeId === key.scopeId &&
@@ -427,7 +427,7 @@ function createI18nDb(seed: {
         }),
         findMany: vi.fn(async ({ where, orderBy }: {
           where?: {
-            botProfileId?: string;
+            whatsAppAccountId?: string;
             enabled?: boolean;
             scopeKind?: 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
             scopeId?: string;
@@ -437,7 +437,7 @@ function createI18nDb(seed: {
           orderBy?: unknown;
         } = {}) => {
           const rows = packs.filter((pack) =>
-            (where?.botProfileId === undefined || pack.botProfileId === where.botProfileId) &&
+            (where?.whatsAppAccountId === undefined || pack.whatsAppAccountId === where.whatsAppAccountId) &&
             (where?.enabled === undefined || pack.enabled === where.enabled) &&
             (where?.scopeKind === undefined || pack.scopeKind === where.scopeKind) &&
             (where?.scopeId === undefined || pack.scopeId === where.scopeId) &&
@@ -506,7 +506,7 @@ function createI18nDb(seed: {
       },
       localePreference: {
         upsert: vi.fn(async ({ where, create, update }) => {
-          const key = where.botProfileId_subjectKind_subjectId ?? where.subjectKind_subjectId;
+          const key = where.whatsAppAccountId_subjectKind_subjectId ?? where.subjectKind_subjectId;
           const existing = preferences.find((preference) =>
             preference.subjectKind === key.subjectKind &&
             preference.subjectId === key.subjectId
@@ -527,7 +527,7 @@ function createI18nDb(seed: {
             .map((row) => ({ ...row }))
         ),
         findUnique: vi.fn(async ({ where }) => {
-          const key = where.botProfileId_subjectKind_subjectId ?? where.subjectKind_subjectId;
+          const key = where.whatsAppAccountId_subjectKind_subjectId ?? where.subjectKind_subjectId;
           const match = preferences.find((preference) =>
             preference.subjectKind === key.subjectKind &&
             preference.subjectId === key.subjectId
@@ -535,7 +535,7 @@ function createI18nDb(seed: {
           return match ? { ...match } : null;
         }),
         update: vi.fn(async ({ where, data }) => {
-          const key = where.botProfileId_subjectKind_subjectId ?? where.subjectKind_subjectId;
+          const key = where.whatsAppAccountId_subjectKind_subjectId ?? where.subjectKind_subjectId;
           const match = preferences.find((preference) =>
             preference.subjectKind === key.subjectKind &&
             preference.subjectId === key.subjectId

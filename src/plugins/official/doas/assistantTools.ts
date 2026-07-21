@@ -414,7 +414,7 @@ async function resolveGroups(
       rootGroupWid: primaryGroupWid,
       mode: fanout,
       includeParentByDefault: config.fanout.includeParentByDefault,
-      botProfileId: pluginContext.config.BOT_PROFILE_ID
+      whatsAppAccountId: pluginContext.config.WHATSAPP_ACCOUNT_ID
     });
     throwIfAborted(toolContext.signal);
   }

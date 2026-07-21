@@ -19,7 +19,7 @@ interface OfficialPluginIdRename {
 
 export interface OfficialPluginIdMigrationOptions {
   pluginDatabaseDir?: string | undefined;
-  botProfileId?: string | undefined;
+  whatsAppAccountId?: string | undefined;
 }
 
 export interface OfficialPluginIdMigrationResult {
@@ -83,8 +83,8 @@ export async function migrateOfficialPluginIds(
     await migratePluginDataRecords(db, rename, result);
     await migratePluginDataMigrations(db, rename, result);
     await migratePluginQuotaUsage(db, rename, result);
-    if (options.pluginDatabaseDir && options.botProfileId) {
-      const moved = await migratePluginDatabaseDirectory(options.pluginDatabaseDir, options.botProfileId, rename);
+    if (options.pluginDatabaseDir && options.whatsAppAccountId) {
+      const moved = await migratePluginDatabaseDirectory(options.pluginDatabaseDir, options.whatsAppAccountId, rename);
       result.pluginDatabaseDirectoriesMoved += moved.directoriesMoved;
       result.pluginDatabaseFilesMoved += moved.filesMoved;
       result.pluginDatabaseFileConflicts += moved.fileConflicts;
@@ -227,7 +227,7 @@ async function migratePluginIdentityConfigs(
   for (const row of rows) {
     const existing = await db.pluginIdentityConfig.findFirst({
       where: {
-        botProfileId: row.botProfileId,
+        whatsAppAccountId: row.whatsAppAccountId,
         pluginId: rename.newPluginId,
         identityId: row.identityId,
         scopeId: row.scopeId
@@ -340,11 +340,11 @@ async function migratePluginQuotaUsage(
 
 async function migratePluginDatabaseDirectory(
   rootDir: string,
-  botProfileId: string,
+  whatsAppAccountId: string,
   renameInfo: OfficialPluginIdRename
 ): Promise<{ directoriesMoved: number; filesMoved: number; fileConflicts: number }> {
-  const oldDir = pluginDatabaseDirectory(rootDir, botProfileId, renameInfo.oldPluginId);
-  const newDir = pluginDatabaseDirectory(rootDir, botProfileId, renameInfo.newPluginId);
+  const oldDir = pluginDatabaseDirectory(rootDir, whatsAppAccountId, renameInfo.oldPluginId);
+  const newDir = pluginDatabaseDirectory(rootDir, whatsAppAccountId, renameInfo.newPluginId);
   if (!(await pathExists(oldDir))) {
     return { directoriesMoved: 0, filesMoved: 0, fileConflicts: 0 };
   }

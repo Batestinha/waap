@@ -6,7 +6,7 @@ import { Prisma, type PrismaClient, WhatsAppSessionState } from '@prisma/client'
 import { prisma } from '../db/prisma';
 import { safeFileComponent, whatsappSessionBaileysAuthPath, whatsappSessionLocalAuthPath } from './envFile';
 import type { OperatorConsoleConfig } from './types';
-import type { OperatorConsoleProfileService } from './profileService';
+import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { ensureLocalAuthPathWritable, runtimeUserChildEnvironment, runtimeUserChildOptions } from './localAuthPermissions';
 import { ensureWhatsAppAccountForWid } from '../whatsapp/accountService';
 import type { TransportProviderRuntimeId } from '../transport/transportTypes';
@@ -93,7 +93,7 @@ export class OperatorConsoleWhatsAppLinkService {
 
   constructor(
     private readonly config: OperatorConsoleConfig,
-    private readonly profiles: OperatorConsoleProfileService,
+    private readonly accountRuntimes: OperatorConsoleAccountRuntimeService,
     private readonly db: PrismaClient = prisma
   ) {}
 
@@ -381,8 +381,8 @@ export class OperatorConsoleWhatsAppLinkService {
     });
   }
 
-  private async stopSessionRuntimes(sessionId: string, input: Record<string, unknown>, action: string): Promise<Array<{ envFile: string; runtimeBindingId: string; botProfileId: string }>> {
-    const runtimes = await this.profiles.runningRuntimesForSession(sessionId);
+  private async stopSessionRuntimes(sessionId: string, input: Record<string, unknown>, action: string): Promise<Array<{ envFile: string; runtimeBindingId: string; whatsAppAccountId: string }>> {
+    const runtimes = await this.accountRuntimes.runningRuntimesForSession(sessionId);
     if (!runtimes.length) {
       return [];
     }
@@ -390,7 +390,7 @@ export class OperatorConsoleWhatsAppLinkService {
       const bindingText = runtimes.map((runtime) => runtime.runtimeBindingId).join(', ');
       throw new Error(`Runtime ${bindingText} is running for this WhatsApp session. Confirm runtime stop before ${action}.`);
     }
-    await Promise.all(runtimes.map((runtime) => this.profiles.stopBot(runtime.envFile)));
+    await Promise.all(runtimes.map((runtime) => this.accountRuntimes.stopBot(runtime.envFile)));
     await this.waitForSessionRuntimesStopped(sessionId, runtimes.map((runtime) => runtime.runtimeBindingId));
     return runtimes;
   }
@@ -398,7 +398,7 @@ export class OperatorConsoleWhatsAppLinkService {
   private async waitForSessionRuntimesStopped(sessionId: string, runtimeBindingIds: string[]): Promise<void> {
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
-      const runtimes = await this.profiles.runningRuntimesForSession(sessionId);
+      const runtimes = await this.accountRuntimes.runningRuntimesForSession(sessionId);
       if (!runtimes.length) {
         return;
       }
@@ -408,7 +408,7 @@ export class OperatorConsoleWhatsAppLinkService {
   }
 
   private async deleteSessionRecord(sessionId: string): Promise<{ sessionId: string; deletedBindings: number; deletedEnvFiles: string[]; deleted: true }> {
-    const cleanup = await this.profiles.deleteSessionBindings(sessionId);
+    const cleanup = await this.accountRuntimes.deleteSessionBindings(sessionId);
     await this.db.whatsAppSession.delete({ where: { id: sessionId } });
     return {
       sessionId,
@@ -462,7 +462,7 @@ export class OperatorConsoleWhatsAppLinkService {
         ...runtimeEnv,
         WHATSAPP_SESSION_ID: sessionId,
         RUNTIME_BINDING_ID: `linker-${sessionId}`,
-        BOT_PROFILE_ID: 'session-linker',
+        WHATSAPP_ACCOUNT_ID: 'session-linker',
         WA_AUTH_STRATEGY: 'local',
         WA_LOCAL_AUTH_PATH: localAuthPath,
         WA_LINK_METHOD: 'qr',
@@ -526,7 +526,7 @@ export class OperatorConsoleWhatsAppLinkService {
         }
         await this.appendLog(managed.sessionId, `WhatsApp session linked as ${message.botWid}.`);
         try {
-          const bot = await this.profiles.createBotForLinkedSession(managed.sessionId);
+          const bot = await this.accountRuntimes.createBotForLinkedSession(managed.sessionId);
           await this.appendLog(managed.sessionId, `Created bot ${bot.runtimeBindingId}; start it when ready.`);
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);

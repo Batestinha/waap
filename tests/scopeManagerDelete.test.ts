@@ -46,16 +46,16 @@ describe('ScopeManager.deleteScope', () => {
     });
     expect(tx.scopeGroup.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
     expect(tx.pluginInstance.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
-    expect(tx.pluginIdentityConfig.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: 'profile-1', scopeId: { in: scopeIds } } });
+    expect(tx.pluginIdentityConfig.deleteMany).toHaveBeenCalledWith({ where: { whatsAppAccountId: 'profile-1', scopeId: { in: scopeIds } } });
     expect(tx.pluginDataRecord.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
     expect(tx.roleAssignment.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
     expect(tx.permissionOverride.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
     expect(tx.languagePackInstallation.deleteMany).toHaveBeenCalledWith({
-      where: { botProfileId: 'profile-1', scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+      where: { whatsAppAccountId: 'profile-1', scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
     });
     expect(tx.localePreference.deleteMany).toHaveBeenCalledWith({
-      where: { botProfileId: 'profile-1', subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+      where: { whatsAppAccountId: 'profile-1', subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
     });
-    expect(tx.scope.deleteMany).toHaveBeenCalledWith({ where: { id: { in: scopeIds }, botProfileId: 'profile-1' } });
+    expect(tx.scope.deleteMany).toHaveBeenCalledWith({ where: { id: { in: scopeIds }, whatsAppAccountId: 'profile-1' } });
   });
 });

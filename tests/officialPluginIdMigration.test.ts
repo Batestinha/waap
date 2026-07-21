@@ -17,7 +17,7 @@ describe('official plugin id migration', () => {
       const state = migrationState();
       const result = await migrateOfficialPluginIds(fakeDb(state), {
         pluginDatabaseDir,
-        botProfileId: 'profile-1'
+        whatsAppAccountId: 'profile-1'
       });
 
       expect(result.find((entry) => entry.pluginId === 'official.community-events')).toMatchObject({
@@ -150,7 +150,7 @@ function migrationState() {
     pluginIdentityConfigs: [
       {
         id: 'identity-old',
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: 'official.events',
         identityId: 'identity-1',
         scopeId: 'scope-1',

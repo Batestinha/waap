@@ -120,7 +120,7 @@ interface RuntimeCatalog {
 }
 
 export interface PluginStoreRuntimeContext {
-  botProfileId: string;
+  whatsAppAccountId: string;
   runtimeBindingId: string;
 }
 
@@ -142,7 +142,7 @@ export class PluginStoreService {
       this.loadRegistryIndexes(),
       this.activeInstallations(),
       this.db.pluginInstance.findMany({
-        ...(context ? { where: { scope: { botProfileId: context.botProfileId } } } : {}),
+        ...(context ? { where: { scope: { whatsAppAccountId: context.whatsAppAccountId } } } : {}),
         orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }]
       }),
       this.loadRuntimeCatalog(context)
@@ -399,7 +399,7 @@ export class PluginStoreService {
     const config = this.configForContext(context);
     await migrateOfficialPluginIds(this.db, {
       pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
-      botProfileId: config.BOT_PROFILE_ID
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
     });
   }
 
@@ -576,7 +576,7 @@ export class PluginStoreService {
     }
     return {
       ...this.config,
-      BOT_PROFILE_ID: context.botProfileId,
+      WHATSAPP_ACCOUNT_ID: context.whatsAppAccountId,
       RUNTIME_BINDING_ID: context.runtimeBindingId
     };
   }

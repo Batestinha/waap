@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
-import { createServer, defaultRuntimeStatus } from '../src/runtime/botProfile/httpServer';
+import { createServer, defaultRuntimeStatus } from '../src/runtime/accountRuntime/httpServer';
 
 describe('app server runtime admin actions', () => {
   it('dispatches runtime admin actions when the configured token matches', async () => {
@@ -74,7 +74,7 @@ describe('app server runtime admin actions', () => {
         transport: whatsmeowTransportStatus(false),
         whatsAppSessionId: 'test-account',
         runtimeBindingId: 'test-binding',
-        botProfileId: 'test-bot',
+        whatsAppAccountId: 'test-bot',
         whatsappEnabled: true,
         whatsappReady: false,
         state: 'starting',
@@ -113,7 +113,7 @@ describe('app server runtime admin actions', () => {
         transport: whatsmeowTransportStatus(false),
         whatsAppSessionId: 'test-account',
         runtimeBindingId: 'test-binding',
-        botProfileId: 'test-bot',
+        whatsAppAccountId: 'test-bot',
         whatsappEnabled: true,
         whatsappReady: false,
         state: 'starting',
@@ -142,7 +142,7 @@ describe('app server runtime admin actions', () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({
       ok: true,
-      botProfileId: 'test-bot',
+      whatsAppAccountId: 'test-bot',
       pairingCode: {
         code: 'ABCD1234'
       },
@@ -301,7 +301,7 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     REDIS_URL: 'redis://localhost:6379',
     WHATSAPP_SESSION_ID: 'test-account',
     RUNTIME_BINDING_ID: 'test-binding',
-    BOT_PROFILE_ID: 'test-bot',
+    WHATSAPP_ACCOUNT_ID: 'test-bot',
     WA_AUTH_STRATEGY: 'local',
     WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth',
     WA_LINK_METHOD: 'pairing_code',

@@ -20,7 +20,7 @@ describe('IdentityAccessService', () => {
       waIdentityAlias: {
         findUnique: vi.fn(async () => null)
       },
-      botProfile: {
+      whatsAppAccount: {
         findFirst: vi.fn(async () => null)
       },
       roleAssignment: {

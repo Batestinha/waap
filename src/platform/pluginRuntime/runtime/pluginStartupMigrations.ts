@@ -4,7 +4,7 @@ import { migratePluginDatabases } from './pluginDatabase';
 
 export async function migrateRuntimePluginDatabases(input: {
   rootDir: string;
-  botProfileId: string;
+  whatsAppAccountId: string;
   plugins: readonly LoadedPluginRecord[];
   logger?: Logger | undefined;
 }): Promise<void> {
@@ -15,7 +15,7 @@ export async function migrateRuntimePluginDatabases(input: {
     }
     await migratePluginDatabases({
       rootDir: input.rootDir,
-      botProfileId: input.botProfileId,
+      whatsAppAccountId: input.whatsAppAccountId,
       pluginId: record.plugin.manifest.pluginId,
       declarations,
       packageDir: record.packageDir,

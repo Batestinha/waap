@@ -96,7 +96,7 @@ export const pluginEntrypointSchema = z.string().min(1).superRefine((value, ctx)
 export const pluginDatabaseManifestSchema: z.ZodType<PluginDatabaseManifest> = z.object({
   name: z.string().regex(/^[a-z][a-z0-9_-]*$/, 'Invalid database name'),
   engine: z.literal('sqlite'),
-  scope: z.literal('botProfile'),
+  scope: z.literal('account'),
   migrations: pluginEntrypointSchema
 });
 

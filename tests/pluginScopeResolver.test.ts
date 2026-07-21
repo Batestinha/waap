@@ -35,7 +35,7 @@ describe('PluginScopeResolver', () => {
                 communityScopeId: 'community-scope',
                 communityScope: {
                   id: 'community-scope',
-                  botProfileId: 'test-bot'
+                  whatsAppAccountId: 'test-bot'
                 }
               }
             };
@@ -56,7 +56,7 @@ describe('PluginScopeResolver', () => {
           return {
             id: where.id,
             parentScopeId: parentScopeIdById[where.id],
-            botProfileId: 'test-bot'
+            whatsAppAccountId: 'test-bot'
           };
         })
       },
@@ -150,7 +150,7 @@ describe('PluginScopeResolver', () => {
           return {
             id: where.id,
             parentScopeId: parentScopeIdById[where.id],
-            botProfileId: 'test-bot'
+            whatsAppAccountId: 'test-bot'
           };
         })
       },

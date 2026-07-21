@@ -80,7 +80,7 @@ describe('plugin install lifecycle', () => {
     const declarations = [{
       name: 'catalog',
       engine: 'sqlite' as const,
-      scope: 'botProfile' as const,
+      scope: 'account' as const,
       migrations: 'migrations/catalog'
     }];
     createPluginPackage(sourceDir, {
@@ -100,7 +100,7 @@ describe('plugin install lifecycle', () => {
     const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
       installDir,
       pluginDatabaseDir: databaseDir,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       allowSideload: true,
       allowLocalDev: true
     });
@@ -112,7 +112,7 @@ describe('plugin install lifecycle', () => {
 
     const registry = createPluginDatabaseRegistry({
       rootDir: databaseDir,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       pluginId: 'vendor.catalog',
       declarations
     });

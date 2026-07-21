@@ -147,7 +147,7 @@ describe('PluginStoreService', () => {
     }));
 
     await expect(service.enable('official.piwigo-gallery', 'scope-1', {
-      botProfileId: 'test-bot',
+      whatsAppAccountId: 'test-bot',
       runtimeBindingId: 'test-binding'
     })).resolves.toMatchObject({
       ok: true,
@@ -229,7 +229,7 @@ describe('PluginStoreService', () => {
       PLUGIN_INSTALL_DIR: installDir,
       PLUGIN_ALLOW_LOCAL_DEV: true
     }));
-    const runtimeContext = { botProfileId: 'test-bot', runtimeBindingId: 'test-binding' };
+    const runtimeContext = { whatsAppAccountId: 'test-bot', runtimeBindingId: 'test-binding' };
     await expect(restartedService.enable('vendor.restart', 'scope-1', runtimeContext)).resolves.toMatchObject({
       ok: true,
       enabled: true
@@ -399,7 +399,7 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     REDIS_URL: 'redis://localhost:6379',
     WHATSAPP_SESSION_ID: 'test-account',
     RUNTIME_BINDING_ID: 'test-binding',
-    BOT_PROFILE_ID: 'test-bot',
+    WHATSAPP_ACCOUNT_ID: 'test-bot',
     WA_AUTH_STRATEGY: 'local',
     WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth',
     WA_LINK_METHOD: 'pairing_code',

@@ -4,7 +4,7 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 
 export const defaultBotEnvFile = '.env';
-export const defaultBotProfileId = 'docker-local';
+export const defaultWhatsAppAccountId = 'docker-local';
 
 export function selectedBotEnvFile(env = process.env) {
   return env.BOT_ENV_FILE?.trim() || defaultBotEnvFile;
@@ -110,16 +110,16 @@ export function parsePort(value, fallback) {
 }
 
 export function safeFileComponent(value) {
-  const safe = String(value || defaultBotProfileId)
+  const safe = String(value || defaultWhatsAppAccountId)
     .trim()
     .replace(/[^A-Za-z0-9_.-]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return safe || defaultBotProfileId;
+  return safe || defaultWhatsAppAccountId;
 }
 
-export function resolveProfileMetadata({ repoRoot, env = process.env, envMap = {} }) {
-  const botProfileId = envMap.BOT_PROFILE_ID || env.BOT_PROFILE_ID || defaultBotProfileId;
-  const safeProfileId = safeFileComponent(botProfileId);
+export function resolveRuntimeMetadata({ repoRoot, env = process.env, envMap = {} }) {
+  const whatsAppAccountId = envMap.WHATSAPP_ACCOUNT_ID || env.WHATSAPP_ACCOUNT_ID || defaultWhatsAppAccountId;
+  const safeAccountId = safeFileComponent(whatsAppAccountId);
   const envPath = resolveEnvPath(repoRoot, env);
   const appPort = parsePort(envMap.APP_PORT ?? env.APP_PORT, 3000);
 
@@ -127,15 +127,15 @@ export function resolveProfileMetadata({ repoRoot, env = process.env, envMap = {
     envFile: selectedBotEnvFile(env),
     envPath,
     composeInfraMode: normalizeComposeInfraMode(envMap.COMPOSE_INFRA_MODE ?? env.COMPOSE_INFRA_MODE),
-    botProfileId,
-    safeProfileId,
+    whatsAppAccountId,
+    safeAccountId,
     appPort,
     appBaseUrl: envMap.APP_BASE_URL || env.APP_BASE_URL || `http://localhost:${appPort}`,
     logPath:
-      env.BOT_PROFILE_LOG_PATH ||
-      envMap.BOT_PROFILE_LOG_PATH ||
-      path.posix.join('/app/logs', `${safeProfileId}-bot-profile.log`),
-    pidPath: path.posix.join('/app/tmp', `${safeProfileId}.pid`)
+      env.RUNTIME_LOG_PATH ||
+      envMap.RUNTIME_LOG_PATH ||
+      path.posix.join('/app/logs', `${safeAccountId}-account.log`),
+    pidPath: path.posix.join('/app/tmp', `${safeAccountId}.pid`)
   };
 }
 

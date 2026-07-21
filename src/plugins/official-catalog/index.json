@@ -896,7 +896,7 @@
             {
               "name": "events",
               "engine": "sqlite",
-              "scope": "botProfile",
+              "scope": "account",
               "migrations": "migrations/events"
             }
           ],
@@ -1376,7 +1376,7 @@
             {
               "name": "catalog",
               "engine": "sqlite",
-              "scope": "botProfile",
+              "scope": "account",
               "migrations": "migrations/catalog"
             }
           ],

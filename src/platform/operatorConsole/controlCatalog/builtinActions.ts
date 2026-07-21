@@ -85,7 +85,7 @@ export const dockerLifecycleActions: ActionDescriptor[] = [
   dockerAction({
     id: 'compose.bot.restart',
     label: 'Restart bot',
-    description: 'Restart the bot service so DB-backed bot-profile config changes take effect.',
+    description: 'Restart the bot service so DB-backed account config changes take effect.',
     order: 60,
     composeCommand: ['restart', 'bot'],
     dangerous: true,

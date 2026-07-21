@@ -5,7 +5,7 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { IdentityResolver } from '../../identity/identityResolver';
-import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 export interface RevokeSubownerResult {
   ok: boolean;
@@ -20,12 +20,12 @@ export class SubownerManager {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
+    this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async isActiveSubowner(wid: string): Promise<boolean> {
@@ -33,8 +33,8 @@ export class SubownerManager {
     const subowner = identityBase
       ? await this.db.subowner.findUnique({
           where: {
-            botProfileId_identityId: {
-              botProfileId: this.botProfileId,
+            whatsAppAccountId_identityId: {
+              whatsAppAccountId: this.whatsAppAccountId,
               identityId: identityBase.id
             }
           }
@@ -51,7 +51,7 @@ export class SubownerManager {
 
   async listSubowners(): Promise<Array<{ wid: string; displayName: string | null; createdAt: Date }>> {
     const rows = await this.db.subowner.findMany({
-      where: { botProfileId: this.botProfileId, status: 'ACTIVE' },
+      where: { whatsAppAccountId: this.whatsAppAccountId, status: 'ACTIVE' },
       include: { identity: true },
       orderBy: { createdAt: 'asc' }
     });
@@ -69,8 +69,8 @@ export class SubownerManager {
     const targetSubowner = targetBase
       ? await this.db.subowner.findUnique({
           where: {
-            botProfileId_identityId: {
-              botProfileId: this.botProfileId,
+            whatsAppAccountId_identityId: {
+              whatsAppAccountId: this.whatsAppAccountId,
               identityId: targetBase.id
             }
           }
@@ -82,7 +82,7 @@ export class SubownerManager {
     }
 
     const activeCount = await this.db.subowner.count({
-      where: { botProfileId: this.botProfileId, status: 'ACTIVE' }
+      where: { whatsAppAccountId: this.whatsAppAccountId, status: 'ACTIVE' }
     });
     const isSelf = await this.identityResolver.matches(revokerWid, targetWid);
     if (isSelf && activeCount > 1) {
@@ -95,8 +95,8 @@ export class SubownerManager {
     // TODO: Require quorum-based revocation for high-risk deployments.
     await this.db.subowner.update({
       where: {
-        botProfileId_identityId: {
-          botProfileId: this.botProfileId,
+        whatsAppAccountId_identityId: {
+          whatsAppAccountId: this.whatsAppAccountId,
           identityId: targetBase.id
         }
       },
@@ -110,7 +110,7 @@ export class SubownerManager {
       actorIdentityId: revoker.id,
       action: 'subowner.revoked',
       targetJson: { targetWid },
-      metadataJson: { botProfileId: this.botProfileId }
+      metadataJson: { whatsAppAccountId: this.whatsAppAccountId }
     });
 
     return { ok: true };

@@ -8,7 +8,7 @@ import { PolicyEngine } from '../authz/policyEngine';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
-import { ensureBotProfile, resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { ensureWhatsAppAccount, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import type { TranslateFn } from '../../i18n';
 
 export type PermissionInspectionFilter =
@@ -122,13 +122,13 @@ export class PermissionManager {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.policy = new PolicyEngine(db, botProfileId, this.runtimeBindingId);
-    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
+    this.policy = new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
+    this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async setOverride(input: PermissionOverrideMutationInput): Promise<PermissionOverrideMutationResult> {
@@ -378,14 +378,14 @@ export class PermissionManager {
         include: {
           aliases: { select: { wid: true } },
           subowners: {
-            where: { botProfileId: this.botProfileId },
+            where: { whatsAppAccountId: this.whatsAppAccountId },
             take: 1
           }
         }
       }),
       scopeId
         ? this.findOwnedScopeById(scopeId)
-        : this.db.scope.findFirst({ where: { botProfileId: this.botProfileId, kind: ScopeKind.GLOBAL, name: 'Global' }, select: { id: true, name: true } })
+        : this.db.scope.findFirst({ where: { whatsAppAccountId: this.whatsAppAccountId, kind: ScopeKind.GLOBAL, name: 'Global' }, select: { id: true, name: true } })
     ]);
 
     if (!identity) {
@@ -401,7 +401,7 @@ export class PermissionManager {
         where: {
           identityId: identity.id,
           scopeId: scope.id,
-          scope: { botProfileId: this.botProfileId },
+          scope: { whatsAppAccountId: this.whatsAppAccountId },
           revokedAt: null,
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
         },
@@ -419,7 +419,7 @@ export class PermissionManager {
         where: {
           identityId: identity.id,
           scopeId: scope.id,
-          scope: { botProfileId: this.botProfileId },
+          scope: { whatsAppAccountId: this.whatsAppAccountId },
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
         },
         include: { permission: true }
@@ -559,9 +559,9 @@ export class PermissionManager {
 
   async ensureGlobalScope(createdByWid?: string): Promise<string> {
     const createdBy = createdByWid ? await this.identities.ensureIdentity(createdByWid) : null;
-    await ensureBotProfile(this.db, this.botProfileId);
+    await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
     const existing = await this.db.scope.findFirst({
-      where: { botProfileId: this.botProfileId, kind: ScopeKind.GLOBAL, name: 'Global' }
+      where: { whatsAppAccountId: this.whatsAppAccountId, kind: ScopeKind.GLOBAL, name: 'Global' }
     });
     if (existing) {
       return existing.id;
@@ -569,7 +569,7 @@ export class PermissionManager {
     const data: Prisma.ScopeUncheckedCreateInput = {
       kind: ScopeKind.GLOBAL,
       name: 'Global',
-      botProfileId: this.botProfileId,
+      whatsAppAccountId: this.whatsAppAccountId,
       ...(createdBy ? { createdByIdentityId: createdBy.id } : {})
     };
     const scope = await this.db.scope.create({
@@ -721,13 +721,13 @@ export class PermissionManager {
     if (input.createGlobal) {
       const scopeId = await this.ensureGlobalScope(input.actorWid);
       return this.db.scope.findFirst({
-        where: { id: scopeId, botProfileId: this.botProfileId },
+        where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
         select: { id: true, name: true }
       });
     }
 
     return this.db.scope.findFirst({
-      where: { botProfileId: this.botProfileId, kind: ScopeKind.GLOBAL, name: 'Global' },
+      where: { whatsAppAccountId: this.whatsAppAccountId, kind: ScopeKind.GLOBAL, name: 'Global' },
       select: { id: true, name: true }
     });
   }
@@ -751,12 +751,12 @@ export class PermissionManager {
   private async findOwnedScopeById(scopeId: string): Promise<{ id: string; name: string } | null> {
     const scope = await this.db.scope.findUnique({
       where: { id: scopeId },
-      select: { id: true, name: true, botProfileId: true }
+      select: { id: true, name: true, whatsAppAccountId: true }
     });
     if (!scope) {
       return null;
     }
-    return !scope.botProfileId || scope.botProfileId === this.botProfileId
+    return !scope.whatsAppAccountId || scope.whatsAppAccountId === this.whatsAppAccountId
       ? { id: scope.id, name: scope.name }
       : null;
   }

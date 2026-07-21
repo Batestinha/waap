@@ -305,14 +305,14 @@ describe('official.community-events command flow startup', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -356,7 +356,7 @@ describe('official.community-events command flow startup', () => {
           router,
           permissions: {} as never,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           flowEngine: flowEngine as never,
@@ -639,7 +639,7 @@ describe('official.community-events command flow startup', () => {
           sentTextIncludes(entry, 'Subscribe:')
         )).toBe(false);
         const log = readFileSync(eventJsonLogPath({
-          BOT_PROFILE_ID: 'profile-1',
+          WHATSAPP_ACCOUNT_ID: 'profile-1',
           PLUGIN_DATABASE_DIR: rootDir
         } as never, 'scope-1'), 'utf8');
         expect(log).toContain('"action":"event.calendar_hint_skipped"');
@@ -917,14 +917,14 @@ function eventsConfigWithCalendarHint(
 async function createCreationHarness(rootDir: string, config: ReturnType<typeof parseEventsConfig>) {
   await migratePluginDatabases({
     rootDir,
-    botProfileId: 'profile-1',
+    whatsAppAccountId: 'profile-1',
     pluginId: EVENTS_PLUGIN_ID,
     declarations: eventsDatabases,
     packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
   });
   const registry = createPluginDatabaseRegistry({
     rootDir,
-    botProfileId: 'profile-1',
+    whatsAppAccountId: 'profile-1',
     pluginId: EVENTS_PLUGIN_ID,
     declarations: eventsDatabases
   });
@@ -969,7 +969,7 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     router,
     permissions: {} as never,
     config: {
-      BOT_PROFILE_ID: 'profile-1',
+      WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: rootDir,
       RUNTIME_BINDING_ID: 'runtime-1',
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
@@ -1063,14 +1063,14 @@ async function createCancellationHarness(rootDir: string, overrides: {
 } = {}) {
   await migratePluginDatabases({
     rootDir,
-    botProfileId: 'profile-1',
+    whatsAppAccountId: 'profile-1',
     pluginId: EVENTS_PLUGIN_ID,
     declarations: eventsDatabases,
     packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
   });
   const registry = createPluginDatabaseRegistry({
     rootDir,
-    botProfileId: 'profile-1',
+    whatsAppAccountId: 'profile-1',
     pluginId: EVENTS_PLUGIN_ID,
     declarations: eventsDatabases
   });
@@ -1099,7 +1099,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
     router,
     permissions: {} as never,
     config: {
-      BOT_PROFILE_ID: 'profile-1',
+      WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: rootDir
     } as never,
     flowEngine: flowEngine as never,

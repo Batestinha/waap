@@ -18,11 +18,11 @@ describe('account manager command parsing', () => {
 
   it('omits group chat identities from known account inventory', async () => {
     const runtimeBindingId = 'runtime-1';
-    const botProfileId = 'bot-1';
+    const whatsAppAccountId = 'bot-1';
     const groupWid = '120363408037641721@g.us';
     const memberWid = '351911111111@c.us';
     const db = knownAccountInventoryDb({ runtimeBindingId, groupWid, memberWid });
-    const manager = new AccountManager(db as never, botProfileId, runtimeBindingId);
+    const manager = new AccountManager(db as never, whatsAppAccountId, runtimeBindingId);
     const transport = new MockTransportAdapter('bot@c.us', [], [{ wid: memberWid, displayName: 'Alice Member' }]);
 
     const inventory = await manager.listKnownAccountInventory(transport);

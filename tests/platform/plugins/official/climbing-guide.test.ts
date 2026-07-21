@@ -36,14 +36,14 @@ describe('official.climbing-guide', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: CLIMBING_GUIDE_PLUGIN_ID,
         declarations: climbingGuideDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/climbing-guide')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: CLIMBING_GUIDE_PLUGIN_ID,
         declarations: climbingGuideDatabases
       });
@@ -110,14 +110,14 @@ describe('official.climbing-guide', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: CLIMBING_GUIDE_PLUGIN_ID,
         declarations: climbingGuideDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/climbing-guide')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: CLIMBING_GUIDE_PLUGIN_ID,
         declarations: climbingGuideDatabases
       });

@@ -3,7 +3,7 @@ import type { ConfigRestartRequirement } from '@prisma/client';
 export type ControlPlane =
   | 'compose-bootstrap'
   | 'container-runtime'
-  | 'db-bot-profile-config'
+  | 'db-runtime-binding-config'
   | 'db-runtime-setting'
   | 'db-bot-setting'
   | 'db-domain-state'
@@ -16,7 +16,7 @@ export type ControlVisibility = 'host' | 'bot_admin' | 'group_admin' | 'develope
 
 export type ControlStorage =
   | { kind: 'compose-env'; key: string }
-  | { kind: 'bot-profile-config'; key: string }
+  | { kind: 'runtime-binding-config'; key: string }
   | { kind: 'runtime-setting'; key: string; path?: string | undefined }
   | { kind: 'bot-setting'; key: string }
   | { kind: 'plugin-scope-config'; pluginId: string; path: string }
@@ -102,7 +102,7 @@ export interface ControlDescriptor {
   schema: ControlSchemaMetadata;
   ui: ControlUiHint;
   defaultValue?: unknown;
-  restartRequirement: ConfigRestartRequirement | 'NO_RESTART' | 'BOT_PROFILE_RESTART' | 'PLATFORM_RESTART';
+  restartRequirement: ConfigRestartRequirement | 'NO_RESTART' | 'RUNTIME_RESTART' | 'PLATFORM_RESTART';
   permission?: string | undefined;
   dangerous: boolean;
   confirmation?: ConfirmationMetadata | undefined;

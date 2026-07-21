@@ -914,12 +914,12 @@ function createDb(input: {
       upsert: vi.fn(async ({ where, create, update }: {
         where: {
           pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
-          botProfileId_pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
+          whatsAppAccountId_pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
         };
         create: { pluginId: string; identityId: string; scopeId: string; configJson: Record<string, unknown> };
         update: { configJson: Record<string, unknown> };
       }) => {
-        const key = where.botProfileId_pluginId_identityId_scopeId ?? where.pluginId_identityId_scopeId!;
+        const key = where.whatsAppAccountId_pluginId_identityId_scopeId ?? where.pluginId_identityId_scopeId!;
         const existing = pluginIdentityConfigs.find((config) =>
           config.pluginId === key.pluginId &&
           config.identityId === key.identityId &&

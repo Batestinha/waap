@@ -5,7 +5,7 @@ import { IdentityRepository } from '../governance/owners/identityRepository';
 import type { AssistantConfig, AssistantQuotaConfig } from './config';
 import type { AssistantPlane } from './context';
 import type { TranslateFn } from '../i18n';
-import { ensureRuntimeBinding, resolveBotProfileId, resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
+import { ensureRuntimeBinding, resolveWhatsAppAccountId, resolveRuntimeBindingId } from '../tenancy/accountTenant';
 import type { AssistantAuditRecord, AssistantChatSurface, AssistantInvocationKind, AssistantThreadRole } from './audit';
 
 const globalScopeKey = '__global__';
@@ -75,22 +75,22 @@ export type AssistantQuotaCheckResult =
 
 export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
   private readonly identities: IdentityRepository;
-  private readonly fallbackBotProfileId: string;
+  private readonly fallbackWhatsAppAccountId: string;
   private readonly runtimeBindingId: string;
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    botProfileId?: string | undefined,
+    whatsAppAccountId?: string | undefined,
     runtimeBindingId?: string | undefined
   ) {
     this.identities = new IdentityRepository(db);
-    this.fallbackBotProfileId = resolveBotProfileId(botProfileId);
-    this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId, this.fallbackBotProfileId) || this.fallbackBotProfileId;
+    this.fallbackWhatsAppAccountId = resolveWhatsAppAccountId(whatsAppAccountId);
+    this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId, this.fallbackWhatsAppAccountId) || this.fallbackWhatsAppAccountId;
   }
 
   async reserve(input: AssistantQuotaReservationInput): Promise<AssistantQuotaReservation> {
-    const botProfileId = await this.resolveQuotaBotProfileId(input.scopeId);
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, botProfileId);
+    const whatsAppAccountId = await this.resolveQuotaWhatsAppAccountId(input.scopeId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, whatsAppAccountId);
     const identity = await this.identities.ensureIdentity(input.actorWid);
     const dimensions = assistantQuotaDimensions(input.scopeId, input.quota, input.now);
 
@@ -147,12 +147,12 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
     }
   }
 
-  private async resolveQuotaBotProfileId(scopeId: string): Promise<string> {
+  private async resolveQuotaWhatsAppAccountId(scopeId: string): Promise<string> {
     const scope = await this.db.scope.findUnique({
       where: { id: scopeId },
-      select: { botProfileId: true }
+      select: { whatsAppAccountId: true }
     });
-    return scope?.botProfileId ?? this.fallbackBotProfileId;
+    return scope?.whatsAppAccountId ?? this.fallbackWhatsAppAccountId;
   }
 }
 

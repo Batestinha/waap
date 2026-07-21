@@ -1,6 +1,6 @@
 import { LocalePreferenceSubjectKind, Prisma, type EnrollmentStatus, type ManagementMode, type PrismaClient, type ScopeKind } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import { resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 const scopeInclude = Prisma.validator<Prisma.ScopeInclude>()({
   parent: {
@@ -480,7 +480,7 @@ export interface ScopeDeleteResult {
 export class ScopeManager {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId()
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId()
   ) {}
 
   async listScopes(): Promise<ScopeSummary[]> {
@@ -493,7 +493,7 @@ export class ScopeManager {
       where: { id: scopeId },
       include: scopeInclude
     });
-    if (!scope || scope.botProfileId !== this.botProfileId) {
+    if (!scope || scope.whatsAppAccountId !== this.whatsAppAccountId) {
       return null;
     }
     return {
@@ -518,7 +518,7 @@ export class ScopeManager {
   async dumpScopes(scopeId?: string | undefined): Promise<ScopeDump[] | null> {
     const scopes = await this.db.scope.findMany({
       where: {
-        botProfileId: this.botProfileId,
+        whatsAppAccountId: this.whatsAppAccountId,
         ...(scopeId ? { id: scopeId } : {})
       },
       include: scopeDumpInclude,
@@ -600,7 +600,7 @@ export class ScopeManager {
 
   async deleteScope(scopeId: string, options: ScopeDeleteOptions = {}): Promise<ScopeDeleteResult | null> {
     const scope = await this.db.scope.findFirst({
-      where: { id: scopeId, botProfileId: this.botProfileId },
+      where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
       select: { id: true }
     });
     if (!scope) {
@@ -621,17 +621,17 @@ export class ScopeManager {
     await this.db.$transaction(async (tx) => {
       await tx.scopeGroup.deleteMany({ where: { scopeId: { in: scopeIds } } });
       await tx.pluginInstance.deleteMany({ where: { scopeId: { in: scopeIds } } });
-      await tx.pluginIdentityConfig.deleteMany({ where: { botProfileId: this.botProfileId, scopeId: { in: scopeIds } } });
+      await tx.pluginIdentityConfig.deleteMany({ where: { whatsAppAccountId: this.whatsAppAccountId, scopeId: { in: scopeIds } } });
       await tx.pluginDataRecord.deleteMany({ where: { scopeId: { in: scopeIds } } });
       await tx.roleAssignment.deleteMany({ where: { scopeId: { in: scopeIds } } });
       await tx.permissionOverride.deleteMany({ where: { scopeId: { in: scopeIds } } });
       await tx.languagePackInstallation.deleteMany({
-        where: { botProfileId: this.botProfileId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
       });
       await tx.localePreference.deleteMany({
-        where: { botProfileId: this.botProfileId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
       });
-      await tx.scope.deleteMany({ where: { id: { in: scopeIds }, botProfileId: this.botProfileId } });
+      await tx.scope.deleteMany({ where: { id: { in: scopeIds }, whatsAppAccountId: this.whatsAppAccountId } });
     });
 
     return {
@@ -644,7 +644,7 @@ export class ScopeManager {
 
   private async loadScopes(): Promise<ScopeRecord[]> {
     return this.db.scope.findMany({
-      where: { botProfileId: this.botProfileId },
+      where: { whatsAppAccountId: this.whatsAppAccountId },
       include: scopeInclude,
       orderBy: [
         { kind: 'asc' },
@@ -656,7 +656,7 @@ export class ScopeManager {
 
   private async descendantScopeIds(rootScopeId: string): Promise<string[]> {
     const all = await this.db.scope.findMany({
-      where: { botProfileId: this.botProfileId },
+      where: { whatsAppAccountId: this.whatsAppAccountId },
       select: { id: true, parentScopeId: true }
     });
     const childrenByParent = new Map<string, string[]>();
@@ -698,15 +698,15 @@ export class ScopeManager {
       this.db.scope.count({ where: { parentScopeId: { in: scopeIds } } }),
       this.db.scopeGroup.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.pluginInstance.count({ where: { scopeId: { in: scopeIds } } }),
-      this.db.pluginIdentityConfig.count({ where: { botProfileId: this.botProfileId, scopeId: { in: scopeIds } } }),
+      this.db.pluginIdentityConfig.count({ where: { whatsAppAccountId: this.whatsAppAccountId, scopeId: { in: scopeIds } } }),
       this.db.pluginDataRecord.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.roleAssignment.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.permissionOverride.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.languagePackInstallation.count({
-        where: { botProfileId: this.botProfileId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
       }),
       this.db.localePreference.count({
-        where: { botProfileId: this.botProfileId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
       })
     ]);
     return {
@@ -739,7 +739,7 @@ export class ScopeManager {
     const db = this.optionalModels();
     return db.languagePackInstallation?.findMany
       ? db.languagePackInstallation.findMany({
-        where: { botProfileId: this.botProfileId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } },
+        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } },
         orderBy: [
           { scopeId: 'asc' },
           { locale: 'asc' },
@@ -754,7 +754,7 @@ export class ScopeManager {
     const db = this.optionalModels();
     return db.localePreference?.findMany
       ? db.localePreference.findMany({
-        where: { botProfileId: this.botProfileId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } },
+        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } },
         orderBy: [
           { subjectId: 'asc' },
           { locale: 'asc' }

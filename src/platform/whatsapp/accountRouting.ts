@@ -1,13 +1,11 @@
-import { Prisma, type PrismaClient, WhatsAppAccountRouteKind, WhatsAppSessionRole } from '@prisma/client';
+import { Prisma, type PrismaClient, WhatsAppSessionRole } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { NormalizedMessage, PollVoteUpdate } from '../transport/transportTypes';
-import { resolveBotProfileId, resolveRuntimeBindingId, resolveWhatsAppSessionId } from '../tenancy/botProfileTenant';
-import { RuntimeLeaseService } from './runtimeLease';
+import { resolveWhatsAppAccountId, resolveRuntimeBindingId, resolveWhatsAppSessionId } from '../tenancy/accountTenant';
 
 export interface AccountRouteDecision {
   handle: boolean;
   accountId?: string | undefined;
-  routedBotProfileId?: string | undefined;
   reason?: string | undefined;
 }
 
@@ -18,16 +16,12 @@ interface RuntimeSessionContext {
 }
 
 export class WhatsAppAccountRoutingService {
-  private readonly leases: RuntimeLeaseService;
-
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId),
-    private readonly whatsAppSessionId: string = resolveWhatsAppSessionId(undefined, botProfileId)
-  ) {
-    this.leases = new RuntimeLeaseService(db, runtimeBindingId);
-  }
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
+    private readonly whatsAppSessionId: string = resolveWhatsAppSessionId(undefined, whatsAppAccountId)
+  ) {}
 
   async shouldArchiveMessage(message: NormalizedMessage): Promise<boolean> {
     const session = await this.runtimeSessionContext();
@@ -60,34 +54,18 @@ export class WhatsAppAccountRoutingService {
     if (session.role === WhatsAppSessionRole.DISABLED || session.role === WhatsAppSessionRole.ARCHIVE_ONLY) {
       return { handle: false, accountId: session.accountId, reason: session.role.toLowerCase() };
     }
-
-    const routedBotProfileId = await this.routedBotProfileFor({
-      accountId: session.accountId,
-      chatId: message.chatId,
-      body: message.body
-    });
-    if (routedBotProfileId !== this.botProfileId) {
+    if (session.accountId !== this.whatsAppAccountId) {
       return {
         handle: false,
         accountId: session.accountId,
-        routedBotProfileId,
-        reason: 'routed-to-another-profile'
-      };
-    }
-    if (!(await this.leases.acquire({ whatsAppAccountId: session.accountId, workflowKey: `message:${routedBotProfileId}` }))) {
-      return {
-        handle: false,
-        accountId: session.accountId,
-        routedBotProfileId,
-        reason: 'workflow-lease-held'
+        reason: 'different-account'
       };
     }
 
     return this.claimProcessing({
       accountId: session.accountId,
       waMsgId: message.id,
-      chatId: message.chatId,
-      routedBotProfileId
+      chatId: message.chatId
     });
   }
 
@@ -99,32 +77,17 @@ export class WhatsAppAccountRoutingService {
     if (session.role === WhatsAppSessionRole.DISABLED || session.role === WhatsAppSessionRole.ARCHIVE_ONLY) {
       return { handle: false, accountId: session.accountId, reason: session.role.toLowerCase() };
     }
-    const routedBotProfileId = await this.routedBotProfileFor({
-      accountId: session.accountId,
-      chatId: vote.pollChatId,
-      body: ''
-    });
-    if (routedBotProfileId !== this.botProfileId) {
+    if (session.accountId !== this.whatsAppAccountId) {
       return {
         handle: false,
         accountId: session.accountId,
-        routedBotProfileId,
-        reason: 'routed-to-another-profile'
-      };
-    }
-    if (!(await this.leases.acquire({ whatsAppAccountId: session.accountId, workflowKey: `poll:${routedBotProfileId}` }))) {
-      return {
-        handle: false,
-        accountId: session.accountId,
-        routedBotProfileId,
-        reason: 'workflow-lease-held'
+        reason: 'different-account'
       };
     }
     return this.claimProcessing({
       accountId: session.accountId,
       waMsgId: `poll:${vote.pollWaMsgId}:${vote.voterWid}:${vote.interactedAt?.toISOString() ?? ''}`,
-      chatId: vote.pollChatId,
-      routedBotProfileId
+      chatId: vote.pollChatId
     });
   }
 
@@ -132,7 +95,6 @@ export class WhatsAppAccountRoutingService {
     accountId: string;
     waMsgId: string;
     chatId: string;
-    routedBotProfileId: string;
   }): Promise<AccountRouteDecision> {
     try {
       await this.db.whatsAppAccountProcessingReceipt.create({
@@ -140,79 +102,23 @@ export class WhatsAppAccountRoutingService {
           whatsAppAccountId: input.accountId,
           waMsgId: input.waMsgId,
           chatId: input.chatId,
-          routedBotProfileId: input.routedBotProfileId,
           firstRuntimeBindingId: this.runtimeBindingId || null
         }
       });
       return {
         handle: true,
-        accountId: input.accountId,
-        routedBotProfileId: input.routedBotProfileId
+        accountId: input.accountId
       };
     } catch (error) {
       if (isUniqueConstraint(error)) {
         return {
           handle: false,
           accountId: input.accountId,
-          routedBotProfileId: input.routedBotProfileId,
           reason: 'duplicate-account-message'
         };
       }
       throw error;
     }
-  }
-
-  private async routedBotProfileFor(input: {
-    accountId: string;
-    chatId: string;
-    body: string;
-  }): Promise<string> {
-    const routes = await this.db.whatsAppAccountRoute.findMany({
-      where: {
-        whatsAppAccountId: input.accountId,
-        enabled: true
-      },
-      orderBy: [
-        { priority: 'asc' },
-        { createdAt: 'asc' },
-        { id: 'asc' }
-      ],
-      select: {
-        kind: true,
-        matchValue: true,
-        botProfileId: true
-      }
-    });
-    const body = input.body.trim().toLowerCase();
-    for (const route of routes) {
-      const matchValue = route.matchValue.trim();
-      if (route.kind === WhatsAppAccountRouteKind.CHAT && matchValue === input.chatId) {
-        return route.botProfileId;
-      }
-      if (route.kind === WhatsAppAccountRouteKind.COMMAND_PREFIX && matchValue && body.startsWith(matchValue.toLowerCase())) {
-        return route.botProfileId;
-      }
-      if (route.kind === WhatsAppAccountRouteKind.DEFAULT && !matchValue) {
-        return route.botProfileId;
-      }
-    }
-    return this.fallbackBotProfileForAccount(input.accountId);
-  }
-
-  private async fallbackBotProfileForAccount(accountId: string): Promise<string> {
-    const binding = await this.db.runtimeBinding.findFirst({
-      where: {
-        whatsAppSession: {
-          whatsAppAccountId: accountId
-        }
-      },
-      orderBy: [
-        { createdAt: 'asc' },
-        { id: 'asc' }
-      ],
-      select: { botProfileId: true }
-    });
-    return binding?.botProfileId ?? this.botProfileId;
   }
 
   private async runtimeSessionContext(): Promise<RuntimeSessionContext> {

@@ -132,7 +132,7 @@ function membership(chatId: string, scopeIds: string[] = []) {
     group: {
       id: `group-${chatId}`,
       chatId,
-      botProfileId: 'bot-a',
+      whatsAppAccountId: 'bot-a',
       communityMetadata: null,
       scopes: scopeIds.map((scopeId) => ({ scopeId }))
     }

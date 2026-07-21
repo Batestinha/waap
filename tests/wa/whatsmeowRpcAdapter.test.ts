@@ -713,7 +713,7 @@ function config(): AppConfig {
     REDIS_URL: 'redis://localhost:6379',
     WHATSAPP_SESSION_ID: 'test-account',
     RUNTIME_BINDING_ID: 'test-binding',
-    BOT_PROFILE_ID: 'test-bot',
+    WHATSAPP_ACCOUNT_ID: 'test-bot',
     WA_AUTH_STRATEGY: 'local',
     WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth',
     WA_LINK_METHOD: 'pairing_code',

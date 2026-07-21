@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { appConfigSchema, APP_CONFIG_ENV_BOOTSTRAP_KEYS } from '../src/platform/config/runtimeConfig';
-import { BOT_PROFILE_BOOTSTRAP_KEYS, CHAT_ARCHIVE_POLICY_SETTING_KEY, PLATFORM_BOOTSTRAP_KEYS } from '../src/platform/config/configModel';
-import { builtinActions, builtinControls, BOT_PROFILE_CONFIG_CONTROL_KEYS, BOOTSTRAP_ENV_KEYS, CHAT_ARCHIVE_CONTROL_PATHS, pluginControlCoverageIssues } from '../src/platform/operatorConsole/controlCatalog';
+import { RUNTIME_BINDING_BOOTSTRAP_KEYS, CHAT_ARCHIVE_POLICY_SETTING_KEY, PLATFORM_BOOTSTRAP_KEYS } from '../src/platform/config/configModel';
+import { builtinActions, builtinControls, RUNTIME_BINDING_CONFIG_CONTROL_KEYS, BOOTSTRAP_ENV_KEYS, CHAT_ARCHIVE_CONTROL_PATHS, pluginControlCoverageIssues } from '../src/platform/operatorConsole/controlCatalog';
 import {
   OFFICIAL_CATALOG_PLUGINS,
   OFFICIAL_CATALOG_PLUGIN_CONTROLS,
@@ -32,15 +32,15 @@ describe('operator console control catalog coverage', () => {
     }
   });
 
-  it('covers bootstrap and bot-profile config ownership boundaries', () => {
+  it('covers bootstrap and account config ownership boundaries', () => {
     const bootstrapKeys = new Set(builtinControls.flatMap((control) => control.storage.kind === 'compose-env' ? [control.storage.key] : []));
-    const botProfileKeys = new Set(builtinControls.flatMap((control) => control.storage.kind === 'bot-profile-config' ? [control.storage.key] : []));
+    const runtimeBindingKeys = new Set(builtinControls.flatMap((control) => control.storage.kind === 'runtime-binding-config' ? [control.storage.key] : []));
 
-    for (const key of APP_CONFIG_ENV_BOOTSTRAP_KEYS) expect(bootstrapKeys.has(key) || botProfileKeys.has(key), key).toBe(true);
+    for (const key of APP_CONFIG_ENV_BOOTSTRAP_KEYS) expect(bootstrapKeys.has(key) || runtimeBindingKeys.has(key), key).toBe(true);
     for (const key of BOOTSTRAP_ENV_KEYS) expect(bootstrapKeys.has(key), key).toBe(true);
     for (const key of PLATFORM_BOOTSTRAP_KEYS) expect(bootstrapKeys.has(key) || builtinControls.some((control) => control.id === `internal.${key}`), key).toBe(true);
-    for (const key of BOT_PROFILE_BOOTSTRAP_KEYS) expect(botProfileKeys.has(key) || builtinControls.some((control) => control.id === `internal.${key}`), key).toBe(true);
-    for (const key of BOT_PROFILE_CONFIG_CONTROL_KEYS) expect(botProfileKeys.has(key), key).toBe(true);
+    for (const key of RUNTIME_BINDING_BOOTSTRAP_KEYS) expect(runtimeBindingKeys.has(key) || builtinControls.some((control) => control.id === `internal.${key}`), key).toBe(true);
+    for (const key of RUNTIME_BINDING_CONFIG_CONTROL_KEYS) expect(runtimeBindingKeys.has(key), key).toBe(true);
   });
 
   it('covers known RuntimeSetting keys and chat archive fields', () => {
@@ -53,7 +53,7 @@ describe('operator console control catalog coverage', () => {
 
   it('advertises whatsmeow as the default primary socket provider', () => {
     const control = builtinControls.find((entry) =>
-      entry.storage.kind === 'bot-profile-config' && entry.storage.key === 'WA_PRIMARY_TRANSPORT_PROVIDER'
+      entry.storage.kind === 'runtime-binding-config' && entry.storage.key === 'WA_PRIMARY_TRANSPORT_PROVIDER'
     );
 
     expect(control).toMatchObject({

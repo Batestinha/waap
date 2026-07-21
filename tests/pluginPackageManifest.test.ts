@@ -154,21 +154,21 @@ describe('plugin package manifest', () => {
 
   it('validates plugin database declarations', () => {
     expect(pluginPackageManifestSchema.parse(packageManifest({
-      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/catalog' }]
+      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'account', migrations: 'migrations/catalog' }]
     }))).toMatchObject({
-      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/catalog' }]
+      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'account', migrations: 'migrations/catalog' }]
     });
     expect(() => pluginPackageManifestSchema.parse(packageManifest({
-      databases: [{ name: 'Catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/catalog' }]
+      databases: [{ name: 'Catalog', engine: 'sqlite', scope: 'account', migrations: 'migrations/catalog' }]
     }))).toThrow('Invalid database name');
     expect(() => pluginPackageManifestSchema.parse(packageManifest({
       databases: [
-        { name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/catalog' },
-        { name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/other' }
+        { name: 'catalog', engine: 'sqlite', scope: 'account', migrations: 'migrations/catalog' },
+        { name: 'catalog', engine: 'sqlite', scope: 'account', migrations: 'migrations/other' }
       ]
     }))).toThrow('Duplicate plugin database');
     expect(() => pluginPackageManifestSchema.parse(packageManifest({
-      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: '../migrations' }]
+      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'account', migrations: '../migrations' }]
     }))).toThrow();
   });
 

@@ -3,7 +3,7 @@ import { prisma } from '../../db/prisma';
 import { canActorTarget } from './roleHierarchy';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { IdentityAccessService } from './accessPlanes';
-import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 import type { MessageParams } from '../../i18n/types';
 
@@ -130,12 +130,12 @@ export class PolicyEngine {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
-    this.scopeResolver = new PluginScopeResolver(db, botProfileId, this.runtimeBindingId);
+    this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
+    this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async explain(input: {
@@ -163,7 +163,7 @@ export class PolicyEngine {
           where: { id: actorBase.id },
           include: {
             subowners: {
-              where: { botProfileId: this.botProfileId },
+              where: { whatsAppAccountId: this.whatsAppAccountId },
               take: 1
             },
             aliases: true
@@ -208,7 +208,7 @@ export class PolicyEngine {
             where: {
               identityId: actor.id,
               scopeId: input.scopeId,
-              scope: { botProfileId: this.botProfileId },
+              scope: { whatsAppAccountId: this.whatsAppAccountId },
               permissionId: permission.id,
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
             }
@@ -219,7 +219,7 @@ export class PolicyEngine {
             where: {
               identityId: actor.id,
               scopeId: input.scopeId,
-              scope: { botProfileId: this.botProfileId },
+              scope: { whatsAppAccountId: this.whatsAppAccountId },
               revokedAt: null,
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
             },
@@ -239,13 +239,13 @@ export class PolicyEngine {
             where: { id: targetBase.id },
             include: {
               subowners: {
-                where: { botProfileId: this.botProfileId },
+                where: { whatsAppAccountId: this.whatsAppAccountId },
                 take: 1
               },
               roleAssignments: {
                 where: {
                   scopeId: input.scopeId,
-                  scope: { botProfileId: this.botProfileId },
+                  scope: { whatsAppAccountId: this.whatsAppAccountId },
                   revokedAt: null,
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
                 },
@@ -296,7 +296,7 @@ export class PolicyEngine {
         pluginId,
         enabled: true,
         scopeId: { in: scopeIds },
-        scope: { botProfileId: this.botProfileId }
+        scope: { whatsAppAccountId: this.whatsAppAccountId }
       }
     });
   }

@@ -5,7 +5,8 @@ type WhatsAppSessionModel = PrismaClient['whatsAppSession'];
 
 export interface WhatsAppAccountRef {
   id: string;
-  wid: string;
+  wid: string | null;
+  displayName: string | null;
 }
 
 export async function ensureWhatsAppAccountForWid(
@@ -28,7 +29,7 @@ export async function ensureWhatsAppAccountForWid(
       displayName: displayName?.trim() || cleanWid
     },
     update: displayName?.trim() ? { displayName: displayName.trim() } : {},
-    select: { id: true, wid: true }
+    select: { id: true, wid: true, displayName: true }
   });
 }
 
@@ -48,7 +49,7 @@ export async function attachWhatsAppSessionToAccount(
   await sessions.update({
     where: { id: input.sessionId },
     data: {
-      wid: account.wid,
+      wid: account.wid ?? input.wid,
       account: { connect: { id: account.id } }
     }
   });

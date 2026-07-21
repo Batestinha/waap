@@ -13,7 +13,7 @@ import { UserLabelService, formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { ContactCacheService } from '../authz/contactCache';
 import { IdentityRepository } from '../owners/identityRepository';
-import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
 export const ACCESS_PLANES = ['bot_admin', 'group_admin', 'group_member'] as const;
@@ -95,10 +95,10 @@ export class AccountManager {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
-    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
+    this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.contacts = new ContactCacheService(db);
     this.knownAccounts = new KnownAccountService(db, this.access, this.contacts);
     this.userLabels = new UserLabelService(db);
@@ -161,7 +161,7 @@ export class AccountManager {
           where: { id: identityBase.id },
           include: {
             subowners: {
-              where: { botProfileId: this.botProfileId },
+              where: { whatsAppAccountId: this.whatsAppAccountId },
               take: 1
             },
             aliases: { select: { wid: true } },
@@ -171,12 +171,12 @@ export class AccountManager {
               orderBy: [{ active: 'desc' }, { lastSeenAt: 'desc' }]
             },
             roleAssignments: {
-              where: { scope: { botProfileId: this.botProfileId } },
+              where: { scope: { whatsAppAccountId: this.whatsAppAccountId } },
               include: { role: true, scope: true },
               orderBy: { createdAt: 'desc' }
             },
             permissionOverrides: {
-              where: { scope: { botProfileId: this.botProfileId } },
+              where: { scope: { whatsAppAccountId: this.whatsAppAccountId } },
               include: { permission: true, scope: true },
               orderBy: { createdAt: 'desc' }
             }
@@ -194,7 +194,7 @@ export class AccountManager {
       where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: candidateWids } }
     });
     if (owner) {
-      lines.push(`active bot_admin via owner botProfile=${owner.id}`);
+      lines.push(`active bot_admin via owner whatsAppAccount=${owner.id}`);
     }
     const subowner = identity.subowners[0];
     if (subowner) {
@@ -480,7 +480,7 @@ export class AccountManager {
           select: { wid: true }
         }),
         this.db.subowner.findMany({
-          where: { botProfileId: this.botProfileId, status: 'ACTIVE' },
+          where: { whatsAppAccountId: this.whatsAppAccountId, status: 'ACTIVE' },
           include: { identity: true }
         }),
         this.db.identityAccessRecord.findMany({
@@ -510,7 +510,7 @@ export class AccountManager {
       this.db.permissionOverride.findMany({
         where: {
                   effect: PermissionEffect.ALLOW,
-                  scope: { botProfileId: this.botProfileId },
+                  scope: { whatsAppAccountId: this.whatsAppAccountId },
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
           permission: {
             OR: GROUP_ADMIN_PERMISSION_PREFIXES.map((prefix) => ({ action: { startsWith: prefix } }))
@@ -548,7 +548,7 @@ export class AccountManager {
               permissionOverrides: {
                 some: {
                   effect: PermissionEffect.ALLOW,
-                  scope: { botProfileId: this.botProfileId },
+                  scope: { whatsAppAccountId: this.whatsAppAccountId },
                   ...(scopeId ? { scopeId } : {}),
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
                   permission: {
@@ -569,7 +569,7 @@ export class AccountManager {
         select: { wid: true }
       }),
       this.db.subowner.findMany({
-        where: { botProfileId: this.botProfileId, status: 'ACTIVE' },
+        where: { whatsAppAccountId: this.whatsAppAccountId, status: 'ACTIVE' },
         include: { identity: true }
       })
     ]);
@@ -634,7 +634,7 @@ export class AccountManager {
         where: {
           identityId,
           revokedAt: null,
-          scope: { botProfileId: this.botProfileId },
+          scope: { whatsAppAccountId: this.whatsAppAccountId },
           OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
         },
         include: {
@@ -676,7 +676,7 @@ export class AccountManager {
 
   private async replaceManualAccess(identityId: string, plane: KnownAccessPlane): Promise<void> {
     await this.clearGovernanceForIdentity(identityId);
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.db.identityAccessRecord.create({
       data: {
         identityId,
@@ -704,14 +704,14 @@ export class AccountManager {
         where: {
           identityId,
           revokedAt: null,
-          scope: { botProfileId: this.botProfileId }
+          scope: { whatsAppAccountId: this.whatsAppAccountId }
         },
         data: { revokedAt: now }
       }),
       this.db.permissionOverride.deleteMany({
         where: {
           identityId,
-          scope: { botProfileId: this.botProfileId }
+          scope: { whatsAppAccountId: this.whatsAppAccountId }
         }
       })
     ]);

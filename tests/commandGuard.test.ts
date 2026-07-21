@@ -185,7 +185,7 @@ describe('CommandGuard community scope authorization', () => {
                 communityScopeId: 'community-scope',
                 communityScope: {
                   id: 'community-scope',
-                  botProfileId: 'test-bot'
+                  whatsAppAccountId: 'test-bot'
                 }
               }
             };
@@ -616,7 +616,7 @@ function permissionDb(input: {
     whatsAppSession: {
       findFirst: vi.fn(async () => null)
     },
-    botProfile: {
+    whatsAppAccount: {
       findFirst: vi.fn(async () => null)
     },
     roleAssignment: {
@@ -714,7 +714,7 @@ interface PrivateManagedAccessRecord {
 
 interface PrivateManagedGroup {
   id: string;
-  botProfileId: string;
+  whatsAppAccountId: string;
   chatId: string;
   displayName: string;
   enrollmentStatus: EnrollmentStatus;
@@ -731,11 +731,11 @@ function privateManagedDb(input: {
   const testIdentity = identity({ id: 'identity-user', wid: 'user@c.us' });
   const groupsById = new Map(input.groups.map((group) => [group.id, group]));
   const groupsByChatId = new Map(input.groups.map((group) => [group.chatId, group]));
-  const scopes = new Map<string, { id: string; parentScopeId: string | null; botProfileId: string }>();
-  scopes.set('scope-global', { id: 'scope-global', parentScopeId: null, botProfileId: 'test-bot' });
+  const scopes = new Map<string, { id: string; parentScopeId: string | null; whatsAppAccountId: string }>();
+  scopes.set('scope-global', { id: 'scope-global', parentScopeId: null, whatsAppAccountId: 'test-bot' });
   for (const group of input.groups) {
     for (const scope of group.scopes) {
-      scopes.set(scope.scopeId, { id: scope.scopeId, parentScopeId: null, botProfileId: 'test-bot' });
+      scopes.set(scope.scopeId, { id: scope.scopeId, parentScopeId: null, whatsAppAccountId: 'test-bot' });
     }
   }
 
@@ -778,7 +778,7 @@ function privateManagedDb(input: {
     whatsAppSession: {
       findFirst: vi.fn(async () => null)
     },
-    botProfile: {
+    whatsAppAccount: {
       findFirst: vi.fn(async () => null)
     },
     roleAssignment: {
@@ -852,7 +852,7 @@ function accessRecordMatches(
     if (!group) {
       return false;
     }
-    if (where.group.is.runtimeBindingId && group.botProfileId !== where.group.is.runtimeBindingId) {
+    if (where.group.is.runtimeBindingId && group.whatsAppAccountId !== where.group.is.runtimeBindingId) {
       return false;
     }
     if ('id' in where.group.is && where.group.is.id && group.id !== where.group.is.id) {
@@ -901,7 +901,7 @@ function managedGroup(input: {
 }): PrivateManagedGroup {
   return {
     id: input.id,
-    botProfileId: 'test-bot',
+    whatsAppAccountId: 'test-bot',
     chatId: input.chatId,
     displayName: input.displayName,
     enrollmentStatus: EnrollmentStatus.ENROLLED,

@@ -8,11 +8,11 @@ import { createDefaultOperatorConsoleModules } from '../src/platform/operatorCon
 import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/moduleRegistry';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 import { OperatorConsoleOperationsService, runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/operationsService';
-import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/profileService';
+import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
 import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
-import { whatsappSessionLocalAuthPath, loadProfileSettings, normalizeCreateProfileInput } from '../src/platform/operatorConsole/envFile';
+import { whatsappSessionLocalAuthPath, loadAccountRuntimeSettings, normalizeCreateAccountRuntimeInput } from '../src/platform/operatorConsole/envFile';
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
@@ -93,7 +93,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never
     });
 
@@ -142,7 +142,6 @@ describe('operator console', () => {
       'container-runtime',
       'groups',
       'whatsapp-sessions',
-      'bot-profiles',
       'whatsapp-web',
       'scopes',
       'runtime-policy',
@@ -247,22 +246,14 @@ describe('operator console', () => {
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-sessions')).toMatchObject({
       title: 'WhatsApp Accounts',
-      apiPath: '/api/v1/profiles',
-      renderer: 'whatsAppSessionsProfiles',
+      apiPath: '/api/v1/accounts',
+      renderer: 'whatsAppAccountsRuntimes',
       rendererOptions: { mode: 'sessions' },
       path: '/whatsapp/sessions',
       navGroup: { label: 'WhatsApp' },
       refreshIntervalMs: 5000
     });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'bot-profiles')).toMatchObject({
-      title: 'Bot Presets',
-      apiPath: '/api/v1/profiles',
-      renderer: 'whatsAppSessionsProfiles',
-      rendererOptions: { mode: 'profiles' },
-      path: '/bot/profiles',
-      navGroup: { label: 'Bot' },
-      refreshIntervalMs: 5000
-    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'accounts')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'groups')).toMatchObject({
       title: 'Groups & Communities',
       apiPath: '/api/v1/groups/tree',
@@ -281,7 +272,7 @@ describe('operator console', () => {
       renderer: 'developerActions',
       navSection: { label: 'Developer Tools' }
     });
-    expect(manifest.modules.find((module) => module.id === 'whatsapp-sessions-profiles')?.actions).not.toEqual(expect.arrayContaining([
+    expect(manifest.modules.find((module) => module.id === 'whatsapp-accounts-runtimes')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
       expect.objectContaining({ id: 'whatsapp.session.unpair' })
     ]));
@@ -345,7 +336,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
       controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
     });
@@ -357,7 +348,7 @@ describe('operator console', () => {
     expect(response.json()).toMatchObject({
       product: { name: 'WA Bot Operator Console' },
       modules: expect.arrayContaining([
-        expect.objectContaining({ id: 'whatsapp-sessions-profiles' })
+        expect.objectContaining({ id: 'whatsapp-accounts-runtimes' })
       ])
     });
     expect(response.json().modules.map((module: { id: string }) => module.id)).toEqual(expect.arrayContaining([
@@ -382,7 +373,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
       controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
     });
@@ -441,7 +432,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
       controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never),
       pluginPages: { moduleManifests: vi.fn(async () => [pluginModule]) }
@@ -480,23 +471,23 @@ describe('operator console', () => {
         metrics: [],
         database: { ok: true, connected: true, migrated: true },
         bots: { total: 0, running: 0, linked: 0, whatsappRuntimeEnabled: 0 },
-        profiles: { total: 0, running: 0, whatsappRuntimeEnabled: 0 },
+        runtimes: { total: 0, running: 0, whatsappRuntimeEnabled: 0 },
         groups: { total: 3, byEnrollmentStatus: {}, byManagementMode: {} },
         plugins: { installed: 2, installationRows: 5, enabledInstances: 4, trust: {} },
         outbox: { byStatus: {} },
         recentAuditCount: 7
       }))
     };
-    const profiles = {
+    const accountRuntimes = {
       launcherState: vi.fn(async () => ({
         sessions: [
           { whatsAppSessionId: 'account-a', whatsAppSessionWid: '111@c.us' },
           { whatsAppSessionId: 'account-b', whatsAppSessionWid: null }
         ],
-        profiles: [
-          { whatsAppSessionId: 'account-a', bot: { running: true }, settings: { enableWhatsappRuntime: true } },
-          { whatsAppSessionId: 'account-a', bot: { running: true }, settings: { enableWhatsappRuntime: true } },
-          { whatsAppSessionId: 'account-b', bot: { running: false }, settings: { enableWhatsappRuntime: false } }
+        runtimes: [
+          { whatsAppAccountId: 'account-a', whatsAppSessionId: 'account-a', bot: { running: true }, settings: { enableWhatsappRuntime: true } },
+          { whatsAppAccountId: 'account-a', whatsAppSessionId: 'account-a', bot: { running: true }, settings: { enableWhatsappRuntime: true } },
+          { whatsAppAccountId: 'account-b', whatsAppSessionId: 'account-b', bot: { running: false }, settings: { enableWhatsappRuntime: false } }
         ]
       }))
     };
@@ -504,7 +495,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: profiles as never,
+      accountRuntimes: accountRuntimes as never,
       operations: operations as never
     });
 
@@ -518,19 +509,19 @@ describe('operator console', () => {
         running: 1,
         linked: 1
       },
-      profiles: {
+      runtimes: {
         total: 3,
         running: 2
       },
       metrics: [
-        { id: 'bots-running', label: 'Bots Running', value: 1, detail: '2 WhatsApp accounts, 3 bots' },
+        { id: 'bots-running', label: 'Bots Running', value: 1, detail: '2 WhatsApp accounts, 3 runtimes' },
         { id: 'groups', label: 'Groups', value: 3 },
         { id: 'installed-plugins', label: 'Installed Plugins', value: 2, detail: '4 enabled scope instances, 5 install rows' },
         { id: 'recent-audit', label: 'Recent Audit', value: 7 }
       ]
     });
     expect(operations.overview).toHaveBeenCalledOnce();
-    expect(profiles.launcherState).toHaveBeenCalledOnce();
+    expect(accountRuntimes.launcherState).toHaveBeenCalledOnce();
   });
 
   it('serves the built React shell for login and app routes', async () => {
@@ -544,7 +535,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never
     });
 
@@ -571,7 +562,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
       controlCatalog: new ControlCatalogService(config, controlCatalogDb({ installedPluginIds: ['official.community-events'] }) as never)
     });
@@ -686,7 +677,7 @@ describe('operator console', () => {
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({
           id: where.id,
           whatsAppSessionId: 'session-1',
-          botProfileId: 'bot-1',
+          whatsAppAccountId: 'bot-1',
           envFile: '.env.bot-1',
           appPort: 3000,
           appBaseUrl: 'http://localhost:3000'
@@ -739,7 +730,7 @@ describe('operator console', () => {
         findUnique: vi.fn(async () => ({
           id: 'runtime-1',
           whatsAppSessionId: 'session-1',
-          botProfileId: 'bot-profile-1',
+          whatsAppAccountId: 'account-1',
           envFile: null,
           appPort: null,
           appBaseUrl: null
@@ -863,7 +854,7 @@ describe('operator console', () => {
       ],
       volumes: []
     };
-    const profiles = {
+    const accountRuntimes = {
       containerRuntimeState: vi.fn(async () => runtimeState)
     };
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
@@ -871,7 +862,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: profiles as never,
+      accountRuntimes: accountRuntimes as never,
       operations: {} as never
     });
 
@@ -890,7 +881,7 @@ describe('operator console', () => {
         expect.objectContaining({ service: 'worker', actions: [] })
       ]
     });
-    expect(profiles.containerRuntimeState).toHaveBeenCalledOnce();
+    expect(accountRuntimes.containerRuntimeState).toHaveBeenCalledOnce();
   });
 
   it('serves Tailscale access state and connect actions through the module route', async () => {
@@ -909,7 +900,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
       tailscale: tailscale as never
     });
@@ -937,10 +928,10 @@ describe('operator console', () => {
       repoRoot,
       env: consoleEnv()
     });
-    const profiles = {
+    const accountRuntimes = {
       whatsappConnectionStatus: vi.fn(async (envFile = '.env') => ({
         envFile,
-        botProfileId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
+        whatsAppAccountId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
         appBaseUrl: 'http://bot:3000',
         runtimeStatus: {
           ok: true,
@@ -948,7 +939,7 @@ describe('operator console', () => {
           transport: hybridFeatureTransportStatus(),
           whatsAppSessionId: 'wa-account',
           runtimeBindingId: envFile === '.env.bot-a' ? 'binding-a' : 'binding-local',
-          botProfileId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
+          whatsAppAccountId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
           whatsappEnabled: true,
           whatsappReady: false,
           state: 'starting',
@@ -968,14 +959,14 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: profiles as never,
+      accountRuntimes: accountRuntimes as never,
       operations: {} as never
     });
 
     const headers = await authenticatedHeaders(server);
     const [response, instanceResponse] = await Promise.all([
       server.inject({ method: 'GET', url: '/api/v1/whatsapp-sessions/connection', headers }),
-      server.inject({ method: 'GET', url: '/api/v1/profiles/.env.bot-a/whatsapp-connection', headers })
+      server.inject({ method: 'GET', url: '/api/v1/runtimes/.env.bot-a/whatsapp-connection', headers })
     ]);
     await server.close();
 
@@ -999,21 +990,21 @@ describe('operator console', () => {
     });
     expect(instanceResponse.json()).toMatchObject({
       envFile: '.env.bot-a',
-      botProfileId: 'bot-a',
-      runtimeStatus: { botProfileId: 'bot-a' }
+      whatsAppAccountId: 'bot-a',
+      runtimeStatus: { whatsAppAccountId: 'bot-a' }
     });
-    expect(profiles.whatsappConnectionStatus).toHaveBeenCalledWith();
-    expect(profiles.whatsappConnectionStatus).toHaveBeenCalledWith('.env.bot-a');
+    expect(accountRuntimes.whatsappConnectionStatus).toHaveBeenCalledWith();
+    expect(accountRuntimes.whatsappConnectionStatus).toHaveBeenCalledWith('.env.bot-a');
   });
 
-  it('requests transport pairing codes through the selected profile runtime bridge', async () => {
+  it('requests transport pairing codes through the selected runtime bridge', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: consoleEnv()
     });
-    const profiles = {
-      profileState: vi.fn(async (envFile: string) => ({
+    const accountRuntimes = {
+      runtimeState: vi.fn(async (envFile: string) => ({
         envFile,
         runtimeBindingId: 'binding-a'
       }))
@@ -1025,7 +1016,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: profiles as never,
+      accountRuntimes: accountRuntimes as never,
       operations: operations as never
     });
 
@@ -1033,19 +1024,19 @@ describe('operator console', () => {
     const [whatsmeowResponse, webResponse, qrResponse] = await Promise.all([
       server.inject({
         method: 'POST',
-        url: '/api/v1/profiles/.env.bot-a/transport/whatsmeow/pairing-code',
+        url: '/api/v1/runtimes/.env.bot-a/transport/whatsmeow/pairing-code',
         headers,
         payload: { phoneNumber: '+351 999 000 111' }
       }),
       server.inject({
         method: 'POST',
-        url: '/api/v1/profiles/.env.bot-a/transport/web/pairing-code',
+        url: '/api/v1/runtimes/.env.bot-a/transport/web/pairing-code',
         headers,
         payload: { phoneNumber: '+351 999 000 222' }
       }),
       server.inject({
         method: 'POST',
-        url: '/api/v1/profiles/.env.bot-a/transport/web/qr',
+        url: '/api/v1/runtimes/.env.bot-a/transport/web/qr',
         headers
       })
     ]);
@@ -1088,7 +1079,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: {} as never,
+      accountRuntimes: {} as never,
       operations: operations as never
     });
 
@@ -1117,7 +1108,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never
     });
 
@@ -1149,29 +1140,26 @@ describe('operator console', () => {
   it('renders session-owned WhatsApp linking and session forget controls', () => {
     const app = operatorClientSource();
 
-    expect(app).toContain('ProfilesPage');
-    expect(app).toContain("usePageData<LauncherState>('/api/v1/profiles'");
+    expect(app).toContain('WhatsAppAccountsPage');
+    expect(app).toContain("usePageData<LauncherState>('/api/v1/accounts'");
     expect(app).toContain('/api/v1/whatsapp-sessions/link');
     expect(app).toContain('/pairing-code');
     expect(app).toContain("method: 'DELETE'");
     expect(app).toContain('Link WhatsApp Account');
-    expect(app).toContain('Create Bot Preset');
-    expect(app).toContain('/api/v1/profiles/templates');
-    expect(app).toContain('Bot Presets');
+    expect(app).toContain('Create runtime');
+    expect(app).not.toContain('/api/v1/runtimes/templates');
     expect(app).toContain('WorkbenchLayout');
     expect(app).toContain('EntityWorkspace');
-    expect(app).toContain('function BotProfileWorkspace');
     expect(app).toContain('function SessionWorkspace');
-    expect(app).not.toContain('function BotProfileDrawer');
+    expect(app).not.toContain('function WhatsAppAccountDrawer');
     expect(app).not.toContain('function AccountDrawer');
     expect(app).toContain('function useOptionalPageData');
     expect(app).toContain('lastPathRef');
     expect(app).toContain('loading || pathChanged');
     expect(app).toContain('setData(null);');
     expect(app).not.toContain("path ?? '/api/v1/health'");
-    expect(app).toContain('Bot Presets');
     expect(app).toContain('Bot Container');
-    expect(app).toContain('SelectedProfileLinkPanel');
+    expect(app).toContain('SelectedRuntimeLinkPanel');
     expect(app).toContain('Primary transport degraded');
     expect(app).toContain('Transport mode');
     expect(app).toContain('PrimaryWhatsAppLinkPanel');
@@ -1186,20 +1174,9 @@ describe('operator console', () => {
     expect(app).not.toContain('PairingCodeRequestPanel');
     expect(app).not.toContain("label: 'Bot Settings'");
     expect(app).toContain('Start bot');
-    expect(app).toContain("/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/${action}");
+    expect(app).toContain("/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}/${action}");
     expect(app).toContain("void requestRuntimeAction('start')");
-    expect(app).toContain('Attached Bots');
-    expect(app).toContain('Available WhatsApp Accounts');
-    expect(app).toContain('Save preset config');
-    expect(app).toContain('Attach Bot');
-    expect(app).toContain('/api/v1/profiles/templates/${encodeURIComponent(props.detail.profile.botProfileId)}/config');
-    expect(app).toContain('stopRunningRuntime: profile.bot.running');
-    expect(app).toContain('Create Bot Preset');
-    expect(app).toContain('Attach existing WhatsApp accounts');
-    expect(app).toContain('Unbind and delete preset');
-    expect(app).toContain('Unbind bots and delete preset');
-    expect(app).toContain('Attach Preset');
-    expect(app).toContain('Bot preset');
+    expect(app).toContain('/api/v1/runtimes');
     expect(app).toContain('WhatsApp Link');
     expect(app).toContain('Bot name');
     expect(app).toContain('ActiveLinkingPanel');
@@ -1251,16 +1228,16 @@ describe('operator console', () => {
     expect(app).not.toContain('public/operator-console/app.js');
   });
 
-  it('defaults bot profiles to manual operator-console boot start', () => {
-    const settings = loadProfileSettings({}, path.join(makeTempDir(), '.env.missing'));
-    const input = normalizeCreateProfileInput({
+  it('defaults accounts to manual operator-console boot start', () => {
+    const settings = loadAccountRuntimeSettings({}, path.join(makeTempDir(), '.env.missing'));
+    const input = normalizeCreateAccountRuntimeInput({
       whatsAppSessionId: 'account-a',
-      botProfileId: 'bot-a',
+      whatsAppAccountId: 'bot-a',
       appPort: 3210,
       settings: {}
     });
-    const explicit = normalizeCreateProfileInput({
-      botProfileId: 'bot-b',
+    const explicit = normalizeCreateAccountRuntimeInput({
+      whatsAppAccountId: 'bot-b',
       appPort: 3211,
       settings: { startOnOperatorConsoleBoot: true }
     });
@@ -1457,7 +1434,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: new OperatorConsoleProfileService(config, { setBootServiceEnabled, db: db as never }),
+      accountRuntimes: new OperatorConsoleAccountRuntimeService(config, { setBootServiceEnabled, db: db as never }),
       operations: {} as never
     });
 
@@ -1507,7 +1484,7 @@ describe('operator console', () => {
     expect(db.rows.get('operatorConsole.startOnBoot')?.valueJson).toBe(true);
   });
 
-  it('restores profile env files with live shared runtime infra instead of example placeholders', async () => {
+  it('restores runtime env files with live shared runtime infra instead of example placeholders', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env.docker.example'), [
       'DATABASE_URL=postgresql://wa_bot:wa_bot@wabp-whatsapp-bot-platform-postgres:5432/wa_bot?schema=public',
@@ -1536,7 +1513,7 @@ describe('operator console', () => {
         findMany: vi.fn(async () => [{
           id: 'binding-a',
           envFile: '.env.bot-a',
-          botProfileId: 'profile-a',
+          whatsAppAccountId: 'profile-a',
           whatsAppSessionId: 'session-a',
           appPort: 3200,
           appBaseUrl: 'http://host.docker.internal:3200',
@@ -1547,13 +1524,13 @@ describe('operator console', () => {
           }
         }])
       },
-      botProfileConfig: {
+      runtimeBindingConfig: {
         findUnique: vi.fn(async () => null)
       }
     };
-    const profiles = new OperatorConsoleProfileService(config, { db: db as never });
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, { db: db as never });
 
-    await expect(profiles.restoreMissingRuntimeBindingEnvFiles()).resolves.toBe(1);
+    await expect(accountRuntimes.restoreMissingRuntimeBindingEnvFiles()).resolves.toBe(1);
 
     const envText = readFileSync(path.join(repoRoot, '.env.bot-a'), 'utf8');
     expect(envText).toContain('PIWIGO_WABP_CONFIG_DIR=/srv/piwigo/piwigo-data/piwigo/local/config');
@@ -1641,7 +1618,7 @@ describe('operator console', () => {
     const sourcePath = path.join(repoRoot, 'language-packs', 'pt-PT');
     const db = migratedLanguageDb({
       installedPacks: [{
-        botProfileId: 'docker-local',
+        whatsAppAccountId: 'docker-local',
         scopeKind: 'GLOBAL',
         scopeId: 'global',
         packId: 'community.pt-pt',
@@ -1653,7 +1630,7 @@ describe('operator console', () => {
         updatedAt: new Date('2026-06-21T09:00:00.000Z')
       }]
     });
-    const operations = new OperatorConsoleOperationsService(db as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }), repoRoot);
+    const operations = new OperatorConsoleOperationsService(db as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' }), repoRoot);
 
     await expect(operations.languagePackControlPanel({ runtimeBindingId: 'docker-local' })).resolves.toMatchObject({
       defaultLocale: 'en',
@@ -1677,7 +1654,7 @@ describe('operator console', () => {
 
   it('serves official events calendar subscriptions through scoped tokens', async () => {
     const repoRoot = makeTempDir();
-    const calendarPath = path.join(repoRoot, 'bot-profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
+    const calendarPath = path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
     mkdirSync(path.dirname(calendarPath), { recursive: true });
     writeFileSync(calendarPath, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'utf8');
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({
@@ -1721,7 +1698,7 @@ describe('operator console', () => {
         findUnique: vi.fn(async () => ({
           id: 'runtime-1',
           whatsAppSessionId: 'session-1',
-          botProfileId: 'bot-profile-1',
+          whatsAppAccountId: 'account-1',
           envFile: null
         }))
       },
@@ -1735,7 +1712,7 @@ describe('operator console', () => {
     const operations = new OperatorConsoleOperationsService(
       db as never,
       appConfig({
-        BOT_PROFILE_ID: 'operator-console',
+        WHATSAPP_ACCOUNT_ID: 'operator-console',
         PLUGIN_DATABASE_DIR: repoRoot
       }),
       repoRoot,
@@ -1759,7 +1736,7 @@ describe('operator console', () => {
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-empty', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
-    expect(readFileSync(path.join(repoRoot, 'bot-profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-empty', 'events.ics'), 'utf8'))
+    expect(readFileSync(path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-empty', 'events.ics'), 'utf8'))
       .toContain('END:VCALENDAR');
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
       .rejects.toMatchObject({ statusCode: 403 });
@@ -1791,7 +1768,7 @@ describe('operator console', () => {
     expect(publishBody.get('ics_body')).toContain('BEGIN:VCALENDAR');
     expect(PluginStoreService.prototype.createPluginManager).toHaveBeenCalledWith(expect.objectContaining({
       runtimeBindingId: 'runtime-1',
-      botProfileId: 'bot-profile-1'
+      whatsAppAccountId: 'account-1'
     }));
     expect(manager.configure).toHaveBeenCalledWith('official.community-events', 'scope-1', expect.objectContaining({
       calendars: [expect.objectContaining({
@@ -1907,7 +1884,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never,
       tailscale: tailscale as never
     });
@@ -2043,7 +2020,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
     });
 
@@ -2077,7 +2054,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const operations = new OperatorConsoleOperationsService(
       migratedLanguageDb() as never,
-      appConfig({ BOT_PROFILE_ID: 'docker-local' }),
+      appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' }),
       repoRoot
     );
 
@@ -2117,7 +2094,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const operations = new OperatorConsoleOperationsService(
       migratedLanguageDb() as never,
-      appConfig({ BOT_PROFILE_ID: 'docker-local' }),
+      appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' }),
       repoRoot
     );
 
@@ -2150,7 +2127,7 @@ describe('operator console', () => {
     expect(app).toContain('props.page.controlFilter');
     expect(app).not.toContain("page.id === 'platform-remote-access'");
     expect(app).not.toContain("page.id === 'platform-language'");
-    expect(app).not.toContain("page.id === 'bot-profiles'");
+    expect(app).not.toContain("page.id === 'accounts'");
     expect(app).not.toContain('CONTROL_PAGE_FILTERS');
   });
 
@@ -2191,7 +2168,7 @@ describe('operator console', () => {
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
     const builderRegistry = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/operatorControlBuilderRegistry.tsx'), 'utf8');
     const operationsService = readFileSync(path.resolve('src/platform/operatorConsole/operationsService.ts'), 'utf8');
-    const botRuntimeMain = readFileSync(path.resolve('src/runtime/botProfile/main.ts'), 'utf8');
+    const botRuntimeMain = readFileSync(path.resolve('src/runtime/accountRuntime/main.ts'), 'utf8');
     const agents = readFileSync(path.resolve('AGENTS.md'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
@@ -2414,7 +2391,6 @@ describe('operator console', () => {
     expect(paths).toContain('page.path.startsWith');
     expect(modules).toContain("platformSettings: { id: 'platform-settings', label: 'Runtime'");
     expect(modules).toContain("path: '/whatsapp/sessions'");
-    expect(modules).toContain("path: '/bot/profiles'");
     expect(modules).toContain("path: '/bot/plugins/sideload'");
     expect(topContextBar).not.toContain('<Tag');
     expect(topContextBar).not.toContain('props.manifest.remote.mode');
@@ -2607,7 +2583,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
     });
 
@@ -2696,7 +2672,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never
     });
 
@@ -2720,7 +2696,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
     });
 
@@ -2749,7 +2725,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
     });
 
@@ -2784,7 +2760,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
     });
     const headers = await authenticatedHeaders(server);
@@ -2836,171 +2812,6 @@ describe('operator console', () => {
     });
   });
 
-  it('routes reusable profile template creation through the profile service', async () => {
-    const repoRoot = makeTempDir();
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: consoleEnv()
-    });
-    const profiles = {
-      createProfileTemplate: vi.fn(async () => undefined),
-      launcherState: vi.fn(async () => ({
-        selectedEnvFile: '.env',
-        profiles: [],
-        sessions: [],
-        profileTemplates: [{ botProfileId: 'support', botProfileDisplayName: 'Support', bindingCount: 0 }],
-        launcher: {
-          host: '127.0.0.1',
-          port: 3100,
-          publicOrigin: 'http://localhost:3100',
-          remoteEnabled: true,
-          requireAuth: true,
-          logs: ''
-        }
-      }))
-    };
-    const server = createOperatorConsoleServer({
-      config,
-      auth: new OperatorConsoleAuth(config),
-      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: profiles as never,
-      operations: {} as never
-    });
-
-    const response = await server.inject({
-      method: 'POST',
-      url: '/api/v1/profiles/templates',
-      headers: await authenticatedHeaders(server),
-      payload: { botProfileId: 'support', botProfileDisplayName: 'Support' }
-    });
-    await server.close();
-
-    expect(response.statusCode).toBe(200);
-    expect(profiles.createProfileTemplate).toHaveBeenCalledWith({
-      botProfileId: 'support',
-      botProfileDisplayName: 'Support'
-    });
-    expect(response.json().profileTemplates).toEqual([
-      { botProfileId: 'support', botProfileDisplayName: 'Support', bindingCount: 0 }
-    ]);
-  });
-
-  it('routes reusable profile detail and config editing through the profile service', async () => {
-    const repoRoot = makeTempDir();
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: consoleEnv()
-    });
-    const detail = {
-      profile: { botProfileId: 'support', botProfileDisplayName: 'Support', bindingCount: 1 },
-      config: {
-        botProfileDisplayName: 'Support',
-        settings: {
-          enableWhatsappRuntime: true,
-          startOnOperatorConsoleBoot: false,
-          waLinkMethod: 'qr',
-          waPairingPhoneNumber: '',
-          waPairingCodeShowNotification: true,
-          waPairingCodeIntervalMs: 180000
-        }
-      },
-      attachedProfiles: [],
-      availableSessions: []
-    };
-    const profiles = {
-      profileTemplateDetail: vi.fn(async () => detail),
-      saveProfileTemplateConfig: vi.fn(async () => ({ ...detail, config: { ...detail.config, botProfileDisplayName: 'Support Ops' } })),
-      launcherState: vi.fn(async () => ({
-        selectedEnvFile: '.env',
-        profiles: [],
-        sessions: [],
-        profileTemplates: [detail.profile],
-        launcher: {
-          host: '127.0.0.1',
-          port: 3100,
-          publicOrigin: 'http://localhost:3100',
-          remoteEnabled: true,
-          requireAuth: true,
-          logs: ''
-        }
-      }))
-    };
-    const server = createOperatorConsoleServer({
-      config,
-      auth: new OperatorConsoleAuth(config),
-      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: profiles as never,
-      operations: {} as never
-    });
-
-    const headers = await authenticatedHeaders(server);
-    const [getResponse, patchResponse] = await Promise.all([
-      server.inject({ method: 'GET', url: '/api/v1/profiles/templates/support', headers }),
-      server.inject({
-        method: 'PATCH',
-        url: '/api/v1/profiles/templates/support/config',
-        headers,
-        payload: {
-          botProfileDisplayName: 'Support Ops',
-          settings: { enableWhatsappRuntime: true, startOnOperatorConsoleBoot: true }
-        }
-      })
-    ]);
-    await server.close();
-
-    expect(getResponse.statusCode).toBe(200);
-    expect(patchResponse.statusCode).toBe(200);
-    expect(profiles.profileTemplateDetail).toHaveBeenCalledWith('support');
-    expect(profiles.saveProfileTemplateConfig).toHaveBeenCalledWith('support', {
-      botProfileDisplayName: 'Support Ops',
-      settings: { enableWhatsappRuntime: true, startOnOperatorConsoleBoot: true }
-    });
-    expect(patchResponse.json().config.botProfileDisplayName).toBe('Support Ops');
-  });
-
-  it('routes reusable profile template unbind and deletion through the profile service', async () => {
-    const repoRoot = makeTempDir();
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: consoleEnv()
-    });
-    const profiles = {
-      deleteProfileTemplate: vi.fn(async () => ({ botProfileId: 'support', deletedBindings: 2, deleted: true })),
-      launcherState: vi.fn(async () => ({
-        selectedEnvFile: '.env',
-        profiles: [],
-        sessions: [],
-        profileTemplates: [],
-        launcher: {
-          host: '127.0.0.1',
-          port: 3100,
-          publicOrigin: 'http://localhost:3100',
-          remoteEnabled: true,
-          requireAuth: true,
-          logs: ''
-        }
-      }))
-    };
-    const server = createOperatorConsoleServer({
-      config,
-      auth: new OperatorConsoleAuth(config),
-      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: profiles as never,
-      operations: {} as never
-    });
-
-    const response = await server.inject({
-      method: 'DELETE',
-      url: '/api/v1/profiles/templates/support',
-      headers: await authenticatedHeaders(server)
-    });
-    await server.close();
-
-    expect(response.statusCode).toBe(200);
-    expect(profiles.deleteProfileTemplate).toHaveBeenCalledWith('support');
-    expect(response.json().profileTemplates).toEqual([]);
-  });
-
   it('routes session-owned WhatsApp linking operations through the link service', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -3020,7 +2831,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: { launcherState: vi.fn() } as never,
+      accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
       whatsappLinks: whatsappLinks as never
     });
@@ -3061,10 +2872,10 @@ describe('operator console', () => {
       repoRoot,
       env: consoleEnv()
     });
-    const profiles = {
+    const accountRuntimes = {
       launcherState: vi.fn(async () => ({
         selectedEnvFile: '.env',
-        profiles: [{ envFile: '.env' }],
+        accountRuntimes: [{ envFile: '.env' }],
         launcher: {
           host: '127.0.0.1',
           port: 3100,
@@ -3076,8 +2887,8 @@ describe('operator console', () => {
       })),
       restartBot: vi.fn(async () => undefined),
       stopBot: vi.fn(async () => undefined),
-      deleteProfile: vi.fn(async (envFile: string) => ({ envFile, botProfileId: 'bot-a', deleted: true })),
-      profileState: vi.fn(async (envFile: string) => ({
+      deleteRuntime: vi.fn(async (envFile: string) => ({ envFile, whatsAppAccountId: 'bot-a', deleted: true })),
+      runtimeState: vi.fn(async (envFile: string) => ({
         envFile,
         bot: { running: false, managed: false }
       }))
@@ -3089,7 +2900,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      profiles: profiles as never,
+      accountRuntimes: accountRuntimes as never,
       operations: operations as never
     });
 
@@ -3101,19 +2912,19 @@ describe('operator console', () => {
     });
     const restartResponse = await server.inject({
       method: 'POST',
-      url: '/api/v1/profiles/.env.bot-a/restart',
+      url: '/api/v1/runtimes/.env.bot-a/restart',
       headers: await authenticatedHeaders(server),
       payload: {}
     });
     const deleteResponse = await server.inject({
       method: 'DELETE',
-      url: '/api/v1/profiles/.env.bot-a',
+      url: '/api/v1/runtimes/.env.bot-a',
       headers: await authenticatedHeaders(server),
       payload: { stopRunningRuntime: true }
     });
     const assignResponse = await server.inject({
       method: 'PATCH',
-      url: '/api/v1/profiles/.env.bot-a/account',
+      url: '/api/v1/runtimes/.env.bot-a/account',
       headers: await authenticatedHeaders(server),
       payload: { whatsAppSessionId: 'account-b', whatsAppSessionDisplayName: 'Support WA' }
     });
@@ -3124,20 +2935,20 @@ describe('operator console', () => {
       envFile: '.env.bot-a',
       bot: { running: false }
     });
-    expect(profiles.stopBot).toHaveBeenCalledWith('.env.bot-a');
-    expect(profiles.profileState).toHaveBeenCalledWith('.env.bot-a');
+    expect(accountRuntimes.stopBot).toHaveBeenCalledWith('.env.bot-a');
+    expect(accountRuntimes.runtimeState).toHaveBeenCalledWith('.env.bot-a');
     expect(restartResponse.statusCode).toBe(200);
-    expect(profiles.restartBot).toHaveBeenCalledWith('.env.bot-a');
+    expect(accountRuntimes.restartBot).toHaveBeenCalledWith('.env.bot-a');
     expect(deleteResponse.statusCode).toBe(200);
-    expect(deleteResponse.json()).toEqual({ envFile: '.env.bot-a', botProfileId: 'bot-a', deleted: true });
-    expect(profiles.deleteProfile).toHaveBeenCalledWith('.env.bot-a', { stopRunningRuntime: true });
+    expect(deleteResponse.json()).toEqual({ envFile: '.env.bot-a', whatsAppAccountId: 'bot-a', deleted: true });
+    expect(accountRuntimes.deleteRuntime).toHaveBeenCalledWith('.env.bot-a', { stopRunningRuntime: true });
     expect(assignResponse.statusCode).toBe(404);
     expect(operations.executeOperatorConsoleAction).not.toHaveBeenCalled();
   });
 
   it('reports command-to-console parity status', async () => {
     const db = runtimeBindingDb();
-    const inventory = await new OperatorConsoleOperationsService(db as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }) as never).commandInventory({
+    const inventory = await new OperatorConsoleOperationsService(db as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' }) as never).commandInventory({
       runtimeBindingId: 'docker-local'
     });
     const byCommand = new Map(inventory.map((command) => [command.command, command]));
@@ -3207,7 +3018,7 @@ describe('operator console', () => {
     const fetchMock = vi.fn(async (url: URL) => {
       const urlText = String(url);
       const payload = urlText.includes('/internal/runtime/status')
-        ? { ok: true, whatsAppSessionId: 'docker-local', runtimeBindingId: 'docker-local', botProfileId: 'docker-local' }
+        ? { ok: true, whatsAppSessionId: 'docker-local', runtimeBindingId: 'docker-local', whatsAppAccountId: 'docker-local' }
         : urlText.includes('/internal/admin/actions/group.attach')
           ? {
               ok: true,
@@ -3247,7 +3058,7 @@ describe('operator console', () => {
     const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
       WHATSAPP_SESSION_ID: 'docker-local',
       RUNTIME_BINDING_ID: 'docker-local',
-      BOT_PROFILE_ID: 'docker-local',
+      WHATSAPP_ACCOUNT_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
     } as never);
@@ -3312,7 +3123,7 @@ describe('operator console', () => {
   });
 
   it('returns live group detail warning payloads when both runtime and cached status fail', async () => {
-    const operations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env' }) as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }));
+    const operations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env' }) as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' }));
     const operationHooks = operations as unknown as {
       executeRuntimeBridgeAction: ReturnType<typeof vi.fn>;
       resolveGroupBinding: ReturnType<typeof vi.fn>;
@@ -3324,7 +3135,7 @@ describe('operator console', () => {
     operationHooks.resolveGroupBinding = vi.fn(async () => ({
       runtimeBindingId: 'docker-local',
       whatsAppSessionId: 'docker-local',
-      botProfileId: 'docker-local',
+      whatsAppAccountId: 'docker-local',
       envFile: '.env',
       label: 'docker-local'
     }));
@@ -3343,7 +3154,7 @@ describe('operator console', () => {
   });
 
   it('passes the inactive group tree query flag to the selected binding manager', async () => {
-    const operations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env' }) as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }));
+    const operations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env' }) as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' }));
     const communityTree = vi.fn(async () => ({
       ok: true,
       groups: [],
@@ -3360,7 +3171,7 @@ describe('operator console', () => {
     operationHooks.groupBindingOptions = vi.fn(async () => [{
       runtimeBindingId: 'docker-local',
       whatsAppSessionId: 'docker-local',
-      botProfileId: 'docker-local',
+      whatsAppAccountId: 'docker-local',
       envFile: '.env',
       label: 'docker-local'
     }]);
@@ -3468,10 +3279,10 @@ describe('operator console', () => {
     ]);
   });
 
-  it('routes runtime actions to the selected bot profile bridge', async () => {
+  it('routes runtime actions to the selected account bridge', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
-        ? { ok: true, whatsAppSessionId: 'account-a', runtimeBindingId: 'binding-a', botProfileId: 'bot-a' }
+        ? { ok: true, whatsAppSessionId: 'account-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'bot-a' }
         : { ok: true, actionId: 'group.discover', result: [{ chatId: '123@g.us', displayName: 'Group' }] }
     ), {
       status: 200,
@@ -3482,7 +3293,7 @@ describe('operator console', () => {
       ...runtimeBindingDb({
         runtimeBindingId: 'binding-a',
         whatsAppSessionId: 'account-a',
-        botProfileId: 'bot-a',
+        whatsAppAccountId: 'bot-a',
         envFile: '.env.bot-a'
       }),
       waIdentity: {
@@ -3495,7 +3306,7 @@ describe('operator console', () => {
     const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
       WHATSAPP_SESSION_ID: 'docker-local',
       RUNTIME_BINDING_ID: 'docker-local',
-      BOT_PROFILE_ID: 'docker-local',
+      WHATSAPP_ACCOUNT_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
     } as never, process.cwd(), {
@@ -3503,7 +3314,7 @@ describe('operator console', () => {
         envFile,
         whatsAppSessionId: 'account-a',
         runtimeBindingId: 'binding-a',
-        botProfileId: 'bot-a',
+        whatsAppAccountId: 'bot-a',
         appBaseUrl: 'http://host.docker.internal:3210',
         token: 'bot-a-token'
       })
@@ -3527,7 +3338,7 @@ describe('operator console', () => {
     const runtimeOperations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env.docker-local' }) as never, {
       WHATSAPP_SESSION_ID: 'docker-local',
       RUNTIME_BINDING_ID: 'docker-local',
-      BOT_PROFILE_ID: 'docker-local',
+      WHATSAPP_ACCOUNT_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
     } as never);
@@ -3552,7 +3363,7 @@ describe('operator console', () => {
     const runtimeOperations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env.docker-local' }) as never, {
       WHATSAPP_SESSION_ID: 'docker-local',
       RUNTIME_BINDING_ID: 'docker-local',
-      BOT_PROFILE_ID: 'docker-local',
+      WHATSAPP_ACCOUNT_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
     } as never);
@@ -3560,7 +3371,7 @@ describe('operator console', () => {
     await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { runtimeBindingId: 'docker-local' }))
       .rejects.toMatchObject({
         statusCode: 502,
-        message: expect.stringContaining('Start or restart the selected bot profile')
+        message: expect.stringContaining('Start or restart the selected account')
       });
     await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { runtimeBindingId: 'docker-local' }))
       .rejects.toMatchObject({
@@ -3665,7 +3476,7 @@ function migratedLanguageDb(input: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({
         id: where.id,
         whatsAppSessionId: where.id,
-        botProfileId: where.id,
+        whatsAppAccountId: where.id,
         envFile: `.env.${where.id}`
       }))
     },
@@ -3681,7 +3492,7 @@ function migratedLanguageDb(input: {
 function runtimeBindingDb(input: {
   runtimeBindingId?: string | undefined;
   whatsAppSessionId?: string | undefined;
-  botProfileId?: string | undefined;
+  whatsAppAccountId?: string | undefined;
   envFile?: string | null | undefined;
 } = {}) {
   const runtimeBindingId = input.runtimeBindingId ?? 'docker-local';
@@ -3691,7 +3502,7 @@ function runtimeBindingDb(input: {
         ? {
             id: runtimeBindingId,
             whatsAppSessionId: input.whatsAppSessionId ?? runtimeBindingId,
-            botProfileId: input.botProfileId ?? runtimeBindingId,
+            whatsAppAccountId: input.whatsAppAccountId ?? runtimeBindingId,
             envFile: input.envFile === undefined ? `.env.${runtimeBindingId}` : input.envFile
           }
         : null)
@@ -3734,16 +3545,16 @@ function hybridFeatureTransportStatus() {
 }
 
 function appConfig(input: {
-  BOT_PROFILE_ID: string;
+  WHATSAPP_ACCOUNT_ID: string;
   PLUGIN_DATABASE_DIR?: string | undefined;
   PIWIGO_GALLERY_DEFAULT_BASE_URL?: string | undefined;
   PIWIGO_GALLERY_DEFAULT_BOT_SECRET?: string | undefined;
   PIWIGO_GALLERY_ACCOUNT_PROFILE_URL?: string | undefined;
 }) {
   return {
-    WHATSAPP_SESSION_ID: input.BOT_PROFILE_ID,
-    RUNTIME_BINDING_ID: input.BOT_PROFILE_ID,
-    BOT_PROFILE_ID: input.BOT_PROFILE_ID,
+    WHATSAPP_SESSION_ID: input.WHATSAPP_ACCOUNT_ID,
+    RUNTIME_BINDING_ID: input.WHATSAPP_ACCOUNT_ID,
+    WHATSAPP_ACCOUNT_ID: input.WHATSAPP_ACCOUNT_ID,
     PLUGIN_DATABASE_DIR: input.PLUGIN_DATABASE_DIR ?? makeTempDir(),
     PIWIGO_GALLERY_DEFAULT_BASE_URL: input.PIWIGO_GALLERY_DEFAULT_BASE_URL ?? '',
     PIWIGO_GALLERY_DEFAULT_BOT_SECRET: input.PIWIGO_GALLERY_DEFAULT_BOT_SECRET ?? '',

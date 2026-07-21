@@ -464,11 +464,11 @@ type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate> & { 
 interface GroupBindingOption {
   runtimeBindingId: string;
   whatsAppSessionId: string;
-  botProfileId: string;
+  whatsAppAccountId: string;
   envFile?: string | undefined;
   label: string;
   whatsAppSessionDisplayName?: string | null | undefined;
-  botProfileDisplayName?: string | null | undefined;
+  whatsAppAccountDisplayName?: string | null | undefined;
   runtimeBindingDisplayName?: string | null | undefined;
 }
 
@@ -476,7 +476,7 @@ interface RuntimeBridgeActionTarget {
   envFile?: string | undefined;
   whatsAppSessionId: string;
   runtimeBindingId: string;
-  botProfileId: string;
+  whatsAppAccountId: string;
   appBaseUrl: string;
   token: string;
 }
@@ -484,7 +484,7 @@ interface RuntimeBridgeActionTarget {
 interface SelectedRuntimeContext {
   runtimeBindingId: string;
   whatsAppSessionId: string;
-  botProfileId: string;
+  whatsAppAccountId: string;
   envFile?: string | undefined;
 }
 
@@ -540,26 +540,26 @@ export class OperatorConsoleOperationsService {
     private readonly repoRoot: string = process.cwd(),
     private readonly deps: OperatorConsoleOperationsServiceDeps = {}
   ) {
-    this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
-    this.scopes = new ScopeManager(db, config.BOT_PROFILE_ID);
-    this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+    this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+    this.scopes = new ScopeManager(db, config.WHATSAPP_ACCOUNT_ID);
+    this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({
       db,
-      botProfileId: config.BOT_PROFILE_ID
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
     }));
-    this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
-    this.accountManager = new AccountManager(db, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+    this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+    this.accountManager = new AccountManager(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.audit = new AuditService(db);
-    this.ops = new OpsService(db, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+    this.ops = new OpsService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.pluginStore = new PluginStoreService(db, config);
     this.settings = new BotSettingsService(db);
-    this.chatArchive = new ChatArchiveService(db, config.BOT_PROFILE_ID, {
+    this.chatArchive = new ChatArchiveService(db, config.WHATSAPP_ACCOUNT_ID, {
       mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
       runtimeBindingId: config.RUNTIME_BINDING_ID
     });
-    this.chatArchiveAccess = new ChatArchiveAccessService(db, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+    this.chatArchiveAccess = new ChatArchiveAccessService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.chatArchiveExporter = new ChatArchiveExportService(this.chatArchive, this.chatArchiveAccess);
-    this.runtimeConfig = new RuntimeConfigService(db, config.BOT_PROFILE_ID);
+    this.runtimeConfig = new RuntimeConfigService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   }
 
   async databaseStatus(): Promise<OperatorConsoleDatabaseStatus> {
@@ -658,7 +658,7 @@ export class OperatorConsoleOperationsService {
         linked: 0,
         whatsappRuntimeEnabled: 0
       },
-      profiles: {
+      runtimes: {
         total: 0,
         running: 0,
         whatsappRuntimeEnabled: 0
@@ -1521,29 +1521,29 @@ export class OperatorConsoleOperationsService {
         return this.languagePacks(body);
       case 'language.validate': {
         const context = await this.runtimeContextFromBody(body);
-        return new I18nService({ db: this.db, botProfileId: context.botProfileId }).validateDirectory(actionSchemas.languageSource.parse(body).sourcePath);
+        return new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId }).validateDirectory(actionSchemas.languageSource.parse(body).sourcePath);
       }
       case 'language.install': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageInstall.parse(body);
-        return new I18nService({ db: this.db, botProfileId: context.botProfileId }).installFromDirectory(input.sourcePath, languageScope(input.scope));
+        return new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId }).installFromDirectory(input.sourcePath, languageScope(input.scope));
       }
       case 'language.enable': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageLocaleScope.parse(body);
-        const count = await new I18nService({ db: this.db, botProfileId: context.botProfileId }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
+        const count = await new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
         return { locale: input.locale, count, enabled: true };
       }
       case 'language.disable': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageLocaleScope.parse(body);
-        const count = await new I18nService({ db: this.db, botProfileId: context.botProfileId }).setPackLocaleEnabled(input.locale, false, languageScope(input.scope));
+        const count = await new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId }).setPackLocaleEnabled(input.locale, false, languageScope(input.scope));
         return { locale: input.locale, count, enabled: false };
       }
       case 'language.uninstall': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageLocaleScope.parse(body);
-        return new I18nService({ db: this.db, botProfileId: context.botProfileId }).uninstallLanguagePack({
+        return new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId }).uninstallLanguagePack({
           locale: input.locale,
           scope: languageScope(input.scope),
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
@@ -1552,21 +1552,21 @@ export class OperatorConsoleOperationsService {
       case 'language.set': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageSet.parse(body);
-        const i18n = new I18nService({ db: this.db, botProfileId: context.botProfileId });
+        const i18n = new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId });
         await i18n.loadInstalledLanguagePacks();
         await i18n.setLocalePreference(input.subjectKind, input.subjectId, input.locale);
         return { subjectKind: input.subjectKind, subjectId: input.subjectId, locale: input.locale };
       }
       case 'language.reload': {
         const context = await this.runtimeContextFromBody(body);
-        return new I18nService({ db: this.db, botProfileId: context.botProfileId }).reloadLanguagePacks({
+        return new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId }).reloadLanguagePacks({
           ...actionSchemas.languageReload.parse(body),
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
         });
       }
       case 'language.status': {
         const context = await this.runtimeContextFromBody(body);
-        const i18n = new I18nService({ db: this.db, botProfileId: context.botProfileId });
+        const i18n = new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId });
         await i18n.loadInstalledLanguagePacks();
         return { defaultLocale: i18n.getDefaultLocale(), installedLocales: i18n.installedLocales() };
       }
@@ -1694,7 +1694,7 @@ export class OperatorConsoleOperationsService {
     return this.deps.runtimeBridgeTarget?.(envFile) ?? {
       whatsAppSessionId: this.config.WHATSAPP_SESSION_ID,
       runtimeBindingId: this.config.RUNTIME_BINDING_ID,
-      botProfileId: this.config.BOT_PROFILE_ID,
+      whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
       appBaseUrl: this.config.APP_BASE_URL,
       token: this.config.BOT_INTERNAL_ADMIN_TOKEN ?? ''
     };
@@ -1715,7 +1715,7 @@ export class OperatorConsoleOperationsService {
       select: {
         id: true,
         whatsAppSessionId: true,
-        botProfileId: true,
+        whatsAppAccountId: true,
         envFile: true
       }
     });
@@ -1725,7 +1725,7 @@ export class OperatorConsoleOperationsService {
     return {
       runtimeBindingId: binding.id,
       whatsAppSessionId: binding.whatsAppSessionId,
-      botProfileId: binding.botProfileId,
+      whatsAppAccountId: binding.whatsAppAccountId,
       ...(binding.envFile ? { envFile: binding.envFile } : {})
     };
   }
@@ -1733,7 +1733,7 @@ export class OperatorConsoleOperationsService {
   private configForRuntime(context: SelectedRuntimeContext): AppConfig {
     return {
       ...this.config,
-      BOT_PROFILE_ID: context.botProfileId,
+      WHATSAPP_ACCOUNT_ID: context.whatsAppAccountId,
       RUNTIME_BINDING_ID: context.runtimeBindingId,
       WHATSAPP_SESSION_ID: context.whatsAppSessionId,
       ...(context.envFile ? { BOT_ENV_FILE: context.envFile } : {})
@@ -1744,39 +1744,39 @@ export class OperatorConsoleOperationsService {
     const config = this.configForRuntime(context);
     await migrateOfficialPluginIds(this.db, {
       pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
-      botProfileId: context.botProfileId
+      whatsAppAccountId: context.whatsAppAccountId
     });
   }
 
   private groupManagerForRuntime(context: SelectedRuntimeContext): GroupManager {
-    return new GroupManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId);
+    return new GroupManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId);
   }
 
   private scopeManagerForRuntime(context: SelectedRuntimeContext): ScopeManager {
-    return new ScopeManager(this.db, context.botProfileId);
+    return new ScopeManager(this.db, context.whatsAppAccountId);
   }
 
   private permissionManagerForRuntime(context: SelectedRuntimeContext): PermissionManager {
-    return new PermissionManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId);
+    return new PermissionManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId);
   }
 
   private subownerManagerForRuntime(context: SelectedRuntimeContext): SubownerManager {
-    return new SubownerManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId);
+    return new SubownerManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId);
   }
 
   private accountManagerForRuntime(context: SelectedRuntimeContext): AccountManager {
-    return new AccountManager(this.db, context.botProfileId, context.runtimeBindingId);
+    return new AccountManager(this.db, context.whatsAppAccountId, context.runtimeBindingId);
   }
 
   private ownerManagerForRuntime(context: SelectedRuntimeContext): OwnerManager {
     return new OwnerManager(this.configForRuntime(context), this.db, new PrismaAuditLogger(this.db), new I18nService({
       db: this.db,
-      botProfileId: context.botProfileId
+      whatsAppAccountId: context.whatsAppAccountId
     }));
   }
 
   private opsForRuntime(context: SelectedRuntimeContext): OpsService {
-    return new OpsService(this.db, context.botProfileId, context.runtimeBindingId);
+    return new OpsService(this.db, context.whatsAppAccountId, context.runtimeBindingId);
   }
 
   private outboxServiceForRuntime(context: SelectedRuntimeContext): OutboxService {
@@ -1784,18 +1784,18 @@ export class OperatorConsoleOperationsService {
   }
 
   private runtimeConfigForRuntime(context: SelectedRuntimeContext): RuntimeConfigService {
-    return new RuntimeConfigService(this.db, context.botProfileId);
+    return new RuntimeConfigService(this.db, context.whatsAppAccountId, context.runtimeBindingId);
   }
 
   private chatArchiveForRuntime(context: SelectedRuntimeContext): ChatArchiveService {
-    return new ChatArchiveService(this.db, context.botProfileId, {
+    return new ChatArchiveService(this.db, context.whatsAppAccountId, {
       mediaStore: new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR),
       runtimeBindingId: context.runtimeBindingId
     });
   }
 
   private chatArchiveAccessForRuntime(context: SelectedRuntimeContext): ChatArchiveAccessService {
-    return new ChatArchiveAccessService(this.db, context.botProfileId, context.runtimeBindingId);
+    return new ChatArchiveAccessService(this.db, context.whatsAppAccountId, context.runtimeBindingId);
   }
 
   private async eventsCommunityGroupForScope(
@@ -1989,7 +1989,7 @@ export class OperatorConsoleOperationsService {
 
   private async assertScopeForRuntime(context: SelectedRuntimeContext, scopeId: string): Promise<void> {
     const scope = await this.db.scope.findFirst({
-      where: { id: scopeId, botProfileId: context.botProfileId },
+      where: { id: scopeId, whatsAppAccountId: context.whatsAppAccountId },
       select: { id: true }
     });
     if (!scope) {
@@ -2008,7 +2008,7 @@ export class OperatorConsoleOperationsService {
       }
       visited.add(currentScopeId);
       const scope: { id: string; parentScopeId: string | null } | null = await this.db.scope.findFirst({
-        where: { id: currentScopeId, botProfileId: context.botProfileId },
+        where: { id: currentScopeId, whatsAppAccountId: context.whatsAppAccountId },
         select: { id: true, parentScopeId: true }
       });
       if (!scope) {
@@ -2028,7 +2028,7 @@ export class OperatorConsoleOperationsService {
     while (frontier.length > 0) {
       const children = await this.db.scope.findMany({
         where: {
-          botProfileId: context.botProfileId,
+          whatsAppAccountId: context.whatsAppAccountId,
           parentScopeId: { in: frontier }
         },
         select: { id: true }
@@ -2088,7 +2088,7 @@ export class OperatorConsoleOperationsService {
   }
 
   private groupManagerForBinding(binding: GroupBindingOption): GroupManager {
-    return new GroupManager(this.db, new PrismaAuditLogger(this.db), binding.botProfileId, binding.runtimeBindingId);
+    return new GroupManager(this.db, new PrismaAuditLogger(this.db), binding.whatsAppAccountId, binding.runtimeBindingId);
   }
 
   private async groupManagerForManagementTarget(input: {
@@ -2153,23 +2153,23 @@ export class OperatorConsoleOperationsService {
     const bindings = await this.db.runtimeBinding.findMany({
       include: {
         whatsAppSession: { select: { id: true, displayName: true, wid: true } },
-        botProfile: { select: { id: true, displayName: true } }
+        account: { select: { id: true, displayName: true } }
       },
       orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }]
     });
     const rows = bindings.filter((binding) => Boolean(binding.envFile)).map((binding) => {
       const sessionName = binding.whatsAppSession.displayName?.trim() || binding.whatsAppSession.id;
-      const profileName = binding.botProfile.displayName?.trim() || binding.botProfile.id;
+      const accountName = binding.account.displayName?.trim() || binding.account.id;
       const label = binding.displayName?.trim()
-        || `${sessionName} / ${profileName}`;
+        || `${sessionName} / ${accountName}`;
       return {
         runtimeBindingId: binding.id,
         whatsAppSessionId: binding.whatsAppSessionId,
-        botProfileId: binding.botProfileId,
+        whatsAppAccountId: binding.whatsAppAccountId,
         ...(binding.envFile ? { envFile: binding.envFile } : {}),
         label,
         whatsAppSessionDisplayName: binding.whatsAppSession.displayName,
-        botProfileDisplayName: binding.botProfile.displayName,
+        whatsAppAccountDisplayName: binding.account.displayName,
         runtimeBindingDisplayName: binding.displayName
       };
     });
@@ -2220,7 +2220,7 @@ export class OperatorConsoleOperationsService {
       const detail = error instanceof Error ? error.message : String(error);
       throw httpError(
         502,
-        `Unable to reach bot runtime bridge at ${target.appBaseUrl}: ${detail}. Start or restart the selected bot profile and try again.`
+        `Unable to reach bot runtime bridge at ${target.appBaseUrl}: ${detail}. Start or restart the selected account and try again.`
       );
     }
 
@@ -2250,10 +2250,10 @@ export class OperatorConsoleOperationsService {
       const detail = error instanceof Error ? error.message : String(error);
       throw httpError(
         502,
-        `Bot runtime bridge is not reachable at ${target.appBaseUrl}: ${detail}. Start or restart the selected bot profile and try again.`
+        `Bot runtime bridge is not reachable at ${target.appBaseUrl}: ${detail}. Start or restart the selected account and try again.`
       );
     }
-    const payload = await response.json().catch(() => null) as { whatsAppSessionId?: unknown; runtimeBindingId?: unknown; botProfileId?: unknown; error?: string } | null;
+    const payload = await response.json().catch(() => null) as { whatsAppSessionId?: unknown; runtimeBindingId?: unknown; whatsAppAccountId?: unknown; error?: string } | null;
     if (!response.ok) {
       throw httpError(response.status, payload?.error ?? `Bot runtime bridge status returned HTTP ${response.status}.`);
     }
@@ -2269,10 +2269,10 @@ export class OperatorConsoleOperationsService {
         `Bot runtime bridge binding mismatch: expected ${target.runtimeBindingId}, got ${String(payload?.runtimeBindingId ?? 'unknown')}.`
       );
     }
-    if (payload?.botProfileId !== target.botProfileId) {
+    if (payload?.whatsAppAccountId !== target.whatsAppAccountId) {
       throw httpError(
         409,
-        `Bot runtime bridge target mismatch: expected ${target.botProfileId}, got ${String(payload?.botProfileId ?? 'unknown')}.`
+        `Bot runtime bridge target mismatch: expected ${target.whatsAppAccountId}, got ${String(payload?.whatsAppAccountId ?? 'unknown')}.`
       );
     }
   }
@@ -2363,7 +2363,7 @@ export class OperatorConsoleOperationsService {
       return [];
     }
     return this.db.languagePackInstallation.findMany({
-      where: { botProfileId: context.botProfileId },
+      where: { whatsAppAccountId: context.whatsAppAccountId },
       orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }]
     });
   }
@@ -2377,7 +2377,7 @@ export class OperatorConsoleOperationsService {
     const database = await this.databaseStatus();
     const preferences = database.ok
       ? await this.db.localePreference.findMany({
-          where: { botProfileId: context.botProfileId },
+          where: { whatsAppAccountId: context.whatsAppAccountId },
           orderBy: [{ subjectKind: 'asc' }, { subjectId: 'asc' }]
         })
       : [];
@@ -2475,7 +2475,7 @@ export class OperatorConsoleOperationsService {
     if (input.install === true && input.check !== true) {
       installed = await new I18nService({
         db: this.db,
-        botProfileId: context.botProfileId
+        whatsAppAccountId: context.whatsAppAccountId
       }).installFromDirectory(outDir, languageScope(input.scope));
     }
 
@@ -2919,7 +2919,7 @@ export class OperatorConsoleOperationsService {
     const selectedConfig = this.configForRuntime(context);
     const registry = createPluginDatabaseRegistry({
       rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
-      botProfileId: context.botProfileId,
+      whatsAppAccountId: context.whatsAppAccountId,
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases
     });
@@ -3058,7 +3058,7 @@ export class OperatorConsoleOperationsService {
     const selectedConfig = this.configForRuntime(context);
     const registry = createPluginDatabaseRegistry({
       rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
-      botProfileId: context.botProfileId,
+      whatsAppAccountId: context.whatsAppAccountId,
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases
     });
@@ -3097,7 +3097,7 @@ export class OperatorConsoleOperationsService {
     const selectedConfig = this.configForRuntime(context);
     const registry = createPluginDatabaseRegistry({
       rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
-      botProfileId: context.botProfileId,
+      whatsAppAccountId: context.whatsAppAccountId,
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases
     });
@@ -3151,10 +3151,10 @@ export class OperatorConsoleOperationsService {
     const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
     const selectedConfig = this.configForRuntime(context);
     const loadedPlugins = await this.loadedPluginsForCommandInventory(selectedConfig);
-    const router = new CommandRouter(new CommandGuard(this.db, context.botProfileId, context.runtimeBindingId));
-    const i18n = new I18nService({ db: this.db, botProfileId: context.botProfileId });
+    const router = new CommandRouter(new CommandGuard(this.db, context.whatsAppAccountId, context.runtimeBindingId));
+    const i18n = new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId });
     const ownerManager = new OwnerManager(selectedConfig, this.db, new PrismaAuditLogger(this.db), i18n);
-    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId);
+    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId);
     const pluginManager = new PluginManager(
       this.db,
       loadedPlugins.map((plugin) => plugin.manifest),
@@ -3163,17 +3163,17 @@ export class OperatorConsoleOperationsService {
     );
     const flowEngine = new FlowEngine({} as TransportAdapter, this.db, undefined, undefined, context.runtimeBindingId);
 
-    registerHelpCommand(router, { db: this.db, botProfileId: context.botProfileId, runtimeBindingId: context.runtimeBindingId });
+    registerHelpCommand(router, { db: this.db, whatsAppAccountId: context.whatsAppAccountId, runtimeBindingId: context.runtimeBindingId });
     registerOwnerCommands(router, ownerManager, flowEngine, async () => false);
-    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId));
-    registerAccountCommands(router, new AccountManager(this.db, context.botProfileId, context.runtimeBindingId));
+    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId));
+    registerAccountCommands(router, new AccountManager(this.db, context.whatsAppAccountId, context.runtimeBindingId));
     registerPermissionCommands(router, permissionManager);
-    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId));
-    registerScopeCommands(router, new ScopeManager(this.db, context.botProfileId));
+    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId));
+    registerScopeCommands(router, new ScopeManager(this.db, context.whatsAppAccountId));
     registerAuditCommands(router, new AuditService(this.db));
     registerOpsCommands(
       router,
-      new OpsService(this.db, context.botProfileId, context.runtimeBindingId),
+      new OpsService(this.db, context.whatsAppAccountId, context.runtimeBindingId),
       new OutboxService(this.db, new PrismaAuditLogger(this.db), context.runtimeBindingId)
     );
     const archive = this.chatArchiveForRuntime(context);
@@ -3951,7 +3951,7 @@ function emptyOverview(database: OperatorConsoleDatabaseStatus): OperatorConsole
       linked: 0,
       whatsappRuntimeEnabled: 0
     },
-    profiles: {
+    runtimes: {
       total: 0,
       running: 0,
       whatsappRuntimeEnabled: 0

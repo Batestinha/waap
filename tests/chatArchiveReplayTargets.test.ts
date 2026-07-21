@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { replayTargetChatIds, replayTargetChats, uniqueRuntimeChatIds, uniqueRuntimeChatTargets } from '../src/runtime/botProfile/chatArchiveReplayTargets';
+import { replayTargetChatIds, replayTargetChats, uniqueRuntimeChatIds, uniqueRuntimeChatTargets } from '../src/runtime/accountRuntime/chatArchiveReplayTargets';
 
 describe('chat archive replay targets', () => {
   it('uses explicit chat selections without live discovery', async () => {

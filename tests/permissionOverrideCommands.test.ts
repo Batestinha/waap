@@ -620,7 +620,7 @@ function permissionOverrideDb() {
     whatsAppSession: {
       findFirst: vi.fn(async (): Promise<unknown> => null)
     },
-    botProfile: {
+    whatsAppAccount: {
       findFirst: vi.fn(async (): Promise<unknown> => null)
     },
     identityAccessRecord: {

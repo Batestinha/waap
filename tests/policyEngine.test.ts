@@ -114,7 +114,7 @@ describe('policy engine', () => {
       roleAssignment: {
         findMany: async () => []
       },
-      botProfile: {
+      whatsAppAccount: {
         findFirst: async () => null
       },
       identityAccessRecord: {

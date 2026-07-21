@@ -19,15 +19,7 @@ const sessionIdParamsSchema = z.object({
   sessionId: z.string().min(1)
 });
 
-const accountIdParamsSchema = z.object({
-  accountId: z.string().min(1)
-});
-
-const accountRouteParamsSchema = accountIdParamsSchema.extend({
-  routeId: z.string().min(1)
-});
-
-const profileActionBodySchema = z.object({
+const runtimeActionBodySchema = z.object({
   settings: z.unknown().optional()
 });
 
@@ -60,14 +52,10 @@ const optionalRuntimeBindingQuerySchema = z.object({
   runtimeBindingId: z.string().trim().min(1).optional()
 });
 
-const profileNamesBodySchema = z.object({
+const runtimeNamesBodySchema = z.object({
   whatsAppSessionDisplayName: z.string().trim().nullable().optional(),
   runtimeBindingDisplayName: z.string().trim().nullable().optional(),
-  botProfileDisplayName: z.string().trim().nullable().optional()
-});
-
-const botProfileIdParamsSchema = z.object({
-  botProfileId: z.string().min(1)
+  whatsAppAccountDisplayName: z.string().trim().nullable().optional()
 });
 
 const tailscaleStartOnBootSchema = z.object({
@@ -201,7 +189,7 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     platformSettingsModule(),
     containerRuntimeModule(),
     runtimePolicyModule(),
-    whatsAppSessionsProfilesModule(),
+    whatsAppAccountsRuntimesModule(),
     whatsAppWebModule(),
     groupsModule(),
     scopesModule(),
@@ -314,8 +302,8 @@ function platformSettingsModule(): OperatorConsoleModule {
       }))
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/platform-settings/remote-access', async () => deps.profiles.remoteAccessSettings());
-      server.post('/api/v1/platform-settings/remote-access', async (request) => deps.profiles.saveRemoteAccessSettings(request.body));
+      server.get('/api/v1/platform-settings/remote-access', async () => deps.accountRuntimes.remoteAccessSettings());
+      server.post('/api/v1/platform-settings/remote-access', async (request) => deps.accountRuntimes.saveRemoteAccessSettings(request.body));
       server.get('/api/v1/platform-settings/tailscale-access', async () => deps.tailscale.state());
       server.post('/api/v1/platform-settings/tailscale-access/connect', async () => deps.tailscale.connect());
       server.post('/api/v1/platform-settings/tailscale-access/disconnect', async () => deps.tailscale.disconnect());
@@ -449,7 +437,7 @@ function containerRuntimeModule(): OperatorConsoleModule {
       }]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/container-runtime', async () => deps.profiles.containerRuntimeState());
+      server.get('/api/v1/container-runtime', async () => deps.accountRuntimes.containerRuntimeState());
     }
   };
 }
@@ -493,7 +481,7 @@ function whatsAppWebModule(): OperatorConsoleModule {
   };
 }
 
-function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
+function whatsAppAccountsRuntimesModule(): OperatorConsoleModule {
   const actions = [
     ...operatorConsoleActionsForDomain('container-runtime').filter((action) =>
       action.id === 'compose.bot.start' ||
@@ -503,9 +491,9 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
   ];
   return {
     manifest: {
-      id: 'whatsapp-sessions-profiles',
+      id: 'whatsapp-accounts-runtimes',
       title: 'Bots and WhatsApp Accounts',
-      description: 'Manage linked WhatsApp accounts, bot deployments, and reusable bot presets.',
+      description: 'Manage linked WhatsApp accounts and bot runtimes.',
       navOrder: 35,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions,
@@ -516,8 +504,8 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
           navLabel: 'WhatsApp Accounts',
           description: 'Link WhatsApp accounts and manage their bot deployments.',
           path: '/whatsapp/sessions',
-          apiPath: '/api/v1/profiles',
-          renderer: 'whatsAppSessionsProfiles',
+          apiPath: '/api/v1/accounts',
+          renderer: 'whatsAppAccountsRuntimes',
           rendererOptions: { mode: 'sessions' },
           order: 35,
           navGroup: NAV_GROUPS.whatsapp,
@@ -525,39 +513,24 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
           mutation: 'durable',
           permission: 'bot.runtime.manage'
         },
-        {
-          id: 'bot-profiles',
-          title: 'Bot Presets',
-          navLabel: 'Bot Presets',
-          description: 'Create and manage reusable bot behavior and configuration presets.',
-          path: '/bot/profiles',
-          apiPath: '/api/v1/profiles',
-          renderer: 'whatsAppSessionsProfiles',
-          rendererOptions: { mode: 'profiles' },
-          order: 45,
-          navGroup: NAV_GROUPS.bot,
-          refreshIntervalMs: 5000,
-          mutation: 'durable',
-          permission: 'bot.runtime.manage'
-        }
       ]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
-      server.get('/api/v1/runtime-context', async () => deps.profiles.runtimeContext());
+      server.get('/api/v1/accounts', async () => deps.accountRuntimes.launcherState());
+      server.get('/api/v1/runtime-context', async () => deps.accountRuntimes.runtimeContext());
       server.post('/api/v1/runtime-context/lifecycle', async (request) => {
         const body = runtimeContextLifecycleBodySchema.parse(request.body ?? {});
-        const profiles = await deps.profiles.profileStatesForRuntimeBindings(body.runtimeBindingIds);
-        await Promise.all(profiles.map((profile) => {
+        const runtimes = await deps.accountRuntimes.runtimeStatesForRuntimeBindings(body.runtimeBindingIds);
+        await Promise.all(runtimes.map((runtime) => {
           if (body.action === 'start') {
-            return deps.profiles.startBot(profile.envFile);
+            return deps.accountRuntimes.startBot(runtime.envFile);
           }
           if (body.action === 'stop') {
-            return deps.profiles.stopBot(profile.envFile);
+            return deps.accountRuntimes.stopBot(runtime.envFile);
           }
-          return deps.profiles.restartBot(profile.envFile);
+          return deps.accountRuntimes.restartBot(runtime.envFile);
         }));
-        return deps.profiles.runtimeContext();
+        return deps.accountRuntimes.runtimeContext();
       });
       server.post('/api/v1/whatsapp-sessions/link', async (request) => deps.whatsappLinks.linkNewSession(request.body));
       server.get('/api/v1/whatsapp-sessions/:sessionId/link', async (request) => {
@@ -588,114 +561,85 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
         return deps.whatsappLinks.forgetSession(decodeURIComponent(sessionId), request.body);
       });
       server.post('/api/v1/whatsapp-sessions', async (request) => {
-        await deps.profiles.createSession(request.body);
-        return deps.profiles.launcherState();
+        await deps.accountRuntimes.createSession(request.body);
+        return deps.accountRuntimes.launcherState();
       });
-      server.get('/api/v1/whatsapp-accounts/:accountId/routes', async (request) => {
-        const { accountId } = accountIdParamsSchema.parse(request.params);
-        return deps.profiles.accountRoutes(decodeURIComponent(accountId));
+      server.post('/api/v1/runtimes', async (request) => {
+        await deps.accountRuntimes.createRuntime(request.body);
+        return deps.accountRuntimes.launcherState();
       });
-      server.post('/api/v1/whatsapp-accounts/:accountId/routes', async (request) => {
-        const { accountId } = accountIdParamsSchema.parse(request.params);
-        return deps.profiles.saveAccountRoute(decodeURIComponent(accountId), request.body);
-      });
-      server.delete('/api/v1/whatsapp-accounts/:accountId/routes/:routeId', async (request) => {
-        const { accountId, routeId } = accountRouteParamsSchema.parse(request.params);
-        return deps.profiles.deleteAccountRoute(decodeURIComponent(accountId), decodeURIComponent(routeId));
-      });
-      server.post('/api/v1/profiles/templates', async (request) => {
-        await deps.profiles.createProfileTemplate(request.body);
-        return deps.profiles.launcherState();
-      });
-      server.get('/api/v1/profiles/templates/:botProfileId', async (request) => {
-        const { botProfileId } = botProfileIdParamsSchema.parse(request.params);
-        return deps.profiles.profileTemplateDetail(decodeURIComponent(botProfileId));
-      });
-      server.patch('/api/v1/profiles/templates/:botProfileId/config', async (request) => {
-        const { botProfileId } = botProfileIdParamsSchema.parse(request.params);
-        return deps.profiles.saveProfileTemplateConfig(decodeURIComponent(botProfileId), request.body);
-      });
-      server.delete('/api/v1/profiles/templates/:botProfileId', async (request) => {
-        const { botProfileId } = botProfileIdParamsSchema.parse(request.params);
-        await deps.profiles.deleteProfileTemplate(decodeURIComponent(botProfileId));
-        return deps.profiles.launcherState();
-      });
-      server.post('/api/v1/profiles', async (request) => {
-        await deps.profiles.createProfile(request.body);
-        return deps.profiles.launcherState();
-      });
-      server.get('/api/v1/profiles/:envFile', async (request) => {
+      server.get('/api/v1/runtimes/:envFile', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.profiles.profileState(decodeURIComponent(envFile));
+        return deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/profiles/:envFile/settings', async (request) => {
+      server.post('/api/v1/runtimes/:envFile/settings', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        await deps.profiles.saveSettings(decodeURIComponent(envFile), request.body);
-        return deps.profiles.profileState(decodeURIComponent(envFile));
+        await deps.accountRuntimes.saveSettings(decodeURIComponent(envFile), request.body);
+        return deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/profiles/:envFile/start', async (request) => {
+      server.post('/api/v1/runtimes/:envFile/start', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        const body = profileActionBodySchema.parse(request.body ?? {});
-        await deps.profiles.startBot(decodeURIComponent(envFile), body.settings);
-        return deps.profiles.profileState(decodeURIComponent(envFile));
+        const body = runtimeActionBodySchema.parse(request.body ?? {});
+        await deps.accountRuntimes.startBot(decodeURIComponent(envFile), body.settings);
+        return deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/profiles/:envFile/stop', async (request) => {
+      server.post('/api/v1/runtimes/:envFile/stop', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        await deps.profiles.stopBot(decodeURIComponent(envFile));
-        return deps.profiles.profileState(decodeURIComponent(envFile));
+        await deps.accountRuntimes.stopBot(decodeURIComponent(envFile));
+        return deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/profiles/:envFile/restart', async (request) => {
+      server.post('/api/v1/runtimes/:envFile/restart', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        await deps.profiles.restartBot(decodeURIComponent(envFile));
-        return deps.profiles.profileState(decodeURIComponent(envFile));
+        await deps.accountRuntimes.restartBot(decodeURIComponent(envFile));
+        return deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
       });
-      server.delete('/api/v1/profiles/:envFile', async (request) => {
+      server.delete('/api/v1/runtimes/:envFile', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.profiles.deleteProfile(decodeURIComponent(envFile), request.body);
+        return deps.accountRuntimes.deleteRuntime(decodeURIComponent(envFile), request.body);
       });
-      server.get('/api/v1/profiles/:envFile/logs', async (request) => {
+      server.get('/api/v1/runtimes/:envFile/logs', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        const state = await deps.profiles.profileState(decodeURIComponent(envFile));
+        const state = await deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
         return { envFile: state.envFile, logs: state.logs, logPath: state.logPath };
       });
-      server.patch('/api/v1/profiles/:envFile/names', async (request) => {
+      server.patch('/api/v1/runtimes/:envFile/names', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.profiles.saveProfileNames(decodeURIComponent(envFile), profileNamesBodySchema.parse(request.body ?? {}));
+        return deps.accountRuntimes.saveRuntimeNames(decodeURIComponent(envFile), runtimeNamesBodySchema.parse(request.body ?? {}));
       });
-      server.get('/api/v1/runtime-bridge', async () => deps.profiles.runtimeBridgeStatus());
-      server.get('/api/v1/profiles/:envFile/runtime-bridge', async (request) => {
+      server.get('/api/v1/runtime-bridge', async () => deps.accountRuntimes.runtimeBridgeStatus());
+      server.get('/api/v1/runtimes/:envFile/runtime-bridge', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.profiles.runtimeBridgeStatus(decodeURIComponent(envFile));
+        return deps.accountRuntimes.runtimeBridgeStatus(decodeURIComponent(envFile));
       });
-      server.get('/api/v1/whatsapp-sessions/connection', async () => deps.profiles.whatsappConnectionStatus());
-      server.get('/api/v1/profiles/:envFile/whatsapp-connection', async (request) => {
+      server.get('/api/v1/whatsapp-sessions/connection', async () => deps.accountRuntimes.whatsappConnectionStatus());
+      server.get('/api/v1/runtimes/:envFile/whatsapp-connection', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.profiles.whatsappConnectionStatus(decodeURIComponent(envFile));
+        return deps.accountRuntimes.whatsappConnectionStatus(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/profiles/:envFile/transport/:providerId/pairing-code', async (request) => {
+      server.post('/api/v1/runtimes/:envFile/transport/:providerId/pairing-code', async (request) => {
         const { envFile, providerId } = transportProviderParamsSchema.parse(request.params);
-        const profile = await deps.profiles.profileState(decodeURIComponent(envFile));
+        const runtime = await deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
         return deps.operations.executeOperatorConsoleAction('whatsapp.transport.pairing.request', {
           ...transportPairingCodeBodySchema.parse(request.body ?? {}),
           providerId,
-          runtimeBindingId: profile.runtimeBindingId
+          runtimeBindingId: runtime.runtimeBindingId
         });
       });
-      server.post('/api/v1/profiles/:envFile/transport/:providerId/qr', async (request) => {
+      server.post('/api/v1/runtimes/:envFile/transport/:providerId/qr', async (request) => {
         const { envFile, providerId } = transportProviderParamsSchema.parse(request.params);
-        const profile = await deps.profiles.profileState(decodeURIComponent(envFile));
+        const runtime = await deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
         return deps.operations.executeOperatorConsoleAction('whatsapp.transport.qr.start', {
           providerId,
-          runtimeBindingId: profile.runtimeBindingId
+          runtimeBindingId: runtime.runtimeBindingId
         });
       });
-      server.delete('/api/v1/profiles/:envFile/transport/:providerId', async (request) => {
+      server.delete('/api/v1/runtimes/:envFile/transport/:providerId', async (request) => {
         const { envFile, providerId } = transportProviderParamsSchema.parse(request.params);
-        const profile = await deps.profiles.profileState(decodeURIComponent(envFile));
+        const runtime = await deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
         return deps.operations.executeOperatorConsoleAction('whatsapp.transport.unpair', {
           ...transportUnpairBodySchema.parse(request.body ?? {}),
           providerId,
-          runtimeBindingId: profile.runtimeBindingId
+          runtimeBindingId: runtime.runtimeBindingId
         });
       });
     }
@@ -920,12 +864,12 @@ function overviewModule(): OperatorConsoleModule {
       server.get('/api/v1/overview', async () => {
         const [overview, state] = await Promise.all([
           deps.operations.overview(),
-          deps.profiles.launcherState()
+          deps.accountRuntimes.launcherState()
         ]);
         const runningWhatsAppAccountIds = new Set(
-          state.profiles
-            .filter((profile) => profile.bot.running)
-            .map((profile) => profile.whatsAppAccountId ?? profile.whatsAppSessionId)
+          state.runtimes
+            .filter((runtime) => runtime.bot.running)
+            .map((runtime) => runtime.whatsAppAccountId)
         );
         const accountIds = new Set(
           state.sessions.map((session) => session.whatsAppAccountId ?? session.whatsAppSessionId)
@@ -942,15 +886,15 @@ function overviewModule(): OperatorConsoleModule {
             running: runningWhatsAppAccountIds.size,
             linked: linkedAccountIds.size,
             whatsappRuntimeEnabled: new Set(
-              state.profiles
-                .filter((profile) => profile.settings.enableWhatsappRuntime)
-                .map((profile) => profile.whatsAppSessionId)
+              state.runtimes
+                .filter((runtime) => runtime.settings.enableWhatsappRuntime)
+                .map((runtime) => runtime.whatsAppSessionId)
             ).size
           },
-          profiles: {
-            total: state.profiles.length,
-            running: state.profiles.filter((profile) => profile.bot.running).length,
-            whatsappRuntimeEnabled: state.profiles.filter((profile) => profile.settings.enableWhatsappRuntime).length
+          runtimes: {
+            total: state.runtimes.length,
+            running: state.runtimes.filter((runtime) => runtime.bot.running).length,
+            whatsappRuntimeEnabled: state.runtimes.filter((runtime) => runtime.settings.enableWhatsappRuntime).length
           },
           metrics: operatorOverviewMetrics({
             bots: {
@@ -958,15 +902,15 @@ function overviewModule(): OperatorConsoleModule {
               running: runningWhatsAppAccountIds.size,
               linked: linkedAccountIds.size,
               whatsappRuntimeEnabled: new Set(
-                state.profiles
-                  .filter((profile) => profile.settings.enableWhatsappRuntime)
-                  .map((profile) => profile.whatsAppSessionId)
+                state.runtimes
+                  .filter((runtime) => runtime.settings.enableWhatsappRuntime)
+                  .map((runtime) => runtime.whatsAppSessionId)
               ).size
             },
-            profiles: {
-              total: state.profiles.length,
-              running: state.profiles.filter((profile) => profile.bot.running).length,
-              whatsappRuntimeEnabled: state.profiles.filter((profile) => profile.settings.enableWhatsappRuntime).length
+            runtimes: {
+              total: state.runtimes.length,
+              running: state.runtimes.filter((runtime) => runtime.bot.running).length,
+              whatsappRuntimeEnabled: state.runtimes.filter((runtime) => runtime.settings.enableWhatsappRuntime).length
             },
             groups: overview.groups,
             plugins: overview.plugins,
@@ -1260,7 +1204,7 @@ function pluginsModule(): OperatorConsoleModule {
 
 function operatorOverviewMetrics(input: {
   bots: { total: number; running: number; linked: number; whatsappRuntimeEnabled: number };
-  profiles: { total: number; running: number; whatsappRuntimeEnabled: number };
+  runtimes: { total: number; running: number; whatsappRuntimeEnabled: number };
   groups: { total: number };
   plugins: { installed: number; installationRows?: number | undefined; enabledInstances: number };
   recentAuditCount: number;
@@ -1270,7 +1214,7 @@ function operatorOverviewMetrics(input: {
       id: 'bots-running',
       label: 'Bots Running',
       value: input.bots.running,
-      detail: `${input.bots.total} WhatsApp accounts, ${input.profiles.total} bots`
+      detail: `${input.bots.total} WhatsApp accounts, ${input.runtimes.total} runtimes`
     },
     {
       id: 'groups',

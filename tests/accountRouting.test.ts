@@ -1,71 +1,45 @@
 import { describe, expect, it, vi } from 'vitest';
-import { WhatsAppAccountRouteKind, WhatsAppSessionRole } from '@prisma/client';
+import { Prisma, WhatsAppSessionRole } from '@prisma/client';
 import { WhatsAppAccountRoutingService } from '../src/platform/whatsapp/accountRouting';
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('WhatsAppAccountRoutingService', () => {
-  it('routes command-prefix messages to the configured bot preset', async () => {
-    const db = routingDbFixture({
-      routes: [{
-        kind: WhatsAppAccountRouteKind.COMMAND_PREFIX,
-        matchValue: '/gallery',
-        botProfileId: 'gallery-profile'
-      }]
-    });
-    const service = new WhatsAppAccountRoutingService(db as never, 'gallery-profile', 'binding-gallery', 'session-a');
+  it('processes messages for the owning WhatsApp account', async () => {
+    const db = routingDbFixture();
+    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
 
     await expect(service.shouldProcessMessage(message({ body: '/gallery upload' }))).resolves.toMatchObject({
       handle: true,
-      accountId: 'account-a',
-      routedBotProfileId: 'gallery-profile'
+      accountId: 'account-a'
     });
     expect(db.whatsAppAccountProcessingReceipt.create).toHaveBeenCalledOnce();
   });
 
-  it('skips messages routed to a different bot preset', async () => {
-    const db = routingDbFixture({
-      routes: [{
-        kind: WhatsAppAccountRouteKind.COMMAND_PREFIX,
-        matchValue: '/gallery',
-        botProfileId: 'gallery-profile'
-      }]
-    });
-    const service = new WhatsAppAccountRoutingService(db as never, 'events-profile', 'binding-events', 'session-a');
+  it('skips messages for a different WhatsApp account', async () => {
+    const db = routingDbFixture();
+    const service = new WhatsAppAccountRoutingService(db as never, 'account-b', 'binding-b', 'session-a');
 
     await expect(service.shouldProcessMessage(message({ body: '/gallery upload' }))).resolves.toMatchObject({
       handle: false,
-      routedBotProfileId: 'gallery-profile',
-      reason: 'routed-to-another-profile'
+      reason: 'different-account'
     });
     expect(db.whatsAppAccountProcessingReceipt.create).not.toHaveBeenCalled();
   });
 
-  it('skips same-preset processing when the account workflow lease is held', async () => {
-    const db = routingDbFixture({
-      routes: [{
-        kind: WhatsAppAccountRouteKind.DEFAULT,
-        matchValue: '',
-        botProfileId: 'gallery-profile'
-      }],
-      leaseHeld: true
-    });
-    const service = new WhatsAppAccountRoutingService(db as never, 'gallery-profile', 'binding-gallery', 'session-a');
+  it('skips duplicate account processing receipts', async () => {
+    const db = routingDbFixture({ duplicateReceipt: true });
+    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
 
     await expect(service.shouldProcessMessage(message({ body: 'hello' }))).resolves.toMatchObject({
       handle: false,
-      routedBotProfileId: 'gallery-profile',
-      reason: 'workflow-lease-held'
+      accountId: 'account-a',
+      reason: 'duplicate-account-message'
     });
-    expect(db.runtimeLease.findUnique).toHaveBeenCalledOnce();
-    expect(db.runtimeLease.create).not.toHaveBeenCalled();
-    expect(db.whatsAppAccountProcessingReceipt.create).not.toHaveBeenCalled();
+    expect(db.whatsAppAccountProcessingReceipt.create).toHaveBeenCalledOnce();
   });
 });
 
-function routingDbFixture(input: {
-  routes: Array<{ kind: WhatsAppAccountRouteKind; matchValue: string; botProfileId: string }>;
-  leaseHeld?: boolean | undefined;
-}) {
+function routingDbFixture(input: { duplicateReceipt?: boolean | undefined } = {}) {
   return {
     whatsAppSession: {
       findUnique: vi.fn(async () => ({
@@ -74,23 +48,19 @@ function routingDbFixture(input: {
         role: WhatsAppSessionRole.ACTIVE_ROUTED
       }))
     },
-    whatsAppAccountRoute: {
-      findMany: vi.fn(async () => input.routes.map((route, index) => ({
-        ...route,
-        id: `route-${index}`,
-        createdAt: new Date(index)
-      })))
-    },
     runtimeBinding: {
-      findFirst: vi.fn(async () => ({ botProfileId: 'fallback-profile' }))
-    },
-    runtimeLease: {
-      create: vi.fn(async () => ({})),
-      findUnique: vi.fn(async () => input.leaseHeld ? { id: 'lease-1' } : null),
-      updateMany: vi.fn(async () => ({ count: input.leaseHeld ? 0 : 1 }))
+      findFirst: vi.fn(async () => ({ whatsAppAccountId: 'account-a' }))
     },
     whatsAppAccountProcessingReceipt: {
-      create: vi.fn(async () => ({}))
+      create: vi.fn(async () => {
+        if (input.duplicateReceipt) {
+          throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+            code: 'P2002',
+            clientVersion: 'test'
+          });
+        }
+        return {};
+      })
     }
   };
 }

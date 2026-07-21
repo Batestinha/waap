@@ -35,18 +35,18 @@ describe('runtime plugin startup migrations', () => {
 
     await migrateRuntimePluginDatabases({
       rootDir,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       plugins: [{ plugin, packageDir }]
     });
     await migrateRuntimePluginDatabases({
       rootDir,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       plugins: [{ plugin, packageDir }]
     });
 
     const registry = createPluginDatabaseRegistry({
       rootDir,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       pluginId: plugin.manifest.pluginId,
       declarations: [declaration]
     });
@@ -88,7 +88,7 @@ function testPlugin(): BotPlugin {
       databases: [{
         name: 'events',
         engine: 'sqlite',
-        scope: 'botProfile',
+        scope: 'account',
         migrations: 'migrations/events'
       }]
     }

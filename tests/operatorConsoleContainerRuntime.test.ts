@@ -6,12 +6,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
-import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/profileService';
+import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
 
 const tempDirs: string[] = [];
 const originalBotEnvFile = process.env.BOT_ENV_FILE;
 const SELECTED_RUNTIME = { runtimeBindingId: 'docker-local' };
-type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleProfileService>[1]>['spawnProcess'];
+type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleAccountRuntimeService>[1]>['spawnProcess'];
 
 describe('operator console container runtime catalog', () => {
   afterEach(() => {
@@ -23,11 +23,11 @@ describe('operator console container runtime catalog', () => {
     }
   });
 
-  it('reads a BotProfileConfig control with env fallback and DB override', async () => {
+  it('reads a RuntimeBindingConfig control with env fallback and DB override', async () => {
     const { service } = fixture({
-      envText: 'BOT_PROFILE_ID=docker-local\nENABLE_WHATSAPP_RUNTIME=false\n',
+      envText: 'WHATSAPP_ACCOUNT_ID=docker-local\nENABLE_WHATSAPP_RUNTIME=false\n',
       db: fakeDb({
-        botProfileConfig: {
+        runtimeBindingConfig: {
           configJson: { ENABLE_WHATSAPP_RUNTIME: true },
           updatedAt: new Date('2026-06-16T10:00:00Z'),
           importedFromEnvAt: null
@@ -35,7 +35,7 @@ describe('operator console container runtime catalog', () => {
       })
     });
 
-    const value = await service.controlValue('botProfile.ENABLE_WHATSAPP_RUNTIME', SELECTED_RUNTIME);
+    const value = await service.controlValue('runtimeBinding.ENABLE_WHATSAPP_RUNTIME', SELECTED_RUNTIME);
 
     expect(value).toMatchObject({
       effectiveValue: true,
@@ -46,14 +46,14 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
-  it('patches BotProfileConfig controls', async () => {
+  it('patches RuntimeBindingConfig controls', async () => {
     const db = fakeDb();
     const { service } = fixture({ db });
 
-    const value = await service.patchControl('botProfile.START_ON_OPERATOR_CONSOLE_BOOT', { ...SELECTED_RUNTIME, value: false });
+    const value = await service.patchControl('runtimeBinding.START_ON_OPERATOR_CONSOLE_BOOT', { ...SELECTED_RUNTIME, value: false });
 
     expect(value.source).toBe('db');
-    expect(db.state.botProfileConfig?.configJson).toMatchObject({ START_ON_OPERATOR_CONSOLE_BOOT: false });
+    expect(db.state.runtimeBindingConfig?.configJson).toMatchObject({ START_ON_OPERATOR_CONSOLE_BOOT: false });
   });
 
   it('patches DB-backed bot settings', async () => {
@@ -68,7 +68,7 @@ describe('operator console container runtime catalog', () => {
 
   it('reads and patches plugin scope config controls for a selected scope', async () => {
     const db = fakeDb({
-      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstances: [{
         pluginId: 'official.moderation-basic',
         scopeId: 'scope-1',
@@ -102,7 +102,7 @@ describe('operator console container runtime catalog', () => {
 
   it('patches installed official catalog plugin controls with local official manifests', async () => {
     const db = fakeDb({
-      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
         packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
@@ -130,7 +130,7 @@ describe('operator console container runtime catalog', () => {
 
   it('reads top-level plugin enabled controls from runtime enablement state', async () => {
     const db = fakeDb({
-      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
         packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
@@ -152,7 +152,7 @@ describe('operator console container runtime catalog', () => {
 
   it('patches top-level plugin enabled controls through plugin scope enablement', async () => {
     const db = fakeDb({
-      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
         packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
@@ -179,7 +179,7 @@ describe('operator console container runtime catalog', () => {
 
   it('patches the Piwigo media dump hint through the installed catalog control', async () => {
     const db = fakeDb({
-      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
         packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
@@ -208,7 +208,7 @@ describe('operator console container runtime catalog', () => {
 
   it('hydrates installed official catalog controls from current descriptors when install metadata is stale', async () => {
     const db = fakeDb({
-      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [
         {
           pluginId: 'official.send-group-history',
@@ -241,7 +241,7 @@ describe('operator console container runtime catalog', () => {
 
   it('defaults Piwigo announcement group to the scoped community announcement group', async () => {
     const db = fakeDb({
-      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       groups: [
         {
           id: 'community',
@@ -323,7 +323,7 @@ describe('operator console container runtime catalog', () => {
 
   it('redacts secret controls to configured state', async () => {
     const { service } = fixture({
-      envText: 'BOT_PROFILE_ID=docker-local\nSECRET_ENCRYPTION_KEY=super-secret-material\n'
+      envText: 'WHATSAPP_ACCOUNT_ID=docker-local\nSECRET_ENCRYPTION_KEY=super-secret-material\n'
     });
 
     const value = await service.controlValue('bootstrap.SECRET_ENCRYPTION_KEY');
@@ -368,11 +368,11 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('exposes a runtime bridge unavailable error shape', async () => {
-    const { profiles } = fixtureInstances({
+    const { accountRuntimes } = fixtureInstances({
       envText: 'APP_BASE_URL=http://localhost:39999\nBOT_INTERNAL_ADMIN_TOKEN=token\n'
     });
 
-    await expect(profiles.runtimeBridgeStatus()).resolves.toMatchObject({
+    await expect(accountRuntimes.runtimeBridgeStatus()).resolves.toMatchObject({
       healthReachable: false,
       lastBridgeError: {
         kind: 'bot_unconfigured'
@@ -383,14 +383,14 @@ describe('operator console container runtime catalog', () => {
 
   it('targets runtime bridge status by explicit env file', async () => {
     const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
-    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_PROFILE_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nBOT_INTERNAL_ADMIN_TOKEN=token-a\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'WHATSAPP_ACCOUNT_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nBOT_INTERNAL_ADMIN_TOKEN=token-a\n', 'utf8');
     const calls: Array<{ host?: string; port: number }> = [];
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
-    const profiles = new OperatorConsoleProfileService(config, {
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
       db: fakeDb() as never,
       healthResponding: async (input) => {
         calls.push({ ...(input.host ? { host: input.host } : {}), port: input.port });
@@ -398,9 +398,9 @@ describe('operator console container runtime catalog', () => {
       }
     });
 
-    await expect(profiles.runtimeBridgeStatus('.env.bot-a')).resolves.toMatchObject({
+    await expect(accountRuntimes.runtimeBridgeStatus('.env.bot-a')).resolves.toMatchObject({
       envFile: '.env.bot-a',
-      botProfileId: 'bot-a',
+      whatsAppAccountId: 'bot-a',
       appBaseUrl: 'http://host.docker.internal:3210',
       internalAdminToken: 'configured'
     });
@@ -409,16 +409,16 @@ describe('operator console container runtime catalog', () => {
 
   it('detects a running bot through the Compose service health endpoint', async () => {
     const healthCalls: Array<{ host?: string; port: number }> = [];
-    const { profiles } = fixtureInstances({
+    const { accountRuntimes } = fixtureInstances({
       envFile: '.env.bot-a',
-      envText: 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=bot-a\nBOT_PROFILE_ID=profile-a\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n',
+      envText: 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=bot-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n',
       healthResponding: async (input) => {
         healthCalls.push({ ...(input.host ? { host: input.host } : {}), port: input.port });
         return input.host === 'bot' && input.port === 3000;
       }
     });
 
-    const state = await profiles.profileState('.env.bot-a');
+    const state = await accountRuntimes.runtimeState('.env.bot-a');
 
     expect(state.bot.running).toBe(true);
     expect(state.bot.external).toMatchObject({
@@ -430,14 +430,14 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('does not recreate a bot when Compose service health already responds', async () => {
-    const { profiles } = fixtureInstances({
+    const { accountRuntimes } = fixtureInstances({
       envFile: '.env.bot-a',
-      envText: 'COMPOSE_INFRA_MODE=local\nWHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=bot-a\nBOT_PROFILE_ID=profile-a\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      envText: 'COMPOSE_INFRA_MODE=local\nWHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=bot-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
       healthResponding: async (input) => input.host === 'bot' && input.port === 3000
     });
 
-    await profiles.startBot('.env.bot-a');
-    const state = await profiles.profileState('.env.bot-a');
+    await accountRuntimes.startBot('.env.bot-a');
+    const state = await accountRuntimes.runtimeState('.env.bot-a');
 
     expect(state.bot.running).toBe(true);
     expect(state.bot.managed).toBe(false);
@@ -449,14 +449,14 @@ describe('operator console container runtime catalog', () => {
 
   it('starts named bots against shared Compose infrastructure', async () => {
     const commands: Array<{ command: string; args: string[] }> = [];
-    const { profiles } = fixtureInstances({
+    const { accountRuntimes } = fixtureInstances({
       envFile: '.env.bot-a',
-      envText: 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=bot-a\nBOT_PROFILE_ID=profile-a\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      envText: 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=bot-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
       healthResponding: async () => false,
       spawnProcess: recordingSpawn(commands)
     });
 
-    await profiles.startBot('.env.bot-a');
+    await accountRuntimes.startBot('.env.bot-a');
     await waitFor(() => commands.length === 2);
 
     expect(commands.map((command) => command.args)).toEqual([
@@ -465,13 +465,13 @@ describe('operator console container runtime catalog', () => {
     ]);
   });
 
-  it('starts named profiles with selected env file values overriding the console environment', async () => {
+  it('starts named runtimes with selected env file values overriding the console environment', async () => {
     const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nBOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nWHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
     writeFileSync(path.join(repoRoot, '.env.bot-a'), [
       'WHATSAPP_SESSION_ID=account-a',
       'RUNTIME_BINDING_ID=binding-a',
-      'BOT_PROFILE_ID=profile-a',
+      'WHATSAPP_ACCOUNT_ID=wa-account-a',
       'APP_PORT=3210',
       'APP_BASE_URL=http://host.docker.internal:3210',
       'WA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/sessions/account-a',
@@ -482,13 +482,13 @@ describe('operator console container runtime catalog', () => {
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
-    const profiles = new OperatorConsoleProfileService(config, {
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
       db: fakeDb() as never,
       healthResponding: async () => false,
       spawnProcess: recordingSpawn(commands)
     });
 
-    await profiles.startBot('.env.bot-a');
+    await accountRuntimes.startBot('.env.bot-a');
     await waitFor(() => commands.length === 2);
 
     expect(commands[0]?.args).toEqual([
@@ -526,7 +526,7 @@ describe('operator console container runtime catalog', () => {
       DATABASE_URL: 'postgresql://wa_bot:wa_bot@wabp-whatsapp-bot-platform-postgres:5432/wa_bot?schema=public',
       WHATSAPP_SESSION_ID: 'account-a',
       RUNTIME_BINDING_ID: 'binding-a',
-      BOT_PROFILE_ID: 'profile-a',
+      WHATSAPP_ACCOUNT_ID: 'wa-account-a',
       APP_PORT: '3210',
       APP_BASE_URL: 'http://host.docker.internal:3210',
       WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth/sessions/account-a',
@@ -535,21 +535,21 @@ describe('operator console container runtime catalog', () => {
     expect(commands[0]?.env?.REDIS_URL).toContain('wabp-whatsapp-bot-platform-redis');
   });
 
-  it('recreates profile bot containers so env file changes apply', async () => {
+  it('recreates runtime bot containers so env file changes apply', async () => {
     const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
-    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=binding-a\nBOT_PROFILE_ID=profile-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nENABLE_WHATSAPP_RUNTIME=true\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nENABLE_WHATSAPP_RUNTIME=true\n', 'utf8');
     const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
-    const profiles = new OperatorConsoleProfileService(config, {
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
       db: fakeDb() as never,
       spawnProcess: recordingSpawn(commands)
     });
 
-    await profiles.restartBot('.env.bot-a');
+    await accountRuntimes.restartBot('.env.bot-a');
     await waitFor(() => commands.length === 1);
 
     expect(commands[0]).toMatchObject({
@@ -581,7 +581,7 @@ describe('operator console container runtime catalog', () => {
 
   it('skips local Compose infrastructure in external mode', async () => {
     const commands: Array<{ command: string; args: string[] }> = [];
-    const { profiles } = fixtureInstances({
+    const { accountRuntimes } = fixtureInstances({
       envFile: '.env.bot-a',
       envText: [
         'COMPOSE_INFRA_MODE=external',
@@ -589,7 +589,7 @@ describe('operator console container runtime catalog', () => {
         'REDIS_URL=redis://redis.example.test:6379',
         'WHATSAPP_SESSION_ID=account-a',
         'RUNTIME_BINDING_ID=bot-a',
-        'BOT_PROFILE_ID=profile-a',
+        'WHATSAPP_ACCOUNT_ID=wa-account-a',
         'APP_PORT=3000',
         'APP_BASE_URL=http://localhost:3000'
       ].join('\n'),
@@ -597,9 +597,9 @@ describe('operator console container runtime catalog', () => {
       spawnProcess: recordingSpawn(commands)
     });
 
-    await profiles.startBot('.env.bot-a');
+    await accountRuntimes.startBot('.env.bot-a');
     await waitFor(() => commands.length === 2);
-    const state = await profiles.profileState('.env.bot-a');
+    const state = await accountRuntimes.runtimeState('.env.bot-a');
 
     expect(state.composeInfraMode).toBe('external');
     expect(commands.map((command) => command.args)).toEqual([
@@ -609,50 +609,50 @@ describe('operator console container runtime catalog', () => {
     expect(state.logs).toContain('Skipping local Docker infrastructure services');
   });
 
-  it('deletes named bot profile env files even when no DB row exists', async () => {
+  it('deletes named account env files even when no DB row exists', async () => {
     const repoRoot = makeTempDir();
     const envPath = path.join(repoRoot, '.env.bot-a');
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\n', 'utf8');
-    writeFileSync(envPath, 'BOT_PROFILE_ID=bot-a\nWHATSAPP_SESSION_ID=bot-a\nRUNTIME_BINDING_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\n', 'utf8');
+    writeFileSync(envPath, 'WHATSAPP_ACCOUNT_ID=bot-a\nWHATSAPP_SESSION_ID=bot-a\nRUNTIME_BINDING_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n', 'utf8');
     const db = fakeDb();
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
-    const profiles = new OperatorConsoleProfileService(config, {
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
       db: db as never,
       healthResponding: async () => false
     });
 
-    await expect(profiles.deleteProfile('.env.bot-a')).resolves.toMatchObject({
+    await expect(accountRuntimes.deleteRuntime('.env.bot-a')).resolves.toMatchObject({
       envFile: '.env.bot-a',
-      botProfileId: 'bot-a',
+      whatsAppAccountId: 'bot-a',
       deleted: true
     });
 
     expect(existsSync(envPath)).toBe(false);
     expect(db.state.deletedRuntimeBindingIds).toEqual(['bot-a']);
-    await expect(profiles.launcherState()).resolves.toMatchObject({
-      profiles: []
+    await expect(accountRuntimes.launcherState()).resolves.toMatchObject({
+      runtimes: []
     });
   });
 
   it('rejects root env deletion because root env is not a bot', async () => {
-    const { profiles } = fixtureInstances({
-      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n'
+    const { accountRuntimes } = fixtureInstances({
+      envText: 'WHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n'
     });
 
-    await expect(profiles.deleteProfile('.env')).rejects.toThrow('Unknown bot env file: .env');
+    await expect(accountRuntimes.deleteRuntime('.env')).rejects.toThrow('Unknown bot env file: .env');
   });
 
   it('deletes named bot env files when forgetting a WhatsApp account', async () => {
     const repoRoot = makeTempDir();
     const envPath = path.join(repoRoot, '.env.bot-a');
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
     writeFileSync(envPath, [
       'WHATSAPP_SESSION_ID=account-a',
       'RUNTIME_BINDING_ID=bot-a',
-      'BOT_PROFILE_ID=profile-a',
+      'WHATSAPP_ACCOUNT_ID=wa-account-a',
       'APP_PORT=3000',
       'APP_BASE_URL=http://bot:3000',
       'ENABLE_WHATSAPP_RUNTIME=true',
@@ -660,17 +660,17 @@ describe('operator console container runtime catalog', () => {
     ].join('\n'), 'utf8');
     const db = fakeDb();
     db.state.whatsAppSessions.push({ id: 'account-a', displayName: null, wid: null, state: 'DISCONNECTED' });
-    db.state.botProfileBindings.push({ id: 'bot-a', whatsAppSessionId: 'account-a', botProfileId: 'profile-a', envFile: '.env.bot-a' });
+    db.state.runtimeBindings.push({ id: 'bot-a', whatsAppSessionId: 'account-a', whatsAppAccountId: 'wa-account-a', envFile: '.env.bot-a' });
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
-    const profiles = new OperatorConsoleProfileService(config, {
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
       db: db as never,
       healthResponding: async () => false
     });
 
-    await expect(profiles.deleteSessionBindings('account-a')).resolves.toEqual({
+    await expect(accountRuntimes.deleteSessionBindings('account-a')).resolves.toEqual({
       whatsAppSessionId: 'account-a',
       deletedBindings: 1,
       deletedEnvFiles: ['.env.bot-a']
@@ -679,17 +679,17 @@ describe('operator console container runtime catalog', () => {
     expect(existsSync(envPath)).toBe(false);
     expect(db.state.deletedRuntimeBindingIds).toEqual(['bot-a']);
     db.state.whatsAppSessions = [];
-    await expect(profiles.launcherState()).resolves.toMatchObject({
+    await expect(accountRuntimes.launcherState()).resolves.toMatchObject({
       sessions: []
     });
   });
 
   it('restores missing named runtime env files from database bindings', async () => {
     const repoRoot = makeTempDir();
-    const envFile = '.env.account-a-profile-a';
+    const envFile = '.env.account-a-wa';
     const envPath = path.join(repoRoot, envFile);
     writeFileSync(path.join(repoRoot, '.env'), [
-      'BOT_PROFILE_ID=docker-local',
+      'WHATSAPP_ACCOUNT_ID=docker-local',
       'APP_PORT=3000',
       'APP_BASE_URL=http://bot:3000',
       'PIWIGO_WABP_NETWORK=wabp-integration',
@@ -700,7 +700,7 @@ describe('operator console container runtime catalog', () => {
       ''
     ].join('\n'), 'utf8');
     const db = fakeDb({
-      botProfileConfig: {
+      runtimeBindingConfig: {
         configJson: {
           ENABLE_WHATSAPP_RUNTIME: 'true',
           START_ON_OPERATOR_CONSOLE_BOOT: true,
@@ -718,10 +718,10 @@ describe('operator console container runtime catalog', () => {
       state: 'READY',
       localAuthPath: '/app/data/wwebjs_auth/sessions/account-a'
     });
-    db.state.botProfileBindings.push({
+    db.state.runtimeBindings.push({
       id: 'binding-a',
       whatsAppSessionId: 'account-a',
-      botProfileId: 'profile-a',
+      whatsAppAccountId: 'wa-account-a',
       envFile,
       appPort: 3210,
       appBaseUrl: 'http://host.docker.internal:3210'
@@ -730,12 +730,12 @@ describe('operator console container runtime catalog', () => {
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
-    const profiles = new OperatorConsoleProfileService(config, {
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
       db: db as never,
       healthResponding: async () => false
     });
 
-    await expect(profiles.restoreMissingRuntimeBindingEnvFiles()).resolves.toBe(1);
+    await expect(accountRuntimes.restoreMissingRuntimeBindingEnvFiles()).resolves.toBe(1);
 
     expect(readFileSync(envPath, 'utf8')).toContain('WHATSAPP_SESSION_ID=account-a');
     expect(readFileSync(envPath, 'utf8')).toContain('RUNTIME_BINDING_ID=binding-a');
@@ -749,23 +749,23 @@ describe('operator console container runtime catalog', () => {
     expect(readFileSync(envPath, 'utf8')).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
     expect(readFileSync(envPath, 'utf8')).toContain('WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis');
     expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
-    await expect(profiles.launcherState()).resolves.toMatchObject({
-      profiles: expect.arrayContaining([expect.objectContaining({ envFile })]),
+    await expect(accountRuntimes.launcherState()).resolves.toMatchObject({
+      runtimes: expect.arrayContaining([expect.objectContaining({ envFile })]),
       sessions: expect.arrayContaining([expect.objectContaining({ whatsAppSessionId: 'account-a' })])
     });
   });
 
   it('blocks bot runtime start while the session linker owns the WhatsApp session', async () => {
-    const { profiles } = fixtureInstances({
+    const { accountRuntimes } = fixtureInstances({
       envFile: '.env.bot-a',
-      envText: 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=binding-a\nBOT_PROFILE_ID=profile-a\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
-      db: fakeDb({ botProfiles: [{ id: 'profile-a', displayName: null }] }),
+      envText: 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      db: fakeDb({ whatsAppAccounts: [{ id: 'wa-account-a', displayName: null }] }),
       healthResponding: async () => false
     });
-    profiles.setSessionLinkActiveChecker((sessionId) => sessionId === 'account-a');
+    accountRuntimes.setSessionLinkActiveChecker((sessionId) => sessionId === 'account-a');
 
-    await profiles.startBot('.env.bot-a');
-    const state = await profiles.profileState('.env.bot-a');
+    await accountRuntimes.startBot('.env.bot-a');
+    const state = await accountRuntimes.runtimeState('.env.bot-a');
 
     expect(state.bot.running).toBe(false);
     expect(state.bot.exit).toMatchObject({
@@ -775,14 +775,14 @@ describe('operator console container runtime catalog', () => {
     expect(state.logs).toContain('currently being linked');
   });
 
-  it('creates empty WhatsApp sessions without creating a profile binding', async () => {
+  it('creates empty WhatsApp sessions without creating a runtime binding', async () => {
     const db = fakeDb();
-    const { profiles } = fixtureInstances({
-      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+    const { accountRuntimes } = fixtureInstances({
+      envText: 'WHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
       db
     });
 
-    await expect(profiles.createSession({
+    await expect(accountRuntimes.createSession({
       whatsAppSessionId: 'account-b',
       whatsAppSessionDisplayName: 'Support WA'
     })).resolves.toBeUndefined();
@@ -794,10 +794,10 @@ describe('operator console container runtime catalog', () => {
         localAuthPath: '/app/data/wwebjs_auth/sessions/account-b'
       }
     ]);
-    expect(db.state.botProfileBindings).toEqual([]);
+    expect(db.state.runtimeBindings).toEqual([]);
   });
 
-  it('creates a stopped bot with a fresh preset after a WhatsApp account links', async () => {
+  it('creates a stopped bot with a linked account after a WhatsApp account links', async () => {
     const db = fakeDb();
     db.state.whatsAppSessions.push({
       id: 'account-a',
@@ -807,9 +807,9 @@ describe('operator console container runtime catalog', () => {
       readyAt: new Date('2026-07-01T11:00:00Z'),
       localAuthPath: '/app/data/wwebjs_auth/sessions/account-a'
     });
-    const { profiles, repoRoot } = fixtureInstances({
+    const { accountRuntimes, repoRoot } = fixtureInstances({
       envText: [
-        'BOT_PROFILE_ID=operator-console',
+        'WHATSAPP_ACCOUNT_ID=operator-console',
         'APP_PORT=3000',
         'APP_BASE_URL=http://localhost:3000',
         'PIWIGO_WABP_NETWORK=wabp-integration',
@@ -823,15 +823,15 @@ describe('operator console container runtime catalog', () => {
       healthResponding: async () => false
     });
 
-    const state = await profiles.createBotForLinkedSession('account-a');
+    const state = await accountRuntimes.createBotForLinkedSession('account-a');
 
     expect(state).toMatchObject({
       envFile: '.env.bot-account-a',
       whatsAppSessionId: 'account-a',
       runtimeBindingId: 'bot-account-a',
-      botProfileId: 'profile-account-a',
+      whatsAppAccountId: 'wa-15551234567-c-us',
       runtimeBindingDisplayName: 'Support WA',
-      botProfileDisplayName: 'Support WA Profile',
+      whatsAppAccountDisplayName: 'Support WA',
       bot: { running: false },
       settings: {
         enableWhatsappRuntime: true,
@@ -839,11 +839,15 @@ describe('operator console container runtime catalog', () => {
         waLinkMethod: 'qr'
       }
     });
-    expect(db.state.botProfiles).toEqual([{ id: 'profile-account-a', displayName: 'Support WA Profile' }]);
-    expect(db.state.botProfileBindings).toEqual([expect.objectContaining({
+    expect(db.state.whatsAppAccounts).toEqual([expect.objectContaining({
+      id: 'wa-15551234567-c-us',
+      displayName: 'Support WA',
+      wid: '15551234567@c.us'
+    })]);
+    expect(db.state.runtimeBindings).toEqual([expect.objectContaining({
       id: 'bot-account-a',
       whatsAppSessionId: 'account-a',
-      botProfileId: 'profile-account-a',
+      whatsAppAccountId: 'wa-15551234567-c-us',
       displayName: 'Support WA',
       envFile: '.env.bot-account-a',
       appPort: 3200,
@@ -853,7 +857,7 @@ describe('operator console container runtime catalog', () => {
     const botEnv = readFileSync(path.join(repoRoot, '.env.bot-account-a'), 'utf8');
     expect(botEnv).toContain('WHATSAPP_SESSION_ID=account-a');
     expect(botEnv).toContain('RUNTIME_BINDING_ID=bot-account-a');
-    expect(botEnv).toContain('BOT_PROFILE_ID=profile-account-a');
+    expect(botEnv).toContain('WHATSAPP_ACCOUNT_ID=wa-15551234567-c-us');
     expect(botEnv).toContain('ENABLE_WHATSAPP_RUNTIME=true');
     expect(botEnv).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
     expect(botEnv).toContain('WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot');
@@ -873,8 +877,8 @@ describe('operator console container runtime catalog', () => {
       localAuthPath: '/app/data/wwebjs_auth/sessions/account-a'
     });
     const probes: Array<{ host?: string; port: number }> = [];
-    const { profiles } = fixtureInstances({
-      envText: 'BOT_PROFILE_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+    const { accountRuntimes } = fixtureInstances({
+      envText: 'WHATSAPP_ACCOUNT_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
       db,
       healthResponding: async (input) => {
         probes.push({ ...(input.host ? { host: input.host } : {}), port: input.port });
@@ -882,14 +886,14 @@ describe('operator console container runtime catalog', () => {
       }
     });
 
-    const state = await profiles.createBotForLinkedSession('account-a');
+    const state = await accountRuntimes.createBotForLinkedSession('account-a');
 
     expect(state).toMatchObject({
       envFile: '.env.bot-account-a',
       appPort: 3201,
       appBaseUrl: 'http://host.docker.internal:3201'
     });
-    expect(db.state.botProfileBindings).toEqual([expect.objectContaining({
+    expect(db.state.runtimeBindings).toEqual([expect.objectContaining({
       id: 'bot-account-a',
       appPort: 3201,
       appBaseUrl: 'http://host.docker.internal:3201'
@@ -897,77 +901,15 @@ describe('operator console container runtime catalog', () => {
     expect(probes).toContainEqual({ host: 'host.docker.internal', port: 3200 });
   });
 
-  it('creates reusable bot profiles without creating runtime bindings', async () => {
-    const db = fakeDb();
-    const { profiles } = fixtureInstances({
-      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
-      db
-    });
-
-    await expect(profiles.createProfileTemplate({
-      botProfileId: 'support',
-      botProfileDisplayName: 'Support'
-    })).resolves.toBeUndefined();
-
-    expect(db.state.botProfiles).toEqual([
-      { id: 'support', displayName: 'Support' }
-    ]);
-    expect(db.state.botProfileBindings).toEqual([]);
-  });
-
-  it('unbinds and deletes reusable bot profiles', async () => {
-    const repoRoot = makeTempDir();
-    const envPath = path.join(repoRoot, '.env.support');
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
-    writeFileSync(envPath, 'WHATSAPP_SESSION_ID=account-1\nRUNTIME_BINDING_ID=binding-1\nBOT_PROFILE_ID=support\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n', 'utf8');
-    const db = fakeDb({ botProfiles: [{ id: 'support', displayName: 'Support' }] });
-    db.state.botProfileBindings.push({ id: 'binding-1', whatsAppSessionId: 'account-1', botProfileId: 'support', envFile: '.env.support' });
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
-    });
-    const profiles = new OperatorConsoleProfileService(config, { db: db as never });
-
-    await expect(profiles.deleteProfileTemplate('support')).resolves.toEqual({
-      botProfileId: 'support',
-      deletedBindings: 1,
-      deleted: true
-    });
-
-    expect(existsSync(envPath)).toBe(false);
-    expect(db.state.botProfiles).toEqual([]);
-    expect(db.state.botProfileBindings).toEqual([]);
-    expect(db.state.deletedRuntimeBindingIds).toEqual(['binding-1']);
-  });
-
-  it('unbinds database-only runtime bindings when deleting reusable bot profiles', async () => {
-    const db = fakeDb({ botProfiles: [{ id: 'support', displayName: 'Support' }] });
-    db.state.botProfileBindings.push({ id: 'binding-1', whatsAppSessionId: 'account-1', botProfileId: 'support' });
-    const { profiles } = fixtureInstances({
-      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
-      db
-    });
-
-    await expect(profiles.deleteProfileTemplate('support')).resolves.toEqual({
-      botProfileId: 'support',
-      deletedBindings: 1,
-      deleted: true
-    });
-
-    expect(db.state.botProfiles).toEqual([]);
-    expect(db.state.botProfileBindings).toEqual([]);
-    expect(db.state.deletedRuntimeBindingIds).toEqual(['binding-1']);
-  });
-
-  it('rejects runtime bindings for missing reusable bot profiles', async () => {
-    const { profiles } = fixtureInstances({
-      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+  it('rejects runtime bindings for missing reusable accounts', async () => {
+    const { accountRuntimes } = fixtureInstances({
+      envText: 'WHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
       db: fakeDb()
     });
 
-    await expect(profiles.createProfile({
+    await expect(accountRuntimes.createRuntime({
       whatsAppSessionId: 'account-b',
-      botProfileId: 'missing-profile',
+      whatsAppAccountId: 'missing-account',
       appPort: 3210,
       settings: {
         enableWhatsappRuntime: false,
@@ -977,20 +919,20 @@ describe('operator console container runtime catalog', () => {
         waPairingCodeShowNotification: true,
         waPairingCodeIntervalMs: 180000
       }
-    })).rejects.toThrow('Reusable bot profile missing-profile does not exist');
+    })).rejects.toThrow('WhatsApp account missing-account does not exist');
   });
 
   it('rejects duplicate instance ports, base URLs, auth paths, and Compose projects', async () => {
     const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nWHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nAPP_PORT=3000\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/docker-local\n', 'utf8');
-    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_PROFILE_ID=bot-a\nWHATSAPP_SESSION_ID=bot-a\nRUNTIME_BINDING_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/bot-a\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=docker-local\nWHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nAPP_PORT=3000\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/docker-local\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'WHATSAPP_ACCOUNT_ID=bot-a\nWHATSAPP_SESSION_ID=bot-a\nRUNTIME_BINDING_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/bot-a\n', 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
-    const profiles = new OperatorConsoleProfileService(config, {
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
       db: fakeDb({
-        botProfiles: [
+        whatsAppAccounts: [
           { id: 'bot-b', displayName: null },
           { id: 'bot-c', displayName: null },
           { id: 'bot-d', displayName: null },
@@ -999,8 +941,8 @@ describe('operator console container runtime catalog', () => {
       }) as never
     });
 
-    await expect(profiles.createProfile({
-      botProfileId: 'bot-b',
+    await expect(accountRuntimes.createRuntime({
+      whatsAppAccountId: 'bot-b',
       appPort: 3210,
       settings: {
         enableWhatsappRuntime: false,
@@ -1012,8 +954,8 @@ describe('operator console container runtime catalog', () => {
       }
     })).rejects.toThrow('APP_PORT 3210 is already used');
 
-    await expect(profiles.createProfile({
-      botProfileId: 'bot-c',
+    await expect(accountRuntimes.createRuntime({
+      whatsAppAccountId: 'bot-c',
       appPort: 3220,
       appBaseUrl: 'http://host.docker.internal:3210',
       waLocalAuthPath: '/app/data/wwebjs_auth/bot-c',
@@ -1027,8 +969,8 @@ describe('operator console container runtime catalog', () => {
       }
     })).rejects.toThrow('APP_BASE_URL http://host.docker.internal:3210 is already used');
 
-    await expect(profiles.createProfile({
-      botProfileId: 'bot-d',
+    await expect(accountRuntimes.createRuntime({
+      whatsAppAccountId: 'bot-d',
       appPort: 3221,
       appBaseUrl: 'http://host.docker.internal:3221',
       waLocalAuthPath: '/app/data/wwebjs_auth/bot-a',
@@ -1042,8 +984,8 @@ describe('operator console container runtime catalog', () => {
       }
     })).rejects.toThrow('WA_LOCAL_AUTH_PATH /app/data/wwebjs_auth/bot-a is already used');
 
-    await expect(profiles.createProfile({
-      botProfileId: 'bot a',
+    await expect(accountRuntimes.createRuntime({
+      whatsAppAccountId: 'bot a',
       runtimeBindingId: 'bot/a',
       envFile: '.env.bot-space',
       appPort: 3230,
@@ -1059,15 +1001,15 @@ describe('operator console container runtime catalog', () => {
     })).rejects.toThrow('Compose project wa-bot-bot-a is already used');
   });
 
-  it('rejects explicit profile ports with a responding stale runtime', async () => {
-    const { profiles } = fixtureInstances({
-      envText: 'BOT_PROFILE_ID=docker-local\nWHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nAPP_PORT=3000\n',
-      db: fakeDb({ botProfiles: [{ id: 'support', displayName: 'Support' }] }),
+  it('rejects explicit runtime ports with a responding stale runtime', async () => {
+    const { accountRuntimes } = fixtureInstances({
+      envText: 'WHATSAPP_ACCOUNT_ID=docker-local\nWHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nAPP_PORT=3000\n',
+      db: fakeDb({ whatsAppAccounts: [{ id: 'support', displayName: 'Support' }] }),
       healthResponding: async (input) => input.host === 'host.docker.internal' && input.port === 3210
     });
 
-    await expect(profiles.createProfile({
-      botProfileId: 'support',
+    await expect(accountRuntimes.createRuntime({
+      whatsAppAccountId: 'support',
       appPort: 3210,
       settings: {
         enableWhatsappRuntime: false,
@@ -1084,8 +1026,8 @@ describe('operator console container runtime catalog', () => {
 function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {}) {
   const repoRoot = makeTempDir();
   process.env.BOT_ENV_FILE = '.env.bot-a';
-  writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
-  writeFileSync(path.join(repoRoot, '.env.bot-a'), input.envText ?? 'WHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nBOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
+  writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
+  writeFileSync(path.join(repoRoot, '.env.bot-a'), input.envText ?? 'WHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nWHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
   const config = loadOperatorConsoleConfig({
     repoRoot,
     env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
@@ -1096,7 +1038,7 @@ function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {
     REDIS_URL: 'redis://localhost:6379',
     WHATSAPP_SESSION_ID: 'docker-local',
     RUNTIME_BINDING_ID: 'docker-local',
-    BOT_PROFILE_ID: 'docker-local',
+    WHATSAPP_ACCOUNT_ID: 'docker-local',
     APP_HOST: '0.0.0.0',
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',
@@ -1106,11 +1048,11 @@ function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {
     PLUGIN_REGISTRY_INDEX_PATHS: []
   });
   const db = input.db ?? fakeDb();
-  if (!db.state.botProfileBindings.some((binding) => binding.id === 'docker-local')) {
-    db.state.botProfileBindings.push({
+  if (!db.state.runtimeBindings.some((binding) => binding.id === 'docker-local')) {
+    db.state.runtimeBindings.push({
       id: 'docker-local',
       whatsAppSessionId: 'docker-local',
-      botProfileId: 'docker-local',
+      whatsAppAccountId: 'docker-local',
       envFile: '.env.bot-a',
       appPort: 3000,
       appBaseUrl: 'http://localhost:3000'
@@ -1158,7 +1100,7 @@ function fixtureInstances(input: {
   if (envFile === '.env') {
     writeFileSync(path.join(repoRoot, '.env'), input.envText, 'utf8');
   } else {
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
     writeFileSync(path.join(repoRoot, envFile), input.envText, 'utf8');
   }
   const config = loadOperatorConsoleConfig({
@@ -1166,7 +1108,7 @@ function fixtureInstances(input: {
     env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
   });
   return {
-    profiles: new OperatorConsoleProfileService(config, {
+    accountRuntimes: new OperatorConsoleAccountRuntimeService(config, {
       db: (input.db ?? fakeDb()) as never,
       ...(input.healthResponding ? { healthResponding: input.healthResponding as never } : {}),
       ...(input.spawnProcess ? { spawnProcess: input.spawnProcess } : {})
@@ -1201,10 +1143,10 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 }
 
 function fakeDb(seed: {
-  botProfileConfig?: { configJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
+  runtimeBindingConfig?: { configJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   runtimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
-  botProfiles?: Array<{ id: string; displayName: string | null }> | undefined;
-  scopes?: Array<{ id: string; botProfileId: string | null; parentScopeId?: string | null | undefined }> | undefined;
+  whatsAppAccounts?: Array<{ id: string; displayName: string | null; wid?: string | null | undefined }> | undefined;
+  scopes?: Array<{ id: string; whatsAppAccountId: string | null; parentScopeId?: string | null | undefined }> | undefined;
   groups?: Array<{
     id?: string | undefined;
     runtimeBindingId?: string | undefined;
@@ -1238,7 +1180,7 @@ function fakeDb(seed: {
   }> | undefined;
 } = {}) {
   const state: {
-    botProfileConfig: typeof seed.botProfileConfig;
+    runtimeBindingConfig: typeof seed.runtimeBindingConfig;
     runtimeSetting: typeof seed.runtimeSetting;
     botSetting?: { valueJson: unknown; updatedAt: Date } | undefined;
     whatsAppSessions: Array<{
@@ -1248,19 +1190,20 @@ function fakeDb(seed: {
       state?: string | null | undefined;
       readyAt?: Date | null | undefined;
       localAuthPath?: string | null | undefined;
+      whatsAppAccountId?: string | null | undefined;
     }>;
-    botProfiles: Array<{ id: string; displayName: string | null }>;
-    botProfileBindings: Array<{
+    whatsAppAccounts: Array<{ id: string; displayName: string | null; wid?: string | null | undefined }>;
+    runtimeBindings: Array<{
       id: string;
       whatsAppSessionId: string;
-      botProfileId: string;
+      whatsAppAccountId: string;
       displayName?: string | null | undefined;
       envFile?: string | null | undefined;
       appPort?: number | null | undefined;
       appBaseUrl?: string | null | undefined;
     }>;
     deletedRuntimeBindingIds: string[];
-    scopes: Array<{ id: string; botProfileId: string | null; parentScopeId?: string | null | undefined }>;
+    scopes: Array<{ id: string; whatsAppAccountId: string | null; parentScopeId?: string | null | undefined }>;
     groups: Array<{
       id: string;
       runtimeBindingId: string;
@@ -1299,11 +1242,11 @@ function fakeDb(seed: {
       updatedAt: Date;
     }>;
   } = {
-    botProfileConfig: seed.botProfileConfig ?? null,
+    runtimeBindingConfig: seed.runtimeBindingConfig ?? null,
     runtimeSetting: seed.runtimeSetting ?? null,
     whatsAppSessions: [],
-    botProfiles: seed.botProfiles ?? [],
-    botProfileBindings: [],
+    whatsAppAccounts: seed.whatsAppAccounts ?? [],
+    runtimeBindings: [],
     deletedRuntimeBindingIds: [],
     scopes: seed.scopes ?? [],
     groups: (seed.groups ?? []).map((group, index) => ({
@@ -1379,16 +1322,27 @@ function fakeDb(seed: {
         if (!session) {
           return null;
         }
+        const account = session.whatsAppAccountId
+          ? state.whatsAppAccounts.find((row) => row.id === session.whatsAppAccountId) ?? null
+          : session.wid
+            ? state.whatsAppAccounts.find((row) => row.wid === session.wid) ?? null
+            : null;
         return {
           id: session.id,
           displayName: session.displayName,
           wid: session.wid ?? null,
           state: session.state ?? null,
           readyAt: session.readyAt ?? null,
-          localAuthPath: session.localAuthPath ?? null
+          localAuthPath: session.localAuthPath ?? null,
+          account
         };
       },
       findMany: async () => state.whatsAppSessions.map((session) => ({
+        account: session.whatsAppAccountId
+          ? state.whatsAppAccounts.find((row) => row.id === session.whatsAppAccountId) ?? null
+          : session.wid
+            ? state.whatsAppAccounts.find((row) => row.wid === session.wid) ?? null
+            : null,
         id: session.id,
         displayName: session.displayName,
         wid: session.wid ?? null,
@@ -1396,56 +1350,72 @@ function fakeDb(seed: {
         readyAt: session.readyAt ?? null
       }))
     },
-    botProfile: {
+    whatsAppAccount: {
       upsert: async (input: {
-        where: { id: string };
-        create: { id: string; displayName?: string | null };
-        update: { displayName?: string | null };
+        where: { id?: string; wid?: string };
+        create: { id?: string; wid?: string | null; displayName?: string | null };
+        update: { wid?: string | null; displayName?: string | null };
       }) => {
-        const existing = state.botProfiles.find((profile) => profile.id === input.where.id);
+        const existing = state.whatsAppAccounts.find((account) =>
+          (input.where.id !== undefined && account.id === input.where.id) ||
+          (input.where.wid !== undefined && account.wid === input.where.wid)
+        );
         if (existing) {
           if (Object.hasOwn(input.update, 'displayName')) {
             existing.displayName = input.update.displayName ?? null;
           }
+          if (Object.hasOwn(input.update, 'wid')) {
+            existing.wid = input.update.wid ?? null;
+          }
           return existing;
         }
-        const created = { id: input.create.id, displayName: input.create.displayName ?? null };
-        state.botProfiles.push(created);
+        const created = {
+          id: input.create.id ?? generatedAccountId(input.create.wid ?? input.where.wid ?? 'account'),
+          displayName: input.create.displayName ?? null,
+          wid: input.create.wid ?? input.where.wid ?? null
+        };
+        state.whatsAppAccounts.push(created);
         return created;
       },
-      create: async (input: { data: { id: string; displayName?: string | null } }) => {
-        const created = { id: input.data.id, displayName: input.data.displayName ?? null };
-        state.botProfiles.push(created);
+      create: async (input: { data: { id: string; displayName?: string | null; wid?: string | null } }) => {
+        const created = { id: input.data.id, displayName: input.data.displayName ?? null, wid: input.data.wid ?? null };
+        state.whatsAppAccounts.push(created);
         return created;
       },
       update: async (input: {
         where: { id: string };
-        data: { displayName?: string | null };
+        data: { displayName?: string | null; wid?: string | null };
       }) => {
-        const existing = state.botProfiles.find((profile) => profile.id === input.where.id);
+        const existing = state.whatsAppAccounts.find((profile) => profile.id === input.where.id);
         if (!existing) {
-          throw new Error(`Missing bot profile ${input.where.id}`);
+          throw new Error(`Missing account ${input.where.id}`);
         }
         if (Object.hasOwn(input.data, 'displayName')) {
           existing.displayName = input.data.displayName ?? null;
         }
+        if (Object.hasOwn(input.data, 'wid')) {
+          existing.wid = input.data.wid ?? null;
+        }
         return existing;
       },
-      findUnique: async (input: { where: { id: string } }) =>
-        state.botProfiles.find((profile) => profile.id === input.where.id) ?? null,
-      findMany: async () => state.botProfiles.map((profile) => ({
+      findUnique: async (input: { where: { id?: string; wid?: string } }) =>
+        state.whatsAppAccounts.find((account) =>
+          (input.where.id !== undefined && account.id === input.where.id) ||
+          (input.where.wid !== undefined && account.wid === input.where.wid)
+        ) ?? null,
+      findMany: async () => state.whatsAppAccounts.map((profile) => ({
         id: profile.id,
         displayName: profile.displayName,
         _count: {
-          runtimeBindings: state.botProfileBindings.filter((binding) => binding.botProfileId === profile.id).length
+          runtimeBindings: state.runtimeBindings.filter((binding) => binding.whatsAppAccountId === profile.id).length
         }
       })),
       delete: async (input: { where: { id: string } }) => {
-        const index = state.botProfiles.findIndex((profile) => profile.id === input.where.id);
+        const index = state.whatsAppAccounts.findIndex((profile) => profile.id === input.where.id);
         if (index < 0) {
-          throw new Error(`Missing bot profile ${input.where.id}`);
+          throw new Error(`Missing account ${input.where.id}`);
         }
-        const [deleted] = state.botProfiles.splice(index, 1);
+        const [deleted] = state.whatsAppAccounts.splice(index, 1);
         return deleted;
       }
     },
@@ -1455,7 +1425,7 @@ function fakeDb(seed: {
         create: {
           id: string;
           whatsAppSessionId: string;
-          botProfileId: string;
+          whatsAppAccountId: string;
           displayName?: string | null;
           envFile?: string | null;
           appPort?: number | null;
@@ -1463,14 +1433,14 @@ function fakeDb(seed: {
         };
         update: {
           whatsAppSessionId?: string;
-          botProfileId?: string;
+          whatsAppAccountId?: string;
           displayName?: string | null;
           envFile?: string | null;
           appPort?: number | null;
           appBaseUrl?: string | null;
         };
       }) => {
-        const existing = state.botProfileBindings.find((binding) => binding.id === input.where.id);
+        const existing = state.runtimeBindings.find((binding) => binding.id === input.where.id);
         if (existing) {
           Object.assign(existing, input.update);
           return existing;
@@ -1478,30 +1448,30 @@ function fakeDb(seed: {
         const created = {
           id: input.create.id,
           whatsAppSessionId: input.create.whatsAppSessionId,
-          botProfileId: input.create.botProfileId,
+          whatsAppAccountId: input.create.whatsAppAccountId,
           displayName: input.create.displayName ?? null,
           envFile: input.create.envFile ?? null,
           appPort: input.create.appPort ?? null,
           appBaseUrl: input.create.appBaseUrl ?? null
         };
-        state.botProfileBindings.push(created);
+        state.runtimeBindings.push(created);
         return created;
       },
       update: async (input: {
         where: { id: string };
         data: { displayName?: string | null };
       }) => {
-        const existing = state.botProfileBindings.find((binding) => binding.id === input.where.id);
+        const existing = state.runtimeBindings.find((binding) => binding.id === input.where.id);
         if (!existing) {
-          throw new Error(`Missing bot profile binding ${input.where.id}`);
+          throw new Error(`Missing account binding ${input.where.id}`);
         }
         Object.assign(existing, input.data);
         return existing;
       },
-      deleteMany: async (input: { where: { id?: string; botProfileId?: string; whatsAppSessionId?: string } }) => {
-        const deleted = state.botProfileBindings.filter((binding) =>
+      deleteMany: async (input: { where: { id?: string; whatsAppAccountId?: string; whatsAppSessionId?: string } }) => {
+        const deleted = state.runtimeBindings.filter((binding) =>
           (input.where.id === undefined || binding.id === input.where.id) &&
-          (input.where.botProfileId === undefined || binding.botProfileId === input.where.botProfileId) &&
+          (input.where.whatsAppAccountId === undefined || binding.whatsAppAccountId === input.where.whatsAppAccountId) &&
           (input.where.whatsAppSessionId === undefined || binding.whatsAppSessionId === input.where.whatsAppSessionId)
         );
         if (deleted.length) {
@@ -1509,35 +1479,42 @@ function fakeDb(seed: {
         } else if (input.where.id) {
           state.deletedRuntimeBindingIds.push(input.where.id);
         }
-        state.botProfileBindings = state.botProfileBindings.filter((binding) => !deleted.includes(binding));
+        state.runtimeBindings = state.runtimeBindings.filter((binding) => !deleted.includes(binding));
         return { count: deleted.length };
       },
-      findUnique: async (input: { where: { id: string } }) => {
-        const binding = state.botProfileBindings.find((row) => row.id === input.where.id);
+      findUnique: async (input: { where: { id?: string; whatsAppAccountId?: string } }) => {
+        const binding = state.runtimeBindings.find((row) =>
+          (input.where.id !== undefined && row.id === input.where.id) ||
+          (input.where.whatsAppAccountId !== undefined && row.whatsAppAccountId === input.where.whatsAppAccountId)
+        );
+        const account = binding
+          ? state.whatsAppAccounts.find((row) => row.id === binding.whatsAppAccountId) ?? null
+          : null;
         return binding ? {
           id: binding.id,
           whatsAppSessionId: binding.whatsAppSessionId,
-          botProfileId: binding.botProfileId,
+          whatsAppAccountId: binding.whatsAppAccountId,
           displayName: binding.displayName ?? null,
           envFile: binding.envFile ?? null,
           appPort: binding.appPort ?? null,
-          appBaseUrl: binding.appBaseUrl ?? null
+          appBaseUrl: binding.appBaseUrl ?? null,
+          account: account ?? { displayName: null, wid: null }
         } : null;
       },
       findFirst: async (input: { where?: { whatsAppSessionId?: string | undefined } | undefined }) => {
         const rows = input.where?.whatsAppSessionId
-          ? state.botProfileBindings.filter((binding) => binding.whatsAppSessionId === input.where?.whatsAppSessionId)
-          : state.botProfileBindings;
+          ? state.runtimeBindings.filter((binding) => binding.whatsAppSessionId === input.where?.whatsAppSessionId)
+          : state.runtimeBindings;
         return rows[0] ?? null;
       },
-      findMany: async (input?: { where?: { appPort?: { not: null } } }) => state.botProfileBindings
+      findMany: async (input?: { where?: { appPort?: { not: null } } }) => state.runtimeBindings
         .filter((binding) => input?.where?.appPort ? binding.appPort !== null && binding.appPort !== undefined : binding.envFile)
         .map((binding) => {
           const session = state.whatsAppSessions.find((row) => row.id === binding.whatsAppSessionId);
           return {
             id: binding.id,
             whatsAppSessionId: binding.whatsAppSessionId,
-            botProfileId: binding.botProfileId,
+            whatsAppAccountId: binding.whatsAppAccountId,
             envFile: binding.envFile ?? null,
             appPort: binding.appPort ?? null,
             appBaseUrl: binding.appBaseUrl ?? null,
@@ -1549,15 +1526,15 @@ function fakeDb(seed: {
           };
         })
     },
-    botProfileConfig: {
-      findUnique: async () => state.botProfileConfig,
+    runtimeBindingConfig: {
+      findUnique: async () => state.runtimeBindingConfig,
       upsert: async (input: { create: { configJson: Record<string, unknown> }; update: { configJson: Record<string, unknown> } }) => {
-        state.botProfileConfig = {
+        state.runtimeBindingConfig = {
           configJson: input.update.configJson ?? input.create.configJson,
           updatedAt: new Date('2026-06-16T12:00:00Z'),
           importedFromEnvAt: null
         };
-        return state.botProfileConfig;
+        return state.runtimeBindingConfig;
       }
     },
     runtimeSetting: {
@@ -1583,8 +1560,8 @@ function fakeDb(seed: {
       }
     },
     scope: {
-      findFirst: async (input: { where: { id: string; botProfileId: string }; select?: unknown }) =>
-        state.scopes.find((scope) => scope.id === input.where.id && scope.botProfileId === input.where.botProfileId) ?? null,
+      findFirst: async (input: { where: { id: string; whatsAppAccountId: string }; select?: unknown }) =>
+        state.scopes.find((scope) => scope.id === input.where.id && scope.whatsAppAccountId === input.where.whatsAppAccountId) ?? null,
       findUnique: async (input: { where: { id: string }; select?: unknown }) =>
         state.scopes.find((scope) => scope.id === input.where.id) ?? null
     },
@@ -1670,6 +1647,11 @@ function fakeDb(seed: {
   };
 }
 
+function generatedAccountId(wid: string): string {
+  const safe = wid.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
+  return `wa-${safe || 'account'}`;
+}
+
 function matchesGroupWhere(group: ReturnType<typeof fakeDb>['state']['groups'][number], where: Record<string, unknown>): boolean {
   if (typeof where.runtimeBindingId === 'string' && group.runtimeBindingId !== where.runtimeBindingId) {
     return false;
@@ -1719,7 +1701,7 @@ function groupRecord(
       ? {
           ...group.communityPolicy,
           communityScope: group.communityPolicy.communityScopeId
-            ? { id: group.communityPolicy.communityScopeId, botProfileId: 'docker-local' }
+            ? { id: group.communityPolicy.communityScopeId, whatsAppAccountId: 'docker-local' }
             : null
         }
       : null,

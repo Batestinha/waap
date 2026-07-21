@@ -9,7 +9,7 @@ import { ActionRateLimiter } from '../../platform/security/actionRateLimiter';
 import type { GroupCapabilities } from '../../platform/transport/transportTypes';
 import { PluginScopeResolver, type ResolvedPluginScope } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { resolveCommandTargets, type ResolvedCommandTarget, type ResolvedCommandTargets } from './commandTargets';
-import { resolveRuntimeBindingId, resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../platform/tenancy/accountTenant';
 import type { MessageParams } from '../../platform/i18n';
 
 export interface GuardDecision {
@@ -80,13 +80,13 @@ export class CommandGuard {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
-    this.policy = new PolicyEngine(db, botProfileId, this.runtimeBindingId);
-    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
+    this.policy = new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
+    this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.rateLimiter = new ActionRateLimiter(db, 60_000, this.runtimeBindingId);
-    this.scopeResolver = new PluginScopeResolver(db, botProfileId, this.runtimeBindingId);
+    this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async authorize(context: CommandContext, metadata: ResolvedCommandMetadata): Promise<GuardDecision> {
@@ -407,7 +407,7 @@ export class CommandGuard {
       include: {
         aliases: true,
         subowners: {
-          where: { botProfileId: this.botProfileId },
+          where: { whatsAppAccountId: this.whatsAppAccountId },
           take: 1
         }
       }
@@ -458,7 +458,7 @@ export class CommandGuard {
         return { scopeId: context.scopeId };
       }
       const globalScope = await this.db.scope.findFirst({
-        where: { botProfileId: this.botProfileId, kind: 'GLOBAL', name: 'Global' }
+        where: { whatsAppAccountId: this.whatsAppAccountId, kind: 'GLOBAL', name: 'Global' }
       });
       return { scopeId: globalScope?.id };
     }
@@ -700,7 +700,7 @@ export class CommandGuard {
         pluginId,
         enabled: true,
         scopeId: { in: scopeIds },
-        scope: { botProfileId: this.botProfileId }
+        scope: { whatsAppAccountId: this.whatsAppAccountId }
       }
     });
     return Boolean(plugin);

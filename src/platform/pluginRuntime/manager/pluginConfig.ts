@@ -12,7 +12,7 @@ export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManager
     allowUnverifiedLoad: true,
     maxPackageBytes: config.PLUGIN_MAX_PACKAGE_BYTES,
     trustedPublicKeysJson: config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON,
-    botProfileId: config.BOT_PROFILE_ID
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
   };
 }
 

@@ -45,7 +45,7 @@ function bootstrap(input: {
   });
 }
 
-function botProfile(input: {
+function runtimeBindingConfigControl(input: {
   key: string;
   label?: string | undefined;
   description: string;
@@ -59,14 +59,14 @@ function botProfile(input: {
 }): ControlDescriptor {
   return defineControl({
     ...common,
-    id: `botProfile.${input.key}`,
+    id: `runtimeBinding.${input.key}`,
     label: input.label ?? input.key,
     description: input.description,
-    plane: 'db-bot-profile-config',
-    domain: input.domain ?? 'whatsapp-sessions-profiles',
+    plane: 'db-runtime-binding-config',
+    domain: input.domain ?? 'whatsapp-accounts-runtimes',
     section: input.section ?? 'WhatsApp Sessions',
     order: input.order,
-    storage: { kind: 'bot-profile-config', key: input.key },
+    storage: { kind: 'runtime-binding-config', key: input.key },
     schema: input.schema,
     ui: { affectedService: 'bot', ...input.ui },
     defaultValue: input.defaultValue,
@@ -226,7 +226,7 @@ export const BOOTSTRAP_ENV_KEYS = [
   'LOG_LEVEL'
 ] as const;
 
-export const BOT_PROFILE_CONFIG_CONTROL_KEYS = [
+export const RUNTIME_BINDING_CONFIG_CONTROL_KEYS = [
   'ENABLE_WHATSAPP_RUNTIME',
   'WA_AUTH_STRATEGY',
   'WA_LOCAL_AUTH_PATH',
@@ -292,36 +292,36 @@ export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'OPERATOR_CONSOLE_ALLOW_BROAD_BIND', description: 'Permit 0.0.0.0 container binding. Host published port should still remain private.', order: 220, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   bootstrap({ key: 'LOG_LEVEL', description: 'Platform log level.', order: 270, schema: { type: 'enum', enum: enumOptions(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']) }, ui: { widget: 'select' }, defaultValue: 'info' }),
 
-  botProfile({ key: 'ENABLE_WHATSAPP_RUNTIME', description: 'Enable the live WhatsApp adapter in the bot container.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
-  botProfile({ key: 'WA_AUTH_STRATEGY', description: 'WhatsApp Web feature-provider auth persistence strategy. Whatsmeow device state uses its SQL store.', order: 20, schema: { type: 'enum', enum: enumOptions(['local', 'remote']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
-  botProfile({ key: 'WA_LOCAL_AUTH_PATH', description: 'WhatsApp Web feature-provider LocalAuth path inside the bot container volume. Blank uses the session-owned path; whatsmeow device state is not stored here.', order: 30, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '' }),
-  botProfile({ key: 'WA_LINK_METHOD', description: 'Link the WhatsApp session by pairing code or QR.', order: 40, schema: { type: 'enum', enum: enumOptions(['pairing_code', 'qr']) }, ui: { widget: 'segmented' }, defaultValue: 'pairing_code' }),
-  botProfile({ key: 'WA_PAIRING_PHONE_NUMBER', description: 'Phone number used when requesting a pairing code.', order: 50, schema: { type: 'string', format: 'phone' }, ui: { widget: 'text' } }),
-  botProfile({ key: 'WA_PAIRING_CODE_SHOW_NOTIFICATION', description: 'Show pairing code notification through the runtime.', order: 60, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
-  botProfile({ key: 'WA_PAIRING_CODE_INTERVAL_MS', description: 'Pairing code refresh interval.', order: 70, schema: { type: 'number', unit: 'milliseconds', min: 1000, max: 3600000 }, ui: { widget: 'duration' }, defaultValue: 180000 }),
-  botProfile({ key: 'WA_PRIMARY_TRANSPORT_PROVIDER', label: 'Primary socket provider', description: 'Socket provider that owns runtime events, readiness, and stable WhatsApp operations. Preference order is primary provider, secondary socket providers, then WhatsApp Web providers.', order: 75, schema: { type: 'enum', enum: primaryEligibleTransportProviders().map((provider) => ({ value: provider.id, label: provider.label })) }, ui: { widget: 'segmented' }, defaultValue: DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID }),
-  botProfile({ key: 'WA_WHATSMEOW_DAEMON_URL', label: 'Whatsmeow daemon URL', description: 'Local HTTP endpoint used by the TypeScript transport adapter to reach the Go daemon.', order: 76, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: 'http://127.0.0.1:32145' }),
-  botProfile({ key: 'WA_WHATSMEOW_DAEMON_COMMAND', label: 'Whatsmeow daemon command', description: 'Executable used to launch the local Go WhatsApp transport daemon.', order: 77, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/usr/local/bin/wabp-whatsmeow-daemon' }),
-  botProfile({ key: 'WA_WHATSMEOW_STORE_DSN', label: 'Whatsmeow store DSN', description: 'Optional SQL store DSN for whatsmeow state. Blank uses DATABASE_URL with the dedicated whatsmeow schema.', order: 78, schema: { type: 'secret', format: 'url' }, ui: { widget: 'secret' }, sensitive: true }),
-  botProfile({ key: 'WA_BAILEYS_AUTH_PATH', label: 'Baileys auth path', description: 'Baileys feature-provider multi-file auth path inside the bot container volume. Blank uses the session-owned path.', order: 78.5, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '' }),
-  botProfile({ key: 'WA_WEB_FEATURE_IDLE_TIMEOUT_MS', label: 'Web feature idle timeout', description: 'How long a lazily-started WhatsApp Web feature provider stays running after its last Web-only operation. Set 0 to keep it warm until bot shutdown.', order: 79, schema: { type: 'number', unit: 'milliseconds', min: 0, max: 3600000 }, ui: { widget: 'duration' }, defaultValue: 300000 }),
-  botProfile({ key: 'WA_TRANSPORT_RAW_ERROR_LOG', label: 'Transport raw error log', description: 'Emit additional WhatsApp transport error diagnostics. Redacted mode scrubs identifiers; raw mode may expose sensitive WhatsApp/runtime data.', order: 80, schema: { type: 'enum', enum: enumOptions(['off', 'redacted', 'raw']) }, ui: { widget: 'select' }, defaultValue: 'off' }),
-  botProfile({ key: 'WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES', label: 'Transport raw error log limit', description: 'Maximum serialized diagnostic payload size for one WhatsApp transport error.', order: 85, schema: { type: 'number', unit: 'bytes', min: 1024, max: 262144 }, ui: { widget: 'number' }, defaultValue: 20000 }),
-  botProfile({ key: 'WA_REMOTE_AUTH_STORE_MODULE', description: 'WhatsApp Web feature-provider RemoteAuth store module name.', order: 90, schema: { type: 'string' }, ui: { widget: 'text' } }),
-  botProfile({ key: 'WA_REMOTE_AUTH_BACKUP_INTERVAL_MS', description: 'WhatsApp Web feature-provider RemoteAuth backup interval.', order: 100, schema: { type: 'number', unit: 'milliseconds', min: 1000, max: 86400000 }, ui: { widget: 'duration' }, defaultValue: 300000 }),
-  botProfile({ key: 'WA_BAILEYS_PASSKEY_SIGNER_MODULE', label: 'Baileys passkey signer module', description: 'Optional module exporting a Baileys WebAuthn assertion signer for passkey-enforced linking.', order: 105, schema: { type: 'string' }, ui: { widget: 'text' }, sensitive: true }),
-  botProfile({ key: 'PUPPETEER_EXECUTABLE_PATH', description: 'Chromium executable path inside the app image.', order: 110, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/usr/bin/chromium' }),
-  botProfile({ key: 'PUPPETEER_ARGS', description: 'Chromium launch arguments inside the app image.', order: 120, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'tags' }, defaultValue: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] }),
-  botProfile({ key: 'MEDIA_STORAGE_DIR', description: 'Media storage directory inside the named volume.', order: 130, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/media-storage', domain: 'advanced-catalog', section: 'Storage' }),
-  botProfile({ key: 'PLUGIN_INSTALL_DIR', description: 'Trusted plugin installation directory inside the named volume.', order: 140, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-installations', domain: 'plugins', section: 'Plugin Runtime' }),
-  botProfile({ key: 'PLUGIN_DATABASE_DIR', description: 'Plugin-owned SQLite database directory inside the named volume.', order: 150, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-databases', domain: 'plugins', section: 'Plugin Runtime' }),
-  botProfile({ key: 'PLUGIN_OFFICIAL_REGISTRY_URL', description: 'Default official plugin registry index URL shown in Plugin Catalog.', order: 160, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: 'file:///app/src/plugins/official-catalog/index.json', domain: 'plugins', section: 'Plugin Runtime' }),
-  botProfile({ key: 'PLUGIN_DISABLE_OFFICIAL_REGISTRY', description: 'Disable loading the configured official plugin registry.', order: 170, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
-  botProfile({ key: 'PLUGIN_REGISTRY_INDEX_PATHS', description: 'Bootstrap registry index paths used by plugin discovery.', order: 180, schema: { type: 'array', items: { type: 'string', format: 'path' } }, ui: { widget: 'tags' }, domain: 'plugins', section: 'Plugin Runtime' }),
-  botProfile({ key: 'PLUGIN_ALLOW_LOCAL_DEV', description: 'Allow local development plugin directories to load.', order: 190, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
-  botProfile({ key: 'PLUGIN_MAX_PACKAGE_BYTES', description: 'Maximum accepted plugin package size.', order: 210, schema: { type: 'number', unit: 'bytes', min: 1, max: 1073741824 }, ui: { widget: 'number' }, defaultValue: 52428800, domain: 'plugins', section: 'Plugin Runtime' }),
-  botProfile({ key: 'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON', label: 'Trusted public keys', description: 'Trusted plugin-signing public keys.', order: 220, schema: { type: 'secret', format: 'json' }, ui: { widget: 'secret' }, defaultValue: '[]', sensitive: true, domain: 'plugins', section: 'Plugin Runtime' }),
-  botProfile({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this bot profile when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
+  runtimeBindingConfigControl({ key: 'ENABLE_WHATSAPP_RUNTIME', description: 'Enable the live WhatsApp adapter in the bot container.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
+  runtimeBindingConfigControl({ key: 'WA_AUTH_STRATEGY', description: 'WhatsApp Web feature-provider auth persistence strategy. Whatsmeow device state uses its SQL store.', order: 20, schema: { type: 'enum', enum: enumOptions(['local', 'remote']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
+  runtimeBindingConfigControl({ key: 'WA_LOCAL_AUTH_PATH', description: 'WhatsApp Web feature-provider LocalAuth path inside the bot container volume. Blank uses the session-owned path; whatsmeow device state is not stored here.', order: 30, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '' }),
+  runtimeBindingConfigControl({ key: 'WA_LINK_METHOD', description: 'Link the WhatsApp session by pairing code or QR.', order: 40, schema: { type: 'enum', enum: enumOptions(['pairing_code', 'qr']) }, ui: { widget: 'segmented' }, defaultValue: 'pairing_code' }),
+  runtimeBindingConfigControl({ key: 'WA_PAIRING_PHONE_NUMBER', description: 'Phone number used when requesting a pairing code.', order: 50, schema: { type: 'string', format: 'phone' }, ui: { widget: 'text' } }),
+  runtimeBindingConfigControl({ key: 'WA_PAIRING_CODE_SHOW_NOTIFICATION', description: 'Show pairing code notification through the runtime.', order: 60, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeBindingConfigControl({ key: 'WA_PAIRING_CODE_INTERVAL_MS', description: 'Pairing code refresh interval.', order: 70, schema: { type: 'number', unit: 'milliseconds', min: 1000, max: 3600000 }, ui: { widget: 'duration' }, defaultValue: 180000 }),
+  runtimeBindingConfigControl({ key: 'WA_PRIMARY_TRANSPORT_PROVIDER', label: 'Primary socket provider', description: 'Socket provider that owns runtime events, readiness, and stable WhatsApp operations. Preference order is primary provider, secondary socket providers, then WhatsApp Web providers.', order: 75, schema: { type: 'enum', enum: primaryEligibleTransportProviders().map((provider) => ({ value: provider.id, label: provider.label })) }, ui: { widget: 'segmented' }, defaultValue: DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID }),
+  runtimeBindingConfigControl({ key: 'WA_WHATSMEOW_DAEMON_URL', label: 'Whatsmeow daemon URL', description: 'Local HTTP endpoint used by the TypeScript transport adapter to reach the Go daemon.', order: 76, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: 'http://127.0.0.1:32145' }),
+  runtimeBindingConfigControl({ key: 'WA_WHATSMEOW_DAEMON_COMMAND', label: 'Whatsmeow daemon command', description: 'Executable used to launch the local Go WhatsApp transport daemon.', order: 77, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/usr/local/bin/wabp-whatsmeow-daemon' }),
+  runtimeBindingConfigControl({ key: 'WA_WHATSMEOW_STORE_DSN', label: 'Whatsmeow store DSN', description: 'Optional SQL store DSN for whatsmeow state. Blank uses DATABASE_URL with the dedicated whatsmeow schema.', order: 78, schema: { type: 'secret', format: 'url' }, ui: { widget: 'secret' }, sensitive: true }),
+  runtimeBindingConfigControl({ key: 'WA_BAILEYS_AUTH_PATH', label: 'Baileys auth path', description: 'Baileys feature-provider multi-file auth path inside the bot container volume. Blank uses the session-owned path.', order: 78.5, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '' }),
+  runtimeBindingConfigControl({ key: 'WA_WEB_FEATURE_IDLE_TIMEOUT_MS', label: 'Web feature idle timeout', description: 'How long a lazily-started WhatsApp Web feature provider stays running after its last Web-only operation. Set 0 to keep it warm until bot shutdown.', order: 79, schema: { type: 'number', unit: 'milliseconds', min: 0, max: 3600000 }, ui: { widget: 'duration' }, defaultValue: 300000 }),
+  runtimeBindingConfigControl({ key: 'WA_TRANSPORT_RAW_ERROR_LOG', label: 'Transport raw error log', description: 'Emit additional WhatsApp transport error diagnostics. Redacted mode scrubs identifiers; raw mode may expose sensitive WhatsApp/runtime data.', order: 80, schema: { type: 'enum', enum: enumOptions(['off', 'redacted', 'raw']) }, ui: { widget: 'select' }, defaultValue: 'off' }),
+  runtimeBindingConfigControl({ key: 'WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES', label: 'Transport raw error log limit', description: 'Maximum serialized diagnostic payload size for one WhatsApp transport error.', order: 85, schema: { type: 'number', unit: 'bytes', min: 1024, max: 262144 }, ui: { widget: 'number' }, defaultValue: 20000 }),
+  runtimeBindingConfigControl({ key: 'WA_REMOTE_AUTH_STORE_MODULE', description: 'WhatsApp Web feature-provider RemoteAuth store module name.', order: 90, schema: { type: 'string' }, ui: { widget: 'text' } }),
+  runtimeBindingConfigControl({ key: 'WA_REMOTE_AUTH_BACKUP_INTERVAL_MS', description: 'WhatsApp Web feature-provider RemoteAuth backup interval.', order: 100, schema: { type: 'number', unit: 'milliseconds', min: 1000, max: 86400000 }, ui: { widget: 'duration' }, defaultValue: 300000 }),
+  runtimeBindingConfigControl({ key: 'WA_BAILEYS_PASSKEY_SIGNER_MODULE', label: 'Baileys passkey signer module', description: 'Optional module exporting a Baileys WebAuthn assertion signer for passkey-enforced linking.', order: 105, schema: { type: 'string' }, ui: { widget: 'text' }, sensitive: true }),
+  runtimeBindingConfigControl({ key: 'PUPPETEER_EXECUTABLE_PATH', description: 'Chromium executable path inside the app image.', order: 110, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/usr/bin/chromium' }),
+  runtimeBindingConfigControl({ key: 'PUPPETEER_ARGS', description: 'Chromium launch arguments inside the app image.', order: 120, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'tags' }, defaultValue: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] }),
+  runtimeBindingConfigControl({ key: 'MEDIA_STORAGE_DIR', description: 'Media storage directory inside the named volume.', order: 130, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/media-storage', domain: 'advanced-catalog', section: 'Storage' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_INSTALL_DIR', description: 'Trusted plugin installation directory inside the named volume.', order: 140, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-installations', domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_DATABASE_DIR', description: 'Plugin-owned SQLite database directory inside the named volume.', order: 150, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-databases', domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_OFFICIAL_REGISTRY_URL', description: 'Default official plugin registry index URL shown in Plugin Catalog.', order: 160, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: 'file:///app/src/plugins/official-catalog/index.json', domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_DISABLE_OFFICIAL_REGISTRY', description: 'Disable loading the configured official plugin registry.', order: 170, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_REGISTRY_INDEX_PATHS', description: 'Bootstrap registry index paths used by plugin discovery.', order: 180, schema: { type: 'array', items: { type: 'string', format: 'path' } }, ui: { widget: 'tags' }, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_ALLOW_LOCAL_DEV', description: 'Allow local development plugin directories to load.', order: 190, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_MAX_PACKAGE_BYTES', description: 'Maximum accepted plugin package size.', order: 210, schema: { type: 'number', unit: 'bytes', min: 1, max: 1073741824 }, ui: { widget: 'number' }, defaultValue: 52428800, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON', label: 'Trusted public keys', description: 'Trusted plugin-signing public keys.', order: 220, schema: { type: 'secret', format: 'json' }, ui: { widget: 'secret' }, defaultValue: '[]', sensitive: true, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this account when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
 
   runtimeSetting({ path: 'archiveAllManagedGroups', label: 'Turn on chat archiving for all group scopes', description: 'Automatically archive every enrolled managed group. When enabled, this overrides scope-level archive toggles that are turned off.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   runtimeSetting({ path: 'archivePrivateChats', label: 'Turn on chat archiving for private chats', description: 'Automatically archive eligible private chats with the bot. Bot messages and commands still follow their separate include flags.', order: 12, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
@@ -341,7 +341,7 @@ export const builtinControls: ControlDescriptor[] = [
 
   internalBootstrapEnv({ key: 'WHATSAPP_SESSION_ID', reason: 'WhatsApp session identity is managed through the session/profile lifecycle UI, not generic bootstrap editing.', order: 900 }),
   internalBootstrapEnv({ key: 'RUNTIME_BINDING_ID', reason: 'Runtime binding identity is managed through the session/profile lifecycle UI, not generic bootstrap editing.', order: 910 }),
-  internalBootstrapEnv({ key: 'BOT_PROFILE_ID', reason: 'Bot preset identity is managed through the account/bot lifecycle UI, not generic bootstrap editing.', order: 920, defaultValue: 'operator-console' }),
+  internalBootstrapEnv({ key: 'WHATSAPP_ACCOUNT_ID', reason: 'WhatsApp account identity is managed through the account/runtime lifecycle UI, not generic bootstrap editing.', order: 920, defaultValue: 'operator-console' }),
   internalBootstrapEnv({ key: 'APP_HOST', reason: 'Internal runtime HTTP bind address used by container wiring.', order: 930, defaultValue: '0.0.0.0' }),
   internalBootstrapEnv({ key: 'APP_PORT', reason: 'Internal runtime HTTP port used by container wiring.', order: 940, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, defaultValue: 3000 }),
   internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 950, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),

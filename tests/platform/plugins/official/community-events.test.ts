@@ -532,14 +532,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -611,14 +611,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -632,7 +632,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -1059,14 +1059,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -1176,7 +1176,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -1308,7 +1308,7 @@ describe('official.community-events', () => {
           }
         });
         const jsonLog = readFileSync(eventJsonLogPath({
-          BOT_PROFILE_ID: 'profile-1',
+          WHATSAPP_ACCOUNT_ID: 'profile-1',
           PLUGIN_DATABASE_DIR: rootDir
         } as never, 'scope-1'), 'utf8');
         expect(jsonLog).toContain('"action":"event.closed"');
@@ -1326,14 +1326,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -1390,7 +1390,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -1458,14 +1458,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -1485,7 +1485,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -1551,7 +1551,7 @@ describe('official.community-events', () => {
           action: 'events.job.skipped'
         }));
         const jsonLog = readFileSync(eventJsonLogPath({
-          BOT_PROFILE_ID: 'profile-1',
+          WHATSAPP_ACCOUNT_ID: 'profile-1',
           PLUGIN_DATABASE_DIR: rootDir
         } as never, 'scope-1'), 'utf8');
         expect(jsonLog).toContain('"action":"event.cleaned_external"');
@@ -1568,14 +1568,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -1610,7 +1610,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -1651,14 +1651,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -1696,7 +1696,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -1740,14 +1740,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -1779,7 +1779,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -1825,14 +1825,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -1864,7 +1864,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -1902,14 +1902,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -1999,14 +1999,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -2067,14 +2067,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -2148,14 +2148,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -2215,14 +2215,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -2273,7 +2273,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -2338,14 +2338,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -2389,7 +2389,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -2451,14 +2451,14 @@ describe('official.community-events', () => {
     try {
       await migratePluginDatabases({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
         packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
-        botProfileId: 'profile-1',
+        whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases
       });
@@ -2526,7 +2526,7 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
-            BOT_PROFILE_ID: 'profile-1',
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
           } as never,
           logger,
@@ -2629,7 +2629,7 @@ function adoptionContext(input: {
     router: {} as never,
     permissions: {} as never,
     config: {
-      BOT_PROFILE_ID: 'profile-1',
+      WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: input.rootDir
     } as never,
     flowEngine: {} as never,

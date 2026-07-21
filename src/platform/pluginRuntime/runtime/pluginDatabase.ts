@@ -37,7 +37,7 @@ export interface PluginDatabaseRegistry {
 
 export interface PluginDatabaseRegistryOptions {
   rootDir: string;
-  botProfileId: string;
+  whatsAppAccountId: string;
   pluginId: string;
   declarations: readonly PluginDatabaseManifest[];
   logger?: Logger | undefined;
@@ -79,30 +79,30 @@ export async function migratePluginDatabases(options: PluginDatabaseMigrationOpt
   }
 }
 
-export function pluginDatabaseDirectory(rootDir: string, botProfileId: string, pluginId: string): string {
+export function pluginDatabaseDirectory(rootDir: string, whatsAppAccountId: string, pluginId: string): string {
   return path.join(
     path.resolve(rootDir),
-    sanitizePathSegment(botProfileId),
+    sanitizePathSegment(whatsAppAccountId),
     sanitizePathSegment(pluginId)
   );
 }
 
 export function pluginDatabaseFilePath(
   rootDir: string,
-  botProfileId: string,
+  whatsAppAccountId: string,
   pluginId: string,
   declaration: PluginDatabaseManifest
 ): string {
-  return path.join(pluginDatabaseDirectory(rootDir, botProfileId, pluginId), `${sanitizePathSegment(declaration.name)}.sqlite`);
+  return path.join(pluginDatabaseDirectory(rootDir, whatsAppAccountId, pluginId), `${sanitizePathSegment(declaration.name)}.sqlite`);
 }
 
 export function pluginDatabaseFilePaths(
   rootDir: string,
-  botProfileId: string,
+  whatsAppAccountId: string,
   pluginId: string,
   declaration: PluginDatabaseManifest
 ): string[] {
-  const filePath = pluginDatabaseFilePath(rootDir, botProfileId, pluginId, declaration);
+  const filePath = pluginDatabaseFilePath(rootDir, whatsAppAccountId, pluginId, declaration);
   return [filePath, `${filePath}-wal`, `${filePath}-shm`];
 }
 
@@ -123,7 +123,7 @@ class SqlitePluginDatabaseRegistry implements PluginDatabaseRegistry {
     if (existing) {
       return existing;
     }
-    const filePath = ensureDatabaseFilePath(this.options.rootDir, this.options.botProfileId, this.options.pluginId, declaration);
+    const filePath = ensureDatabaseFilePath(this.options.rootDir, this.options.whatsAppAccountId, this.options.pluginId, declaration);
     const database = new NodeSqlitePluginDatabase(name, filePath);
     this.opened.set(name, database);
     return database;
@@ -252,13 +252,13 @@ async function migrateDatabase(
 
 function ensureDatabaseFilePath(
   rootDir: string,
-  botProfileId: string,
+  whatsAppAccountId: string,
   pluginId: string,
   declaration: PluginDatabaseManifest
 ): string {
-  const databaseDir = pluginDatabaseDirectory(rootDir, botProfileId, pluginId);
+  const databaseDir = pluginDatabaseDirectory(rootDir, whatsAppAccountId, pluginId);
   mkdirSync(databaseDir, { recursive: true });
-  return pluginDatabaseFilePath(rootDir, botProfileId, pluginId, declaration);
+  return pluginDatabaseFilePath(rootDir, whatsAppAccountId, pluginId, declaration);
 }
 
 function safePackagePath(packageDir: string, relativePath: string): string {

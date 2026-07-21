@@ -287,7 +287,7 @@ describe('official.doas', () => {
     const tools = registerDoasAssistantTools({
       router: {} as never,
       permissions: {} as never,
-      config: { BOT_PROFILE_ID: 'test-bot' } as never,
+      config: { WHATSAPP_ACCOUNT_ID: 'test-bot' } as never,
       flowEngine: {} as never,
       queue: {} as never,
       i18n: {} as never,
@@ -445,7 +445,7 @@ describe('official.doas', () => {
       mode: 'children',
       includeParentByDefault: false,
       db: db as never,
-      botProfileId: 'test-bot',
+      whatsAppAccountId: 'test-bot',
       runtimeBindingId: 'test-bot'
     })).resolves.toEqual([
       { groupId: 'child-a', groupWid: 'child-a@g.us', label: 'Child A' },

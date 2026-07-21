@@ -33,7 +33,7 @@ export function titleCase(value: string): string {
 export function rowKey(row: unknown, index: number): string {
   const record = asRecord(row);
   const id = record.id ?? record.envFile ?? record.pluginId ?? record.scopeId ?? record.chatId ?? record.wid ?? record.lid ??
-    record.botProfileId ?? record.runtimeBindingId ?? record.whatsAppAccountId ?? record.whatsAppSessionId;
+    record.whatsAppAccountId ?? record.runtimeBindingId ?? record.whatsAppAccountId ?? record.whatsAppSessionId;
   return id ? String(id) : String(index);
 }
 
@@ -51,7 +51,7 @@ export function displayNameForRecord(row: unknown, fallback = 'Item'): string {
     record.communityName,
     record.scopeName,
     record.profileName,
-    record.botProfileDisplayName,
+    record.whatsAppAccountDisplayName,
     record.runtimeBindingDisplayName,
     record.whatsAppAccountDisplayName,
     record.whatsAppSessionDisplayName,
@@ -77,7 +77,7 @@ export function referenceIdsForRecord(row: unknown): string[] {
     record.lid,
     record.targetWid,
     record.principalWid,
-    record.botProfileId,
+    record.whatsAppAccountId,
     record.runtimeBindingId,
     record.whatsAppAccountId,
     record.whatsAppAccountWid,

@@ -56,7 +56,7 @@ describe('PluginCommunityOperations', () => {
     };
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(),
@@ -150,7 +150,7 @@ describe('PluginCommunityOperations', () => {
     };
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(),
@@ -244,7 +244,7 @@ describe('PluginCommunityOperations', () => {
     };
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(),
@@ -325,7 +325,7 @@ describe('PluginCommunityOperations', () => {
     };
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(),
@@ -413,7 +413,7 @@ describe('PluginCommunityOperations', () => {
     };
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(),
@@ -494,7 +494,7 @@ describe('PluginCommunityOperations', () => {
     };
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(),
@@ -561,7 +561,7 @@ describe('PluginCommunityOperations', () => {
     };
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(),
@@ -641,7 +641,7 @@ describe('PluginCommunityOperations', () => {
     };
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(),
@@ -707,7 +707,7 @@ describe('PluginCommunityOperations', () => {
     };
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
@@ -780,7 +780,7 @@ describe('PluginCommunityOperations', () => {
     const markLeft = vi.fn(async () => 1);
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
@@ -836,7 +836,7 @@ describe('PluginCommunityOperations', () => {
     const calls: string[] = [];
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
@@ -923,7 +923,7 @@ describe('PluginCommunityOperations', () => {
     const leaveGroup = vi.fn();
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(async () => ({ scopeIds: [] })),
@@ -964,7 +964,7 @@ describe('PluginCommunityOperations', () => {
     const markLeft = vi.fn(async () => 1);
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
@@ -1035,7 +1035,7 @@ describe('PluginCommunityOperations', () => {
     const markLeft = vi.fn(async () => 1);
     const ops = createPluginCommunityOperations({
       db: {} as never,
-      botProfileId: 'profile-1',
+      whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
         chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),

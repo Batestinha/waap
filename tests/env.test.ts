@@ -34,7 +34,7 @@ describe('runtime env loading', () => {
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
-        'BOT_PROFILE_ID=bot-a',
+        'WHATSAPP_ACCOUNT_ID=bot-a',
         'APP_PORT=3210',
         'APP_BASE_URL=http://localhost:3210',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
@@ -45,7 +45,7 @@ describe('runtime env loading', () => {
     const env = loadRuntimeEnv({ BOT_ENV_FILE: '.env.bot-a', NODE_ENV: 'test' }, dir).env;
     const config = loadConfig(env);
 
-    expect(config.BOT_PROFILE_ID).toBe('bot-a');
+    expect(config.WHATSAPP_ACCOUNT_ID).toBe('bot-a');
     expect(config.APP_PORT).toBe(3210);
     expect(config.APP_BASE_URL).toBe('http://localhost:3210');
   });
@@ -89,7 +89,7 @@ describe('runtime env loading', () => {
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
-        'BOT_PROFILE_ID=bot-a',
+        'WHATSAPP_ACCOUNT_ID=bot-a',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
         'CHAT_ARCHIVE_RETENTION_DAYS=30'
       ].join('\n')
@@ -193,9 +193,9 @@ describe('runtime env loading', () => {
     expect(config.BOT_INTERNAL_ADMIN_TOKEN).toBe('runtime-admin-token-from-file');
   });
 
-  it('applies bot-profile bootstrap and no-restart runtime config from the database', async () => {
+  it('applies account bootstrap and no-restart runtime config from the database', async () => {
     const db = {
-      botProfileConfig: {
+      runtimeBindingConfig: {
         findUnique: vi.fn(async () => ({
           configJson: {
             APP_PORT: 4444,
@@ -295,9 +295,9 @@ describe('runtime env loading', () => {
     });
   });
 
-  it('keeps Puppeteer env defaults when bot-profile config does not override them', async () => {
+  it('keeps Puppeteer env defaults when account config does not override them', async () => {
     const db = {
-      botProfileConfig: {
+      runtimeBindingConfig: {
         findUnique: vi.fn(async () => ({
           configJson: {
             ENABLE_WHATSAPP_RUNTIME: true
@@ -363,8 +363,8 @@ describe('runtime env loading', () => {
     expect(upsertInput?.update.valueJson).toEqual(upsertInput?.create.valueJson);
     expect(runtimeSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: {
-        botProfileId_key: {
-          botProfileId: 'bot-a',
+        whatsAppAccountId_key: {
+          whatsAppAccountId: 'bot-a',
           key: CHAT_ARCHIVE_POLICY_SETTING_KEY
         }
       },
@@ -377,16 +377,16 @@ describe('runtime env loading', () => {
     }));
   });
 
-  it('reads the live primary transport provider from bot-profile config', async () => {
+  it('reads the live primary transport provider from runtime binding config', async () => {
     const service = new RuntimeConfigService({
-      botProfileConfig: {
+      runtimeBindingConfig: {
         findUnique: vi.fn(async () => ({
           configJson: {
             WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys'
           }
         }))
       }
-    } as never, 'bot-a');
+    } as never, 'bot-a', 'binding-a');
 
     await expect(service.primaryTransportProvider('whatsmeow')).resolves.toBe('baileys');
   });
@@ -403,7 +403,7 @@ function baseEnv(): NodeJS.ProcessEnv {
     NODE_ENV: 'test',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/bot_a',
     REDIS_URL: 'redis://localhost:6379/2',
-    BOT_PROFILE_ID: 'bot-a',
+    WHATSAPP_ACCOUNT_ID: 'bot-a',
     APP_PORT: '3210',
     APP_BASE_URL: 'http://localhost:3210',
     SECRET_ENCRYPTION_KEY: 'test-secret-key-material',

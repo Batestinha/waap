@@ -8,7 +8,7 @@ import type { ChatArchivePolicy } from '../chatArchive';
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
 
-export const BOT_PROFILE_BOOTSTRAP_KEYS = [
+export const RUNTIME_BINDING_BOOTSTRAP_KEYS = [
   'WA_AUTH_STRATEGY',
   'WA_LOCAL_AUTH_PATH',
   'WA_LINK_METHOD',
@@ -49,7 +49,7 @@ export const PLATFORM_BOOTSTRAP_KEYS = [
   'REDIS_URL',
   'WHATSAPP_SESSION_ID',
   'RUNTIME_BINDING_ID',
-  'BOT_PROFILE_ID',
+  'WHATSAPP_ACCOUNT_ID',
   'BOT_INTERNAL_ADMIN_TOKEN',
   'BOT_INTERNAL_ADMIN_TOKEN_FILE',
   'SECRET_PROVIDER',
@@ -92,11 +92,11 @@ export async function loadConfigWithDbOverrides(
   const configInput: Record<string, unknown> = { ...base };
 
   try {
-    const instanceConfig = await db.botProfileConfig.findUnique({
-      where: { botProfileId: base.BOT_PROFILE_ID }
+    const instanceConfig = await db.runtimeBindingConfig.findUnique({
+      where: { runtimeBindingId: base.RUNTIME_BINDING_ID }
     });
     if (instanceConfig && isRecord(instanceConfig.configJson)) {
-      for (const key of BOT_PROFILE_BOOTSTRAP_KEYS) {
+      for (const key of RUNTIME_BINDING_BOOTSTRAP_KEYS) {
         const value = instanceConfig.configJson[key];
         if (value !== undefined) {
           configInput[key] = value;
@@ -104,7 +104,7 @@ export async function loadConfigWithDbOverrides(
       }
     }
 
-    const runtimeConfig = new RuntimeConfigService(db, base.BOT_PROFILE_ID);
+    const runtimeConfig = new RuntimeConfigService(db, base.WHATSAPP_ACCOUNT_ID, base.RUNTIME_BINDING_ID);
     const chatArchivePolicy = await runtimeConfig.chatArchivePolicy(base);
     configInput.CHAT_ARCHIVE_RETENTION_DAYS = chatArchivePolicy.retentionDays ?? base.CHAT_ARCHIVE_RETENTION_DAYS;
   } catch (error) {
@@ -119,7 +119,8 @@ export async function loadConfigWithDbOverrides(
 export class RuntimeConfigService {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId?: string | undefined
+    private readonly whatsAppAccountId?: string | undefined,
+    private readonly runtimeBindingId?: string | undefined
   ) {}
 
   async chatArchivePolicy(fallback: Pick<
@@ -147,7 +148,7 @@ export class RuntimeConfigService {
       key: CHAT_ARCHIVE_POLICY_SETTING_KEY,
       valueJson: parsed,
       restartRequirement: ConfigRestartRequirement.NO_RESTART,
-      description: 'Live chat archive policy for this bot profile.'
+      description: 'Live chat archive policy for this account.'
     });
     return parsed;
   }
@@ -155,11 +156,11 @@ export class RuntimeConfigService {
   async primaryTransportProvider(
     fallback: AppConfig['WA_PRIMARY_TRANSPORT_PROVIDER']
   ): Promise<AppConfig['WA_PRIMARY_TRANSPORT_PROVIDER']> {
-    if (!this.botProfileId) {
+    if (!this.runtimeBindingId) {
       return fallback;
     }
-    const row = await this.db.botProfileConfig.findUnique({
-      where: { botProfileId: this.botProfileId },
+    const row = await this.db.runtimeBindingConfig.findUnique({
+      where: { runtimeBindingId: this.runtimeBindingId },
       select: { configJson: true }
     });
     const configured = isRecord(row?.configJson)
@@ -183,9 +184,9 @@ export class RuntimeConfigService {
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.importedFromEnvAt !== undefined ? { importedFromEnvAt: input.importedFromEnvAt } : {})
     };
-    if (!this.botProfileId) {
+    if (!this.whatsAppAccountId) {
       const existing = await this.db.runtimeSetting.findFirst({
-        where: { botProfileId: null, key: input.key },
+        where: { whatsAppAccountId: null, key: input.key },
         select: { id: true }
       });
       if (existing) {
@@ -212,13 +213,13 @@ export class RuntimeConfigService {
 
     await this.db.runtimeSetting.upsert({
       where: {
-        botProfileId_key: {
-          botProfileId: this.botProfileId,
+        whatsAppAccountId_key: {
+          whatsAppAccountId: this.whatsAppAccountId,
           key: input.key
         }
       },
       create: {
-        botProfileId: this.botProfileId,
+        whatsAppAccountId: this.whatsAppAccountId,
         key: input.key,
         valueJson,
         restartRequirement: input.restartRequirement,
@@ -233,11 +234,11 @@ export class RuntimeConfigService {
   }
 
   private async findSetting(key: string) {
-    if (this.botProfileId) {
+    if (this.whatsAppAccountId) {
       const instanceSetting = await this.db.runtimeSetting.findUnique({
         where: {
-          botProfileId_key: {
-            botProfileId: this.botProfileId,
+          whatsAppAccountId_key: {
+            whatsAppAccountId: this.whatsAppAccountId,
             key
           }
         }
@@ -247,14 +248,14 @@ export class RuntimeConfigService {
       }
     }
     return this.db.runtimeSetting.findFirst({
-      where: { botProfileId: null, key },
+      where: { whatsAppAccountId: null, key },
       orderBy: { updatedAt: 'desc' }
     });
   }
 }
 
-export function botProfileBootstrapConfigFromAppConfig(config: AppConfig): Record<string, unknown> {
-  return Object.fromEntries(BOT_PROFILE_BOOTSTRAP_KEYS.map((key) => [key, config[key]]));
+export function runtimeBindingBootstrapConfigFromAppConfig(config: AppConfig): Record<string, unknown> {
+    return Object.fromEntries(RUNTIME_BINDING_BOOTSTRAP_KEYS.map((key) => [key, config[key]]));
 }
 
 export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePolicy {
@@ -309,7 +310,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isMissingConfigTableError(error: unknown): boolean {
   return error instanceof Error && (
-    error.message.includes('BotProfileConfig') ||
+    error.message.includes('RuntimeBindingConfig') ||
     error.message.includes('RuntimeSetting') ||
     error.message.includes('does not exist')
   );

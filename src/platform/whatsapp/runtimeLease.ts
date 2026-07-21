@@ -1,13 +1,13 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import { resolveBotProfileId, resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
+import { resolveWhatsAppAccountId, resolveRuntimeBindingId } from '../tenancy/accountTenant';
 
 const DEFAULT_LEASE_TTL_MS = 30000;
 
 export class RuntimeLeaseService {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, resolveBotProfileId())
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, resolveWhatsAppAccountId())
   ) {}
 
   async acquire(input: {

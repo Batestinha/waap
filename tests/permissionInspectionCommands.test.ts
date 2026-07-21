@@ -243,7 +243,7 @@ describe('permission inspection commands', () => {
           { effect: PermissionEffect.DENY, permission: { action: 'permission.inspect' } }
         ])
       },
-      botProfile: {
+      whatsAppAccount: {
         findFirst: vi.fn(async () => null)
       },
       identityAccessRecord: {
@@ -297,7 +297,7 @@ describe('permission inspection commands', () => {
       permissionOverride: {
         findMany: vi.fn(async () => [])
       },
-      botProfile: {
+      whatsAppAccount: {
         findFirst: vi.fn(async () => null)
       },
       identityAccessRecord: {

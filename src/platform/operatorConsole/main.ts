@@ -1,6 +1,6 @@
 import { loadOperatorConsoleConfig } from './config';
 import { OperatorConsoleAuth } from './auth';
-import { OperatorConsoleProfileService } from './profileService';
+import { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { createOperatorConsoleServer } from './server';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
@@ -18,34 +18,34 @@ async function main(): Promise<void> {
   assertContainerRuntime('Operator console', 'docker compose up operator-console');
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
   const auth = new OperatorConsoleAuth(config);
-  const profiles = new OperatorConsoleProfileService(config);
-  const restoredProfileEnvFiles = await profiles.restoreMissingRuntimeBindingEnvFiles();
-  const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, profiles);
+  const accountRuntimes = new OperatorConsoleAccountRuntimeService(config);
+  const restoredRuntimeEnvFiles = await accountRuntimes.restoreMissingRuntimeBindingEnvFiles();
+  const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, accountRuntimes);
   const whatsappWeb = new OperatorConsoleWhatsAppWebSessionService(config);
   const recoveredLinks = await whatsappLinks.recoverOrphanedSessions();
-  profiles.setSessionLinkActiveChecker((sessionId) => whatsappLinks.isSessionLinking(sessionId));
+  accountRuntimes.setSessionLinkActiveChecker((sessionId) => whatsappLinks.isSessionLinking(sessionId));
   const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
-    runtimeBridgeTarget: (envFile) => profiles.runtimeBridgeTarget(envFile),
+    runtimeBridgeTarget: (envFile) => accountRuntimes.runtimeBridgeTarget(envFile),
     publicOrigin: config.publicOrigin
   });
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
   const tailscale = new TailscaleAccessService(config);
-  const server = createOperatorConsoleServer({ config, auth, profiles, operations, registry, tailscale, whatsappLinks, whatsappWeb });
+  const server = createOperatorConsoleServer({ config, auth, accountRuntimes, operations, registry, tailscale, whatsappLinks, whatsappWeb });
 
   await server.listen({ host: config.host, port: config.port });
   const url = auth.loginUrl();
-  profiles.appendLauncherLog(`Operator console: ${url}`);
-  if (restoredProfileEnvFiles) {
-    profiles.appendLauncherLog(`[operator-console] Restored ${restoredProfileEnvFiles} runtime binding env file${restoredProfileEnvFiles === 1 ? '' : 's'} from database.`);
+  accountRuntimes.appendLauncherLog(`Operator console: ${url}`);
+  if (restoredRuntimeEnvFiles) {
+    accountRuntimes.appendLauncherLog(`[operator-console] Restored ${restoredRuntimeEnvFiles} runtime binding env file${restoredRuntimeEnvFiles === 1 ? '' : 's'} from database.`);
   }
   if (recoveredLinks) {
-    profiles.appendLauncherLog(`[operator-console] Recovered ${recoveredLinks} stale WhatsApp link session${recoveredLinks === 1 ? '' : 's'}.`);
+    accountRuntimes.appendLauncherLog(`[operator-console] Recovered ${recoveredLinks} stale WhatsApp link session${recoveredLinks === 1 ? '' : 's'}.`);
   }
   console.log(`Operator console: ${url}`);
-  await profiles.startConfiguredProfilesOnBoot();
+  await accountRuntimes.startConfiguredRuntimesOnBoot();
   const tailscaleBoot = await tailscale.startOnBootIfEnabled();
   if (tailscaleBoot.message) {
-    profiles.appendLauncherLog(`[tailscale] ${tailscaleBoot.message}`);
+    accountRuntimes.appendLauncherLog(`[tailscale] ${tailscaleBoot.message}`);
   }
   if (config.remoteEnabled) {
     console.log('Remote mode is enabled. Keep this bound to a private VPN/interface; do not expose it publicly.');
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     await whatsappLinks.shutdown();
     await whatsappWeb.shutdown();
-    await profiles.shutdown();
+    await accountRuntimes.shutdown();
     await server.close();
     await prisma.$disconnect();
   };

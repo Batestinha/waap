@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { MessageActor } from '../identity/messageActor';
 import { prisma } from '../db/prisma';
-import { resolveBotProfileId, resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
+import { resolveWhatsAppAccountId, resolveRuntimeBindingId } from '../tenancy/accountTenant';
 import type { NormalizedMessage } from '../transport/transportTypes';
 import type { AssistantChatSurface, AssistantInvocationKind } from './audit';
 import type { AssistantConversationContext, AssistantConversationMessage } from './context';
@@ -213,18 +213,18 @@ type AssistantThreadModels = {
 };
 
 export class PrismaAssistantThreadStore implements AssistantThreadStore {
-  private readonly fallbackBotProfileId: string;
+  private readonly fallbackWhatsAppAccountId: string;
   private readonly runtimeBindingId: string;
   private nextCleanupAt = 0;
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    botProfileId?: string | undefined,
+    whatsAppAccountId?: string | undefined,
     runtimeBindingId?: string | undefined,
     private readonly ttlSeconds = DEFAULT_THREAD_TTL_SECONDS
   ) {
-    this.fallbackBotProfileId = resolveBotProfileId(botProfileId);
-    this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId, this.fallbackBotProfileId) || this.fallbackBotProfileId;
+    this.fallbackWhatsAppAccountId = resolveWhatsAppAccountId(whatsAppAccountId);
+    this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId, this.fallbackWhatsAppAccountId) || this.fallbackWhatsAppAccountId;
   }
 
   async remember(input: RememberAssistantThreadMessageInput): Promise<AssistantThreadRecord | undefined> {

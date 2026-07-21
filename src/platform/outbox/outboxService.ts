@@ -3,7 +3,7 @@ import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import type { PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
-import { resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId } from '../tenancy/accountTenant';
 
 export type OutboxPayload =
   | {

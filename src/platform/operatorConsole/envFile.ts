@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
-import type { BotProfileMetadata, BotProfileSettings, ComposeInfraMode, CreateBotProfileInput } from './types';
+import type { AccountRuntimeMetadata, AccountRuntimeSettings, ComposeInfraMode, CreateAccountRuntimeInput } from './types';
 import { isPrimaryEligibleTransportProviderId, normalizeTransportProviderId } from '../transport/providerRegistry';
 
 export const DEFAULT_BOT_ENV_FILE = '.env';
-export const DEFAULT_BOT_PROFILE_ID = 'operator-console';
+export const DEFAULT_WHATSAPP_ACCOUNT_ID = 'operator-console';
 
 export const SHARED_RUNTIME_DEPLOYMENT_KEYS = [
   'OPERATOR_CONSOLE_PUBLIC_ORIGIN',
@@ -23,7 +23,7 @@ export const EDITABLE_ENV_KEYS = [
   'REDIS_URL',
   'WHATSAPP_SESSION_ID',
   'RUNTIME_BINDING_ID',
-  'BOT_PROFILE_ID',
+  'WHATSAPP_ACCOUNT_ID',
   'APP_PORT',
   'APP_BASE_URL',
   'WA_AUTH_STRATEGY',
@@ -139,18 +139,18 @@ export function writeEnvFile(
   writeFileSync(envPath, `${lines.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
 }
 
-export function resolveProfileMetadata(input: {
+export function resolveAccountRuntimeMetadata(input: {
   repoRoot: string;
   env?: NodeJS.ProcessEnv | undefined;
   envMap?: Record<string, string> | undefined;
-}): BotProfileMetadata {
+}): AccountRuntimeMetadata {
   const env = input.env ?? process.env;
   const envMap = input.envMap ?? {};
-  const botProfileId = envMap.BOT_PROFILE_ID || env.BOT_PROFILE_ID || '';
+  const whatsAppAccountId = envMap.WHATSAPP_ACCOUNT_ID || env.WHATSAPP_ACCOUNT_ID || '';
   const runtimeBindingId = envMap.RUNTIME_BINDING_ID || env.RUNTIME_BINDING_ID || '';
   const whatsAppSessionId = envMap.WHATSAPP_SESSION_ID || env.WHATSAPP_SESSION_ID || '';
-  const safeBindingId = safeFileComponent(runtimeBindingId || botProfileId || selectedBotEnvFile(env));
-  const safeProfileId = safeFileComponent(botProfileId || runtimeBindingId || selectedBotEnvFile(env));
+  const safeBindingId = safeFileComponent(runtimeBindingId || whatsAppAccountId || selectedBotEnvFile(env));
+  const safeAccountId = safeFileComponent(whatsAppAccountId || runtimeBindingId || selectedBotEnvFile(env));
   const appPort = parsePort(envMap.APP_PORT ?? env.APP_PORT, 3000);
   return {
     envFile: selectedBotEnvFile(env),
@@ -158,20 +158,20 @@ export function resolveProfileMetadata(input: {
     composeInfraMode: normalizeComposeInfraMode(envMap.COMPOSE_INFRA_MODE ?? env.COMPOSE_INFRA_MODE),
     whatsAppSessionId,
     runtimeBindingId,
-    botProfileId,
+    whatsAppAccountId,
     safeBindingId,
-    safeProfileId,
+    safeAccountId,
     appPort,
     appBaseUrl: envMap.APP_BASE_URL || env.APP_BASE_URL || `http://localhost:${appPort}`,
     logPath:
-      env.BOT_PROFILE_LOG_PATH ||
-      envMap.BOT_PROFILE_LOG_PATH ||
-      path.posix.join('/app/logs', `${safeBindingId}-bot-profile.log`),
+      env.RUNTIME_LOG_PATH ||
+      envMap.RUNTIME_LOG_PATH ||
+      path.posix.join('/app/logs', `${safeBindingId}-account.log`),
     pidPath: path.posix.join('/app/tmp', `${safeBindingId}.pid`)
   };
 }
 
-export function loadProfileSettings(envMap: Record<string, string>, envPath: string): BotProfileSettings {
+export function loadAccountRuntimeSettings(envMap: Record<string, string>, envPath: string): AccountRuntimeSettings {
   return {
     enableWhatsappRuntime: parseBoolean(envMap.ENABLE_WHATSAPP_RUNTIME, false),
     startOnOperatorConsoleBoot: parseBoolean(envMap.START_ON_OPERATOR_CONSOLE_BOOT, false),
@@ -184,20 +184,20 @@ export function loadProfileSettings(envMap: Record<string, string>, envPath: str
   };
 }
 
-export function normalizeCreateProfileInput(input: unknown): CreateBotProfileInput {
+export function normalizeCreateAccountRuntimeInput(input: unknown): CreateAccountRuntimeInput {
   if (!input || typeof input !== 'object') {
-    throw new Error('Create profile input must be an object.');
+    throw new Error('Create runtime input must be an object.');
   }
   const value = input as Record<string, unknown>;
   const settings = normalizeSettings(value.settings);
-  const botProfileId = String(value.botProfileId || '').trim();
-  const whatsAppSessionId = String(value.whatsAppSessionId || botProfileId).trim();
-  const runtimeBindingId = String(value.runtimeBindingId || `${whatsAppSessionId}-${botProfileId}`).trim();
+  const whatsAppAccountId = String(value.whatsAppAccountId || '').trim();
+  const whatsAppSessionId = String(value.whatsAppSessionId || whatsAppAccountId).trim();
+  const runtimeBindingId = String(value.runtimeBindingId || `${whatsAppSessionId}-${whatsAppAccountId}`).trim();
   const whatsAppSessionDisplayName = optionalDisplayName(value.whatsAppSessionDisplayName);
   const runtimeBindingDisplayName = optionalDisplayName(value.runtimeBindingDisplayName);
-  const botProfileDisplayName = optionalDisplayName(value.botProfileDisplayName);
-  if (!botProfileId) {
-    throw new Error('Bot profile ID is required.');
+  const whatsAppAccountDisplayName = optionalDisplayName(value.whatsAppAccountDisplayName);
+  if (!whatsAppAccountId) {
+    throw new Error('WhatsApp account ID is required.');
   }
   if (!whatsAppSessionId) {
     throw new Error('WhatsApp session ID is required.');
@@ -215,8 +215,8 @@ export function normalizeCreateProfileInput(input: unknown): CreateBotProfileInp
     ...(whatsAppSessionDisplayName !== undefined ? { whatsAppSessionDisplayName } : {}),
     runtimeBindingId,
     ...(runtimeBindingDisplayName !== undefined ? { runtimeBindingDisplayName } : {}),
-    botProfileId,
-    ...(botProfileDisplayName !== undefined ? { botProfileDisplayName } : {}),
+    whatsAppAccountId,
+    ...(whatsAppAccountDisplayName !== undefined ? { whatsAppAccountDisplayName } : {}),
     envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeBindingId}`,
     appPort,
     appBaseUrl: String(value.appBaseUrl || `http://host.docker.internal:${appPort}`).trim(),
@@ -233,7 +233,7 @@ export function optionalDisplayName(value: unknown): string | undefined {
   return trimmed || undefined;
 }
 
-export function normalizeSettings(input: unknown): Omit<BotProfileSettings, 'envExists'> {
+export function normalizeSettings(input: unknown): Omit<AccountRuntimeSettings, 'envExists'> {
   const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
   const settings = {
     enableWhatsappRuntime: Boolean(value.enableWhatsappRuntime),
@@ -248,7 +248,7 @@ export function normalizeSettings(input: unknown): Omit<BotProfileSettings, 'env
   return settings;
 }
 
-export function settingsToEnvUpdates(settings: Omit<BotProfileSettings, 'envExists'>): Record<string, string> {
+export function settingsToEnvUpdates(settings: Omit<AccountRuntimeSettings, 'envExists'>): Record<string, string> {
   return {
     ENABLE_WHATSAPP_RUNTIME: String(settings.enableWhatsappRuntime),
     WA_PRIMARY_TRANSPORT_PROVIDER: settings.waPrimaryTransportProvider,
@@ -288,11 +288,11 @@ export function normalizeComposeInfraMode(value: unknown): ComposeInfraMode {
 }
 
 export function safeFileComponent(value: unknown): string {
-  const safe = String(value || DEFAULT_BOT_PROFILE_ID)
+  const safe = String(value || DEFAULT_WHATSAPP_ACCOUNT_ID)
     .trim()
     .replace(/[^A-Za-z0-9_.-]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return safe || DEFAULT_BOT_PROFILE_ID;
+  return safe || DEFAULT_WHATSAPP_ACCOUNT_ID;
 }
 
 export function quoteEnvValue(value: unknown): string {
@@ -314,7 +314,7 @@ export function unquoteEnvValue(value: string): string {
   return trimmed;
 }
 
-function validatePairingSettings(settings: Omit<BotProfileSettings, 'envExists'>): void {
+function validatePairingSettings(settings: Omit<AccountRuntimeSettings, 'envExists'>): void {
   if (settings.waPairingPhoneNumber && !normalizePhoneNumber(settings.waPairingPhoneNumber)) {
     throw new Error('WA_PAIRING_PHONE_NUMBER must include at least one digit.');
   }

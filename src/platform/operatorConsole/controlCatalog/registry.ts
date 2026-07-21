@@ -46,7 +46,7 @@ const EVENTS_PROFILE_CONTROL_ID = 'plugin.official.community-events.eventProfile
 interface RuntimeControlContext {
   runtimeBindingId: string;
   whatsAppSessionId: string;
-  botProfileId: string;
+  whatsAppAccountId: string;
   envFile?: string | undefined;
   appPort?: number | null | undefined;
   appBaseUrl?: string | null | undefined;
@@ -60,7 +60,7 @@ interface ControlCatalogServiceDeps {
 const PLATFORMS = [
   'compose-bootstrap',
   'container-runtime',
-  'db-bot-profile-config',
+  'db-runtime-binding-config',
   'db-runtime-setting',
   'db-bot-setting',
   'db-domain-state',
@@ -143,8 +143,8 @@ export class ControlCatalogService {
       case 'compose-env':
         await this.patchComposeEnv(descriptor, value);
         break;
-      case 'bot-profile-config':
-        await this.patchBotProfileConfig(descriptor.storage.key, value, patch);
+      case 'runtime-binding-config':
+        await this.patchRuntimeBindingConfig(descriptor.storage.key, value, patch);
         break;
       case 'runtime-setting':
         await this.patchRuntimeSetting(descriptor.storage.key, descriptor.storage.path, value, patch);
@@ -211,8 +211,8 @@ export class ControlCatalogService {
     switch (descriptor.storage.kind) {
       case 'compose-env':
         return this.readComposeEnv(descriptor);
-      case 'bot-profile-config':
-        return this.readBotProfileConfig(descriptor, context);
+      case 'runtime-binding-config':
+        return this.readRuntimeBindingConfig(descriptor, context);
       case 'runtime-setting':
         return this.readRuntimeSetting(descriptor, context);
       case 'bot-setting':
@@ -244,11 +244,11 @@ export class ControlCatalogService {
     });
   }
 
-  private async readBotProfileConfig(descriptor: ControlDescriptor, context: ControlReadContext): Promise<ControlValueResponse> {
+  private async readRuntimeBindingConfig(descriptor: ControlDescriptor, context: ControlReadContext): Promise<ControlValueResponse> {
     const runtime = await this.runtimeControlContext(context);
-    const key = descriptor.storage.kind === 'bot-profile-config' ? descriptor.storage.key : descriptor.id;
-    const row = await this.db.botProfileConfig.findUnique({
-      where: { botProfileId: runtime.botProfileId },
+    const key = descriptor.storage.kind === 'runtime-binding-config' ? descriptor.storage.key : descriptor.id;
+    const row = await this.db.runtimeBindingConfig.findUnique({
+      where: { runtimeBindingId: runtime.runtimeBindingId },
       select: { configJson: true, updatedAt: true, importedFromEnvAt: true }
     });
     const dbOverride = isRecord(row?.configJson) ? row.configJson[key] : undefined;
@@ -266,7 +266,7 @@ export class ControlCatalogService {
 
   private async readRuntimeSetting(descriptor: ControlDescriptor, context: ControlReadContext): Promise<ControlValueResponse> {
     const runtime = await this.runtimeControlContext(context);
-    const setting = await this.findRuntimeSetting(CHAT_ARCHIVE_POLICY_SETTING_KEY, runtime.botProfileId);
+    const setting = await this.findRuntimeSetting(CHAT_ARCHIVE_POLICY_SETTING_KEY, runtime.whatsAppAccountId);
     const configured = isRecord(setting?.valueJson) ? setting.valueJson : {};
     const path = descriptor.storage.kind === 'runtime-setting' ? descriptor.storage.path : undefined;
     const dbOverride = path ? getPath(configured, path) : configured;
@@ -305,7 +305,7 @@ export class ControlCatalogService {
         validationWarnings: ['Select a scope to read or write plugin config.']
       });
     }
-    await this.assertScopeBelongsToInstance(scopeId, runtime.botProfileId);
+    await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
     const [defaultValue, dynamicOptions] = await Promise.all([
       this.contextualPluginDefaultValue(descriptor, runtime, scopeId, staticDefaultValue),
       this.dynamicOptionsForPluginControl(descriptor, runtime, scopeId)
@@ -364,7 +364,7 @@ export class ControlCatalogService {
     }
     const groups = await new PluginScopeResolver(
       this.db,
-      runtime.botProfileId,
+      runtime.whatsAppAccountId,
       runtime.runtimeBindingId
     ).resolveGroupsForEffectiveScope(scopeId).catch(() => []);
     return groups.map((group) => {
@@ -468,7 +468,7 @@ export class ControlCatalogService {
     writeEnvFile(this.envPath(envFile), text, { [descriptor.storage.key]: value === undefined ? '' : serializeEnvValue(value) }, [descriptor.storage.key]);
   }
 
-  private async patchBotProfileConfig(key: string, value: unknown, context: PatchControlInput): Promise<void> {
+  private async patchRuntimeBindingConfig(key: string, value: unknown, context: PatchControlInput): Promise<void> {
     const runtime = await this.runtimeControlContext(context);
     const envFile = runtime.envFile;
     if (!envFile) {
@@ -484,9 +484,9 @@ export class ControlCatalogService {
         localAuthPath: runtime.envMap.WA_LOCAL_AUTH_PATH ?? this.appConfig.WA_LOCAL_AUTH_PATH
       }
     });
-    await this.db.botProfile.upsert({
-      where: { id: runtime.botProfileId },
-      create: { id: runtime.botProfileId },
+    await this.db.whatsAppAccount.upsert({
+      where: { id: runtime.whatsAppAccountId },
+      create: { id: runtime.whatsAppAccountId },
       update: {}
     });
     await this.db.runtimeBinding.upsert({
@@ -494,18 +494,18 @@ export class ControlCatalogService {
       create: {
         id: runtime.runtimeBindingId,
         whatsAppSessionId: runtime.whatsAppSessionId,
-        botProfileId: runtime.botProfileId,
+        whatsAppAccountId: runtime.whatsAppAccountId,
         envFile,
         appPort: Number(runtime.envMap.APP_PORT || runtime.appPort || this.appConfig.APP_PORT),
         appBaseUrl: runtime.envMap.APP_BASE_URL ?? runtime.appBaseUrl ?? this.appConfig.APP_BASE_URL
       },
       update: {
         whatsAppSessionId: runtime.whatsAppSessionId,
-        botProfileId: runtime.botProfileId
+        whatsAppAccountId: runtime.whatsAppAccountId
       }
     });
-    const existing = await this.db.botProfileConfig.findUnique({
-      where: { botProfileId: runtime.botProfileId },
+    const existing = await this.db.runtimeBindingConfig.findUnique({
+      where: { runtimeBindingId: runtime.runtimeBindingId },
       select: { configJson: true }
     });
     const next = { ...(isRecord(existing?.configJson) ? existing.configJson : {}) };
@@ -514,10 +514,10 @@ export class ControlCatalogService {
     } else {
       next[key] = value;
     }
-    await this.db.botProfileConfig.upsert({
-      where: { botProfileId: runtime.botProfileId },
+    await this.db.runtimeBindingConfig.upsert({
+      where: { runtimeBindingId: runtime.runtimeBindingId },
       create: {
-        botProfileId: runtime.botProfileId,
+        runtimeBindingId: runtime.runtimeBindingId,
         configJson: next as Prisma.InputJsonObject,
         restartRequirement: ConfigRestartRequirement.NO_RESTART
       },
@@ -530,24 +530,24 @@ export class ControlCatalogService {
 
   private async patchRuntimeSetting(key: string, path: string | undefined, value: unknown, context: PatchControlInput): Promise<void> {
     const runtime = await this.runtimeControlContext(context);
-    const existing = await this.findRuntimeSetting(key, runtime.botProfileId);
+    const existing = await this.findRuntimeSetting(key, runtime.whatsAppAccountId);
     const next = { ...(isRecord(existing?.valueJson) ? existing.valueJson : {}) };
     if (path) {
       setPath(next, path, value);
     }
     await this.db.runtimeSetting.upsert({
       where: {
-        botProfileId_key: {
-          botProfileId: runtime.botProfileId,
+        whatsAppAccountId_key: {
+          whatsAppAccountId: runtime.whatsAppAccountId,
           key
         }
       },
       create: {
-        botProfileId: runtime.botProfileId,
+        whatsAppAccountId: runtime.whatsAppAccountId,
         key,
         valueJson: next as Prisma.InputJsonObject,
         restartRequirement: ConfigRestartRequirement.NO_RESTART,
-        description: 'Live chat archive policy for this bot profile.'
+        description: 'Live chat archive policy for this account.'
       },
       update: {
         valueJson: next as Prisma.InputJsonObject,
@@ -588,7 +588,7 @@ export class ControlCatalogService {
     if (!scopeId) {
       throw httpError(400, `Control ${descriptor.id} requires scopeId.`);
     }
-    await this.assertScopeBelongsToInstance(scopeId, runtime.botProfileId);
+    await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
     const manifest = await this.pluginManifest(descriptor.storage.pluginId);
     if (!manifest) {
       throw httpError(400, `Unknown plugin: ${descriptor.storage.pluginId}`);
@@ -640,14 +640,14 @@ export class ControlCatalogService {
     });
   }
 
-  private async assertScopeBelongsToInstance(scopeId: string, botProfileId: string): Promise<void> {
+  private async assertScopeBelongsToInstance(scopeId: string, whatsAppAccountId: string): Promise<void> {
     const scopeModel = this.db.scope as PrismaClient['scope'] & {
       findFirst?: PrismaClient['scope']['findFirst'];
       findUnique?: PrismaClient['scope']['findUnique'];
     };
     if (scopeModel.findFirst) {
       const scope = await scopeModel.findFirst({
-        where: { id: scopeId, botProfileId },
+        where: { id: scopeId, whatsAppAccountId },
         select: { id: true }
       });
       if (scope) {
@@ -657,9 +657,9 @@ export class ControlCatalogService {
     if (scopeModel.findUnique) {
       const scope = await scopeModel.findUnique({
         where: { id: scopeId },
-        select: { id: true, botProfileId: true }
+        select: { id: true, whatsAppAccountId: true }
       });
-      if (scope && (!('botProfileId' in scope) || !scope.botProfileId || scope.botProfileId === botProfileId)) {
+      if (scope && (!('whatsAppAccountId' in scope) || !scope.whatsAppAccountId || scope.whatsAppAccountId === whatsAppAccountId)) {
         return;
       }
     }
@@ -754,7 +754,7 @@ export class ControlCatalogService {
       select: {
         id: true,
         whatsAppSessionId: true,
-        botProfileId: true,
+        whatsAppAccountId: true,
         envFile: true,
         appPort: true,
         appBaseUrl: true
@@ -767,7 +767,7 @@ export class ControlCatalogService {
     return {
       runtimeBindingId: binding.id,
       whatsAppSessionId: binding.whatsAppSessionId,
-      botProfileId: binding.botProfileId,
+      whatsAppAccountId: binding.whatsAppAccountId,
       ...(binding.envFile ? { envFile: binding.envFile } : {}),
       appPort: binding.appPort,
       appBaseUrl: binding.appBaseUrl,
@@ -778,22 +778,22 @@ export class ControlCatalogService {
   private appConfigForRuntime(runtime: RuntimeControlContext): AppConfig {
     return {
       ...this.appConfig,
-      BOT_PROFILE_ID: runtime.botProfileId,
+      WHATSAPP_ACCOUNT_ID: runtime.whatsAppAccountId,
       RUNTIME_BINDING_ID: runtime.runtimeBindingId
     };
   }
 
-  private async findRuntimeSetting(key: string, botProfileId: string) {
+  private async findRuntimeSetting(key: string, whatsAppAccountId: string) {
     return this.db.runtimeSetting.findFirst({
       where: {
         key,
         OR: [
-          { botProfileId },
-          { botProfileId: null }
+          { whatsAppAccountId },
+          { whatsAppAccountId: null }
         ]
       },
       orderBy: [
-        { botProfileId: 'desc' },
+        { whatsAppAccountId: 'desc' },
         { updatedAt: 'desc' }
       ]
     });

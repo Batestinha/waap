@@ -14,7 +14,7 @@ export const CLIMBING_GUIDE_PERMISSIONS = {
 export const climbingGuideDatabases = [{
   name: CLIMBING_GUIDE_DATABASE,
   engine: 'sqlite' as const,
-  scope: 'botProfile' as const,
+  scope: 'account' as const,
   migrations: 'migrations/catalog'
 }];
 

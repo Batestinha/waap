@@ -1,6 +1,6 @@
 import { EnrollmentStatus, type ManagementMode, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 export interface ResolvedPluginScope {
   scopeId: string;
@@ -13,8 +13,8 @@ export interface ResolvedPluginScope {
 export class PluginScopeResolver {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {}
 
   async resolveGroupScopes(groupWid: string): Promise<ResolvedPluginScope[]> {
@@ -139,7 +139,7 @@ export class PluginScopeResolver {
 
   async resolveCommunityInheritanceScopeForScope(scopeId: string): Promise<string | undefined> {
     const links = await this.db.scopeGroup.findMany({
-      where: { scopeId, scope: { botProfileId: this.botProfileId }, group: { runtimeBindingId: this.runtimeBindingId } },
+      where: { scopeId, scope: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId } },
       take: 2,
       orderBy: { id: 'asc' },
       include: {
@@ -189,7 +189,7 @@ export class PluginScopeResolver {
             communityScope: {
               select: {
                 id: true,
-                botProfileId: true
+                whatsAppAccountId: true
               }
             }
           }
@@ -198,7 +198,7 @@ export class PluginScopeResolver {
     });
     const policy = communityGroup?.communityPolicy;
     const communityScope = policy?.communityScope;
-    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.botProfileId !== this.botProfileId) {
+    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.whatsAppAccountId !== this.whatsAppAccountId) {
       return undefined;
     }
     return communityScope.id;
@@ -232,8 +232,8 @@ export class PluginScopeResolver {
     };
     if (scopeModel.findFirst) {
       const scope = await scopeModel.findFirst({
-        where: { id: scopeId, botProfileId: this.botProfileId },
-        select: { id: true, parentScopeId: true, botProfileId: true }
+        where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
+        select: { id: true, parentScopeId: true, whatsAppAccountId: true }
       });
       if (scope) {
         return scope;
@@ -244,20 +244,20 @@ export class PluginScopeResolver {
     }
     const scope = await scopeModel.findUnique({
       where: { id: scopeId },
-      select: { id: true, parentScopeId: true, botProfileId: true }
+      select: { id: true, parentScopeId: true, whatsAppAccountId: true }
     });
     if (!scope) {
       return null;
     }
-    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { botProfileId?: string | null | undefined };
-    return !scoped.botProfileId || scoped.botProfileId === this.botProfileId
+    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { whatsAppAccountId?: string | null | undefined };
+    return !scoped.whatsAppAccountId || scoped.whatsAppAccountId === this.whatsAppAccountId
       ? scoped
       : null;
   }
 
   async resolveScope(scopeId: string): Promise<ResolvedPluginScope | undefined> {
     const link = await this.db.scopeGroup.findFirst({
-      where: { scopeId, scope: { botProfileId: this.botProfileId }, group: { runtimeBindingId: this.runtimeBindingId } },
+      where: { scopeId, scope: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId } },
       orderBy: { id: 'asc' },
       include: {
         group: true

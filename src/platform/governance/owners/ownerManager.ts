@@ -10,7 +10,7 @@ import { formatUserLabel } from '../../identity/userLabel';
 import { actorIdentityWids, type ActorIdentityRef } from '../../identity/messageActor';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { I18nService } from '../../i18n';
-import { ensureWhatsAppSession, ensureRuntimeBinding } from '../../tenancy/botProfileTenant';
+import { ensureWhatsAppSession, ensureRuntimeBinding } from '../../tenancy/accountTenant';
 import { ensureWhatsAppAccountForWid } from '../../whatsapp/accountService';
 
 const SESSION_MINUTES = 5;
@@ -57,7 +57,7 @@ export class OwnerManager {
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
+    this.access = new IdentityAccessService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   }
 
   async handleBotReady(botWid: string): Promise<void> {
@@ -74,7 +74,7 @@ export class OwnerManager {
       throw new Error('Cannot bootstrap owner without RUNTIME_BINDING_ID.');
     }
 
-    await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.BOT_PROFILE_ID);
+    await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.WHATSAPP_ACCOUNT_ID);
     await this.identities.ensureIdentity(botWid);
     await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });
     const now = new Date();
@@ -86,8 +86,8 @@ export class OwnerManager {
           where: { id: this.config.WHATSAPP_SESSION_ID },
           data: { readyAt: now, state: WhatsAppSessionState.READY }
         }),
-        this.db.botProfile.update({
-          where: { id: this.config.BOT_PROFILE_ID },
+        this.db.whatsAppAccount.update({
+          where: { id: this.config.WHATSAPP_ACCOUNT_ID },
           data: { lastReadyAt: now }
         }),
         this.db.runtimeBinding.update({
@@ -124,14 +124,14 @@ export class OwnerManager {
           lastError: null
         }
       });
-      await this.db.botProfile.update({
-        where: { id: this.config.BOT_PROFILE_ID },
+      await this.db.whatsAppAccount.update({
+        where: { id: this.config.WHATSAPP_ACCOUNT_ID },
         data: { lastReadyAt: now }
       });
       await this.audit.record({
         action: canReplaceMockBinding ? 'owner.rebound.from_mock' : 'owner.rebound.development',
         targetJson: { previousWid, botWid },
-        metadataJson: { whatsAppSessionId: this.config.WHATSAPP_SESSION_ID, botProfileId: this.config.BOT_PROFILE_ID }
+        metadataJson: { whatsAppSessionId: this.config.WHATSAPP_SESSION_ID, whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID }
       });
       return;
     }
@@ -148,8 +148,8 @@ export class OwnerManager {
           lastError: null
         }
       }),
-      this.db.botProfile.update({
-        where: { id: this.config.BOT_PROFILE_ID },
+      this.db.whatsAppAccount.update({
+        where: { id: this.config.WHATSAPP_ACCOUNT_ID },
         data: {
           lastReadyAt: now
         }
@@ -163,7 +163,7 @@ export class OwnerManager {
       await this.audit.record({
         action: 'owner.bound',
         targetJson: { botWid },
-        metadataJson: { whatsAppSessionId: this.config.WHATSAPP_SESSION_ID, botProfileId: this.config.BOT_PROFILE_ID }
+        metadataJson: { whatsAppSessionId: this.config.WHATSAPP_SESSION_ID, whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID }
       });
     }
   }
@@ -188,7 +188,7 @@ export class OwnerManager {
       targetJson: { previousWid },
       metadataJson: {
         whatsAppSessionId: this.config.WHATSAPP_SESSION_ID,
-        botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
         ...(actorWid ? { actorWid } : {})
       }
     });
@@ -228,7 +228,7 @@ export class OwnerManager {
   async listOwnerDecisionRecipientWids(): Promise<string[]> {
     const ownerWid = await this.getOwnerWid();
     const subowners = await this.db.subowner.findMany({
-      where: { botProfileId: this.config.BOT_PROFILE_ID, status: 'ACTIVE' },
+      where: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, status: 'ACTIVE' },
       include: { identity: true },
       orderBy: { createdAt: 'asc' }
     });
@@ -239,13 +239,13 @@ export class OwnerManager {
   }
 
   async requestNewOwnerSession(requesterWid: string): Promise<NewOwnerSessionRequestResult> {
-    await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.BOT_PROFILE_ID);
+    await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.WHATSAPP_ACCOUNT_ID);
     const requester = await this.identities.ensureIdentity(requesterWid);
     const now = new Date();
 
     const block = await this.db.ownerOnboardingBlock.findFirst({
       where: {
-        botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
         identityId: requester.id,
         active: true
       }
@@ -256,7 +256,7 @@ export class OwnerManager {
 
     const existingSession = await this.db.ownerOtpSession.findFirst({
       where: {
-        botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
         requesterIdentityId: requester.id,
         purpose: OtpPurpose.NEW_SUBOWNER,
         status: OwnerOtpSessionStatus.ACTIVE,
@@ -277,7 +277,7 @@ export class OwnerManager {
 
     const lastSession = await this.db.ownerOtpSession.findFirst({
       where: {
-        botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
         requesterIdentityId: requester.id,
         purpose: OtpPurpose.NEW_SUBOWNER
       },
@@ -291,7 +291,7 @@ export class OwnerManager {
     const expiresAt = addMinutes(now, SESSION_MINUTES);
     const session = await this.db.ownerOtpSession.create({
       data: {
-        botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
         requesterIdentityId: requester.id,
         purpose: OtpPurpose.NEW_SUBOWNER,
         expiresAt
@@ -301,7 +301,7 @@ export class OwnerManager {
       actorIdentityId: requester.id,
       action: 'owner.new_owner_session.requested',
       targetJson: { sessionId: session.id, requesterWid },
-      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID, expiresAt }
+      metadataJson: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, expiresAt }
     });
     return {
       status: 'created',
@@ -320,7 +320,7 @@ export class OwnerManager {
     let granted = false;
     await this.db.$transaction(async (tx) => {
       const locked = await tx.ownerOtpSession.updateMany({
-        where: { id: session.id, botProfileId: this.config.BOT_PROFILE_ID, status: OwnerOtpSessionStatus.ACTIVE },
+        where: { id: session.id, whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, status: OwnerOtpSessionStatus.ACTIVE },
         data: {
           status: OwnerOtpSessionStatus.COMPLETED,
           acceptedAt: now,
@@ -333,13 +333,13 @@ export class OwnerManager {
       granted = true;
       await tx.subowner.upsert({
         where: {
-          botProfileId_identityId: {
-            botProfileId: this.config.BOT_PROFILE_ID,
+          whatsAppAccountId_identityId: {
+            whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
             identityId: session.requesterIdentityId
           }
         },
         create: {
-          botProfileId: this.config.BOT_PROFILE_ID,
+          whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
           identityId: session.requesterIdentityId,
           grantedByIdentityId: owner.id,
           status: 'ACTIVE'
@@ -363,7 +363,7 @@ export class OwnerManager {
       actorIdentityId: owner.id,
       action: 'owner.new_owner_session.accepted',
       targetJson: { sessionId, requesterWid: session.requester.wid },
-      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID, directGrant: true }
+      metadataJson: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, directGrant: true }
     });
     return { sessionId, requesterWid: session.requester.wid, expiresAt: session.expiresAt };
   }
@@ -375,7 +375,7 @@ export class OwnerManager {
       return null;
     }
     const locked = await this.db.ownerOtpSession.updateMany({
-      where: { id: session.id, botProfileId: this.config.BOT_PROFILE_ID, status: OwnerOtpSessionStatus.ACTIVE },
+      where: { id: session.id, whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, status: OwnerOtpSessionStatus.ACTIVE },
       data: { status: OwnerOtpSessionStatus.REFUSED, completedAt: new Date() }
     });
     if (locked.count !== 1) {
@@ -394,7 +394,7 @@ export class OwnerManager {
     let locked = false;
     await this.db.$transaction(async (tx) => {
       const updated = await tx.ownerOtpSession.updateMany({
-        where: { id: session.id, botProfileId: this.config.BOT_PROFILE_ID, status: OwnerOtpSessionStatus.ACTIVE },
+        where: { id: session.id, whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, status: OwnerOtpSessionStatus.ACTIVE },
         data: { status: OwnerOtpSessionStatus.BLOCKED, completedAt: new Date() }
       });
       if (updated.count !== 1) {
@@ -403,13 +403,13 @@ export class OwnerManager {
       locked = true;
       await tx.ownerOnboardingBlock.upsert({
         where: {
-          botProfileId_identityId: {
-            botProfileId: this.config.BOT_PROFILE_ID,
+          whatsAppAccountId_identityId: {
+            whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
             identityId: session.requesterIdentityId
           }
         },
         create: {
-          botProfileId: this.config.BOT_PROFILE_ID,
+          whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
           identityId: session.requesterIdentityId,
           blockedByIdentityId: owner.id,
           sessionId: session.id
@@ -429,7 +429,7 @@ export class OwnerManager {
       actorIdentityId: owner.id,
       action: 'owner.new_owner_requester.blocked',
       targetJson: { requesterWid: session.requester.wid, sessionId: session.id },
-      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID }
+      metadataJson: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID }
     });
     return session.requester.wid;
   }
@@ -474,7 +474,7 @@ export class OwnerManager {
     }
     const block = await this.db.ownerOnboardingBlock.findFirst({
       where: {
-        botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
         identityId: requester.id,
         active: true
       }
@@ -485,8 +485,8 @@ export class OwnerManager {
 
     await this.db.ownerOnboardingBlock.update({
       where: {
-        botProfileId_identityId: {
-          botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId_identityId: {
+          whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
           identityId: requester.id
         }
       },
@@ -497,7 +497,7 @@ export class OwnerManager {
       actorIdentityId: owner.id,
       action: 'owner.new_owner_requester.unblocked',
       targetJson: { requesterWid },
-      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID }
+      metadataJson: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID }
     });
     return true;
   }
@@ -505,13 +505,13 @@ export class OwnerManager {
   async listOwnerState(): Promise<string[]> {
     const [subowners, sessions, blocks] = await Promise.all([
       this.db.subowner.findMany({
-        where: { botProfileId: this.config.BOT_PROFILE_ID, status: 'ACTIVE' },
+        where: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, status: 'ACTIVE' },
         include: { identity: true },
         orderBy: { createdAt: 'asc' }
       }),
       this.db.ownerOtpSession.findMany({
         where: {
-          botProfileId: this.config.BOT_PROFILE_ID,
+          whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
           status: OwnerOtpSessionStatus.ACTIVE
         },
         include: { requester: true },
@@ -519,7 +519,7 @@ export class OwnerManager {
         take: 20
       }),
       this.db.ownerOnboardingBlock.findMany({
-        where: { botProfileId: this.config.BOT_PROFILE_ID, active: true },
+        where: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, active: true },
         include: { identity: true },
         orderBy: { createdAt: 'desc' },
         take: 20
@@ -538,8 +538,8 @@ export class OwnerManager {
     const targetSubowner = targetBase
       ? await this.db.subowner.findUnique({
           where: {
-            botProfileId_identityId: {
-              botProfileId: this.config.BOT_PROFILE_ID,
+            whatsAppAccountId_identityId: {
+              whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
               identityId: targetBase.id
             }
           }
@@ -550,8 +550,8 @@ export class OwnerManager {
     }
     await this.db.subowner.update({
       where: {
-        botProfileId_identityId: {
-          botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId_identityId: {
+          whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
           identityId: targetBase.id
         }
       },
@@ -561,7 +561,7 @@ export class OwnerManager {
     await this.audit.record({
       action: 'owner.subowner.revoked',
       targetJson: { targetWid },
-      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID }
+      metadataJson: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID }
     });
     return true;
   }
@@ -578,13 +578,13 @@ export class OwnerManager {
     ]);
     const subowner = await this.db.subowner.upsert({
       where: {
-        botProfileId_identityId: {
-          botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId_identityId: {
+          whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
           identityId: target.id
         }
       },
       create: {
-        botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
         identityId: target.id,
         grantedByIdentityId: owner.id,
         status: 'ACTIVE'
@@ -604,14 +604,14 @@ export class OwnerManager {
       actorIdentityId: owner.id,
       action: 'owner.subowner.granted',
       targetJson: { targetWid },
-      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID, directGrant: true }
+      metadataJson: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, directGrant: true }
     });
     return true;
   }
 
   private async activeRequestedSession(sessionId: string) {
     const session = await this.db.ownerOtpSession.findFirst({
-      where: { id: sessionId, botProfileId: this.config.BOT_PROFILE_ID },
+      where: { id: sessionId, whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID },
       include: { requester: true }
     });
     if (!session || session.status !== OwnerOtpSessionStatus.ACTIVE) {
@@ -630,8 +630,8 @@ export class OwnerManager {
   private async isActiveSubowner(identityId: string): Promise<boolean> {
     const subowner = await this.db.subowner.findUnique({
       where: {
-        botProfileId_identityId: {
-          botProfileId: this.config.BOT_PROFILE_ID,
+        whatsAppAccountId_identityId: {
+          whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
           identityId
         }
       }

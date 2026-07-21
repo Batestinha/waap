@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export interface ChatArchiveMediaStore {
-  write(input: { botProfileId: string; mediaId: string; buffer: Buffer }): Promise<string>;
+  write(input: { whatsAppAccountId: string; mediaId: string; buffer: Buffer }): Promise<string>;
   read(storageKey: string): Promise<Buffer | null>;
   delete(storageKey: string): Promise<void>;
 }
@@ -10,8 +10,8 @@ export interface ChatArchiveMediaStore {
 export class LocalChatArchiveMediaStore implements ChatArchiveMediaStore {
   constructor(private readonly rootDir = path.resolve(process.cwd(), 'data', 'chat-archive-media')) {}
 
-  async write(input: { botProfileId: string; mediaId: string; buffer: Buffer }): Promise<string> {
-    const storageKey = path.posix.join(safePathSegment(input.botProfileId), `${safePathSegment(input.mediaId)}.bin`);
+  async write(input: { whatsAppAccountId: string; mediaId: string; buffer: Buffer }): Promise<string> {
+    const storageKey = path.posix.join(safePathSegment(input.whatsAppAccountId), `${safePathSegment(input.mediaId)}.bin`);
     const target = this.resolveStorageKey(storageKey);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, input.buffer);

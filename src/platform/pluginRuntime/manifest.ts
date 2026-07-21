@@ -77,7 +77,7 @@ export interface PluginCancellationManifest {
 export interface PluginDatabaseManifest {
   name: string;
   engine: 'sqlite';
-  scope: 'botProfile';
+  scope: 'account';
   migrations: string;
 }
 
@@ -160,7 +160,7 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
     if (database.engine !== 'sqlite') {
       throw new Error(`Invalid database engine for ${manifest.pluginId}: ${database.engine}`);
     }
-    if (database.scope !== 'botProfile') {
+    if (database.scope !== 'account') {
       throw new Error(`Invalid database scope for ${manifest.pluginId}: ${database.scope}`);
     }
     if (!database.migrations.trim() || database.migrations.startsWith('/') || database.migrations.includes('..')) {

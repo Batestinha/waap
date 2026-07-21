@@ -6,7 +6,7 @@ import {
 import { prisma } from '../db/prisma';
 import { IdentityResolver } from '../identity/identityResolver';
 import { IdentityAccessService } from '../governance/authz/accessPlanes';
-import { resolveRuntimeBindingId, resolveBotProfileId } from '../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import type { ChatArchiveScopePolicy } from './chatArchiveService';
 
 export type ChatArchiveReadableChatSet =
@@ -29,11 +29,11 @@ export class ChatArchiveAccessService {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
+    this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async readableChatsForActor(

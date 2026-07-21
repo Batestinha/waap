@@ -25,7 +25,7 @@ import {
 } from './flowPromptManager';
 import { renderStepPrompt } from './menuRenderer';
 import type { FlowDefinition, FlowInputResolution, FlowState, FlowStep } from './flowTypes';
-import { resolveRuntimeBindingId } from '../../platform/tenancy/botProfileTenant';
+import { resolveRuntimeBindingId } from '../../platform/tenancy/accountTenant';
 
 export type { FlowPromptLock, FlowPromptObservationResult, FlowPromptPromptInput, FlowPromptPromptResult } from './flowPromptManager';
 

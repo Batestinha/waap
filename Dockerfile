@@ -64,4 +64,4 @@ USER node
 EXPOSE 3000 3100
 
 ENTRYPOINT ["dumb-init", "--"]
-CMD ["node", "--expose-gc", "dist/src/runtime/botProfile/main.js"]
+CMD ["node", "--expose-gc", "dist/src/runtime/accountRuntime/main.js"]

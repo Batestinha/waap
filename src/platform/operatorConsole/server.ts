@@ -4,7 +4,7 @@ import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, ty
 import { z } from 'zod';
 import type { OperatorConsoleConfig, OperatorConsoleFrontendStatus } from './types';
 import { OperatorConsoleAuth } from './auth';
-import { OperatorConsoleProfileService } from './profileService';
+import { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { ControlCatalogService } from './controlCatalog';
@@ -43,7 +43,7 @@ const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
   auth: OperatorConsoleAuth;
-  profiles: OperatorConsoleProfileService;
+  accountRuntimes: OperatorConsoleAccountRuntimeService;
   operations: OperatorConsoleOperationsService;
   registry: OperatorConsoleModuleRegistry;
   whatsappLinks?: OperatorConsoleWhatsAppLinkService | undefined;
@@ -62,7 +62,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   const frontendBuild = readFrontendBuildMetadata(staticRoot);
   const catalog = deps.controlCatalog ?? new ControlCatalogService(deps.config);
   const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
-  const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.profiles);
+  const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.accountRuntimes);
   const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
   const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
 
@@ -108,7 +108,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
 
   server.get('/health', async () => ({ ok: true, service: 'operator-console' }));
   server.get('/api/v1/health', async () => ({ ok: true, service: 'operator-console' }));
-  server.get('/api/settings', async () => deps.profiles.launcherState());
+  server.get('/api/settings', async () => deps.accountRuntimes.launcherState());
   server.get('/api/v1/operator-console/manifest', async (request) =>
     deps.registry.manifest(deps.config, [], frontendStatusForRequest(frontendBuild, request)));
   server.get('/api/v1/operator-console/private-manifest', async (request) =>
@@ -154,15 +154,15 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (action?.plane === 'docker-lifecycle-action') {
       catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
       if (actionId === 'compose.bot.start' || actionId === 'compose.bot.stop' || actionId === 'compose.bot.restart') {
-        const envFile = await selectedLifecycleEnvFile(deps.profiles, request.body);
+        const envFile = await selectedLifecycleEnvFile(deps.accountRuntimes, request.body);
         if (actionId === 'compose.bot.start') {
-          await deps.profiles.startBot(envFile);
+          await deps.accountRuntimes.startBot(envFile);
         } else if (actionId === 'compose.bot.stop') {
-          await deps.profiles.stopBot(envFile);
+          await deps.accountRuntimes.stopBot(envFile);
         } else {
-          await deps.profiles.restartBot(envFile);
+          await deps.accountRuntimes.restartBot(envFile);
         }
-        return deps.profiles.profileState(envFile);
+        return deps.accountRuntimes.runtimeState(envFile);
       }
       return catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
     }
@@ -171,7 +171,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
 
   deps.registry.registerRoutes(server, {
     config: deps.config,
-    profiles: deps.profiles,
+    accountRuntimes: deps.accountRuntimes,
     operations: deps.operations,
     tailscale,
     whatsappLinks,
@@ -233,7 +233,7 @@ function parseAuthSessionBody(body: unknown): z.infer<typeof authSessionSchema> 
 }
 
 function controlRequiresRuntime(control: ControlDescriptor): boolean {
-  return control.storage.kind === 'bot-profile-config' ||
+  return control.storage.kind === 'runtime-binding-config' ||
     control.storage.kind === 'runtime-setting' ||
     control.storage.kind === 'plugin-scope-config';
 }
@@ -242,13 +242,13 @@ function isEventsCalendarSubscriptionRequest(url: string): boolean {
   return /^\/api\/v1\/plugins\/official\.community-events\/calendar\/[^/?]+\/[^/?]+\/[^/?]+\.ics(?:\?|$)/.test(url);
 }
 
-async function selectedLifecycleEnvFile(profiles: OperatorConsoleProfileService, body: unknown): Promise<string> {
+async function selectedLifecycleEnvFile(accountRuntimes: OperatorConsoleAccountRuntimeService, body: unknown): Promise<string> {
   const requested = operatorConsoleActionBodySchema.parse(body ?? {}).envFile;
   if (requested) {
     return requested;
   }
-  const state = await profiles.launcherState();
-  const envFile = state.selectedEnvFile || state.selectedProfile?.envFile || state.profiles[0]?.envFile;
+  const state = await accountRuntimes.launcherState();
+  const envFile = state.selectedEnvFile || state.selectedRuntime?.envFile || state.runtimes[0]?.envFile;
   if (!envFile) {
     throw Object.assign(new Error('No bot runtime config is available.'), { statusCode: 404 });
   }

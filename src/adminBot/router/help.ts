@@ -5,7 +5,7 @@ import { KnownAccountService, type KnownAccountClassification, type KnownAccount
 import type { CommandContext, CommandResult, CommandRouter, RegisteredCommand } from './commandRouter';
 import type { TranslateFn } from '../../platform/i18n';
 import type { CommandPrincipal } from './commandMetadata';
-import { resolveRuntimeBindingId, resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../platform/tenancy/accountTenant';
 
 interface HelpVisibility {
   classification: KnownAccountClassification;
@@ -24,7 +24,7 @@ export interface HelpCommandOptions {
   db?: PrismaClient | undefined;
   access?: IdentityAccessService | undefined;
   knownAccounts?: KnownAccountService | undefined;
-  botProfileId?: string | undefined;
+  whatsAppAccountId?: string | undefined;
   runtimeBindingId?: string | undefined;
 }
 
@@ -171,7 +171,7 @@ class HelpCommand {
   private readonly db: PrismaClient;
   private readonly access: IdentityAccessService;
   private readonly knownAccounts: KnownAccountService;
-  private readonly botProfileId: string;
+  private readonly whatsAppAccountId: string;
   private readonly runtimeBindingId: string;
 
   constructor(
@@ -179,10 +179,10 @@ class HelpCommand {
     options: HelpCommandOptions
   ) {
     this.db = options.db ?? prisma;
-    this.botProfileId = resolveBotProfileId(options.botProfileId);
-    this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, this.botProfileId);
-    this.access = options.access ?? new IdentityAccessService(this.db, this.botProfileId, this.runtimeBindingId);
-    this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access, undefined, this.botProfileId, this.runtimeBindingId);
+    this.whatsAppAccountId = resolveWhatsAppAccountId(options.whatsAppAccountId);
+    this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, this.whatsAppAccountId);
+    this.access = options.access ?? new IdentityAccessService(this.db, this.whatsAppAccountId, this.runtimeBindingId);
+    this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access, undefined, this.whatsAppAccountId, this.runtimeBindingId);
   }
 
   async handle(context: CommandContext): Promise<CommandResult> {
@@ -307,7 +307,7 @@ class HelpCommand {
       },
       include: {
         subowners: {
-          where: { botProfileId: this.botProfileId },
+          where: { whatsAppAccountId: this.whatsAppAccountId },
           take: 1
         }
       }

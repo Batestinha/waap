@@ -10,7 +10,7 @@ import { prisma } from '../../db/prisma';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityResolver } from '../../identity/identityResolver';
 import type { GroupParticipant } from '../../transport/transportTypes';
-import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveBotProfileId, resolveWhatsAppSessionId } from '../../tenancy/botProfileTenant';
+import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveWhatsAppAccountId, resolveWhatsAppSessionId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
@@ -37,13 +37,13 @@ export class IdentityAccessService {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId),
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
     private readonly whatsAppSessionId: string = resolveWhatsAppSessionId()
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.scopeResolver = new PluginScopeResolver(db, botProfileId, this.runtimeBindingId);
+    this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async isDirectlyKnown(wid: string): Promise<boolean> {
@@ -72,7 +72,7 @@ export class IdentityAccessService {
           where: { id: identityBase.id },
           include: {
             subowners: {
-              where: { botProfileId: this.botProfileId },
+              where: { whatsAppAccountId: this.whatsAppAccountId },
               take: 1
             },
             aliases: true
@@ -101,7 +101,7 @@ export class IdentityAccessService {
         identityId: identity.id,
         revokedAt: null,
         ...(input.scopeId ? { scopeId: input.scopeId } : {}),
-        scope: { botProfileId: this.botProfileId },
+        scope: { whatsAppAccountId: this.whatsAppAccountId },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
       },
       include: { role: true }
@@ -119,7 +119,7 @@ export class IdentityAccessService {
         identityId: identity.id,
         effect: PermissionEffect.ALLOW,
         ...(input.scopeId ? { scopeId: input.scopeId } : {}),
-        scope: { botProfileId: this.botProfileId },
+        scope: { whatsAppAccountId: this.whatsAppAccountId },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
         permission: {
           OR: GROUP_ADMIN_PERMISSION_PREFIXES.map((prefix) => ({ action: { startsWith: prefix } }))
@@ -522,9 +522,9 @@ export class IdentityAccessService {
     }
 
     const sessionId = this.whatsAppSessionId.trim();
-    const profileId = this.botProfileId.trim();
-    if (sessionId && profileId) {
-      await ensureRuntimeBinding(this.db, bindingId, sessionId, profileId);
+    const accountId = this.whatsAppAccountId.trim();
+    if (sessionId && accountId) {
+      await ensureRuntimeBinding(this.db, bindingId, sessionId, accountId);
       return;
     }
 

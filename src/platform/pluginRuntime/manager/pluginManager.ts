@@ -60,7 +60,7 @@ import {
   parseTrustedPublicKeys,
   type PluginLoadPolicy
 } from './pluginTrust';
-import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import type { PluginDatabaseManifest } from '../manifest';
 import { migrateOfficialPluginIds } from './officialPluginIdMigration';
 
@@ -87,7 +87,7 @@ export interface PluginManagerOptions {
   maxPackageBytes?: number | undefined;
   trustedPublicKeysJson?: string | undefined;
   packageSource?: PluginPackageSourceService | undefined;
-  botProfileId?: string | undefined;
+  whatsAppAccountId?: string | undefined;
   runtimeBindingId?: string | undefined;
   pluginDatabaseDir?: string | undefined;
 }
@@ -135,7 +135,7 @@ export type PluginRemoveResult =
 export interface PluginDatabaseFileSummary {
   name: string;
   engine: 'sqlite';
-  scope: 'botProfile';
+  scope: 'account';
   migrations: string;
   path: string;
   exists: boolean;
@@ -156,7 +156,7 @@ export class PluginManager {
   private readonly identities: IdentityRepository;
   private readonly policy: PluginLoadPolicy;
   private readonly packageSource: PluginPackageSourceService;
-  private readonly botProfileId: string;
+  private readonly whatsAppAccountId: string;
   private readonly runtimeBindingId: string;
   private readonly pluginDatabaseDir: string;
   private registryIndexes?: PluginRegistryIndex[] | undefined;
@@ -173,8 +173,8 @@ export class PluginManager {
       allowUnverifiedLoad: options.allowUnverifiedLoad ?? false,
       trustedPublicKeys: parseTrustedPublicKeys(options.trustedPublicKeysJson)
     };
-    this.botProfileId = resolveBotProfileId(options.botProfileId);
-    this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, this.botProfileId);
+    this.whatsAppAccountId = resolveWhatsAppAccountId(options.whatsAppAccountId);
+    this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, this.whatsAppAccountId);
     this.pluginDatabaseDir = options.pluginDatabaseDir ?? '/app/data/plugin-databases';
     this.packageSource = options.packageSource ?? new PluginPackageSourceService({
       installDir: options.installDir ?? '/app/data/plugin-installations',
@@ -187,7 +187,7 @@ export class PluginManager {
   async syncDefinitions(): Promise<void> {
     await migrateOfficialPluginIds(this.db, {
       pluginDatabaseDir: this.pluginDatabaseDir,
-      botProfileId: this.botProfileId
+      whatsAppAccountId: this.whatsAppAccountId
     });
     for (const manifest of this.manifests) {
       validatePluginManifest(manifest);
@@ -257,7 +257,7 @@ export class PluginManager {
       where: {
         pluginId,
         enabled: true,
-        scope: { botProfileId: this.botProfileId }
+        scope: { whatsAppAccountId: this.whatsAppAccountId }
       },
       include: {
         scope: {
@@ -466,9 +466,9 @@ export class PluginManager {
     const declarations = this.databaseDeclarationsFor(pluginId, installation);
     const summaries: PluginDatabaseFileSummary[] = [];
     for (const declaration of declarations) {
-      const filePath = pluginDatabaseFilePath(this.pluginDatabaseDir, this.botProfileId, pluginId, declaration);
+      const filePath = pluginDatabaseFilePath(this.pluginDatabaseDir, this.whatsAppAccountId, pluginId, declaration);
       const fileStats = await Promise.all(
-        pluginDatabaseFilePaths(this.pluginDatabaseDir, this.botProfileId, pluginId, declaration).map(fileSummary)
+        pluginDatabaseFilePaths(this.pluginDatabaseDir, this.whatsAppAccountId, pluginId, declaration).map(fileSummary)
       );
       const [main, ...sidecars] = fileStats;
       const sidecarBytes = sidecars.reduce((sum, entry) => sum + entry.sizeBytes, 0);
@@ -564,7 +564,7 @@ export class PluginManager {
 
     const target = await this.identities.ensureIdentity(targetWid);
     const current = await this.db.pluginIdentityConfig.findFirst({
-      where: { botProfileId: this.botProfileId, pluginId, identityId: target.id, scopeId }
+      where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, scopeId }
     });
     const currentConfig = asConfigRecord(current?.configJson);
     const nextConfig = { ...currentConfig, ...config };
@@ -575,15 +575,15 @@ export class PluginManager {
 
     await this.db.pluginIdentityConfig.upsert({
       where: {
-        botProfileId_pluginId_identityId_scopeId: {
-          botProfileId: this.botProfileId,
+        whatsAppAccountId_pluginId_identityId_scopeId: {
+          whatsAppAccountId: this.whatsAppAccountId,
           pluginId,
           identityId: target.id,
           scopeId
         }
       },
       create: {
-        botProfileId: this.botProfileId,
+        whatsAppAccountId: this.whatsAppAccountId,
         pluginId,
         identityId: target.id,
         scopeId,
@@ -636,7 +636,7 @@ export class PluginManager {
 
     const target = await this.identities.ensureIdentity(targetWid);
     const current = await this.db.pluginIdentityConfig.findFirst({
-      where: { botProfileId: this.botProfileId, pluginId, identityId: target.id, scopeId }
+      where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, scopeId }
     });
     const currentConfig = asConfigRecord(current?.configJson);
     if (!Object.hasOwn(currentConfig, key)) {
@@ -660,7 +660,7 @@ export class PluginManager {
 
     if (Object.keys(nextConfig).length === 0) {
       await this.db.pluginIdentityConfig.deleteMany({
-        where: { botProfileId: this.botProfileId, pluginId, identityId: target.id, scopeId }
+        where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, scopeId }
       });
     } else if (current) {
       await this.db.pluginIdentityConfig.update({
@@ -867,7 +867,7 @@ export class PluginManager {
       if (identity) {
         const identityConfigs = await this.db.pluginIdentityConfig.findMany({
           where: {
-            botProfileId: this.botProfileId,
+            whatsAppAccountId: this.whatsAppAccountId,
             pluginId,
             identityId: identity.id,
             OR: [
@@ -1039,7 +1039,7 @@ export class PluginManager {
     }
     await migratePluginDatabases({
       rootDir: this.pluginDatabaseDir,
-      botProfileId: this.botProfileId,
+      whatsAppAccountId: this.whatsAppAccountId,
       pluginId: prepared.packageManifest.pluginId,
       declarations,
       packageDir: prepared.packageDir,
@@ -1139,7 +1139,7 @@ export class PluginManager {
       ...((plugin.manifest.databases ?? []).length > 0 ? {
         databases: createPluginDatabaseRegistry({
           rootDir: this.pluginDatabaseDir,
-          botProfileId: this.botProfileId,
+          whatsAppAccountId: this.whatsAppAccountId,
           pluginId: prepared.packageManifest.pluginId,
           declarations: plugin.manifest.databases ?? [],
           logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId })
@@ -1242,7 +1242,7 @@ export class PluginManager {
     let filesRemoved = 0;
     let bytesRemoved = 0;
     for (const declaration of declarations) {
-      for (const filePath of pluginDatabaseFilePaths(this.pluginDatabaseDir, this.botProfileId, pluginId, declaration)) {
+      for (const filePath of pluginDatabaseFilePaths(this.pluginDatabaseDir, this.whatsAppAccountId, pluginId, declaration)) {
         const details = await fileSummary(filePath);
         if (!details.exists) {
           continue;
@@ -1287,8 +1287,8 @@ export class PluginManager {
     };
     if (scopeModel.findFirst) {
       const scope = await scopeModel.findFirst({
-        where: { id: scopeId, botProfileId: this.botProfileId },
-        select: { id: true, parentScopeId: true, botProfileId: true }
+        where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
+        select: { id: true, parentScopeId: true, whatsAppAccountId: true }
       });
       if (scope) {
         return scope;
@@ -1299,13 +1299,13 @@ export class PluginManager {
     }
     const scope = await scopeModel.findUnique({
       where: { id: scopeId },
-      select: { id: true, parentScopeId: true, botProfileId: true }
+      select: { id: true, parentScopeId: true, whatsAppAccountId: true }
     });
     if (!scope) {
       return null;
     }
-    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { botProfileId?: string | null | undefined };
-    return !scoped.botProfileId || scoped.botProfileId === this.botProfileId
+    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { whatsAppAccountId?: string | null | undefined };
+    return !scoped.whatsAppAccountId || scoped.whatsAppAccountId === this.whatsAppAccountId
       ? scoped
       : null;
   }
@@ -1531,7 +1531,7 @@ export class PluginManager {
     }
 
     const links = await scopeGroups.findMany({
-      where: { scopeId, scope: { botProfileId: this.botProfileId }, group: { runtimeBindingId: this.runtimeBindingId } },
+      where: { scopeId, scope: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId } },
       take: 2,
       orderBy: { id: 'asc' },
       include: {
@@ -1616,7 +1616,7 @@ export class PluginManager {
 
       const identityConfigs = await this.db.pluginIdentityConfig.findMany({
         where: {
-          botProfileId: this.botProfileId,
+          whatsAppAccountId: this.whatsAppAccountId,
           pluginId,
           identityId,
           OR: [

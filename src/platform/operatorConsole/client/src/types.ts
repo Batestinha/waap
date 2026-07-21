@@ -45,10 +45,9 @@ export interface AuthStatus {
 
 export interface LauncherState {
   selectedEnvFile: string;
-  selectedProfile?: BotProfileState;
-  profiles: BotProfileState[];
+  selectedRuntime?: AccountRuntimeState;
+  runtimes: AccountRuntimeState[];
   sessions: WhatsAppSessionSummary[];
-  profileTemplates: BotProfileTemplateSummary[];
   transportProviders: TransportProviderMetadata[];
   launcher: {
     host: string;
@@ -77,8 +76,8 @@ export interface RuntimeContextBot {
   whatsAppSessionId: string;
   whatsAppSessionDisplayName: string | null;
   whatsAppSessionState: string | null;
-  botProfileId: string;
-  botProfileDisplayName: string | null;
+  whatsAppAccountId: string;
+  whatsAppAccountDisplayName: string | null;
   appPort: number;
   appBaseUrl: string;
   running: boolean;
@@ -115,44 +114,10 @@ export interface WhatsAppSessionSummary {
   whatsAppSessionLastReadyAt: string | null;
 }
 
-export interface WhatsAppAccountRouteState {
-  id: string;
-  whatsAppAccountId: string;
-  kind: 'DEFAULT' | 'CHAT' | 'COMMAND_PREFIX';
-  matchValue: string;
-  botProfileId: string;
-  botProfileDisplayName: string | null;
-  scopeId: string | null;
-  scopeName: string | null;
-  enabled: boolean;
-  priority: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface BotProfileTemplateSummary {
-  botProfileId: string;
-  botProfileDisplayName: string | null;
-  bindingCount: number;
-}
-
-export interface BotProfileTemplateConfig {
-  botProfileDisplayName: string | null;
-  settings: Omit<BotProfileSettings, 'envExists'>;
-}
-
-export interface BotProfileDetail {
-  profile: BotProfileTemplateSummary;
-  config: BotProfileTemplateConfig;
-  attachedProfiles: BotProfileState[];
-  availableSessions: WhatsAppSessionSummary[];
-}
-
-export interface BotProfileState {
+export interface AccountRuntimeState {
   envFile: string;
   whatsAppSessionId: string;
   runtimeBindingId: string;
-  whatsAppAccountId: string | null;
   whatsAppAccountDisplayName: string | null;
   whatsAppAccountWid: string | null;
   whatsAppSessionRole: string | null;
@@ -160,14 +125,13 @@ export interface BotProfileState {
   whatsAppSessionWid: string | null;
   whatsAppSessionState: string | null;
   whatsAppSessionLastReadyAt: string | null;
-  botProfileId: string;
+  whatsAppAccountId: string;
   runtimeBindingDisplayName?: string | null;
-  botProfileDisplayName: string | null;
   appPort: number;
   appBaseUrl: string;
   logPath: string;
   whatsappSession: WhatsappSessionState;
-  settings: BotProfileSettings;
+  settings: AccountRuntimeSettings;
   bot: {
     running: boolean;
     managed: boolean;
@@ -180,7 +144,7 @@ export interface BotProfileState {
   logs: string;
 }
 
-export interface BotProfileSettings {
+export interface AccountRuntimeSettings {
   enableWhatsappRuntime: boolean;
   startOnOperatorConsoleBoot: boolean;
   waPrimaryTransportProvider: string;
@@ -195,7 +159,7 @@ export interface WhatsappSessionState {
   authStrategy: 'local' | 'remote';
   whatsAppSessionId: string;
   runtimeBindingId: string;
-  botProfileId: string;
+  whatsAppAccountId: string;
   clientId: string;
   storageScope: 'session' | 'custom' | 'remote';
   localAuthPath: string | null;
@@ -342,11 +306,11 @@ export interface WhatsappConnectionState {
   envFile: string;
   whatsAppSessionId: string;
   runtimeBindingId: string;
-  botProfileId: string;
+  whatsAppAccountId: string;
   appBaseUrl: string;
   whatsappSession: WhatsappSessionState;
-  settings: BotProfileSettings;
-  bot: BotProfileState['bot'];
+  settings: AccountRuntimeSettings;
+  bot: AccountRuntimeState['bot'];
   bridge: {
     healthReachable: boolean;
     internalAdminToken: 'configured' | 'missing';
@@ -360,7 +324,7 @@ export interface WhatsappConnectionState {
     transport: TransportStatusSnapshot;
     whatsAppSessionId?: string;
     runtimeBindingId?: string;
-    botProfileId?: string;
+    whatsAppAccountId?: string;
     whatsappEnabled: boolean;
     whatsappReady: boolean;
     state: string;

@@ -144,7 +144,7 @@ enum PluginMigrationStatus {
 
 enum ConfigRestartRequirement {
   NO_RESTART
-  BOT_PROFILE_RESTART
+  RUNTIME_RESTART
   PLATFORM_RESTART
 }
 
@@ -166,23 +166,27 @@ enum WhatsAppSessionRole {
   DISABLED
 }
 
-enum WhatsAppAccountRouteKind {
-  DEFAULT
-  CHAT
-  COMMAND_PREFIX
-}
-
 model WhatsAppAccount {
-  id                 String                             @id @default(cuid())
-  displayName        String?
-  wid                String                             @unique
-  createdAt          DateTime                           @default(now())
-  updatedAt          DateTime                           @updatedAt
-  sessions           WhatsAppSession[]
-  routes             WhatsAppAccountRoute[]
-  archiveReceipts    WhatsAppAccountArchiveReceipt[]
-  processingReceipts WhatsAppAccountProcessingReceipt[]
-  runtimeLeases      RuntimeLease[]
+  id                        String                             @id @default(cuid())
+  displayName               String?
+  wid                       String?                            @unique
+  createdAt                 DateTime                           @default(now())
+  updatedAt                 DateTime                           @updatedAt
+  firstSeenAt               DateTime?
+  lastReadyAt               DateTime?
+  sessions                  WhatsAppSession[]
+  runtimeBinding            RuntimeBinding?
+  runtimeSettings           RuntimeSetting[]
+  scopes                    Scope[]
+  ownerOtpSessions          OwnerOtpSession[]
+  ownerOnboardingBlocks     OwnerOnboardingBlock[]
+  subowners                 Subowner[]
+  pluginIdentityConfigs     PluginIdentityConfig[]
+  languagePackInstallations LanguagePackInstallation[]
+  localePreferences         LocalePreference[]
+  archiveReceipts           WhatsAppAccountArchiveReceipt[]
+  processingReceipts        WhatsAppAccountProcessingReceipt[]
+  runtimeLeases             RuntimeLease[]
 
   @@index([updatedAt])
 }
@@ -214,30 +218,10 @@ model WhatsAppSession {
   @@index([updatedAt])
 }
 
-model BotProfile {
-  id                        String                             @id
-  displayName               String?
-  createdAt                 DateTime                           @default(now())
-  firstSeenAt               DateTime?
-  lastReadyAt               DateTime?
-  config                    BotProfileConfig?
-  runtimeSettings           RuntimeSetting[]
-  scopes                    Scope[]
-  ownerOtpSessions          OwnerOtpSession[]
-  ownerOnboardingBlocks     OwnerOnboardingBlock[]
-  subowners                 Subowner[]
-  pluginIdentityConfigs     PluginIdentityConfig[]
-  languagePackInstallations LanguagePackInstallation[]
-  localePreferences         LocalePreference[]
-  runtimeBindings           RuntimeBinding[]
-  whatsAppAccountRoutes     WhatsAppAccountRoute[]
-  accountProcessingReceipts WhatsAppAccountProcessingReceipt[]
-}
-
 model RuntimeBinding {
   id                         String                             @id
+  whatsAppAccountId          String                             @unique
   whatsAppSessionId          String
-  botProfileId               String
   displayName                String?
   envFile                    String?                            @unique
   appPort                    Int?
@@ -246,8 +230,9 @@ model RuntimeBinding {
   updatedAt                  DateTime                           @updatedAt
   firstReadyAt               DateTime?
   lastReadyAt                DateTime?
+  account                    WhatsAppAccount                    @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
   whatsAppSession            WhatsAppSession                    @relation(fields: [whatsAppSessionId], references: [id], onDelete: Cascade)
-  botProfile                 BotProfile                         @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  config                     RuntimeBindingConfig?
   groups                     GroupRegistry[]
   accessRecords              IdentityAccessRecord[]
   pluginQuotaUsages          PluginQuotaUsage[]
@@ -262,27 +247,27 @@ model RuntimeBinding {
   processingReceipts         WhatsAppAccountProcessingReceipt[]
   runtimeLeases              RuntimeLease[]
 
+  @@index([whatsAppAccountId])
   @@index([whatsAppSessionId])
-  @@index([botProfileId])
   @@index([updatedAt])
 }
 
-model BotProfileConfig {
+model RuntimeBindingConfig {
   id                 String                   @id @default(cuid())
-  botProfileId       String                   @unique
+  runtimeBindingId   String                   @unique
   configJson         Json
   restartRequirement ConfigRestartRequirement @default(NO_RESTART)
   importedFromEnvAt  DateTime?
   createdAt          DateTime                 @default(now())
   updatedAt          DateTime                 @updatedAt
-  botProfile         BotProfile               @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  binding            RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
 
   @@index([updatedAt])
 }
 
 model RuntimeSetting {
   id                 String                   @id @default(cuid())
-  botProfileId       String?
+  whatsAppAccountId  String?
   key                String
   valueJson          Json
   restartRequirement ConfigRestartRequirement @default(NO_RESTART)
@@ -290,9 +275,9 @@ model RuntimeSetting {
   importedFromEnvAt  DateTime?
   createdAt          DateTime                 @default(now())
   updatedAt          DateTime                 @updatedAt
-  botProfile         BotProfile?              @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  account            WhatsAppAccount?         @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
 
-  @@unique([botProfileId, key])
+  @@unique([whatsAppAccountId, key])
   @@index([key])
   @@index([restartRequirement])
 }
@@ -361,7 +346,7 @@ model WaContactSnapshot {
 
 model OwnerOtpSession {
   id                  String                 @id @default(cuid())
-  botProfileId        String
+  whatsAppAccountId   String
   requesterIdentityId String
   status              OwnerOtpSessionStatus  @default(ACTIVE)
   purpose             OtpPurpose
@@ -372,20 +357,20 @@ model OwnerOtpSession {
   acceptedAt          DateTime?
   completedAt         DateTime?
   createdAt           DateTime               @default(now())
-  botProfile          BotProfile             @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  account             WhatsAppAccount        @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
   requester           WaIdentity             @relation(fields: [requesterIdentityId], references: [id], onDelete: Cascade)
   onboardingBlocks    OwnerOnboardingBlock[]
 
-  @@index([botProfileId])
-  @@index([botProfileId, requesterIdentityId, status, expiresAt])
-  @@index([botProfileId, status, expiresAt])
+  @@index([whatsAppAccountId])
+  @@index([whatsAppAccountId, requesterIdentityId, status, expiresAt])
+  @@index([whatsAppAccountId, status, expiresAt])
   @@index([requesterIdentityId, status, expiresAt])
   @@index([status, expiresAt])
 }
 
 model OwnerOnboardingBlock {
   id                  String           @id @default(cuid())
-  botProfileId        String
+  whatsAppAccountId   String
   identityId          String
   blockedByIdentityId String?
   sessionId           String?
@@ -393,33 +378,33 @@ model OwnerOnboardingBlock {
   active              Boolean          @default(true)
   createdAt           DateTime         @default(now())
   updatedAt           DateTime         @updatedAt
-  botProfile          BotProfile       @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  account             WhatsAppAccount  @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
   identity            WaIdentity       @relation("OwnerOnboardingBlocked", fields: [identityId], references: [id], onDelete: Cascade)
   blockedBy           WaIdentity?      @relation("OwnerOnboardingBlockedBy", fields: [blockedByIdentityId], references: [id], onDelete: SetNull)
   session             OwnerOtpSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
 
-  @@unique([botProfileId, identityId])
-  @@index([botProfileId, active, createdAt])
+  @@unique([whatsAppAccountId, identityId])
+  @@index([whatsAppAccountId, active, createdAt])
   @@index([active, createdAt])
   @@index([blockedByIdentityId])
   @@index([sessionId])
 }
 
 model Subowner {
-  id                  String         @id @default(cuid())
-  botProfileId        String
+  id                  String          @id @default(cuid())
+  whatsAppAccountId   String
   identityId          String
   grantedByIdentityId String?
-  status              SubownerStatus @default(ACTIVE)
-  createdAt           DateTime       @default(now())
+  status              SubownerStatus  @default(ACTIVE)
+  createdAt           DateTime        @default(now())
   revokedAt           DateTime?
-  botProfile          BotProfile     @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  identity            WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  grantedBy           WaIdentity?    @relation("SubownerGrantedBy", fields: [grantedByIdentityId], references: [id], onDelete: SetNull)
+  account             WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  identity            WaIdentity      @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  grantedBy           WaIdentity?     @relation("SubownerGrantedBy", fields: [grantedByIdentityId], references: [id], onDelete: SetNull)
 
-  @@unique([botProfileId, identityId])
-  @@index([botProfileId, status])
-  @@index([botProfileId, createdAt])
+  @@unique([whatsAppAccountId, identityId])
+  @@index([whatsAppAccountId, status])
+  @@index([whatsAppAccountId, createdAt])
   @@index([status])
   @@index([createdAt])
 }
@@ -444,13 +429,13 @@ model OtpToken {
 
 model Scope {
   id                      String                       @id @default(cuid())
-  botProfileId            String
+  whatsAppAccountId       String
   parentScopeId           String?
   kind                    ScopeKind
   name                    String
   createdByIdentityId     String?
   createdAt               DateTime                     @default(now())
-  botProfile              BotProfile                   @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  account                 WhatsAppAccount              @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
   parent                  Scope?                       @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
   children                Scope[]                      @relation("ScopeTree")
   createdBy               WaIdentity?                  @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
@@ -466,34 +451,12 @@ model Scope {
   auditLogs               AuditLog[]
   accessRecords           IdentityAccessRecord[]
   communityPolicies       CommunityInheritancePolicy[]
-  whatsAppAccountRoutes   WhatsAppAccountRoute[]
 
-  @@index([botProfileId])
-  @@index([botProfileId, parentScopeId])
-  @@index([botProfileId, kind])
+  @@index([whatsAppAccountId])
+  @@index([whatsAppAccountId, parentScopeId])
+  @@index([whatsAppAccountId, kind])
   @@index([parentScopeId])
   @@index([kind])
-}
-
-model WhatsAppAccountRoute {
-  id                String                   @id @default(cuid())
-  whatsAppAccountId String
-  kind              WhatsAppAccountRouteKind
-  matchValue        String                   @default("")
-  botProfileId      String
-  scopeId           String?
-  enabled           Boolean                  @default(true)
-  priority          Int                      @default(100)
-  createdAt         DateTime                 @default(now())
-  updatedAt         DateTime                 @updatedAt
-  account           WhatsAppAccount          @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  botProfile        BotProfile               @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  scope             Scope?                   @relation(fields: [scopeId], references: [id], onDelete: SetNull)
-
-  @@unique([whatsAppAccountId, kind, matchValue])
-  @@index([whatsAppAccountId, enabled, priority])
-  @@index([botProfileId])
-  @@index([scopeId])
 }
 
 model GroupRegistry {
@@ -664,21 +627,21 @@ model PluginInstance {
 }
 
 model PluginIdentityConfig {
-  id           String     @id @default(cuid())
-  botProfileId String
-  pluginId     String
-  identityId   String
-  scopeId      String?
-  configJson   Json       @default("{}")
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-  botProfile   BotProfile @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  identity     WaIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope        Scope?     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  id                String          @id @default(cuid())
+  whatsAppAccountId String
+  pluginId          String
+  identityId        String
+  scopeId           String?
+  configJson        Json            @default("{}")
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  account           WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  identity          WaIdentity      @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  scope             Scope?          @relation(fields: [scopeId], references: [id], onDelete: Cascade)
 
-  @@unique([botProfileId, pluginId, identityId, scopeId])
-  @@index([botProfileId, identityId])
-  @@index([botProfileId, scopeId])
+  @@unique([whatsAppAccountId, pluginId, identityId, scopeId])
+  @@index([whatsAppAccountId, identityId])
+  @@index([whatsAppAccountId, scopeId])
   @@index([identityId])
   @@index([scopeId])
 }
@@ -837,43 +800,43 @@ model PluginDataMigration {
 }
 
 model LanguagePackInstallation {
-  id           String                      @id @default(cuid())
-  botProfileId String
-  scopeKind    LocalePreferenceSubjectKind @default(GLOBAL)
-  scopeId      String                      @default("global")
-  packId       String
-  version      String
-  locale       String
-  displayName  String
-  source       String?
-  enabled      Boolean                     @default(true)
-  manifestJson Json
-  catalogsJson Json
-  installedAt  DateTime                    @default(now())
-  updatedAt    DateTime                    @updatedAt
-  botProfile   BotProfile                  @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  id                String                      @id @default(cuid())
+  whatsAppAccountId String
+  scopeKind         LocalePreferenceSubjectKind @default(GLOBAL)
+  scopeId           String                      @default("global")
+  packId            String
+  version           String
+  locale            String
+  displayName       String
+  source            String?
+  enabled           Boolean                     @default(true)
+  manifestJson      Json
+  catalogsJson      Json
+  installedAt       DateTime                    @default(now())
+  updatedAt         DateTime                    @updatedAt
+  account           WhatsAppAccount             @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
 
-  @@unique([botProfileId, scopeKind, scopeId, packId, version, locale])
-  @@index([botProfileId, scopeKind, scopeId, locale, enabled])
-  @@index([botProfileId, locale, enabled])
-  @@index([botProfileId, enabled])
+  @@unique([whatsAppAccountId, scopeKind, scopeId, packId, version, locale])
+  @@index([whatsAppAccountId, scopeKind, scopeId, locale, enabled])
+  @@index([whatsAppAccountId, locale, enabled])
+  @@index([whatsAppAccountId, enabled])
   @@index([scopeKind, scopeId, locale, enabled])
   @@index([locale, enabled])
   @@index([enabled])
 }
 
 model LocalePreference {
-  id           String                      @id @default(cuid())
-  botProfileId String
-  subjectKind  LocalePreferenceSubjectKind
-  subjectId    String
-  locale       String
-  createdAt    DateTime                    @default(now())
-  updatedAt    DateTime                    @updatedAt
-  botProfile   BotProfile                  @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  id                String                      @id @default(cuid())
+  whatsAppAccountId String
+  subjectKind       LocalePreferenceSubjectKind
+  subjectId         String
+  locale            String
+  createdAt         DateTime                    @default(now())
+  updatedAt         DateTime                    @updatedAt
+  account           WhatsAppAccount             @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
 
-  @@unique([botProfileId, subjectKind, subjectId])
-  @@index([botProfileId, locale])
+  @@unique([whatsAppAccountId, subjectKind, subjectId])
+  @@index([whatsAppAccountId, locale])
   @@index([locale])
 }
 
@@ -1027,16 +990,13 @@ model WhatsAppAccountProcessingReceipt {
   whatsAppAccountId     String
   waMsgId               String
   chatId                String
-  routedBotProfileId    String
   firstRuntimeBindingId String?
   firstSeenAt           DateTime        @default(now())
   account               WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  routedBotProfile      BotProfile      @relation(fields: [routedBotProfileId], references: [id], onDelete: Cascade)
   firstRuntimeBinding   RuntimeBinding? @relation(fields: [firstRuntimeBindingId], references: [id], onDelete: SetNull)
 
   @@unique([whatsAppAccountId, waMsgId])
   @@index([whatsAppAccountId, chatId, firstSeenAt])
-  @@index([routedBotProfileId])
   @@index([firstRuntimeBindingId])
 }
 

@@ -39,7 +39,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture({ wid: null });
     const profiles = {
-      runningRuntimesForSession: vi.fn(async () => [{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', botProfileId: 'profile-a' }]),
+      runningRuntimesForSession: vi.fn(async () => [{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'profile-a' }]),
       stopBot: vi.fn(async () => undefined)
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
@@ -55,14 +55,14 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const db = linkDbFixture({ wid: null });
     const profiles = {
       runningRuntimesForSession: vi.fn()
-        .mockResolvedValueOnce([{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', botProfileId: 'profile-a' }])
+        .mockResolvedValueOnce([{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'profile-a' }])
         .mockResolvedValueOnce([]),
       stopBot: vi.fn(async () => undefined)
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     await expect(service.startSessionLink('session-a', { stopRunningRuntime: true })).resolves.toMatchObject({
-      stoppedRuntimes: [{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', botProfileId: 'profile-a' }],
+      stoppedRuntimes: [{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'profile-a' }],
       session: { whatsAppSessionId: 'session-a', state: WhatsAppSessionState.STARTING, active: true }
     });
 
@@ -454,7 +454,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
   it('requires explicit runtime stop confirmation before forgetting a running session', async () => {
     const db = linkDbFixture();
     const profiles = {
-      runningRuntimesForSession: vi.fn(async () => [{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', botProfileId: 'profile-a' }]),
+      runningRuntimesForSession: vi.fn(async () => [{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'profile-a' }]),
       stopBot: vi.fn(async () => undefined),
       deleteSessionBindings: vi.fn(async () => ({ whatsAppSessionId: 'session-a', deletedBindings: 0, deletedEnvFiles: [] }))
     };
@@ -470,7 +470,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const db = linkDbFixture();
     const profiles = {
       runningRuntimesForSession: vi.fn()
-        .mockResolvedValueOnce([{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', botProfileId: 'profile-a' }])
+        .mockResolvedValueOnce([{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'profile-a' }])
         .mockResolvedValueOnce([]),
       stopBot: vi.fn(async () => undefined),
       deleteSessionBindings: vi.fn(async () => ({ whatsAppSessionId: 'session-a', deletedBindings: 0, deletedEnvFiles: [] }))

@@ -13,14 +13,14 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
         return {
           id: 'group-scope',
           parentScopeId: 'global-scope',
-          botProfileId: 'bot-1'
+          whatsAppAccountId: 'bot-1'
         };
       }
       if (where.id === 'global-scope') {
         return {
           id: 'global-scope',
           parentScopeId: null,
-          botProfileId: 'bot-1'
+          whatsAppAccountId: 'bot-1'
         };
       }
       return null;
@@ -95,12 +95,12 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
     expect(findScope).toHaveBeenLastCalledWith({
       where: {
         id: 'global-scope',
-        botProfileId: 'bot-1'
+        whatsAppAccountId: 'bot-1'
       },
       select: {
         id: true,
         parentScopeId: true,
-        botProfileId: true
+        whatsAppAccountId: true
       }
     });
     expect(findPlugin).toHaveBeenCalledWith({
@@ -108,7 +108,7 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
         pluginId: PIWIGO_GALLERY_PLUGIN_ID,
         enabled: true,
         scopeId: { in: ['global-scope', 'group-scope'] },
-        scope: { botProfileId: 'bot-1' }
+        scope: { whatsAppAccountId: 'bot-1' }
       },
       select: { id: true }
     });
@@ -144,7 +144,7 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
         findFirst: vi.fn(async () => ({
           id: 'group-scope',
           parentScopeId: null,
-          botProfileId: 'bot-1'
+          whatsAppAccountId: 'bot-1'
         }))
       },
       pluginInstance: {

@@ -5,7 +5,7 @@ import { I18nService } from '../src/platform/i18n';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginJobEvent, PluginMessageEvent } from '../src/platform/pluginRuntime/types';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
-import { formatWhatsappLinkRequestMessage } from '../src/runtime/botProfile/piwigoRuntimeActions';
+import { formatWhatsappLinkRequestMessage } from '../src/runtime/accountRuntime/piwigoRuntimeActions';
 import { parsePiwigoGalleryConfig } from '../src/plugins/official/piwigo-gallery/config';
 import { linkChoiceCountForScopes, type ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
 import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';

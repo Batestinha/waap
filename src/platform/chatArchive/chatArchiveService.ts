@@ -3,7 +3,7 @@ import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, 
 import { prisma } from '../db/prisma';
 import type { ChatContext, ChatHistoryPreparationResult, ChatHistorySyncResult, DownloadedMedia, JsonValue, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
 import { isTransportUndecodedPlaceholder } from '../transport/messageSemantics';
-import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveBotProfileId } from '../tenancy/botProfileTenant';
+import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
@@ -222,11 +222,11 @@ export class ChatArchiveService {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId(),
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     options: ChatArchiveServiceOptions = {}
   ) {
     this.mediaStore = options.mediaStore ?? new LocalChatArchiveMediaStore();
-    this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, botProfileId);
+    this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, whatsAppAccountId);
   }
 
   async archiveMessageIfEligible(
@@ -375,11 +375,11 @@ export class ChatArchiveService {
     let writtenStorageKey: string | undefined;
     const oldStorageKeys: string[] = [];
 
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     try {
       if (mediaPlan?.buffer) {
         writtenStorageKey = await this.mediaStore.write({
-          botProfileId: this.runtimeBindingId,
+          whatsAppAccountId: this.whatsAppAccountId,
           mediaId: mediaPlan.id,
           buffer: mediaPlan.buffer
         });
@@ -1109,7 +1109,7 @@ export class ChatArchiveService {
     const globalScopes = await this.db.scope.findMany({
       where: {
         id: { in: boundScopeIds },
-        botProfileId: this.botProfileId,
+        whatsAppAccountId: this.whatsAppAccountId,
         kind: ScopeKind.GLOBAL
       },
       select: { id: true }
@@ -1132,7 +1132,7 @@ export class ChatArchiveService {
             communityScope: {
               select: {
                 id: true,
-                botProfileId: true
+                whatsAppAccountId: true
               }
             }
           }
@@ -1141,7 +1141,7 @@ export class ChatArchiveService {
     });
     const policy = communityGroup?.communityPolicy;
     const communityScope = policy?.communityScope;
-    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.botProfileId !== this.botProfileId) {
+    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.whatsAppAccountId !== this.whatsAppAccountId) {
       return undefined;
     }
     return communityScope.id;
@@ -1166,7 +1166,7 @@ export class ChatArchiveService {
       }
       visited.add(currentScopeId);
       const scope: Pick<Scope, 'id' | 'parentScopeId'> | null = await this.db.scope.findFirst({
-        where: { id: currentScopeId, botProfileId: this.botProfileId },
+        where: { id: currentScopeId, whatsAppAccountId: this.whatsAppAccountId },
         select: { id: true, parentScopeId: true }
       });
       if (!scope) {
@@ -1209,7 +1209,7 @@ export class ChatArchiveService {
           in: scopeIds
         },
         scope: {
-          botProfileId: this.botProfileId
+          whatsAppAccountId: this.whatsAppAccountId
         },
         group: {
           runtimeBindingId: this.runtimeBindingId

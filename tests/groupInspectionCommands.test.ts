@@ -348,7 +348,7 @@ describe('group inspection commands', () => {
     ]);
     const db = {
       scope: {
-        findFirst: vi.fn(async ({ where }: { where: { id: string; botProfileId?: string } }) =>
+        findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId?: string } }) =>
           where.id === 'scope-1' ? { id: 'scope-1' } : null
         ),
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
@@ -965,7 +965,7 @@ describe('group inspection commands', () => {
                 communityScopeId: 'scope-community',
                 communityScope: {
                   id: 'scope-community',
-                  botProfileId: 'test-bot'
+                  whatsAppAccountId: 'test-bot'
                 }
               }
             };
@@ -1109,7 +1109,7 @@ describe('group inspection commands', () => {
                 communityScopeId: 'scope-community',
                 communityScope: {
                   id: 'scope-community',
-                  botProfileId: 'test-bot'
+                  whatsAppAccountId: 'test-bot'
                 }
               }
             };
@@ -1218,7 +1218,7 @@ describe('group inspection commands', () => {
                 communityScopeId: 'scope-community',
                 communityScope: {
                   id: 'scope-community',
-                  botProfileId: 'test-bot'
+                  whatsAppAccountId: 'test-bot'
                 }
               }
             };
@@ -1453,7 +1453,7 @@ describe('group inspection commands', () => {
                 communityScopeId: 'scope-community',
                 communityScope: {
                   id: 'scope-community',
-                  botProfileId: 'test-bot'
+                  whatsAppAccountId: 'test-bot'
                 }
               }
             };

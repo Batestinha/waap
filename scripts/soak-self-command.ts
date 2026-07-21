@@ -18,12 +18,12 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient();
   const queue = createJobQueue(config);
   try {
-    const bot = await prisma.botProfile.findUnique({ where: { id: config.BOT_PROFILE_ID } });
-    if (!bot?.boundWid) {
-      throw new Error(`BotProfile ${config.BOT_PROFILE_ID} has no boundWid.`);
+    const account = await prisma.whatsAppAccount.findUnique({ where: { id: config.WHATSAPP_ACCOUNT_ID } });
+    if (!account?.wid) {
+      throw new Error(`WhatsAppAccount ${config.WHATSAPP_ACCOUNT_ID} has no wid.`);
     }
 
-    const body = args.body.replaceAll('{ownerWid}', bot.boundWid);
+    const body = args.body.replaceAll('{ownerWid}', account.wid);
     if (!body.trim().startsWith('/')) {
       throw new Error('Soak self-chat body must be a slash command.');
     }
@@ -32,7 +32,7 @@ async function main(): Promise<void> {
     const dedupeKey = `soak-self-command:${Date.now()}:${createHash('sha256').update(body).digest('hex').slice(0, 12)}`;
     const outboxId = await outbox.enqueue({
       dedupeKey,
-      chatId: account.boundWid,
+      chatId: account.wid,
       payload: { kind: 'text', text: body }
     });
     await enqueueJob(queue, 'outbox.send', { limit: 25 });
@@ -42,7 +42,7 @@ async function main(): Promise<void> {
       outboxId,
       status,
       command: redactSensitive(body),
-      target: redactWid(account.boundWid),
+      target: redactWid(account.wid),
       redacted: true
     }, null, 2));
   } finally {
