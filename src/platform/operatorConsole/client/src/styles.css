@@ -38,6 +38,11 @@ select {
   border-inline-end: 0;
 }
 
+.operator-nav-parent-label {
+  display: inline-flex;
+  width: 100%;
+}
+
 .operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline {
   position: relative;
   background: transparent;

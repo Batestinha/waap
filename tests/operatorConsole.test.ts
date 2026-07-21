@@ -129,20 +129,21 @@ describe('operator console', () => {
 
     expect(manifest.remote.mode).toBe('private');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
+      'console-auth-token',
       'platform-remote-access',
+      'secret-resolution',
       'platform-language',
       'chat-archive',
-      'container-runtime',
-      'groups',
       'whatsapp-accounts-providers',
+      'container-runtime',
       'whatsapp-web',
       'scopes',
+      'groups',
       'access-permissions',
       'plugin-catalog',
       'plugin-sideload'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('overview');
-    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('secret-resolution');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('audit-ops');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('command-parity');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('advanced-catalog');
@@ -163,30 +164,65 @@ describe('operator console', () => {
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('plugin-management');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toMatchObject({
-      title: 'Remote Access',
+      title: 'Tailscale / remote access',
       renderer: 'remoteAccess',
       navGroup: { label: 'Operator Console' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).not.toHaveProperty('navParentId');
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'console-auth-token')).toMatchObject({
+      title: 'Console auth/token',
+      renderer: 'controls',
+      controlFilter: {
+        ids: expect.arrayContaining([
+          'bootstrap.OPERATOR_CONSOLE_ADMIN_TOKEN',
+          'bootstrap.OPERATOR_CONSOLE_SESSION_SECRET'
+        ])
+      },
+      navGroup: { label: 'Operator Console' }
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'secret-resolution')).toMatchObject({
+      title: 'Secret Resolution',
+      renderer: 'controls',
+      controlFilter: {
+        ids: expect.arrayContaining([
+          'bootstrap.SECRET_PROVIDER',
+          'bootstrap.SECRET_ENCRYPTION_KEY',
+          'bootstrap.VAULT_TOKEN'
+        ])
+      },
+      navGroup: { label: 'Operator Console' }
+    });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
       title: 'Language',
-      renderer: 'language'
+      renderer: 'language',
+      navParentId: 'whatsapp-accounts-providers',
+      navSection: { id: 'account-bot' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([
-      'Remote Access'
+      'Console auth/token',
+      'Tailscale / remote access',
+      'Secret Resolution'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform').map((page) => page.title)).toEqual(expect.arrayContaining([
-      'Container Runtime',
+      'Bot containers',
       'WhatsApp Accounts & Providers',
-      'WhatsApp Web'
-    ]));
-    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Bot').map((page) => page.title)).toEqual(expect.arrayContaining([
+      'WhatsApp Web',
       'Groups & Communities',
       'Chat Archive',
       'Language',
       'Scopes',
       'Access & Permissions'
     ]));
+    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Bot').map((page) => page.title)).toEqual([]);
+    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navParentId === 'whatsapp-accounts-providers').map((page) => page.title)).toEqual([
+      'Language',
+      'Chat Archive',
+      'Bot containers',
+      'WhatsApp Web',
+      'Scopes',
+      'Groups & Communities',
+      'Access & Permissions'
+    ]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'chatArchive.replay' })
@@ -234,10 +270,13 @@ describe('operator console', () => {
       title: 'Groups & Communities',
       apiPath: '/api/v1/groups/tree',
       renderer: 'groups',
+      navParentId: 'whatsapp-accounts-providers',
+      navSection: { id: 'account-bot' },
       refreshIntervalMs: 15000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-sideload')).toMatchObject({
       title: 'Plugin Sideload',
+      navLabel: 'Sideload',
       path: '/plugins/sideload',
       renderer: 'pluginSideload',
       navGroup: { label: 'Plugins' }
@@ -2291,9 +2330,9 @@ describe('operator console', () => {
     const paths = readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/paths.ts'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(layout).toContain('navigationItems(props.pages, props.runtimeContext)');
+    expect(layout).toContain('navigationItems(props.pages, props.runtimeContext, navigateToPage)');
     expect(layout).toContain('navGroupKey(page.navGroup.id)');
-    expect(layout).toContain('navSectionKey(page.navGroup.id, page.navSection.id)');
+    expect(layout).toContain('navSectionKey(page.navGroup.id, page.navSection.id, page.navParentId)');
     expect(layout).not.toContain("pageItem('database')");
     expect(layout).not.toContain("label: 'Runtime'");
     expect(layout).toContain('operator-mobile-nav');
@@ -2530,7 +2569,7 @@ describe('operator console', () => {
     expect(modules).not.toContain('operator-console-settings');
     expect(modules).toContain('platform-language');
     expect(modules).toContain('platform-remote-access');
-    expect(modules).not.toContain('secret-resolution');
+    expect(modules).toContain('secret-resolution');
     expect(modules).not.toContain("id: 'overview'");
     expect(modules).not.toContain("id: 'developer-actions'");
     expect(modules).not.toContain("id: 'advanced-catalog'");

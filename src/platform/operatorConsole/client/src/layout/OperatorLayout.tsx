@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
 import type { MenuProps } from 'antd';
 import { Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, Server, Shield } from 'lucide-react';
@@ -27,17 +27,20 @@ export function OperatorLayout(props: {
   const navigate = useNavigate();
   const activePageId = pageIdForPath(location.pathname, props.pages) || props.pages[0]?.id || '';
   const activePage = props.pages.find((page) => page.id === activePageId);
+  const navigateToPage = useCallback((page: OperatorConsolePageDescriptor) => {
+    navigate(routeForPage(page));
+    setMobileNavOpen(false);
+  }, [navigate]);
   const menuItems = useMemo<NonNullable<MenuProps['items']>>(
-    () => navigationItems(props.pages, props.runtimeContext),
-    [props.pages, props.runtimeContext.state, props.runtimeContext.selectedRuntimeBindingId]
+    () => navigationItems(props.pages, props.runtimeContext, navigateToPage),
+    [props.pages, props.runtimeContext.state, props.runtimeContext.selectedRuntimeBindingId, navigateToPage]
   );
 
   const onMenuClick: MenuProps['onClick'] = ({ key }) => {
     const page = props.pages.find((candidate) => candidate.id === key);
     if (page) {
-      navigate(routeForPage(page));
+      navigateToPage(page);
     }
-    setMobileNavOpen(false);
   };
 
   const nav = (
@@ -114,7 +117,8 @@ export function OperatorLayout(props: {
 
 function navigationItems(
   pages: OperatorConsolePageDescriptor[],
-  runtimeContext: RuntimeContextSelection
+  runtimeContext: RuntimeContextSelection,
+  navigateToPage: (page: OperatorConsolePageDescriptor) => void
 ): NonNullable<MenuProps['items']> {
   const standalone = pages
     .filter((page) => !page.navGroup)
@@ -130,7 +134,7 @@ function navigationItems(
     key: navGroupKey(group.id),
     label: group.id === 'bot' ? selectedBotGroupLabel(group.label, runtimeContext) : group.label,
     icon: navIcon(group.icon),
-    children: groupChildren(group.id, pages)
+    children: groupChildren(group.id, pages, runtimeContext, navigateToPage)
   }));
   return [...standalone, ...grouped] as NonNullable<MenuProps['items']>;
 }
@@ -144,7 +148,12 @@ function selectedBotGroupLabel(fallback: string, runtimeContext: RuntimeContextS
   return bot?.label ? `Bot ${bot.label}` : fallback;
 }
 
-function groupChildren(groupId: string, pages: OperatorConsolePageDescriptor[]): NonNullable<MenuProps['items']> {
+function groupChildren(
+  groupId: string,
+  pages: OperatorConsolePageDescriptor[],
+  runtimeContext: RuntimeContextSelection,
+  navigateToPage: (page: OperatorConsolePageDescriptor) => void
+): NonNullable<MenuProps['items']> {
   const groupPages = pages
     .filter((page) => page.navGroup?.id === groupId)
     .sort(pageSort);
@@ -152,7 +161,7 @@ function groupChildren(groupId: string, pages: OperatorConsolePageDescriptor[]):
   const parentPages = groupPages.filter((page) => parentPageIds.has(page.id));
   const sections = uniqueBy(
     groupPages
-      .filter((page) => page.navSection)
+      .filter((page) => page.navSection && !page.navParentId)
       .flatMap((page) => page.navSection ? [page.navSection] : [])
       .sort((left, right) => left.order - right.order || left.label.localeCompare(right.label)),
     (section) => section.id
@@ -160,27 +169,87 @@ function groupChildren(groupId: string, pages: OperatorConsolePageDescriptor[]):
   const directPages = groupPages.filter((page) => !page.navParentId && !page.navSection && !parentPageIds.has(page.id));
   return [
     ...parentPages.map((page) => ({
-      ...pageMenuItem(page),
-      children: groupPages
-        .filter((candidate) => candidate.navParentId === page.id)
-        .sort(pageSort)
-        .map(pageMenuItem)
+      ...parentPageMenuItem(page, navigateToPage),
+      children: parentChildren(groupId, page.id, groupPages, runtimeContext)
     })),
     ...directPages.map(pageMenuItem),
-    ...sections.map((section) => ({
-      key: navSectionKey(groupId, section.id),
-      label: section.label,
-      icon: navIcon(section.icon),
-      children: groupPages
-        .filter((page) => page.navSection?.id === section.id && !page.navParentId)
-        .sort(pageSort)
-        .map(pageMenuItem)
-    }))
+    ...sections.map((section) => sectionMenuItem(groupId, section, groupPages, runtimeContext))
   ] as NonNullable<MenuProps['items']>;
+}
+
+function parentChildren(
+  groupId: string,
+  parentId: string,
+  groupPages: OperatorConsolePageDescriptor[],
+  runtimeContext: RuntimeContextSelection
+): NonNullable<MenuProps['items']> {
+  const childPages = groupPages
+    .filter((page) => page.navParentId === parentId)
+    .sort(pageSort);
+  const directPages = childPages.filter((page) => !page.navSection);
+  const sections = uniqueBy(
+    childPages
+      .filter((page) => page.navSection)
+      .flatMap((page) => page.navSection ? [page.navSection] : [])
+      .sort((left, right) => left.order - right.order || left.label.localeCompare(right.label)),
+    (section) => section.id
+  );
+  return [
+    ...directPages.map(pageMenuItem),
+    ...sections.map((section) => sectionMenuItem(groupId, section, childPages, runtimeContext, parentId))
+  ] as NonNullable<MenuProps['items']>;
+}
+
+function sectionMenuItem(
+  groupId: string,
+  section: NonNullable<OperatorConsolePageDescriptor['navSection']>,
+  pages: OperatorConsolePageDescriptor[],
+  runtimeContext: RuntimeContextSelection,
+  parentId?: string | undefined
+): NonNullable<MenuProps['items']>[number] {
+  return {
+    key: navSectionKey(groupId, section.id, parentId),
+    label: section.id === 'account-bot' ? selectedBotGroupLabel(section.label, runtimeContext) : section.label,
+    icon: navIcon(section.icon),
+    children: pages
+      .filter((page) => page.navSection?.id === section.id)
+      .sort(pageSort)
+      .map(pageMenuItem)
+  };
 }
 
 function pageMenuItem(page: OperatorConsolePageDescriptor): NonNullable<MenuProps['items']>[number] {
   return { key: page.id, label: page.navLabel };
+}
+
+function parentPageMenuItem(
+  page: OperatorConsolePageDescriptor,
+  navigateToPage: (page: OperatorConsolePageDescriptor) => void
+): NonNullable<MenuProps['items']>[number] {
+  return {
+    key: page.id,
+    label: (
+      <span
+        className="operator-nav-parent-label"
+        role="link"
+        tabIndex={0}
+        onClick={(event) => {
+          event.stopPropagation();
+          navigateToPage(page);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          navigateToPage(page);
+        }}
+      >
+        {page.navLabel}
+      </span>
+    )
+  };
 }
 
 function pageSort(left: OperatorConsolePageDescriptor, right: OperatorConsolePageDescriptor): number {
@@ -223,10 +292,12 @@ function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
 
 function defaultOpenKeys(activePageId: string, pages: OperatorConsolePageDescriptor[]): string[] {
   const page = pages.find((candidate) => candidate.id === activePageId);
+  const parentPageIds = new Set(pages.map((candidate) => candidate.navParentId).filter((id): id is string => Boolean(id)));
   return [
     page?.navGroup ? navGroupKey(page.navGroup.id) : undefined,
-    page?.navGroup && page.navSection ? navSectionKey(page.navGroup.id, page.navSection.id) : undefined,
-    page?.navParentId
+    page?.navParentId,
+    page?.navGroup && page.navSection ? navSectionKey(page.navGroup.id, page.navSection.id, page.navParentId) : undefined,
+    parentPageIds.has(activePageId) ? activePageId : undefined
   ].filter((key): key is string => Boolean(key));
 }
 
@@ -234,6 +305,6 @@ function navGroupKey(groupId: string): string {
   return `group:${groupId}`;
 }
 
-function navSectionKey(groupId: string, sectionId: string): string {
-  return `section:${groupId}:${sectionId}`;
+function navSectionKey(groupId: string, sectionId: string, parentId?: string | undefined): string {
+  return `section:${groupId}:${parentId ?? 'root'}:${sectionId}`;
 }

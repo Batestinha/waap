@@ -155,8 +155,10 @@ const NAV_GROUPS = {
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const NAV_SECTIONS = {
-  people: { id: 'people', label: 'People', order: 20, icon: 'whatsapp' }
+  accountBot: { id: 'account-bot', label: 'Bot', order: 40, icon: 'bot' }
 } satisfies Record<string, OperatorConsoleNavSection>;
+
+const WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID = 'whatsapp-accounts-providers';
 
 function fallbackPagePath(id: string): string {
   return `/pages/${encodeURIComponent(id)}`;
@@ -178,29 +180,71 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
 function platformSettingsModule(): OperatorConsoleModule {
   const pages = [
     {
+      id: 'console-auth-token',
+      title: 'Console auth/token',
+      description: 'Operator console authentication token and session secret controls.',
+      path: '/operator-console/auth-token',
+      order: 10,
+      renderer: 'controls' as const,
+      navGroup: NAV_GROUPS.operatorConsole,
+      controlFilter: {
+        ids: [
+          'bootstrap.OPERATOR_CONSOLE_ADMIN_TOKEN',
+          'bootstrap.OPERATOR_CONSOLE_SESSION_SECRET'
+        ]
+      }
+    },
+    {
       id: 'platform-remote-access',
-      title: 'Remote Access',
+      title: 'Tailscale / remote access',
       description: 'Remote operator-console access and private Tailscale exposure.',
       path: '/runtime/remote-access',
-      order: 21,
-      renderer: 'remoteAccess' as const
+      order: 20,
+      renderer: 'remoteAccess' as const,
+      navGroup: NAV_GROUPS.operatorConsole
+    },
+    {
+      id: 'secret-resolution',
+      title: 'Secret Resolution',
+      description: 'Secret provider and encryption bootstrap settings.',
+      path: '/runtime/secrets',
+      order: 30,
+      renderer: 'controls' as const,
+      navGroup: NAV_GROUPS.operatorConsole,
+      controlFilter: {
+        ids: [
+          'bootstrap.SECRET_PROVIDER',
+          'bootstrap.SECRET_ENCRYPTION_KEY',
+          'bootstrap.VAULT_ADDR',
+          'bootstrap.VAULT_TOKEN',
+          'bootstrap.VAULT_TRANSIT_KEY'
+        ]
+      }
     },
     {
       id: 'platform-language',
       title: 'Language',
       description: 'Platform language pack installation, generation, and default locale.',
       path: '/runtime/language',
-      order: 22,
-      renderer: 'language' as const
+      order: 45,
+      renderer: 'language' as const,
+      navGroup: NAV_GROUPS.platform,
+      navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+      navSection: NAV_SECTIONS.accountBot,
+      runtimeContext: 'single-required' as const
     },
     {
       id: 'chat-archive',
       title: 'Chat Archive',
       description: 'Browse archived chats, export transcripts, and configure archive capture and access policy.',
       path: '/whatsapp/archive',
-      order: 22.5,
+      order: 44,
       renderer: 'chatArchive' as const,
-      refreshIntervalMs: 15000
+      refreshIntervalMs: 15000,
+      navGroup: NAV_GROUPS.platform,
+      navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+      navSection: NAV_SECTIONS.accountBot,
+      runtimeContext: 'single-required' as const
     }
   ];
   return {
@@ -222,11 +266,13 @@ function platformSettingsModule(): OperatorConsoleModule {
         path: page.path,
         apiPath: page.id === 'chat-archive' ? '/api/v1/chat/archive' : '/api/v1/operator-console/controls',
         renderer: page.renderer ?? 'controls',
+        ...(page.controlFilter ? { controlFilter: page.controlFilter } : {}),
         order: page.order,
-        navGroup: page.id === 'chat-archive' || page.id === 'platform-language' ? NAV_GROUPS.bot : NAV_GROUPS.operatorConsole,
-        ...(page.id === 'chat-archive' ? { navSection: NAV_SECTIONS.people } : {}),
+        navGroup: page.navGroup,
+        ...(page.navParentId ? { navParentId: page.navParentId } : {}),
+        ...(page.navSection ? { navSection: page.navSection } : {}),
         ...(page.refreshIntervalMs ? { refreshIntervalMs: page.refreshIntervalMs } : {}),
-        ...(page.id === 'chat-archive' || page.id === 'platform-language' ? { runtimeContext: 'single-required' as const } : {}),
+        ...(page.runtimeContext ? { runtimeContext: page.runtimeContext } : {}),
         mutation: 'none'
       }))
     },
@@ -344,21 +390,22 @@ function containerRuntimeModule(): OperatorConsoleModule {
   return {
     manifest: {
       id: 'container-runtime',
-      title: 'Container Runtime',
+      title: 'Bot containers',
       description: 'WhatsApp account bot container status and lifecycle controls.',
-      navOrder: 30,
+      navOrder: 31,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions: [],
       pages: [{
         id: 'container-runtime',
-        title: 'Container Runtime',
-        navLabel: 'Container Runtime',
+        title: 'Bot containers',
+        navLabel: 'Bot containers',
         description: 'WhatsApp account bot container status and lifecycle controls.',
         path: '/runtime/services',
         apiPath: '/api/v1/container-runtime',
         renderer: 'containerRuntime',
-        order: 30,
+        order: 31,
         navGroup: NAV_GROUPS.platform,
+        navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
         mutation: 'durable',
         dangerous: true,
         permission: 'bot.runtime.manage',
@@ -388,8 +435,9 @@ function whatsAppWebModule(): OperatorConsoleModule {
         path: '/platform/whatsapp-web',
         apiPath: '/api/v1/whatsapp-web/status',
         renderer: 'whatsAppWeb',
-        order: 37,
+        order: 32,
         navGroup: NAV_GROUPS.platform,
+        navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
         runtimeContext: 'single-required',
         refreshIntervalMs: 15000,
         mutation: 'durable',
@@ -424,7 +472,7 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
       id: 'whatsapp-accounts-providers',
       title: 'WhatsApp Accounts & Providers',
       description: 'Link primary WhatsApp providers, manage derived accounts, bot runtimes, and provider method policy.',
-      navOrder: 35,
+      navOrder: 30,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions,
       pages: [
@@ -437,7 +485,7 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
           apiPath: '/api/v1/accounts',
           renderer: 'whatsAppAccountsProviders',
           rendererOptions: { mode: 'sessions' },
-          order: 35,
+          order: 30,
           navGroup: NAV_GROUPS.platform,
           refreshIntervalMs: 5000,
           mutation: 'durable',
@@ -598,11 +646,13 @@ function accessPermissionsModule(): OperatorConsoleModule {
     id: 'access-permissions',
     title: 'Access & Permissions',
     description: 'Bot-admin access, roles, assignments, overrides, identities, and permissions.',
-    navOrder: 80,
+    navOrder: 43,
     path: '/bot/access',
     apiPath: '/api/v1/permissions',
     renderer: 'permissions',
-    navGroup: NAV_GROUPS.bot,
+    navGroup: NAV_GROUPS.platform,
+    navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+    navSection: NAV_SECTIONS.accountBot,
     permissions: ['operator_console.read', 'permission.inspect'],
     runtimeContext: 'single-required',
     actions: [
@@ -628,12 +678,13 @@ function groupsModule(): OperatorConsoleModule {
     id: 'groups',
     title: 'Groups & Communities',
     description: 'WhatsApp group and community inventory, parent-child relationships, live settings, and member operations.',
-    navOrder: 30,
+    navOrder: 42,
     path: '/bot/people/groups',
     apiPath: '/api/v1/groups/tree',
     renderer: 'groups',
-    navGroup: NAV_GROUPS.bot,
-    navSection: NAV_SECTIONS.people,
+    navGroup: NAV_GROUPS.platform,
+    navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+    navSection: NAV_SECTIONS.accountBot,
     refreshIntervalMs: 15000,
     runtimeContext: 'single-required',
     actions: operatorConsoleActionsForDomain('groups'),
@@ -759,7 +810,7 @@ function scopesModule(): OperatorConsoleModule {
       id: 'scopes',
       title: 'Scopes',
       description: 'Scope hierarchy used by plugins, permissions, and language settings.',
-      navOrder: 40,
+      navOrder: 41,
       permissions: ['operator_console.read'],
       actions: [
         ...operatorConsoleActionsForDomain('scopes'),
@@ -773,8 +824,10 @@ function scopesModule(): OperatorConsoleModule {
         path: '/bot/scopes',
         apiPath: '/api/v1/scopes',
         renderer: 'scopes',
-        order: 40,
-        navGroup: NAV_GROUPS.bot,
+        order: 41,
+        navGroup: NAV_GROUPS.platform,
+        navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+        navSection: NAV_SECTIONS.accountBot,
         refreshIntervalMs: 15000,
         runtimeContext: 'single-required',
         mutation: 'none'
@@ -822,7 +875,7 @@ function pluginsModule(): OperatorConsoleModule {
         {
           id: 'plugin-sideload',
           title: 'Plugin Sideload',
-          navLabel: 'Plugin Sideload',
+          navLabel: 'Sideload',
           description: 'Install a plugin package from an explicit source for development or controlled operations.',
           path: '/plugins/sideload',
           apiPath: '/api/v1/plugin-store',
