@@ -78,7 +78,7 @@ interface ManagedSessionLink {
 }
 
 interface LinkNewSessionInput {
-  displayName: string;
+  displayName?: string | undefined;
 }
 
 interface PairingCodeInput {
@@ -115,8 +115,12 @@ export class OperatorConsoleWhatsAppLinkService {
 
   async linkNewSession(rawInput: unknown): Promise<unknown> {
     const input = normalizeLinkNewSessionInput(rawInput);
+    const startInput = normalizeStartLinkSessionInput(rawInput);
+    if (isFeatureProviderLink(startInput.providerId ?? startInput.primaryProviderId, startInput.primaryProviderId) && !startInput.whatsAppAccountId) {
+      throw new Error('Feature-provider linking requires a WhatsApp account. Link a primary provider first.');
+    }
     const sessionId = await this.createGeneratedSession(input.displayName);
-    return this.startLinkSession(sessionId);
+    return this.startLinkSession(sessionId, rawInput);
   }
 
   async startSessionLink(sessionId: string, rawInput: unknown = {}): Promise<unknown> {
@@ -161,6 +165,9 @@ export class OperatorConsoleWhatsAppLinkService {
       throw new Error('This WhatsApp session is currently unlinking. Wait for unlinking to finish before requesting a pairing code.');
     }
     const account = await this.targetAccountForSession(sessionId, input.whatsAppAccountId);
+    if (isFeatureProviderLink(input.providerId, input.primaryProviderId) && !account) {
+      throw new Error('Feature-provider pairing requires a WhatsApp account. Link a primary provider first.');
+    }
     const accountPhoneNumber = account?.phoneNumber ?? null;
     if (accountPhoneNumber && input.phoneNumber !== accountPhoneNumber) {
       throw new Error(`Pairing-code phone ${redactedPhone(input.phoneNumber)} does not match selected WhatsApp account ${redactedPhone(accountPhoneNumber)}.`);
@@ -356,6 +363,9 @@ export class OperatorConsoleWhatsAppLinkService {
     const providerId = input.providerId ?? input.primaryProviderId;
     const featureProvider = providerId !== input.primaryProviderId;
     const account = await this.targetAccountForSession(sessionId, input.whatsAppAccountId);
+    if (featureProvider && !account) {
+      throw new Error('Feature-provider linking requires a WhatsApp account. Link a primary provider first.');
+    }
     const stoppedRuntimes = await this.stopSessionRuntimes(
       sessionId,
       { ...(input.stopRunningRuntime ? { stopRunningRuntime: true } : {}) },
@@ -553,6 +563,7 @@ export class OperatorConsoleWhatsAppLinkService {
             }
           });
           const normalizedBotWid = normalizedPlatformWid(message.botWid) ?? message.botWid;
+          const providerId = managed.providerId ?? managed.primaryProviderId;
           const accountId = session?.account?.id ?? session?.whatsAppAccountId ?? managed.whatsAppAccountId;
           const account = session?.account ?? (accountId
             ? await this.db.whatsAppAccount.findUnique({
@@ -591,8 +602,19 @@ export class OperatorConsoleWhatsAppLinkService {
           } else if (session?.wid && session.wid !== normalizedBotWid && !isMockWid(session.wid)) {
             await this.failSession(managed, `WhatsApp session is bound to ${session.wid}, but current WhatsApp session is ${normalizedBotWid}. Refusing to link.`);
             return;
+          } else if (providerId !== managed.primaryProviderId) {
+            await this.failSession(managed, 'Feature-provider ready cannot create a WhatsApp account. Link a primary provider first.');
+            return;
           } else {
             const account = await ensureWhatsAppAccountForWid(this.db, normalizedBotWid, session?.displayName);
+            if (account?.id) {
+              managed.whatsAppAccountId = account.id;
+              await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.LINKED, {
+                linkedWid: account.wid ?? normalizedBotWid,
+                lastReadyAt: new Date(),
+                lastError: null
+              });
+            }
             await this.setState(managed.sessionId, WhatsAppSessionState.READY, {
               wid: normalizedBotWid,
               whatsAppAccountId: account?.id ?? undefined,
@@ -860,16 +882,17 @@ export class OperatorConsoleWhatsAppLinkService {
     return managed;
   }
 
-  private async createGeneratedSession(displayName: string): Promise<string> {
+  private async createGeneratedSession(displayName?: string | undefined): Promise<string> {
+    const safeName = displayName?.trim() ? safeFileComponent(displayName).toLowerCase() : 'link';
     for (let attempt = 0; attempt < 8; attempt++) {
       const suffix = randomBytes(3).toString('hex');
-      const id = `wa-${safeFileComponent(displayName).toLowerCase()}-${suffix}`;
+      const id = `wa-${safeName}-${suffix}`;
       const existing = await this.db.whatsAppSession.findUnique({ where: { id }, select: { id: true } });
       if (!existing) {
         await this.db.whatsAppSession.create({
           data: {
             id,
-            displayName,
+            displayName: displayName?.trim() || null,
             localAuthPath: whatsappSessionLocalAuthPath(id)
           }
         });
@@ -915,10 +938,7 @@ export class OperatorConsoleWhatsAppLinkService {
 function normalizeLinkNewSessionInput(rawInput: unknown): LinkNewSessionInput {
   const input = isRecord(rawInput) ? rawInput : {};
   const displayName = String(input.displayName || input.whatsAppSessionDisplayName || '').trim();
-  if (!displayName) {
-    throw new Error('WhatsApp session display name is required.');
-  }
-  return { displayName };
+  return displayName ? { displayName } : {};
 }
 
 function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
@@ -968,6 +988,10 @@ function normalizeProviderUnlinkInput(rawInput: unknown): { providerId: Transpor
     confirm: true,
     ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {})
   };
+}
+
+function isFeatureProviderLink(providerId: TransportProviderRuntimeId, primaryProviderId: PrimaryTransportProviderId): boolean {
+  return providerId !== primaryProviderId;
 }
 
 function normalizePairingProviderId(raw: unknown, defaultProviderId: PrimaryTransportProviderId): TransportProviderRuntimeId {
