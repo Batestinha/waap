@@ -143,6 +143,7 @@ describe('operator console', () => {
       'groups',
       'whatsapp-sessions',
       'whatsapp-web',
+      'providers',
       'scopes',
       'runtime-policy',
       'access-permissions',
@@ -158,9 +159,8 @@ describe('operator console', () => {
       title: 'WABS',
       description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
       apiPath: '/api/v1/plugin-store',
-      path: '/bot/plugins/wabs',
-      navGroup: { label: 'Bot' },
-      navSection: { label: 'Plugins' }
+      path: '/plugins/wabs',
+      navGroup: { label: 'Plugins' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('plugin-management');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-console-settings')).toMatchObject({
@@ -168,7 +168,7 @@ describe('operator console', () => {
       apiPath: '/api/v1/operator-console/controls',
       renderer: 'controls',
       path: '/runtime/console',
-      navGroup: { label: 'Runtime' },
+      navGroup: { label: 'Operator Console' },
       controlFilter: {
         sections: ['Operator Console Settings'],
         ids: ['botSetting.operatorConsole.startOnBoot']
@@ -178,7 +178,7 @@ describe('operator console', () => {
       title: 'Remote Access',
       renderer: 'remoteAccess',
       navParentId: 'operator-console-settings',
-      navGroup: { label: 'Runtime' }
+      navGroup: { label: 'Operator Console' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
       title: 'Language',
@@ -189,25 +189,31 @@ describe('operator console', () => {
       apiPath: '/api/v1/operator-console/controls',
       renderer: 'controls',
       path: '/runtime/model-providers',
-      navGroup: { label: 'Runtime' },
+      navGroup: { label: 'Operator Console' },
       controlFilter: { domains: ['model-providers'] }
     });
-    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Runtime').map((page) => page.title)).toEqual([
+    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([
       'Database',
       'Operator Console Settings',
       'Remote Access',
-      'Language',
       'Model Providers',
       'Secret Resolution',
       'App Bootstrap',
       'Database Settings',
-      'Container Runtime',
       'Runtime Policy'
     ]);
-    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'WhatsApp').map((page) => page.title)).toEqual(expect.arrayContaining([
+    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform').map((page) => page.title)).toEqual(expect.arrayContaining([
+      'Container Runtime',
       'WhatsApp Accounts',
+      'WhatsApp Web',
+      'Providers'
+    ]));
+    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Bot').map((page) => page.title)).toEqual(expect.arrayContaining([
       'Groups & Communities',
-      'Chat Archive'
+      'Chat Archive',
+      'Language',
+      'Scopes',
+      'Access & Permissions'
     ]));
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'compose.bot.start', runtime: 'docker-compose' }),
@@ -249,8 +255,8 @@ describe('operator console', () => {
       apiPath: '/api/v1/accounts',
       renderer: 'whatsAppAccountsRuntimes',
       rendererOptions: { mode: 'sessions' },
-      path: '/whatsapp/sessions',
-      navGroup: { label: 'WhatsApp' },
+      path: '/platform/whatsapp-accounts',
+      navGroup: { label: 'Platform' },
       refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'accounts')).toBeUndefined();
@@ -262,9 +268,9 @@ describe('operator console', () => {
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-sideload')).toMatchObject({
       title: 'Plugin Sideload',
-      path: '/bot/plugins/sideload',
+      path: '/plugins/sideload',
       renderer: 'pluginSideload',
-      navSection: { label: 'Plugins' }
+      navGroup: { label: 'Plugins' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'developer-actions')).toMatchObject({
       title: 'Action Runner',
@@ -1212,7 +1218,7 @@ describe('operator console', () => {
     expect(app).toContain('Stop bots and forget account');
     expect(app).toContain('Forgetting this account will unlink WhatsApp first');
     expect(app).toContain('stopRunningRuntime: runtimeRunning');
-    expect(app).toContain("setSessionWorkspaceTab('linking')");
+    expect(app).toContain("setSessionWorkspaceTab('overview')");
     expect(app).not.toContain("setSessionWorkspaceTab('profiles')");
     expect(app).toContain('qr-canvas');
     expect(app).toContain('QR_QUIET_ZONE_MODULES');
@@ -2185,7 +2191,7 @@ describe('operator console', () => {
     expect(app).toContain('function PluginSideloadPage');
     expect(app).toContain('/api/v1/plugins/sideload');
     expect(app).toContain('Install source');
-    expect(modules).toContain("path: '/bot/plugins/wabs'");
+    expect(modules).toContain("path: '/plugins/wabs'");
     expect(app).not.toContain('Downloaded Plugins');
     expect(app).not.toContain('plugin-settings');
     expect(app).toContain('/api/v1/plugins/install');
@@ -2368,7 +2374,7 @@ describe('operator console', () => {
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain('Plugin Sideload');
-    expect(modules).toContain("path: '/bot/plugins/sideload'");
+    expect(modules).toContain("path: '/plugins/sideload'");
     expect(app).toContain('Action Runner');
     expect(modules).toContain("path: '/bot/developer/actions'");
     expect(app).not.toContain("props.mode === 'pluginCatalog' ? <ActionRunner");
@@ -2381,7 +2387,7 @@ describe('operator console', () => {
     const paths = readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/paths.ts'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(layout).toContain('navigationItems(props.pages)');
+    expect(layout).toContain('navigationItems(props.pages, props.runtimeContext)');
     expect(layout).toContain('navGroupKey(page.navGroup.id)');
     expect(layout).toContain('navSectionKey(page.navGroup.id, page.navSection.id)');
     expect(layout).not.toContain("pageItem('database')");
@@ -2389,9 +2395,9 @@ describe('operator console', () => {
     expect(layout).toContain('operator-mobile-nav');
     expect(paths).not.toContain('EXPLICIT_PAGE_PATHS');
     expect(paths).toContain('page.path.startsWith');
-    expect(modules).toContain("platformSettings: { id: 'platform-settings', label: 'Runtime'");
-    expect(modules).toContain("path: '/whatsapp/sessions'");
-    expect(modules).toContain("path: '/bot/plugins/sideload'");
+    expect(modules).toContain("platform: { id: 'platform', label: 'Platform'");
+    expect(modules).toContain("path: '/platform/whatsapp-accounts'");
+    expect(modules).toContain("path: '/plugins/sideload'");
     expect(topContextBar).not.toContain('<Tag');
     expect(topContextBar).not.toContain('props.manifest.remote.mode');
   });

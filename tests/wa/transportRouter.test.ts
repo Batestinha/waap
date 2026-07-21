@@ -409,6 +409,72 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
   });
 
+  it('applies method provider preferences before the default provider order', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'silent'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], {
+      mode: 'hybrid',
+      methodPolicy: {
+        preferences: {
+          sendText: ['web', 'whatsmeow']
+        }
+      }
+    });
+
+    await expect(transport.sendText('chat@g.us', 'hello')).resolves.toMatchObject({
+      messageId: 'true_chat@g.us_mock-text-1_web@mock'
+    });
+
+    expect(primary.calls).toEqual([]);
+    expect(webFeatures.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
+  });
+
+  it('removes disabled provider methods from routing candidates', async () => {
+    const primary = new RecordingTransport('primary@mock', { unavailableSendText: true });
+    const webFeatures = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'silent'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], {
+      mode: 'hybrid',
+      methodPolicy: {
+        disabled: {
+          web: ['sendText']
+        }
+      }
+    });
+
+    await expect(transport.sendText('chat@g.us', 'hello')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+
+    expect(primary.calls).toEqual(['sendText:chat@g.us:hello']);
+    expect(webFeatures.calls).toEqual([]);
+  });
+
   it('falls back to Baileys for primary createGroup operation failures', async () => {
     const primary = new RecordingTransport('primary@mock', {
       createGroupError: new Error('info query returned status 400: bad-request')

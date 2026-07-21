@@ -12,12 +12,14 @@ import { BaileysAdapter } from './baileysAdapter';
 import { WhatsappWebJsAdapter } from './whatsappAdapter';
 import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
 import { transportProviderDefaultOrder, transportProviderKind, transportProviderLabel } from './providerRegistry';
+import type { TransportProviderMethodPolicy } from './methodPolicy';
 
 export interface CreateRuntimeTransportOptions {
   mockBotWid?: string | undefined;
   mockGroups?: KnownGroup[] | undefined;
   webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
   providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
+  methodPolicy?: TransportProviderMethodPolicy | undefined;
 }
 
 export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions = {}): TransportAdapter {
@@ -45,7 +47,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   ], {
     mode: 'hybrid',
     primaryProviderId,
-    lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS
+    lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS,
+    methodPolicy: options.methodPolicy
   });
 }
 

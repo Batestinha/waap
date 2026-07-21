@@ -32,6 +32,7 @@ import {
 import { isTransportProviderUnavailableError } from './transportErrors';
 import { logger } from '../logging/logger';
 import { acknowledgedPairingCodeValue } from './pairingCode';
+import type { TransportProviderMethodPolicy } from './methodPolicy';
 
 const COMMUNITY_LINK_PROVIDER_TIMEOUT_MS = 30_000;
 
@@ -53,6 +54,7 @@ export interface TransportRouterOptions {
   mode?: TransportRuntimeMode | undefined;
   primaryProviderId?: TransportProviderId | undefined;
   lazyProviderIdleTimeoutMs?: number | undefined;
+  methodPolicy?: TransportProviderMethodPolicy | undefined;
 }
 
 export class TransportCapabilityError extends Error {
@@ -92,6 +94,8 @@ class TransportRouterCore {
   private readonly mode: TransportRuntimeMode;
   private primaryProviderId: TransportProviderId | undefined;
   private readonly lazyProviderIdleTimeoutMs: number;
+  private readonly disabledProviderMethods: Map<TransportProviderId, Set<TransportMethodName>>;
+  private readonly methodProviderPreferences: Map<TransportMethodName, Map<TransportProviderId, number>>;
   private startedProviders: TransportProviderBinding[] = [];
   private readonly startingProviders = new Map<TransportProviderBinding, Promise<void>>();
   private readonly stoppingProviders = new Map<TransportProviderBinding, Promise<void>>();
@@ -109,6 +113,8 @@ class TransportRouterCore {
       ? normalizePrimaryProviderId(providers, options.primaryProviderId)
       : undefined;
     this.lazyProviderIdleTimeoutMs = Math.max(0, options.lazyProviderIdleTimeoutMs ?? 0);
+    this.disabledProviderMethods = normalizeDisabledProviderMethods(options.methodPolicy);
+    this.methodProviderPreferences = normalizeMethodProviderPreferences(options.methodPolicy);
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -596,6 +602,9 @@ class TransportRouterCore {
 
   private providersFor(methodName: TransportMethodName): TransportProviderBinding[] {
     const capable = this.providers.map((provider, index) => ({ provider, index })).filter(({ provider }) => {
+      if (this.methodDisabled(provider.id, methodName)) {
+        return false;
+      }
       if (!provider.capabilities.has(methodName)) {
         return false;
       }
@@ -608,8 +617,15 @@ class TransportRouterCore {
       return capable.map(({ provider }) => provider);
     }
     return capable
-      .sort((left, right) => this.compareProviderEntries(left, right))
+      .sort((left, right) => this.compareProviderEntriesForMethod(methodName, left, right))
       .map(({ provider }) => provider);
+  }
+
+  private methodDisabled(providerId: TransportProviderId, methodName: TransportMethodName): boolean {
+    if (methodName === 'start' || methodName === 'stop') {
+      return false;
+    }
+    return this.disabledProviderMethods.get(providerId)?.has(methodName) === true;
   }
 
   private async providerStatus(
@@ -991,6 +1007,62 @@ class TransportRouterCore {
       providerMetadataForBinding(right.provider)
     ) || left.index - right.index;
   }
+
+  private compareProviderEntriesForMethod(
+    methodName: TransportMethodName,
+    left: { provider: TransportProviderBinding; index: number },
+    right: { provider: TransportProviderBinding; index: number }
+  ): number {
+    const preferences = this.methodProviderPreferences.get(methodName);
+    if (preferences) {
+      const leftRank = preferences.get(left.provider.id) ?? Number.MAX_SAFE_INTEGER;
+      const rightRank = preferences.get(right.provider.id) ?? Number.MAX_SAFE_INTEGER;
+      if (leftRank !== rightRank) {
+        return leftRank - rightRank;
+      }
+    }
+    return this.compareProviderEntries(left, right);
+  }
+}
+
+function normalizeDisabledProviderMethods(
+  policy: TransportProviderMethodPolicy | undefined
+): Map<TransportProviderId, Set<TransportMethodName>> {
+  const disabled = new Map<TransportProviderId, Set<TransportMethodName>>();
+  for (const [providerId, methods] of Object.entries(policy?.disabled ?? {})) {
+    const methodSet = new Set<TransportMethodName>();
+    for (const method of methods ?? []) {
+      if (TRANSPORT_METHOD_NAME_SET.has(method)) {
+        methodSet.add(method);
+      }
+    }
+    if (methodSet.size > 0) {
+      disabled.set(providerId, methodSet);
+    }
+  }
+  return disabled;
+}
+
+function normalizeMethodProviderPreferences(
+  policy: TransportProviderMethodPolicy | undefined
+): Map<TransportMethodName, Map<TransportProviderId, number>> {
+  const preferences = new Map<TransportMethodName, Map<TransportProviderId, number>>();
+  for (const [methodName, providerIds] of Object.entries(policy?.preferences ?? {})) {
+    if (!TRANSPORT_METHOD_NAME_SET.has(methodName as TransportMethodName)) {
+      continue;
+    }
+    const ranks = new Map<TransportProviderId, number>();
+    for (const [index, providerId] of (providerIds ?? []).entries()) {
+      if (!providerId || ranks.has(providerId)) {
+        continue;
+      }
+      ranks.set(providerId, index);
+    }
+    if (ranks.size > 0) {
+      preferences.set(methodName as TransportMethodName, ranks);
+    }
+  }
+  return preferences;
 }
 
 function inferTransportRuntimeMode(providers: readonly TransportProviderBinding[]): TransportRuntimeMode {

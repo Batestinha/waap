@@ -19,17 +19,33 @@ const sessionIdParamsSchema = z.object({
   sessionId: z.string().min(1)
 });
 
+const whatsAppAccountIdParamsSchema = z.object({
+  whatsAppAccountId: z.string().trim().min(1)
+});
+
+const createWhatsAppAccountBodySchema = z.object({
+  phoneNumber: z.string().trim().min(1),
+  displayName: z.string().trim().optional()
+});
+
 const runtimeActionBodySchema = z.object({
   settings: z.unknown().optional()
 });
 
 const transportPairingCodeBodySchema = z.object({
   phoneNumber: z.string().trim().optional(),
+  whatsAppAccountId: z.string().trim().min(1).optional(),
   showNotification: z.boolean().optional()
 });
 
 const transportUnpairBodySchema = z.object({
   confirm: z.boolean().optional()
+});
+
+const providerMethodWorkItemBodySchema = z.object({
+  providerId: z.string().trim().min(1),
+  upstreamMethod: z.string().trim().min(1),
+  whatsAppAccountId: z.string().trim().min(1).optional()
 });
 
 const runtimeContextBindingIdsSchema = z.object({
@@ -139,14 +155,15 @@ const assistantProviderTestSchema = z.object({
 });
 
 const NAV_GROUPS = {
-  platformSettings: { id: 'platform-settings', label: 'Runtime', order: 10, icon: 'runtime' },
-  whatsapp: { id: 'whatsapp', label: 'WhatsApp', order: 20, icon: 'whatsapp' },
-  bot: { id: 'bot', label: 'Bot', order: 30, icon: 'bot' },
-  policyGovernance: { id: 'policy-governance', label: 'Policy & Governance', order: 35, icon: 'database' }
+  operatorConsole: { id: 'operator-console', label: 'Operator Console', order: 10, icon: 'runtime' },
+  platform: { id: 'platform', label: 'Platform', order: 20, icon: 'whatsapp' },
+  plugins: { id: 'plugins', label: 'Plugins', order: 30, icon: 'plugins' },
+  bot: { id: 'bot', label: 'Bot', order: 40, icon: 'bot' },
+  policyGovernance: { id: 'policy-governance', label: 'Policy & Governance', order: 45, icon: 'database' }
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const NAV_SECTIONS = {
-  plugins: { id: 'plugins', label: 'Plugins', order: 50, icon: 'plugins' },
+  people: { id: 'people', label: 'People', order: 20, icon: 'whatsapp' },
   developerTools: { id: 'developer-tools', label: 'Developer Tools', order: 90, icon: 'developer' }
 } satisfies Record<string, OperatorConsoleNavSection>;
 
@@ -191,6 +208,7 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     runtimePolicyModule(),
     whatsAppAccountsRuntimesModule(),
     whatsAppWebModule(),
+    providersModule(),
     groupsModule(),
     scopesModule(),
     accessPermissionsModule(),
@@ -294,7 +312,8 @@ function platformSettingsModule(): OperatorConsoleModule {
         renderer: page.renderer ?? 'controls',
         ...(page.controlFilter ? { controlFilter: page.controlFilter } : {}),
         order: page.order,
-        navGroup: page.id === 'chat-archive' ? NAV_GROUPS.whatsapp : NAV_GROUPS.platformSettings,
+        navGroup: page.id === 'chat-archive' || page.id === 'platform-language' ? NAV_GROUPS.bot : NAV_GROUPS.operatorConsole,
+        ...(page.id === 'chat-archive' ? { navSection: NAV_SECTIONS.people } : {}),
         ...(page.navParentId ? { navParentId: page.navParentId } : {}),
         ...(page.refreshIntervalMs ? { refreshIntervalMs: page.refreshIntervalMs } : {}),
         ...(page.id === 'chat-archive' || page.id === 'platform-language' ? { runtimeContext: 'single-required' as const } : {}),
@@ -429,7 +448,7 @@ function containerRuntimeModule(): OperatorConsoleModule {
         apiPath: '/api/v1/container-runtime',
         renderer: 'containerRuntime',
         order: 30,
-        navGroup: NAV_GROUPS.platformSettings,
+        navGroup: NAV_GROUPS.platform,
         mutation: 'durable',
         dangerous: true,
         permission: 'bot.runtime.manage',
@@ -456,11 +475,12 @@ function whatsAppWebModule(): OperatorConsoleModule {
         title: 'WhatsApp Web',
         navLabel: 'WhatsApp Web',
         description: 'Plain WhatsApp Web browser session for live operator verification.',
-        path: '/whatsapp/web',
+        path: '/platform/whatsapp-web',
         apiPath: '/api/v1/whatsapp-web/status',
         renderer: 'whatsAppWeb',
         order: 37,
-        navGroup: NAV_GROUPS.whatsapp,
+        navGroup: NAV_GROUPS.platform,
+        runtimeContext: 'single-required',
         refreshIntervalMs: 15000,
         mutation: 'durable',
         permission: 'operator_console.whatsapp_web.view'
@@ -477,6 +497,47 @@ function whatsAppWebModule(): OperatorConsoleModule {
       server.post('/api/v1/whatsapp-web/input', async (request) => deps.whatsappWeb.dispatchInput(request.body ?? {}));
       server.delete('/api/v1/whatsapp-web/profile', async (request) => deps.whatsappWeb.clearProfile(request.body ?? {}));
       server.get('/api/v1/whatsapp-web/stream', async (request, reply) => deps.whatsappWeb.stream(request, reply));
+    }
+  };
+}
+
+function providersModule(): OperatorConsoleModule {
+  return {
+    manifest: {
+      id: 'providers',
+      title: 'Providers',
+      description: 'Inspect built-in WhatsApp providers, configure account method policy, and approve adapter wiring work items.',
+      navOrder: 38,
+      permissions: ['operator_console.read', 'bot.runtime.manage'],
+      actions: [],
+      pages: [{
+        id: 'providers',
+        title: 'Providers',
+        navLabel: 'Providers',
+        description: 'Inspect built-in WhatsApp providers, configure account method policy, and approve adapter wiring work items.',
+        path: '/platform/providers',
+        apiPath: '/api/v1/providers/method-catalog',
+        renderer: 'providers',
+        order: 38,
+        navGroup: NAV_GROUPS.platform,
+        refreshIntervalMs: 30000,
+        mutation: 'durable',
+        permission: 'bot.runtime.manage'
+      }]
+    },
+    registerRoutes(server, deps) {
+      server.get('/api/v1/providers/method-catalog', async () => deps.operations.providerMethodCatalog());
+      server.post('/api/v1/providers/work-items', async (request) =>
+        deps.operations.createProviderMethodWorkItem(providerMethodWorkItemBodySchema.parse(request.body ?? {}))
+      );
+      server.get('/api/v1/whatsapp-accounts/:whatsAppAccountId/provider-method-policy', async (request) => {
+        const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
+        return deps.operations.providerMethodPolicy(whatsAppAccountId);
+      });
+      server.patch('/api/v1/whatsapp-accounts/:whatsAppAccountId/provider-method-policy', async (request) => {
+        const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
+        return deps.operations.saveProviderMethodPolicy(whatsAppAccountId, request.body ?? {});
+      });
     }
   };
 }
@@ -503,12 +564,12 @@ function whatsAppAccountsRuntimesModule(): OperatorConsoleModule {
           title: 'WhatsApp Accounts',
           navLabel: 'WhatsApp Accounts',
           description: 'Link WhatsApp accounts and manage their bot deployments.',
-          path: '/whatsapp/sessions',
+          path: '/platform/whatsapp-accounts',
           apiPath: '/api/v1/accounts',
           renderer: 'whatsAppAccountsRuntimes',
           rendererOptions: { mode: 'sessions' },
           order: 35,
-          navGroup: NAV_GROUPS.whatsapp,
+          navGroup: NAV_GROUPS.platform,
           refreshIntervalMs: 5000,
           mutation: 'durable',
           permission: 'bot.runtime.manage'
@@ -517,6 +578,13 @@ function whatsAppAccountsRuntimesModule(): OperatorConsoleModule {
     },
     registerRoutes(server, deps) {
       server.get('/api/v1/accounts', async () => deps.accountRuntimes.launcherState());
+      server.post('/api/v1/whatsapp-accounts', async (request) =>
+        deps.accountRuntimes.createWhatsAppAccount(createWhatsAppAccountBodySchema.parse(request.body ?? {}))
+      );
+      server.delete('/api/v1/whatsapp-accounts/:whatsAppAccountId', async (request) => {
+        const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
+        return deps.accountRuntimes.deleteWhatsAppAccount(whatsAppAccountId, request.body);
+      });
       server.get('/api/v1/runtime-context', async () => deps.accountRuntimes.runtimeContext());
       server.post('/api/v1/runtime-context/lifecycle', async (request) => {
         const body = runtimeContextLifecycleBodySchema.parse(request.body ?? {});
@@ -629,6 +697,7 @@ function whatsAppAccountsRuntimesModule(): OperatorConsoleModule {
         const { envFile, providerId } = transportProviderParamsSchema.parse(request.params);
         const runtime = await deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
         return deps.operations.executeOperatorConsoleAction('whatsapp.transport.qr.start', {
+          ...z.object({ whatsAppAccountId: z.string().trim().min(1).optional() }).parse(request.body ?? {}),
           providerId,
           runtimeBindingId: runtime.runtimeBindingId
         });
@@ -658,7 +727,7 @@ function runtimePolicyModule(): OperatorConsoleModule {
     rendererOptions: {
       sections: [{ kind: 'resource', title: 'Runtime Policy' }]
     },
-    navGroup: NAV_GROUPS.platformSettings,
+    navGroup: NAV_GROUPS.operatorConsole,
     register(server, deps) {
       server.get('/api/v1/settings', async () => deps.operations.botSettings());
     }
@@ -830,7 +899,7 @@ function databaseModule(): OperatorConsoleModule {
     rendererOptions: {
       sections: [{ kind: 'resource', title: 'Database' }]
     },
-    navGroup: NAV_GROUPS.platformSettings,
+    navGroup: NAV_GROUPS.operatorConsole,
     refreshIntervalMs: 30000,
     permissions: ['operator_console.read'],
     register(server, deps) {
@@ -928,10 +997,11 @@ function groupsModule(): OperatorConsoleModule {
     title: 'Groups & Communities',
     description: 'WhatsApp group and community inventory, parent-child relationships, live settings, and member operations.',
     navOrder: 30,
-    path: '/whatsapp/groups',
+    path: '/bot/people/groups',
     apiPath: '/api/v1/groups/tree',
     renderer: 'groups',
-    navGroup: NAV_GROUPS.whatsapp,
+    navGroup: NAV_GROUPS.bot,
+    navSection: NAV_SECTIONS.people,
     refreshIntervalMs: 15000,
     runtimeContext: 'single-required',
     actions: operatorConsoleActionsForDomain('groups'),
@@ -1109,12 +1179,11 @@ function pluginsModule(): OperatorConsoleModule {
           title: 'WABS',
           navLabel: 'WABS',
           description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
-          path: '/bot/plugins/wabs',
+          path: '/plugins/wabs',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',
           order: 90,
-          navGroup: NAV_GROUPS.bot,
-          navSection: NAV_SECTIONS.plugins,
+          navGroup: NAV_GROUPS.plugins,
           mutation: 'durable',
           permission: 'plugin.inspect'
         },
@@ -1123,12 +1192,11 @@ function pluginsModule(): OperatorConsoleModule {
           title: 'Plugin Sideload',
           navLabel: 'Plugin Sideload',
           description: 'Install a plugin package from an explicit source for development or controlled operations.',
-          path: '/bot/plugins/sideload',
+          path: '/plugins/sideload',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginSideload',
           order: 95,
-          navGroup: NAV_GROUPS.bot,
-          navSection: NAV_SECTIONS.plugins,
+          navGroup: NAV_GROUPS.plugins,
           mutation: 'durable',
           dangerous: true,
           permission: 'plugin.install'

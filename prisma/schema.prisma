@@ -166,15 +166,44 @@ enum WhatsAppSessionRole {
   DISABLED
 }
 
+enum WhatsAppProviderLinkStatus {
+  UNLINKED
+  LINKING
+  LINKED
+  MISMATCHED
+  ERROR
+}
+
+enum ProviderMethodCoverageStatus {
+  WIRED
+  PARTIAL
+  MISSING
+  NOT_APPLICABLE
+  BLOCKED
+}
+
+enum ProviderMethodWorkItemStatus {
+  APPROVED
+  IN_PROGRESS
+  IMPLEMENTED
+  BLOCKED
+  DISMISSED
+}
+
 model WhatsAppAccount {
   id                        String                             @id @default(cuid())
   displayName               String?
+  phoneNumber               String?                            @unique
   wid                       String?                            @unique
   createdAt                 DateTime                           @default(now())
   updatedAt                 DateTime                           @updatedAt
+  phoneNumberVerifiedAt     DateTime?
   firstSeenAt               DateTime?
   lastReadyAt               DateTime?
   sessions                  WhatsAppSession[]
+  providerLinks             WhatsAppProviderLink[]
+  providerMethodPolicies    WhatsAppProviderMethodPolicy[]
+  providerMethodWorkItems   ProviderMethodWorkItem[]
   runtimeBinding            RuntimeBinding?
   runtimeSettings           RuntimeSetting[]
   scopes                    Scope[]
@@ -189,33 +218,103 @@ model WhatsAppAccount {
   runtimeLeases             RuntimeLease[]
 
   @@index([updatedAt])
+  @@index([phoneNumber])
 }
 
 model WhatsAppSession {
-  id                String               @id
+  id                String                 @id
   whatsAppAccountId String?
   displayName       String?
   wid               String?
-  role              WhatsAppSessionRole  @default(ACTIVE_ROUTED)
-  authStrategy      String               @default("local")
+  role              WhatsAppSessionRole    @default(ACTIVE_ROUTED)
+  authStrategy      String                 @default("local")
   localAuthPath     String
-  state             WhatsAppSessionState @default(STARTING)
+  state             WhatsAppSessionState   @default(STARTING)
   qrCodeJson        Json?
   pairingCodeJson   Json?
   lastQrAt          DateTime?
   readyAt           DateTime?
   disconnectedAt    DateTime?
   lastError         String?
-  logs              String               @default("")
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
-  account           WhatsAppAccount?     @relation(fields: [whatsAppAccountId], references: [id], onDelete: SetNull)
+  logs              String                 @default("")
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  account           WhatsAppAccount?       @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
   runtimeBindings   RuntimeBinding[]
+  providerLinks     WhatsAppProviderLink[]
 
   @@index([whatsAppAccountId])
   @@index([wid])
   @@index([state])
   @@index([updatedAt])
+}
+
+model WhatsAppProviderLink {
+  id                String                     @id @default(cuid())
+  whatsAppAccountId String
+  whatsAppSessionId String?
+  providerId        String
+  status            WhatsAppProviderLinkStatus @default(UNLINKED)
+  role              String?
+  linkedWid         String?
+  authStateRef      String?
+  configJson        Json                       @default("{}")
+  lastReadyAt       DateTime?
+  lastError         String?
+  createdAt         DateTime                   @default(now())
+  updatedAt         DateTime                   @updatedAt
+  account           WhatsAppAccount            @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  session           WhatsAppSession?           @relation(fields: [whatsAppSessionId], references: [id], onDelete: SetNull)
+
+  @@unique([whatsAppAccountId, providerId])
+  @@index([providerId, status])
+  @@index([whatsAppSessionId])
+  @@index([updatedAt])
+}
+
+model WhatsAppProviderMethodPolicy {
+  id                String          @id @default(cuid())
+  whatsAppAccountId String
+  providerId        String
+  methodName        String
+  enabled           Boolean         @default(true)
+  preferenceOrder   Int?
+  fallbackOrder     Int?
+  configJson        Json            @default("{}")
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  account           WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([whatsAppAccountId, providerId, methodName], map: "WhatsAppProviderMethodPolicy_whatsAppAccountId_providerId_metho")
+  @@index([whatsAppAccountId, enabled])
+  @@index([providerId, methodName])
+}
+
+model ProviderMethodWorkItem {
+  id                 String                       @id @default(cuid())
+  whatsAppAccountId  String?
+  providerId         String
+  upstreamMethod     String
+  platformMethodName String?
+  coverageStatus     ProviderMethodCoverageStatus
+  status             ProviderMethodWorkItemStatus @default(APPROVED)
+  title              String
+  description        String?
+  sourceRef          String?
+  signature          String?
+  category           String?
+  risk               String?
+  implementationJson Json                         @default("{}")
+  selectedAt         DateTime                     @default(now())
+  completedAt        DateTime?
+  createdAt          DateTime                     @default(now())
+  updatedAt          DateTime                     @updatedAt
+  account            WhatsAppAccount?             @relation(fields: [whatsAppAccountId], references: [id], onDelete: SetNull)
+
+  @@unique([providerId, upstreamMethod])
+  @@index([whatsAppAccountId])
+  @@index([providerId, coverageStatus])
+  @@index([status, updatedAt])
 }
 
 model RuntimeBinding {

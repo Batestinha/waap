@@ -27,7 +27,10 @@ export function OperatorLayout(props: {
   const navigate = useNavigate();
   const activePageId = pageIdForPath(location.pathname, props.pages) || 'overview';
   const activePage = props.pages.find((page) => page.id === activePageId);
-  const menuItems = useMemo<NonNullable<MenuProps['items']>>(() => navigationItems(props.pages), [props.pages]);
+  const menuItems = useMemo<NonNullable<MenuProps['items']>>(
+    () => navigationItems(props.pages, props.runtimeContext),
+    [props.pages, props.runtimeContext.state, props.runtimeContext.selectedRuntimeBindingId]
+  );
 
   const onMenuClick: MenuProps['onClick'] = ({ key }) => {
     const page = props.pages.find((candidate) => candidate.id === key);
@@ -109,7 +112,10 @@ export function OperatorLayout(props: {
   );
 }
 
-function navigationItems(pages: OperatorConsolePageDescriptor[]): NonNullable<MenuProps['items']> {
+function navigationItems(
+  pages: OperatorConsolePageDescriptor[],
+  runtimeContext: RuntimeContextSelection
+): NonNullable<MenuProps['items']> {
   const standalone = pages
     .filter((page) => !page.navGroup)
     .sort(pageSort)
@@ -122,11 +128,20 @@ function navigationItems(pages: OperatorConsolePageDescriptor[]): NonNullable<Me
   );
   const grouped = groups.map((group) => ({
     key: navGroupKey(group.id),
-    label: group.label,
+    label: group.id === 'bot' ? selectedBotGroupLabel(group.label, runtimeContext) : group.label,
     icon: navIcon(group.icon),
     children: groupChildren(group.id, pages)
   }));
   return [...standalone, ...grouped] as NonNullable<MenuProps['items']>;
+}
+
+function selectedBotGroupLabel(fallback: string, runtimeContext: RuntimeContextSelection): string {
+  const bots = runtimeContext.state?.bots ?? [];
+  const selected = runtimeContext.selectedRuntimeBindingId
+    ? bots.find((bot) => bot.runtimeBindingId === runtimeContext.selectedRuntimeBindingId)
+    : undefined;
+  const bot = selected ?? (bots.length === 1 ? bots[0] : undefined);
+  return bot?.label ? `Bot ${bot.label}` : fallback;
 }
 
 function groupChildren(groupId: string, pages: OperatorConsolePageDescriptor[]): NonNullable<MenuProps['items']> {

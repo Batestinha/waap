@@ -2,7 +2,7 @@ import { mkdirSync, readlinkSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma, WhatsAppProviderLinkStatus, WhatsAppSessionState, type PrismaClient } from '@prisma/client';
 import puppeteer, { type Browser, type CDPSession, type Page } from 'puppeteer';
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
@@ -10,6 +10,7 @@ import { PrismaAuditLogger } from '../audit/auditLog';
 import { BotSettingsService } from '../settings';
 import type { OperatorConsoleConfig } from './types';
 import { whatsappSessionLocalAuthPath } from './envFile';
+import { accountIdentityMatchesWid, normalizedPlatformWid } from '../whatsapp/accountService';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
@@ -33,6 +34,10 @@ export interface WhatsAppWebStatus {
   url: string | null;
   title: string | null;
   profilePath: string | null;
+  expectedAccountWid?: string | null | undefined;
+  expectedAccountPhoneNumber?: string | null | undefined;
+  observedWid?: string | null | undefined;
+  identityStatus?: 'unknown' | 'matched' | 'mismatched' | undefined;
   settings: WhatsAppWebSettings;
 }
 
@@ -152,6 +157,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private lastError: string | null = null;
   private activeWhatsAppSessionId: string | null = null;
   private browserWhatsAppSessionId: string | null = null;
+  private observedWidBySession = new Map<string, string>();
   private currentDisplayViewport: BrowserViewport | null = null;
   private currentViewport: BrowserViewport | null = null;
 
@@ -625,6 +631,12 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const selectedSessionIsActive = Boolean(selectedWhatsAppSessionId && selectedWhatsAppSessionId === currentWhatsAppSessionId);
     const running = selectedSessionIsActive && Boolean(this.browser && this.page);
     const starting = Boolean(this.starting);
+    const identity = selectedWhatsAppSessionId
+      ? await this.identityStatusForSession(selectedWhatsAppSessionId, running)
+      : {};
+    if (identity.identityStatus === 'mismatched' && selectedWhatsAppSessionId) {
+      await this.rejectMismatchedBrowserIdentity(selectedWhatsAppSessionId, identity.observedWid ?? null);
+    }
     return {
       state: selectedSessionIsActive && starting ? 'starting' : running ? 'running' : selectedSessionIsActive && this.lastError ? 'failed' : 'stopped',
       running,
@@ -641,6 +653,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       url: selectedSessionIsActive ? this.page?.url() ?? null : null,
       title: null,
       profilePath: selectedWhatsAppSessionId ? await this.profilePath(selectedWhatsAppSessionId) : null,
+      ...identity,
       settings
     };
   }
@@ -693,6 +706,183 @@ export class OperatorConsoleWhatsAppWebSessionService {
       select: { localAuthPath: true }
     }).catch(() => null);
     return path.join(session?.localAuthPath || whatsappSessionLocalAuthPath(whatsAppSessionId), 'operator-console-browser');
+  }
+
+  private async identityStatusForSession(
+    whatsAppSessionId: string,
+    running: boolean
+  ): Promise<Pick<WhatsAppWebStatus, 'expectedAccountWid' | 'expectedAccountPhoneNumber' | 'observedWid' | 'identityStatus'>> {
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: whatsAppSessionId },
+      select: {
+        account: {
+          select: {
+            id: true,
+            wid: true,
+            phoneNumber: true
+          }
+        }
+      }
+    }).catch(() => null);
+    const account = session?.account ?? null;
+    const observedWid = running
+      ? await this.readCurrentWhatsAppWebWid().then((wid) => {
+        if (wid) {
+          this.observedWidBySession.set(whatsAppSessionId, wid);
+        }
+        return wid ?? this.observedWidBySession.get(whatsAppSessionId) ?? null;
+      })
+      : this.observedWidBySession.get(whatsAppSessionId) ?? null;
+    if (!account) {
+      return {
+        observedWid,
+        identityStatus: 'unknown'
+      };
+    }
+    if (!observedWid) {
+      return {
+        expectedAccountWid: account.wid,
+        expectedAccountPhoneNumber: account.phoneNumber,
+        observedWid: null,
+        identityStatus: 'unknown'
+      };
+    }
+    const match = accountIdentityMatchesWid(account, observedWid);
+    if (!match.ok) {
+      return {
+        expectedAccountWid: match.expected,
+        expectedAccountPhoneNumber: account.phoneNumber,
+        observedWid: match.actual,
+        identityStatus: 'mismatched'
+      };
+    }
+    await this.db.whatsAppProviderLink.upsert({
+      where: {
+        whatsAppAccountId_providerId: {
+          whatsAppAccountId: account.id,
+          providerId: 'web'
+        }
+      },
+      create: {
+        whatsAppAccountId: account.id,
+        whatsAppSessionId,
+        providerId: 'web',
+        role: 'operator-console-browser',
+        status: WhatsAppProviderLinkStatus.LINKED,
+        linkedWid: match.normalizedWid,
+        lastReadyAt: new Date()
+      },
+      update: {
+        whatsAppSessionId,
+        role: 'operator-console-browser',
+        status: WhatsAppProviderLinkStatus.LINKED,
+        linkedWid: match.normalizedWid,
+        lastReadyAt: new Date(),
+        lastError: null
+      }
+    }).catch(() => undefined);
+    return {
+      expectedAccountWid: account.wid ?? match.normalizedWid,
+      expectedAccountPhoneNumber: account.phoneNumber,
+      observedWid: match.normalizedWid,
+      identityStatus: 'matched'
+    };
+  }
+
+  private async rejectMismatchedBrowserIdentity(whatsAppSessionId: string, observedWid: string | null): Promise<void> {
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: whatsAppSessionId },
+      select: {
+        whatsAppAccountId: true,
+        account: { select: { id: true } }
+      }
+    }).catch(() => null);
+    const account = session?.account ?? null;
+    const message = observedWid
+      ? `WhatsApp Web browser is logged in as ${observedWid}, which does not match the selected account. The browser profile was cleared.`
+      : 'WhatsApp Web browser identity did not match the selected account. The browser profile was cleared.';
+    await this.closeBrowser();
+    const profilePath = await this.profilePath(whatsAppSessionId);
+    rmSync(profilePath, { recursive: true, force: true });
+    mkdirSync(profilePath, { recursive: true });
+    this.observedWidBySession.delete(whatsAppSessionId);
+    this.lastError = message;
+    await Promise.all([
+      this.db.whatsAppSession.update({
+        where: { id: whatsAppSessionId },
+        data: {
+          state: WhatsAppSessionState.FAILED,
+          lastError: message,
+          disconnectedAt: new Date()
+        }
+      }).catch(() => undefined),
+      account ? this.db.whatsAppProviderLink.upsert({
+        where: {
+          whatsAppAccountId_providerId: {
+            whatsAppAccountId: account.id,
+            providerId: 'web'
+          }
+        },
+        create: {
+          whatsAppAccountId: account.id,
+          whatsAppSessionId,
+          providerId: 'web',
+          role: 'operator-console-browser',
+          status: WhatsAppProviderLinkStatus.MISMATCHED,
+          linkedWid: observedWid ? normalizedPlatformWid(observedWid) ?? observedWid : null,
+          lastError: message
+        },
+        update: {
+          whatsAppSessionId,
+          role: 'operator-console-browser',
+          status: WhatsAppProviderLinkStatus.MISMATCHED,
+          linkedWid: observedWid ? normalizedPlatformWid(observedWid) ?? observedWid : null,
+          lastError: message
+        }
+      }).catch(() => undefined) : Promise.resolve()
+    ]);
+    await this.auditEvent('operator_console.whatsapp_web.identity.mismatched', {
+      whatsAppSessionId,
+      whatsAppAccountId: session?.whatsAppAccountId ?? account?.id,
+      observedWid
+    });
+    this.broadcastStatus();
+  }
+
+  private async readCurrentWhatsAppWebWid(): Promise<string | null> {
+    const page = this.page;
+    if (!page || typeof page.evaluate !== 'function') {
+      return null;
+    }
+    return page.evaluate(() => {
+      const source = window as unknown as Record<string, unknown>;
+      const store = source.Store as Record<string, unknown> | undefined;
+      const conn = store?.Conn as Record<string, unknown> | undefined;
+      const candidates: unknown[] = [
+        conn?.wid,
+        conn?.me,
+        store?.me,
+        store?.MaybeMeUser
+      ];
+      for (const candidate of candidates) {
+        const wid = widString(candidate);
+        if (wid) {
+          return wid;
+        }
+      }
+      return null;
+
+      function widString(value: unknown): string | null {
+        if (!value) return null;
+        if (typeof value === 'string') return value;
+        if (typeof value !== 'object') return null;
+        const record = value as Record<string, unknown>;
+        if (typeof record._serialized === 'string') return record._serialized;
+        if (typeof record.user === 'string') return `${record.user}@c.us`;
+        if (typeof record.id === 'string') return record.id;
+        return null;
+      }
+    }).catch(() => null);
   }
 
   private async auditEvent(action: string, metadataJson: Record<string, unknown> = {}): Promise<void> {

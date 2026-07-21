@@ -584,6 +584,32 @@ select {
   overflow-wrap: anywhere;
 }
 
+.provider-method-toolbar {
+  width: 100%;
+}
+
+.provider-method-account-select {
+  min-width: 260px;
+}
+
+.provider-method-list .ant-list-item {
+  padding: 14px 0;
+}
+
+.provider-method-row {
+  width: 100%;
+  padding: 2px 0;
+}
+
+.provider-method-policy-row {
+  border-left: 3px solid #d9d9d9;
+  padding-left: 10px;
+}
+
+.provider-method-policy-row .ant-input-number {
+  width: 132px;
+}
+
 .page-grid.three-column {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1769,6 +1795,11 @@ select {
   .member-row,
   .pairing-code-request-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .provider-method-account-select {
+    width: 100%;
+    min-width: 0;
   }
 
   .pairing-code-request-row .ant-btn {

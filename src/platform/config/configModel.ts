@@ -5,6 +5,8 @@ import { prisma } from '../db/prisma';
 import { loadRuntimeEnv } from './env';
 import { appConfigSchema, type AppConfig, parseAppConfigEnv, parseAppConfigInput } from './runtimeConfig';
 import type { ChatArchivePolicy } from '../chatArchive';
+import { TRANSPORT_METHOD_NAME_SET, type TransportMethodName, type TransportProviderId } from '../transport/capabilities';
+import type { TransportProviderMethodPolicy } from '../transport/methodPolicy';
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
 
@@ -170,6 +172,59 @@ export class RuntimeConfigService {
       return fallback;
     }
     return appConfigSchema.shape.WA_PRIMARY_TRANSPORT_PROVIDER.parse(configured) as AppConfig['WA_PRIMARY_TRANSPORT_PROVIDER'];
+  }
+
+  async providerMethodPolicy(): Promise<TransportProviderMethodPolicy> {
+    if (!this.whatsAppAccountId) {
+      return {};
+    }
+    const rows = await this.db.whatsAppProviderMethodPolicy.findMany({
+      where: { whatsAppAccountId: this.whatsAppAccountId },
+      select: {
+        providerId: true,
+        methodName: true,
+        enabled: true,
+        preferenceOrder: true,
+        fallbackOrder: true
+      },
+      orderBy: [
+        { methodName: 'asc' },
+        { preferenceOrder: 'asc' },
+        { fallbackOrder: 'asc' },
+        { providerId: 'asc' }
+      ]
+    });
+    const disabled: Partial<Record<TransportProviderId, TransportMethodName[]>> = {};
+    const preferences = new Map<TransportMethodName, Array<{ providerId: TransportProviderId; order: number }>>();
+    for (const row of rows) {
+      if (!TRANSPORT_METHOD_NAME_SET.has(row.methodName as TransportMethodName)) {
+        continue;
+      }
+      const methodName = row.methodName as TransportMethodName;
+      if (!row.enabled) {
+        disabled[row.providerId] = [...(disabled[row.providerId] ?? []), methodName];
+        continue;
+      }
+      const order = row.preferenceOrder ?? row.fallbackOrder;
+      if (order === null || order === undefined) {
+        continue;
+      }
+      preferences.set(methodName, [
+        ...(preferences.get(methodName) ?? []),
+        { providerId: row.providerId, order }
+      ]);
+    }
+    return {
+      disabled,
+      preferences: Object.fromEntries(
+        [...preferences.entries()].map(([methodName, entries]) => [
+          methodName,
+          entries
+            .sort((left, right) => left.order - right.order || left.providerId.localeCompare(right.providerId))
+            .map((entry) => entry.providerId)
+        ])
+      )
+    };
   }
 
   async upsertSetting(input: {

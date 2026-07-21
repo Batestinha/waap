@@ -33,6 +33,20 @@ export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
             showIcon
             message="This is a live WhatsApp Web browser session. Messages sent here bypass bot plugins, governance, and rate limits."
           />
+          {status.identityStatus === 'mismatched' ? (
+            <Alert
+              type="error"
+              showIcon
+              message="WhatsApp Web identity rejected"
+              description={status.observedWid ? `Observed ${status.observedWid}; expected ${status.expectedAccountWid ?? status.expectedAccountPhoneNumber ?? selectedBot.label}.` : undefined}
+            />
+          ) : status.identityStatus === 'matched' ? (
+            <Alert
+              type="success"
+              showIcon
+              message="WhatsApp Web identity matches the selected account."
+            />
+          ) : null}
           <Card
             className="whatsapp-web-card"
             title={<Space size="small" wrap><span>WhatsApp Web</span><Typography.Text type="secondary">{selectedBot.label}</Typography.Text></Space>}

@@ -46,6 +46,7 @@ export interface AuthStatus {
 export interface LauncherState {
   selectedEnvFile: string;
   selectedRuntime?: AccountRuntimeState;
+  accounts: WhatsAppAccountSummary[];
   runtimes: AccountRuntimeState[];
   sessions: WhatsAppSessionSummary[];
   transportProviders: TransportProviderMetadata[];
@@ -67,6 +68,79 @@ export interface TransportProviderMetadata {
   linkable: boolean;
   defaultOrder: number;
   capabilities?: string[] | undefined;
+}
+
+export interface ProviderMethodCatalogState {
+  generatedAt: string;
+  providers: ProviderMethodProviderCatalogState[];
+  totals: {
+    upstreamMethods: number;
+    wired: number;
+    partial: number;
+    missing: number;
+    notApplicable: number;
+    blocked: number;
+  };
+  workItems: ProviderMethodWorkItemSummary[];
+}
+
+export interface ProviderMethodProviderCatalogState {
+  providerId: string;
+  providerLabel: string;
+  upstreamMethodCount: number;
+  wiredCount: number;
+  partialCount: number;
+  missingCount: number;
+  notApplicableCount: number;
+  blockedCount: number;
+  methods: ProviderMethodCatalogEntryState[];
+}
+
+export interface ProviderMethodCatalogEntryState {
+  providerId: string;
+  providerLabel: string;
+  upstreamMethod: string;
+  signature: string;
+  sourceRef: string;
+  category: string;
+  risk: string;
+  platformMethods: string[];
+  coverageStatus: 'WIRED' | 'PARTIAL' | 'MISSING' | 'NOT_APPLICABLE' | 'BLOCKED';
+  coverageReason: string;
+  workItem?: ProviderMethodWorkItemSummary | undefined;
+}
+
+export interface ProviderMethodWorkItemSummary {
+  id: string;
+  whatsAppAccountId: string | null;
+  providerId: string;
+  upstreamMethod: string;
+  platformMethodName: string | null;
+  coverageStatus: 'WIRED' | 'PARTIAL' | 'MISSING' | 'NOT_APPLICABLE' | 'BLOCKED';
+  status: 'APPROVED' | 'IN_PROGRESS' | 'IMPLEMENTED' | 'BLOCKED' | 'DISMISSED';
+  title: string;
+  description: string | null;
+  sourceRef: string | null;
+  signature: string | null;
+  category: string | null;
+  risk: string | null;
+  selectedAt: string;
+  completedAt: string | null;
+  updatedAt: string;
+}
+
+export interface ProviderMethodPolicyState {
+  whatsAppAccountId: string;
+  policies: ProviderMethodPolicyEntry[];
+}
+
+export interface ProviderMethodPolicyEntry {
+  providerId: string;
+  methodName: string;
+  enabled: boolean;
+  preferenceOrder: number | null;
+  fallbackOrder: number | null;
+  config: unknown;
 }
 
 export interface RuntimeContextBot {
@@ -107,11 +181,41 @@ export interface WhatsAppSessionSummary {
   whatsAppAccountId: string | null;
   whatsAppAccountDisplayName: string | null;
   whatsAppAccountWid: string | null;
+  whatsAppAccountPhoneNumber: string | null;
+  whatsAppAccountFormattedPhoneNumber: string | null;
   whatsAppSessionRole: string | null;
   whatsAppSessionDisplayName: string | null;
   whatsAppSessionWid: string | null;
   whatsAppSessionState: string | null;
   whatsAppSessionLastReadyAt: string | null;
+}
+
+export interface WhatsAppProviderLinkSummary {
+  providerId: string;
+  providerLabel: string;
+  status: 'UNLINKED' | 'LINKING' | 'LINKED' | 'MISMATCHED' | 'ERROR';
+  role: string | null;
+  linkedWid: string | null;
+  authStateRef: string | null;
+  lastReadyAt: string | null;
+  lastError: string | null;
+}
+
+export interface WhatsAppAccountSummary {
+  whatsAppAccountId: string;
+  displayName: string | null;
+  phoneNumber: string | null;
+  formattedPhoneNumber: string | null;
+  wid: string | null;
+  createdAt: string;
+  updatedAt: string;
+  phoneNumberVerifiedAt: string | null;
+  lastReadyAt: string | null;
+  providerLinks: WhatsAppProviderLinkSummary[];
+  sessionIds: string[];
+  runtimeBindingId: string | null;
+  envFile: string | null;
+  running: boolean;
 }
 
 export interface AccountRuntimeState {
@@ -120,6 +224,8 @@ export interface AccountRuntimeState {
   runtimeBindingId: string;
   whatsAppAccountDisplayName: string | null;
   whatsAppAccountWid: string | null;
+  whatsAppAccountPhoneNumber: string | null;
+  whatsAppAccountFormattedPhoneNumber: string | null;
   whatsAppSessionRole: string | null;
   whatsAppSessionDisplayName: string | null;
   whatsAppSessionWid: string | null;
@@ -367,6 +473,10 @@ export interface WhatsAppWebStatus {
   url: string | null;
   title: string | null;
   profilePath: string | null;
+  expectedAccountWid?: string | null;
+  expectedAccountPhoneNumber?: string | null;
+  observedWid?: string | null;
+  identityStatus?: 'unknown' | 'matched' | 'mismatched';
   settings: WhatsAppWebSettings;
 }
 

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { WhatsAppSessionState } from '@prisma/client';
+import { WhatsAppProviderLinkStatus, WhatsAppSessionState } from '@prisma/client';
 import {
   baileysAuthHasRegisteredCredentials,
   OperatorConsoleWhatsAppLinkService
@@ -157,6 +157,91 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       intervalMs: 180000
     });
     expect(db.rows.get('session-a')?.logs).toContain('Requested whatsmeow pairing code for ********5678.');
+  });
+
+  it('uses the selected account phone number for pairing codes and rejects mismatches', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({
+      wid: null,
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351222333444'
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a', { whatsAppAccountId: 'account-a' });
+    await expect(service.requestPairingCode('session-a', {
+      whatsAppAccountId: 'account-a',
+      phoneNumber: '+351 999 000 111'
+    })).rejects.toThrow('does not match selected WhatsApp account');
+    await expect(service.requestPairingCode('session-a', {
+      whatsAppAccountId: 'account-a',
+      phoneNumber: '+351 222 333 444'
+    })).resolves.toMatchObject({
+      session: { whatsAppSessionId: 'session-a', active: true }
+    });
+
+    expect(child.send).toHaveBeenCalledTimes(1);
+    expect(child.send).toHaveBeenCalledWith({
+      type: 'requestPairingCode',
+      providerId: 'whatsmeow',
+      phoneNumber: '351222333444',
+      showNotification: true,
+      intervalMs: 180000
+    });
+  });
+
+  it('rejects ready identities that do not match the selected account', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({
+      wid: null,
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351222333444',
+      accountDisplayName: 'Ops Bot'
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      createBotForLinkedSession: vi.fn(async () => ({ runtimeBindingId: 'binding-a' }))
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' });
+    child.emit('message', { type: 'ready', botWid: '351999000111@s.whatsapp.net' });
+    await flushPromises();
+
+    expect(child.send).toHaveBeenCalledWith({ type: 'clearAuth', providerId: 'web' });
+    expect(profiles.createBotForLinkedSession).not.toHaveBeenCalled();
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.FAILED,
+      lastError: expect.stringContaining('does not match selected account')
+    });
+    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+      status: WhatsAppProviderLinkStatus.MISMATCHED,
+      linkedWid: '351999000111@c.us',
+      lastError: expect.stringContaining('expected 351222333444@c.us')
+    });
   });
 
   it('uses the configured socket primary for external pairing code requests', async () => {
@@ -613,13 +698,32 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
   });
 });
 
-function linkDbFixture(options: { wid?: string | null; localAuthPath?: string | undefined } = {}) {
+function linkDbFixture(options: {
+  wid?: string | null;
+  localAuthPath?: string | undefined;
+  whatsAppAccountId?: string | undefined;
+  accountPhoneNumber?: string | undefined;
+  accountWid?: string | null | undefined;
+  accountDisplayName?: string | null | undefined;
+} = {}) {
+  const accounts = new Map<string, ReturnType<typeof accountRow>>();
+  if (options.whatsAppAccountId) {
+    accounts.set(options.whatsAppAccountId, accountRow({
+      id: options.whatsAppAccountId,
+      displayName: options.accountDisplayName,
+      wid: options.accountWid,
+      phoneNumber: options.accountPhoneNumber
+    }));
+  }
+  const providerLinks = new Map<string, Record<string, unknown>>();
   const rows = new Map([
     ['session-a', sessionRow({
       id: 'session-a',
       displayName: 'Session A',
       wid: options.wid === undefined ? '351111111111@c.us' : options.wid,
-      localAuthPath: options.localAuthPath
+      localAuthPath: options.localAuthPath,
+      whatsAppAccountId: options.whatsAppAccountId,
+      account: options.whatsAppAccountId ? accounts.get(options.whatsAppAccountId) : null
     })]
   ]);
   const whatsAppSession = {
@@ -632,6 +736,14 @@ function linkDbFixture(options: { wid?: string | null; localAuthPath?: string | 
       const row = rows.get(where.id);
       if (!row) throw new Error(`Missing session ${where.id}`);
       Object.assign(row, data, { updatedAt: new Date('2026-06-30T00:03:00Z') });
+      const accountData = data as { account?: { connect?: { id: string }; disconnect?: true } };
+      if (accountData.account?.connect?.id) {
+        row.whatsAppAccountId = accountData.account.connect.id;
+        row.account = accounts.get(accountData.account.connect.id) ?? null;
+      } else if (accountData.account?.disconnect) {
+        row.whatsAppAccountId = null;
+        row.account = null;
+      }
       return row;
     }),
     delete: vi.fn(async ({ where }: { where: { id: string } }) => {
@@ -641,7 +753,34 @@ function linkDbFixture(options: { wid?: string | null; localAuthPath?: string | 
       return row;
     })
   };
-  return { rows, whatsAppSession };
+  const whatsAppAccount = {
+    findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string; phoneNumber?: string } }) => {
+      if (where.id) return accounts.get(where.id) ?? null;
+      if (where.wid) return [...accounts.values()].find((account) => account.wid === where.wid) ?? null;
+      if (where.phoneNumber) return [...accounts.values()].find((account) => account.phoneNumber === where.phoneNumber) ?? null;
+      return null;
+    }),
+    update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<ReturnType<typeof accountRow>> }) => {
+      const row = accounts.get(where.id);
+      if (!row) throw new Error(`Missing account ${where.id}`);
+      Object.assign(row, data);
+      return row;
+    })
+  };
+  const whatsAppProviderLink = {
+    upsert: vi.fn(async ({ where, create, update }: {
+      where: { whatsAppAccountId_providerId: { whatsAppAccountId: string; providerId: string } };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }) => {
+      const key = `${where.whatsAppAccountId_providerId.whatsAppAccountId}:${where.whatsAppAccountId_providerId.providerId}`;
+      const existing = providerLinks.get(key);
+      const next = existing ? { ...existing, ...update } : { ...create };
+      providerLinks.set(key, next);
+      return next;
+    })
+  };
+  return { rows, accounts, providerLinks, whatsAppSession, whatsAppAccount, whatsAppProviderLink };
 }
 
 function sessionRow(input: {
@@ -650,11 +789,15 @@ function sessionRow(input: {
   wid?: string | null | undefined;
   state?: WhatsAppSessionState | undefined;
   localAuthPath?: string | undefined;
+  whatsAppAccountId?: string | undefined;
+  account?: ReturnType<typeof accountRow> | null | undefined;
 }) {
   return {
     id: input.id,
     displayName: input.displayName ?? null,
     wid: input.wid ?? null,
+    whatsAppAccountId: input.whatsAppAccountId ?? null,
+    account: input.account ?? null,
     authStrategy: 'local',
     localAuthPath: input.localAuthPath ?? `/app/data/wwebjs_auth/sessions/${input.id}`,
     state: input.state ?? WhatsAppSessionState.READY,
@@ -667,6 +810,20 @@ function sessionRow(input: {
     logs: '',
     createdAt: new Date('2026-06-30T00:00:00Z'),
     updatedAt: new Date('2026-06-30T00:01:00Z')
+  };
+}
+
+function accountRow(input: {
+  id: string;
+  displayName?: string | null | undefined;
+  wid?: string | null | undefined;
+  phoneNumber?: string | null | undefined;
+}) {
+  return {
+    id: input.id,
+    displayName: input.displayName ?? null,
+    wid: input.wid ?? null,
+    phoneNumber: input.phoneNumber ?? null
   };
 }
 

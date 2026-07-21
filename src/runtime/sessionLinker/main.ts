@@ -11,6 +11,9 @@ type ParentMessage = {
   showNotification?: boolean | undefined;
   intervalMs?: number | undefined;
 } | {
+  type: 'clearAuth';
+  providerId?: TransportProviderRuntimeId | undefined;
+} | {
   type: 'stop';
 };
 
@@ -142,6 +145,24 @@ void main().catch((error) => {
 
 async function handleParentMessage(message: ParentMessage): Promise<void> {
   if (message.type === 'stop') {
+    await shutdown(0);
+    return;
+  }
+  if (message.type === 'clearAuth') {
+    const currentTransport = await requireStartedTransport();
+    if (message.providerId && currentTransport.requestProviderUnpair) {
+      const previousWid = await providerWid(message.providerId);
+      await currentTransport.requestProviderUnpair(message.providerId);
+      send({ type: 'unpaired', providerId: message.providerId, previousWid: previousWid ?? message.providerId });
+      await shutdown(0);
+      return;
+    }
+    if (!currentTransport.unpair) {
+      throw new Error('Current transport does not support clearing WhatsApp auth.');
+    }
+    const previousWid = await currentTransport.getCurrentBotWid?.().catch(() => '') ?? '';
+    await currentTransport.unpair();
+    send({ type: 'unpaired', previousWid });
     await shutdown(0);
     return;
   }

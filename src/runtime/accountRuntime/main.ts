@@ -1,6 +1,6 @@
 import { basename, extname } from 'node:path';
 import { z } from 'zod';
-import { Prisma, WhatsAppSessionState } from '@prisma/client';
+import { Prisma, WhatsAppProviderLinkStatus, WhatsAppSessionState } from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../../platform/config/configModel';
 import { logger } from '../../platform/logging/logger';
 import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
@@ -126,6 +126,7 @@ import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '
 import type { PluginCancellationRegistration, PluginCommandContext, PluginServiceRegistrationContext } from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 import { replayTargetChats } from './chatArchiveReplayTargets';
+import { accountIdentityMatchesWid, formattedPhoneNumber, normalizedPlatformWid } from '../../platform/whatsapp/accountService';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
@@ -148,9 +149,11 @@ type RuntimePluginCancellationRegistration = PluginCancellationRegistration & {
 async function main(): Promise<void> {
   assertContainerRuntime('Bot instance runtime', 'docker compose up bot operator-console');
   const config = await loadConfigWithDbOverrides();
+  const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const transport: TransportAdapter = createRuntimeTransport(config, {
     mockBotWid: 'bot@mock',
-    mockGroups: [{ chatId: 'dev-group@g.us', displayName: 'Dev Group' }]
+    mockGroups: [{ chatId: 'dev-group@g.us', displayName: 'Dev Group' }],
+    methodPolicy: await runtimeConfig.providerMethodPolicy()
   });
 
   const pluginMediaStore = new LocalPluginMediaStore({
@@ -163,7 +166,6 @@ async function main(): Promise<void> {
   logger.info(startupRecovery, 'Startup job recovery completed');
   const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID);
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
-  const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
     runtimeBindingId: config.RUNTIME_BINDING_ID
@@ -657,7 +659,7 @@ async function main(): Promise<void> {
   };
 
   const handleTransportReady = async (botWid: string, source: string): Promise<void> => {
-    const normalizedBotWid = botWid.trim();
+    const normalizedBotWid = await verifyRuntimeAccountIdentity(botWid, source);
     if (!normalizedBotWid) {
       return;
     }
@@ -675,6 +677,123 @@ async function main(): Promise<void> {
     startCapabilityRefreshTimer();
     startParticipantRefreshTimer();
     logger.info({ botWid: normalizedBotWid, source, readyHooks: runReadyHooks }, 'WhatsApp runtime ready');
+  };
+
+  const verifyRuntimeAccountIdentity = async (botWid: string, source: string): Promise<string> => {
+    const normalizedBotWid = normalizedPlatformWid(botWid) ?? botWid.trim();
+    if (!normalizedBotWid || isMockWid(normalizedBotWid)) {
+      return normalizedBotWid;
+    }
+    const account = await prisma.whatsAppAccount.findUnique({
+      where: { id: config.WHATSAPP_ACCOUNT_ID },
+      select: {
+        id: true,
+        wid: true,
+        phoneNumber: true,
+        displayName: true
+      }
+    });
+    if (!account) {
+      return normalizedBotWid;
+    }
+    const match = accountIdentityMatchesWid(account, normalizedBotWid);
+    const providerId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
+    if (!match.ok) {
+      const message = `Runtime linked as ${match.actual}, but account ${account.displayName ?? formattedPhoneNumber(account.phoneNumber) ?? account.id} expects ${match.expected}. Clearing local auth and refusing to start.`;
+      runtimeStatus.whatsappReady = false;
+      runtimeStatus.state = 'failed';
+      runtimeStatus.lastError = message;
+      runtimeStatus.botWid = match.actual;
+      await Promise.all([
+        prisma.whatsAppSession.update({
+          where: { id: config.WHATSAPP_SESSION_ID },
+          data: {
+            state: WhatsAppSessionState.FAILED,
+            wid: match.actual,
+            lastError: message,
+            disconnectedAt: new Date()
+          }
+        }).catch(() => undefined),
+        prisma.whatsAppProviderLink.upsert({
+          where: {
+            whatsAppAccountId_providerId: {
+              whatsAppAccountId: account.id,
+              providerId
+            }
+          },
+          create: {
+            whatsAppAccountId: account.id,
+            whatsAppSessionId: config.WHATSAPP_SESSION_ID,
+            providerId,
+            role: 'primary',
+            status: WhatsAppProviderLinkStatus.MISMATCHED,
+            linkedWid: match.actual,
+            lastError: message
+          },
+          update: {
+            whatsAppSessionId: config.WHATSAPP_SESSION_ID,
+            role: 'primary',
+            status: WhatsAppProviderLinkStatus.MISMATCHED,
+            linkedWid: match.actual,
+            lastError: message
+          }
+        }).catch(() => undefined)
+      ]);
+      await transport.unpair?.().catch((error) => {
+        logger.warn({ error, providerId, source }, 'Unable to unpair mismatched WhatsApp runtime identity');
+      });
+      await transport.stop().catch((error) => {
+        logger.warn({ error, providerId, source }, 'Unable to stop mismatched WhatsApp runtime');
+      });
+      throw new Error(message);
+    }
+    const now = new Date();
+    await Promise.all([
+      prisma.whatsAppAccount.update({
+        where: { id: account.id },
+        data: {
+          wid: match.normalizedWid,
+          ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {}),
+          lastReadyAt: now
+        }
+      }).catch(() => undefined),
+      prisma.whatsAppSession.update({
+        where: { id: config.WHATSAPP_SESSION_ID },
+        data: {
+          whatsAppAccountId: account.id,
+          wid: match.normalizedWid,
+          state: WhatsAppSessionState.READY,
+          readyAt: now,
+          lastError: null
+        }
+      }).catch(() => undefined),
+      prisma.whatsAppProviderLink.upsert({
+        where: {
+          whatsAppAccountId_providerId: {
+            whatsAppAccountId: account.id,
+            providerId
+          }
+        },
+        create: {
+          whatsAppAccountId: account.id,
+          whatsAppSessionId: config.WHATSAPP_SESSION_ID,
+          providerId,
+          role: 'primary',
+          status: WhatsAppProviderLinkStatus.LINKED,
+          linkedWid: match.normalizedWid,
+          lastReadyAt: now
+        },
+        update: {
+          whatsAppSessionId: config.WHATSAPP_SESSION_ID,
+          role: 'primary',
+          status: WhatsAppProviderLinkStatus.LINKED,
+          linkedWid: match.normalizedWid,
+          lastReadyAt: now,
+          lastError: null
+        }
+      }).catch(() => undefined)
+    ]);
+    return match.normalizedWid;
   };
 
   const refreshPrimaryTransportProviderFromDb = async (reason: string): Promise<Partial<RuntimeStatus>> => {
@@ -3270,6 +3389,10 @@ async function scheduleCommunityMemberTagReconciliation(
 
 function uniqueNonEmptyStrings(values: Array<string | undefined>): string[] {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
+}
+
+function isMockWid(wid: string): boolean {
+  return wid === 'bot@mock' || wid.endsWith('@mock');
 }
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {

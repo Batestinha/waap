@@ -8,6 +8,7 @@ import { ScopesPage } from '../pages/groups/ScopesPage';
 import { HomePage } from '../pages/home/HomePage';
 import { ObservabilityPage } from '../pages/observability/ObservabilityPage';
 import { PluginsPage } from '../pages/plugins/PluginsPage';
+import { ProvidersPage } from '../pages/platform/ProvidersPage';
 import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
 import { LanguagePage } from '../pages/runtime/LanguagePage';
@@ -28,6 +29,7 @@ const PAGE_RENDERERS = {
   workbench: (props) => <WorkbenchPage {...props} />,
   remoteAccess: (props) => <RemoteAccessPage {...props} />,
   whatsAppAccountsRuntimes: (props) => <WhatsAppAccountsPage {...props} />,
+  providers: (props) => <ProvidersPage {...props} />,
   containerRuntime: (props) => <ContainerRuntimePage {...props} />,
   groups: (props) => <GroupsPage {...props} />,
   scopes: (props) => <ScopesPage {...props} />,

@@ -7,6 +7,14 @@ export interface WhatsAppAccountRef {
   id: string;
   wid: string | null;
   displayName: string | null;
+  phoneNumber?: string | null | undefined;
+}
+
+export interface WhatsAppAccountIdentity {
+  id: string;
+  wid: string | null;
+  phoneNumber: string | null;
+  displayName: string | null;
 }
 
 export async function ensureWhatsAppAccountForWid(
@@ -22,15 +30,130 @@ export async function ensureWhatsAppAccountForWid(
   if (!accounts?.upsert) {
     return null;
   }
-  return accounts.upsert({
-    where: { wid: cleanWid },
-    create: {
+  const phoneNumber = phoneNumberFromWid(cleanWid);
+  if (!accounts.findFirst || !accounts.update || !accounts.create) {
+    return accounts.upsert({
+      where: { wid: cleanWid },
+      create: {
+        wid: cleanWid,
+        ...(phoneNumber ? { phoneNumber } : {}),
+        displayName: displayName?.trim() || formattedPhoneNumber(phoneNumber) || cleanWid
+      },
+      update: {
+        ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
+        ...(phoneNumber ? { phoneNumber, phoneNumberVerifiedAt: new Date() } : {}),
+        lastReadyAt: new Date()
+      },
+      select: { id: true, wid: true, displayName: true, phoneNumber: true }
+    });
+  }
+  const existing = await accounts.findFirst({
+    where: {
+      OR: [
+        { wid: cleanWid },
+        ...(phoneNumber ? [{ phoneNumber }] : [])
+      ]
+    },
+    select: { id: true }
+  });
+  const update = {
+    wid: cleanWid,
+    ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
+    ...(phoneNumber ? { phoneNumber, phoneNumberVerifiedAt: new Date() } : {}),
+    lastReadyAt: new Date()
+  };
+  if (existing) {
+    return accounts.update({
+      where: { id: existing.id },
+      data: update,
+      select: { id: true, wid: true, displayName: true, phoneNumber: true }
+    });
+  }
+  return accounts.create({
+    data: {
       wid: cleanWid,
-      displayName: displayName?.trim() || cleanWid
+      ...(phoneNumber ? { phoneNumber, phoneNumberVerifiedAt: new Date() } : {}),
+      displayName: displayName?.trim() || formattedPhoneNumber(phoneNumber) || cleanWid,
+      lastReadyAt: new Date()
+    },
+    select: { id: true, wid: true, displayName: true, phoneNumber: true }
+  });
+}
+
+export async function ensureWhatsAppAccountForPhone(
+  db: PrismaClient,
+  rawPhoneNumber: string,
+  displayName?: string | null | undefined
+): Promise<WhatsAppAccountIdentity> {
+  const phoneNumber = normalizePhoneNumber(rawPhoneNumber);
+  if (!phoneNumber) {
+    throw new Error('WhatsApp account phone number is required.');
+  }
+  const accounts = (db as PrismaClient & { whatsAppAccount?: WhatsAppAccountModel }).whatsAppAccount;
+  if (!accounts?.upsert) {
+    throw new Error('WhatsApp account storage is unavailable.');
+  }
+  return accounts.upsert({
+    where: { phoneNumber },
+    create: {
+      phoneNumber,
+      displayName: displayName?.trim() || formattedPhoneNumber(phoneNumber)
     },
     update: displayName?.trim() ? { displayName: displayName.trim() } : {},
-    select: { id: true, wid: true, displayName: true }
+    select: { id: true, wid: true, phoneNumber: true, displayName: true }
   });
+}
+
+export function normalizePhoneNumber(rawPhoneNumber: unknown): string | null {
+  const phoneNumber = String(rawPhoneNumber ?? '').replace(/\D/g, '');
+  return phoneNumber || null;
+}
+
+export function formattedPhoneNumber(phoneNumber: string | null | undefined): string | null {
+  return phoneNumber ? `+${phoneNumber}` : null;
+}
+
+export function phoneNumberFromWid(wid: string | null | undefined): string | null {
+  const trimmed = wid?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const phone = /^(\d+)(?::\d+)?@(?:c\.us|s\.whatsapp\.net)$/i.exec(trimmed);
+  return phone?.[1] ?? null;
+}
+
+export function platformWidFromPhoneNumber(rawPhoneNumber: unknown): string | null {
+  const phoneNumber = normalizePhoneNumber(rawPhoneNumber);
+  return phoneNumber ? `${phoneNumber}@c.us` : null;
+}
+
+export function normalizedPlatformWid(wid: string | null | undefined): string | null {
+  const trimmed = wid?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const phoneNumber = phoneNumberFromWid(trimmed);
+  return phoneNumber ? `${phoneNumber}@c.us` : trimmed;
+}
+
+export function accountIdentityMatchesWid(
+  account: Pick<WhatsAppAccountIdentity, 'wid' | 'phoneNumber'>,
+  actualWid: string
+): { ok: true; normalizedWid: string; phoneNumber: string | null } | { ok: false; expected: string; actual: string } {
+  const normalizedWid = normalizedPlatformWid(actualWid) ?? actualWid.trim();
+  const actualPhone = phoneNumberFromWid(normalizedWid);
+  if (account.wid) {
+    const expected = normalizedPlatformWid(account.wid) ?? account.wid;
+    if (expected !== normalizedWid) {
+      return { ok: false, expected, actual: normalizedWid };
+    }
+  }
+  if (account.phoneNumber) {
+    if (!actualPhone || actualPhone !== account.phoneNumber) {
+      return { ok: false, expected: platformWidFromPhoneNumber(account.phoneNumber) ?? account.phoneNumber, actual: normalizedWid };
+    }
+  }
+  return { ok: true, normalizedWid, phoneNumber: actualPhone };
 }
 
 export async function attachWhatsAppSessionToAccount(

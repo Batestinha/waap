@@ -84,6 +84,7 @@ import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { validatePluginManifest } from '../pluginRuntime/manifest';
 import type { TransportAdapter } from '../transport/transportTypes';
+import { OperatorConsoleProviderMethodService } from './providerMethodService';
 import {
   NATIVE_CONTROL_CATALOG,
   nativeControlById,
@@ -533,6 +534,7 @@ export class OperatorConsoleOperationsService {
   private readonly chatArchiveAccess: ChatArchiveAccessService;
   private readonly chatArchiveExporter: ChatArchiveExportService;
   private readonly runtimeConfig: RuntimeConfigService;
+  private readonly providerMethods: OperatorConsoleProviderMethodService;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -560,6 +562,36 @@ export class OperatorConsoleOperationsService {
     this.chatArchiveAccess = new ChatArchiveAccessService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.chatArchiveExporter = new ChatArchiveExportService(this.chatArchive, this.chatArchiveAccess);
     this.runtimeConfig = new RuntimeConfigService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+    this.providerMethods = new OperatorConsoleProviderMethodService(db, repoRoot);
+  }
+
+  async providerMethodCatalog(): Promise<unknown> {
+    return this.providerMethods.catalog();
+  }
+
+  async createProviderMethodWorkItem(body: unknown): Promise<unknown> {
+    const result = await this.providerMethods.createWorkItem(body);
+    await this.auditOperatorConsoleSystemAction('operator_console.providers.method_work_item.approved', {
+      providerId: result.workItem.providerId,
+      upstreamMethod: result.workItem.upstreamMethod,
+      workItemId: result.workItem.id,
+      whatsAppAccountId: result.workItem.whatsAppAccountId
+    });
+    return result;
+  }
+
+  async providerMethodPolicy(whatsAppAccountId: string): Promise<unknown> {
+    return this.providerMethods.policy(whatsAppAccountId);
+  }
+
+  async saveProviderMethodPolicy(whatsAppAccountId: string, body: unknown): Promise<unknown> {
+    const result = await this.providerMethods.savePolicy(whatsAppAccountId, body);
+    await this.auditOperatorConsoleSystemAction('operator_console.providers.method_policy.saved', {
+      whatsAppAccountId,
+      providerId: isRecord(body) ? body.providerId : undefined,
+      methodName: isRecord(body) ? body.methodName : undefined
+    });
+    return result;
   }
 
   async databaseStatus(): Promise<OperatorConsoleDatabaseStatus> {

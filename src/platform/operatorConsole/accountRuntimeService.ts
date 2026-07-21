@@ -1,11 +1,12 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
-import { ConfigRestartRequirement, type Prisma, type PrismaClient } from '@prisma/client';
+import { ConfigRestartRequirement, WhatsAppSessionState, type Prisma, type PrismaClient } from '@prisma/client';
 import type {
   AccountRuntimeMetadata,
   AccountRuntimeSettings,
   AccountRuntimeState,
+  WhatsAppAccountSummary,
   WhatsAppSessionSummary,
   BotRuntimeState,
   BotRuntimeConnectionStatus,
@@ -59,7 +60,12 @@ import {
 import { ensureLocalAuthPathWritable } from './localAuthPermissions';
 import { setOperatorConsoleBootServiceEnabled } from './bootService';
 import { BotSettingsService, OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY } from '../settings';
-import { ensureWhatsAppAccountForWid } from '../whatsapp/accountService';
+import {
+  ensureWhatsAppAccountForPhone,
+  ensureWhatsAppAccountForWid,
+  formattedPhoneNumber,
+  normalizePhoneNumber
+} from '../whatsapp/accountService';
 import {
   BUILTIN_TRANSPORT_PROVIDERS,
   DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID,
@@ -135,11 +141,13 @@ export class OperatorConsoleAccountRuntimeService {
   async launcherState(): Promise<LauncherState> {
     const runtimes = await Promise.all(this.listEnvFiles().map((envFile) => this.runtimeState(envFile)));
     const sessions = await this.sessionSummaries(runtimes);
+    const accounts = await this.accountSummaries(runtimes);
     const selected = selectedBotEnvFile(process.env);
     const selectedRuntime = runtimes.find((instance) => instance.envFile === selected) ?? runtimes[0];
     return {
       selectedEnvFile: selectedRuntime?.envFile ?? DEFAULT_BOT_ENV_FILE,
       ...(selectedRuntime ? { selectedRuntime } : {}),
+      accounts,
       runtimes,
       sessions,
       transportProviders: BUILTIN_TRANSPORT_PROVIDERS.map((provider) => ({
@@ -157,6 +165,56 @@ export class OperatorConsoleAccountRuntimeService {
     };
   }
 
+  async createWhatsAppAccount(rawInput: unknown): Promise<LauncherState> {
+    const body = isRecord(rawInput) ? rawInput : {};
+    const phoneNumber = normalizePhoneNumber(body.phoneNumber);
+    if (!phoneNumber) {
+      throw new Error('Phone number is required.');
+    }
+    const displayName = optionalDisplayName(body.displayName) ?? formattedPhoneNumber(phoneNumber) ?? phoneNumber;
+    const account = await ensureWhatsAppAccountForPhone(this.db, phoneNumber, displayName);
+    await this.ensureDefaultSessionForAccount(account.id, phoneNumber, displayName);
+    this.appendLauncherLog(`[operator-console] Saved WhatsApp account ${formattedPhoneNumber(phoneNumber) ?? phoneNumber}.`);
+    return this.launcherState();
+  }
+
+  async deleteWhatsAppAccount(whatsAppAccountId: string, rawInput: unknown): Promise<{ whatsAppAccountId: string; deleted: true; deletedEnvFiles: string[] }> {
+    const input = isRecord(rawInput) ? rawInput : {};
+    if (input.confirm !== true) {
+      throw new Error('Confirm is required to delete a WhatsApp account.');
+    }
+    const account = await this.db.whatsAppAccount.findUnique({
+      where: { id: whatsAppAccountId },
+      include: {
+        runtimeBinding: true,
+        sessions: { select: { id: true } }
+      }
+    });
+    if (!account) {
+      throw Object.assign(new Error(`Unknown WhatsApp account ${whatsAppAccountId}.`), { statusCode: 404 });
+    }
+    const deletedEnvFiles: string[] = [];
+    if (account.runtimeBinding?.envFile) {
+      const state = await this.runtimeState(account.runtimeBinding.envFile);
+      if (state.bot.running || this.managed.get(state.envFile)?.process) {
+        if (input.stopRunningRuntime !== true) {
+          throw new Error('Stop the bot before deleting this WhatsApp account.');
+        }
+        await this.stopBot(state.envFile);
+        await this.waitForRuntimeStopped(state.envFile, state.runtimeBindingId);
+      }
+      if (state.envFile !== DEFAULT_BOT_ENV_FILE) {
+        await this.deleteRuntime(state.envFile);
+        deletedEnvFiles.push(state.envFile);
+      } else {
+        await this.detachDefaultRuntimeFromSession(state);
+      }
+    }
+    await this.db.whatsAppAccount.delete({ where: { id: whatsAppAccountId } });
+    this.appendLauncherLog(`[operator-console] Deleted WhatsApp account ${account.displayName ?? account.phoneNumber ?? account.wid ?? whatsAppAccountId}.`);
+    return { whatsAppAccountId, deleted: true, deletedEnvFiles };
+  }
+
   async runtimeContext(): Promise<RuntimeContextState> {
     const runtimes = await Promise.all(this.listEnvFiles().map((envFile) => this.runtimeState(envFile)));
     const bots = runtimes.map((runtime) => ({
@@ -164,6 +222,8 @@ export class OperatorConsoleAccountRuntimeService {
       label: runtime.runtimeBindingDisplayName?.trim()
         || runtime.whatsAppSessionDisplayName?.trim()
         || runtime.whatsAppAccountDisplayName?.trim()
+        || runtime.whatsAppAccountFormattedPhoneNumber?.trim()
+        || runtime.whatsAppAccountWid?.trim()
         || runtime.runtimeBindingId,
       envFile: runtime.envFile,
       whatsAppSessionId: runtime.whatsAppSessionId,
@@ -550,6 +610,36 @@ export class OperatorConsoleAccountRuntimeService {
       update: whatsAppSessionDisplayName !== undefined ? { displayName: whatsAppSessionDisplayName ?? null } : {}
     });
     this.appendLauncherLog(`[operator-console] Created WhatsApp session ${whatsAppSessionId}.`);
+  }
+
+  private async ensureDefaultSessionForAccount(whatsAppAccountId: string, phoneNumber: string, displayName: string): Promise<string> {
+    const existing = await this.db.whatsAppSession.findFirst({
+      where: { whatsAppAccountId },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' }
+    });
+    if (existing) {
+      return existing.id;
+    }
+    const baseId = `wa-${safeFileComponent(phoneNumber || whatsAppAccountId).toLowerCase()}`;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const id = attempt === 0 ? baseId : `${baseId}-${attempt + 1}`;
+      const collision = await this.db.whatsAppSession.findUnique({ where: { id }, select: { id: true } });
+      if (collision) {
+        continue;
+      }
+      await this.db.whatsAppSession.create({
+        data: {
+          id,
+          whatsAppAccountId,
+          displayName,
+          localAuthPath: whatsappSessionLocalAuthPath(id),
+          state: WhatsAppSessionState.UNLINKED
+        }
+      });
+      return id;
+    }
+    throw new Error(`Unable to allocate a WhatsApp session for account ${whatsAppAccountId}.`);
   }
 
   async restoreMissingRuntimeBindingEnvFiles(): Promise<number> {
@@ -1511,6 +1601,61 @@ export class OperatorConsoleAccountRuntimeService {
     return sharedEnv;
   }
 
+  private async accountSummaries(runtimes: AccountRuntimeState[]): Promise<WhatsAppAccountSummary[]> {
+    const runtimeByAccountId = new Map(runtimes.map((runtime) => [runtime.whatsAppAccountId, runtime]));
+    const rows = await this.db.whatsAppAccount.findMany({
+      include: {
+        sessions: {
+          select: { id: true },
+          orderBy: { id: 'asc' }
+        },
+        providerLinks: {
+          orderBy: [{ status: 'asc' }, { providerId: 'asc' }]
+        },
+        runtimeBinding: {
+          select: {
+            id: true,
+            envFile: true
+          }
+        }
+      },
+      orderBy: [
+        { displayName: 'asc' },
+        { phoneNumber: 'asc' },
+        { wid: 'asc' },
+        { id: 'asc' }
+      ]
+    });
+    return rows.map((row) => {
+      const runtime = runtimeByAccountId.get(row.id);
+      return {
+        whatsAppAccountId: row.id,
+        displayName: row.displayName,
+        phoneNumber: row.phoneNumber,
+        formattedPhoneNumber: formattedPhoneNumber(row.phoneNumber),
+        wid: row.wid,
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+        phoneNumberVerifiedAt: dateString(row.phoneNumberVerifiedAt),
+        lastReadyAt: dateString(row.lastReadyAt),
+        providerLinks: row.providerLinks.map((link) => ({
+          providerId: link.providerId,
+          providerLabel: BUILTIN_TRANSPORT_PROVIDERS.find((provider) => provider.id === link.providerId)?.label ?? link.providerId,
+          status: link.status,
+          role: link.role,
+          linkedWid: link.linkedWid,
+          authStateRef: link.authStateRef,
+          lastReadyAt: dateString(link.lastReadyAt),
+          lastError: link.lastError
+        })),
+        sessionIds: row.sessions.map((session) => session.id),
+        runtimeBindingId: row.runtimeBinding?.id ?? null,
+        envFile: row.runtimeBinding?.envFile ?? null,
+        running: runtime?.bot.running === true
+      };
+    });
+  }
+
   private async sessionSummaries(runtimes: AccountRuntimeState[]): Promise<WhatsAppSessionSummary[]> {
     const sessionMap = new Map<string, WhatsAppSessionSummary>();
     const rows = await this.db.whatsAppSession.findMany({
@@ -1525,7 +1670,8 @@ export class OperatorConsoleAccountRuntimeService {
           select: {
             id: true,
             displayName: true,
-            wid: true
+            wid: true,
+            phoneNumber: true
           }
         }
       },
@@ -1538,6 +1684,8 @@ export class OperatorConsoleAccountRuntimeService {
         whatsAppAccountId: row.account?.id ?? runtime?.whatsAppAccountId ?? null,
         whatsAppAccountDisplayName: row.account?.displayName ?? runtime?.whatsAppAccountDisplayName ?? null,
         whatsAppAccountWid: row.account?.wid ?? runtime?.whatsAppAccountWid ?? null,
+        whatsAppAccountPhoneNumber: row.account?.phoneNumber ?? runtime?.whatsAppAccountPhoneNumber ?? null,
+        whatsAppAccountFormattedPhoneNumber: formattedPhoneNumber(row.account?.phoneNumber ?? runtime?.whatsAppAccountPhoneNumber ?? null),
         whatsAppSessionRole: row.role ?? runtime?.whatsAppSessionRole ?? null,
         whatsAppSessionDisplayName: row.displayName ?? runtime?.whatsAppSessionDisplayName ?? null,
         whatsAppSessionWid: row.wid ?? runtime?.whatsAppSessionWid ?? null,
@@ -1554,6 +1702,8 @@ export class OperatorConsoleAccountRuntimeService {
     whatsAppAccountId: string;
     whatsAppAccountDisplayName: string | null;
     whatsAppAccountWid: string | null;
+    whatsAppAccountPhoneNumber: string | null;
+    whatsAppAccountFormattedPhoneNumber: string | null;
     whatsAppSessionRole: string | null;
     whatsAppSessionDisplayName: string | null;
     whatsAppSessionWid: string | null;
@@ -1574,7 +1724,8 @@ export class OperatorConsoleAccountRuntimeService {
             select: {
               id: true,
               displayName: true,
-              wid: true
+              wid: true,
+              phoneNumber: true
             }
           }
         }
@@ -1583,14 +1734,17 @@ export class OperatorConsoleAccountRuntimeService {
         where: { id: runtimeBindingId },
         select: {
           displayName: true,
-          account: { select: { displayName: true, wid: true } }
+          account: { select: { displayName: true, wid: true, phoneNumber: true } }
         }
       })
     ]);
+    const phoneNumber = session?.account?.phoneNumber ?? runtimeBinding?.account.phoneNumber ?? null;
     return {
       whatsAppAccountId: session?.account?.id ?? whatsAppAccountId,
       whatsAppAccountDisplayName: session?.account?.displayName ?? runtimeBinding?.account.displayName ?? null,
       whatsAppAccountWid: session?.account?.wid ?? runtimeBinding?.account.wid ?? null,
+      whatsAppAccountPhoneNumber: phoneNumber,
+      whatsAppAccountFormattedPhoneNumber: formattedPhoneNumber(phoneNumber),
       whatsAppSessionRole: session?.role ?? null,
       whatsAppSessionDisplayName: session?.displayName ?? null,
       whatsAppSessionWid: session?.wid ?? null,

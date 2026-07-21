@@ -2,13 +2,19 @@ import { randomBytes } from 'node:crypto';
 import { type ChildProcess, fork } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { Prisma, type PrismaClient, WhatsAppSessionState } from '@prisma/client';
+import { Prisma, type PrismaClient, WhatsAppProviderLinkStatus, WhatsAppSessionState } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { safeFileComponent, whatsappSessionBaileysAuthPath, whatsappSessionLocalAuthPath } from './envFile';
 import type { OperatorConsoleConfig } from './types';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { ensureLocalAuthPathWritable, runtimeUserChildEnvironment, runtimeUserChildOptions } from './localAuthPermissions';
-import { ensureWhatsAppAccountForWid } from '../whatsapp/accountService';
+import {
+  accountIdentityMatchesWid,
+  ensureWhatsAppAccountForWid,
+  formattedPhoneNumber,
+  normalizePhoneNumber,
+  normalizedPlatformWid
+} from '../whatsapp/accountService';
 import type { TransportProviderRuntimeId } from '../transport/transportTypes';
 import {
   BUILTIN_TRANSPORT_PROVIDERS,
@@ -64,6 +70,7 @@ interface ManagedSessionLink {
   sessionId: string;
   child: ChildProcess;
   mode: 'link' | 'unlink';
+  whatsAppAccountId?: string | undefined;
   providerId?: TransportProviderRuntimeId | undefined;
   primaryProviderId: PrimaryTransportProviderId;
   stopping: boolean;
@@ -80,12 +87,21 @@ interface PairingCodeInput {
   phoneNumber: string;
   showNotification: boolean;
   stopRunningRuntime?: boolean | undefined;
+  whatsAppAccountId?: string | undefined;
 }
 
 interface StartLinkSessionInput {
   providerId?: TransportProviderRuntimeId | undefined;
   primaryProviderId: PrimaryTransportProviderId;
   stopRunningRuntime?: boolean | undefined;
+  whatsAppAccountId?: string | undefined;
+}
+
+interface LinkTargetAccount {
+  id: string;
+  displayName: string | null;
+  wid: string | null;
+  phoneNumber: string | null;
 }
 
 export class OperatorConsoleWhatsAppLinkService {
@@ -136,6 +152,7 @@ export class OperatorConsoleWhatsAppLinkService {
       await this.startLinkSession(sessionId, {
         providerId: input.providerId,
         primaryProviderId: input.primaryProviderId,
+        ...(input.whatsAppAccountId ? { whatsAppAccountId: input.whatsAppAccountId } : {}),
         ...(input.stopRunningRuntime ? { stopRunningRuntime: true } : {})
       });
       managed = this.requireManaged(sessionId);
@@ -143,14 +160,20 @@ export class OperatorConsoleWhatsAppLinkService {
     if (managed.mode !== 'link') {
       throw new Error('This WhatsApp session is currently unlinking. Wait for unlinking to finish before requesting a pairing code.');
     }
+    const account = await this.targetAccountForSession(sessionId, input.whatsAppAccountId);
+    const accountPhoneNumber = account?.phoneNumber ?? null;
+    if (accountPhoneNumber && input.phoneNumber !== accountPhoneNumber) {
+      throw new Error(`Pairing-code phone ${redactedPhone(input.phoneNumber)} does not match selected WhatsApp account ${redactedPhone(accountPhoneNumber)}.`);
+    }
+    const phoneNumber = accountPhoneNumber ?? input.phoneNumber;
     managed.child.send?.({
       type: 'requestPairingCode',
       providerId: input.providerId,
-      phoneNumber: input.phoneNumber,
+      phoneNumber,
       showNotification: input.showNotification,
       intervalMs: PAIRING_CODE_INTERVAL_MS
     });
-    await this.appendLog(managed.sessionId, `Requested ${input.providerId} pairing code for ${redactedPhone(input.phoneNumber)}.`);
+    await this.appendLog(managed.sessionId, `Requested ${input.providerId} pairing code for ${redactedPhone(phoneNumber)}.`);
     return this.sessionState(sessionId);
   }
 
@@ -178,7 +201,7 @@ export class OperatorConsoleWhatsAppLinkService {
     }
     const session = await this.db.whatsAppSession.findUnique({
       where: { id: sessionId },
-      select: { id: true, wid: true }
+      select: { id: true, wid: true, whatsAppAccountId: true }
     });
     if (!session) {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
@@ -216,7 +239,7 @@ export class OperatorConsoleWhatsAppLinkService {
     }
     const session = await this.db.whatsAppSession.findUnique({
       where: { id: sessionId },
-      select: { id: true, wid: true }
+      select: { id: true, wid: true, whatsAppAccountId: true }
     });
     if (!session) {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
@@ -261,7 +284,7 @@ export class OperatorConsoleWhatsAppLinkService {
     const input = normalizeProviderUnlinkInput(rawInput);
     const session = await this.db.whatsAppSession.findUnique({
       where: { id: sessionId },
-      select: { id: true, wid: true }
+      select: { id: true, wid: true, whatsAppAccountId: true }
     });
     if (!session) {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
@@ -288,6 +311,7 @@ export class OperatorConsoleWhatsAppLinkService {
       sessionId,
       child,
       mode: 'unlink',
+      ...(session.whatsAppAccountId ? { whatsAppAccountId: session.whatsAppAccountId } : {}),
       providerId: input.providerId,
       primaryProviderId: input.primaryProviderId,
       stopping: false
@@ -331,6 +355,7 @@ export class OperatorConsoleWhatsAppLinkService {
     const input = normalizeStartLinkSessionInput(rawInput);
     const providerId = input.providerId ?? input.primaryProviderId;
     const featureProvider = providerId !== input.primaryProviderId;
+    const account = await this.targetAccountForSession(sessionId, input.whatsAppAccountId);
     const stoppedRuntimes = await this.stopSessionRuntimes(
       sessionId,
       { ...(input.stopRunningRuntime ? { stopRunningRuntime: true } : {}) },
@@ -349,10 +374,15 @@ export class OperatorConsoleWhatsAppLinkService {
       sessionId,
       child,
       mode: 'link',
+      ...(account?.id ? { whatsAppAccountId: account.id } : {}),
       providerId,
       primaryProviderId: input.primaryProviderId,
       stopping: false
     };
+    await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.LINKING, {
+      linkedWid: session.wid ?? account?.wid ?? null,
+      lastError: null
+    });
     this.registerChild(managed);
     await this.appendLog(sessionId, `Started WhatsApp linker for ${sessionId}.`);
     return {
@@ -508,21 +538,70 @@ export class OperatorConsoleWhatsAppLinkService {
         {
           const session = await this.db.whatsAppSession.findUnique({
             where: { id: managed.sessionId },
-            select: { wid: true, displayName: true }
+            select: {
+              whatsAppAccountId: true,
+              wid: true,
+              displayName: true,
+              account: {
+                select: {
+                  id: true,
+                  wid: true,
+                  phoneNumber: true,
+                  displayName: true
+                }
+              }
+            }
           });
-          if (session?.wid && session.wid !== message.botWid && !isMockWid(session.wid)) {
-            await this.failSession(managed, `WhatsApp session is bound to ${session.wid}, but current WhatsApp session is ${message.botWid}. Refusing to link.`);
+          const normalizedBotWid = normalizedPlatformWid(message.botWid) ?? message.botWid;
+          const accountId = session?.account?.id ?? session?.whatsAppAccountId ?? managed.whatsAppAccountId;
+          const account = session?.account ?? (accountId
+            ? await this.db.whatsAppAccount.findUnique({
+              where: { id: accountId },
+              select: { id: true, wid: true, phoneNumber: true, displayName: true }
+            })
+            : null);
+          if (account) {
+            const match = accountIdentityMatchesWid(account, normalizedBotWid);
+            if (!match.ok) {
+              await this.rejectMismatchedReady(managed, account, match.expected, match.actual);
+              return;
+            }
+            const now = new Date();
+            await this.db.whatsAppAccount.update({
+              where: { id: account.id },
+              data: {
+                wid: match.normalizedWid,
+                ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {}),
+                lastReadyAt: now
+              }
+            });
+            await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.LINKED, {
+              linkedWid: match.normalizedWid,
+              lastReadyAt: now,
+              lastError: null
+            });
+            await this.setState(managed.sessionId, WhatsAppSessionState.READY, {
+              wid: match.normalizedWid,
+              whatsAppAccountId: account.id,
+              readyAt: now,
+              lastError: null,
+              clearQr: true,
+              clearPairingCode: true
+            });
+          } else if (session?.wid && session.wid !== normalizedBotWid && !isMockWid(session.wid)) {
+            await this.failSession(managed, `WhatsApp session is bound to ${session.wid}, but current WhatsApp session is ${normalizedBotWid}. Refusing to link.`);
             return;
+          } else {
+            const account = await ensureWhatsAppAccountForWid(this.db, normalizedBotWid, session?.displayName);
+            await this.setState(managed.sessionId, WhatsAppSessionState.READY, {
+              wid: normalizedBotWid,
+              whatsAppAccountId: account?.id ?? undefined,
+              readyAt: new Date(),
+              lastError: null,
+              clearQr: true,
+              clearPairingCode: true
+            });
           }
-          const account = await ensureWhatsAppAccountForWid(this.db, message.botWid, session?.displayName);
-          await this.setState(managed.sessionId, WhatsAppSessionState.READY, {
-            wid: message.botWid,
-            whatsAppAccountId: account?.id ?? undefined,
-            readyAt: new Date(),
-            lastError: null,
-            clearQr: true,
-            clearPairingCode: true
-          });
         }
         await this.appendLog(managed.sessionId, `WhatsApp session linked as ${message.botWid}.`);
         try {
@@ -535,10 +614,18 @@ export class OperatorConsoleWhatsAppLinkService {
         }
         return;
       case 'unpaired':
+        if (managed.stopping) {
+          await this.appendLog(managed.sessionId, `Cleared local auth after rejected link from ${message.previousWid}.`);
+          return;
+        }
         if (message.providerId && message.providerId !== managed.primaryProviderId) {
           const session = await this.db.whatsAppSession.findUnique({
             where: { id: managed.sessionId },
             select: { wid: true }
+          });
+          await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.UNLINKED, {
+            linkedWid: null,
+            lastError: null
           });
           await this.setState(managed.sessionId, session?.wid ? WhatsAppSessionState.READY : WhatsAppSessionState.UNLINKED, {
             lastError: null,
@@ -548,6 +635,10 @@ export class OperatorConsoleWhatsAppLinkService {
           await this.appendLog(managed.sessionId, `${message.providerId} feature provider unlinked.`);
           return;
         }
+        await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.UNLINKED, {
+          linkedWid: null,
+          lastError: null
+        });
         await this.setState(managed.sessionId, WhatsAppSessionState.UNLINKED, {
           wid: null,
           whatsAppAccountId: null,
@@ -614,11 +705,119 @@ export class OperatorConsoleWhatsAppLinkService {
   }
 
   private async failSession(managed: ManagedSessionLink, message: string): Promise<void> {
+    await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.ERROR, {
+      lastError: message
+    });
     await this.setState(managed.sessionId, WhatsAppSessionState.FAILED, {
       disconnectedAt: new Date(),
       lastError: message
     });
     await this.appendLog(managed.sessionId, `Linker failed: ${message}`);
+  }
+
+  private async rejectMismatchedReady(
+    managed: ManagedSessionLink,
+    account: LinkTargetAccount,
+    expected: string,
+    actual: string
+  ): Promise<void> {
+    const message = `Linked WhatsApp identity ${actual} does not match selected account ${account.displayName ?? formattedPhoneNumber(account.phoneNumber) ?? account.id}; expected ${expected}. Local auth is being cleared.`;
+    await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.MISMATCHED, {
+      linkedWid: actual,
+      lastError: message
+    });
+    managed.stopping = true;
+    managed.child.send?.({ type: 'clearAuth', providerId: managed.providerId });
+    await this.setState(managed.sessionId, WhatsAppSessionState.FAILED, {
+      disconnectedAt: new Date(),
+      lastError: message,
+      clearQr: true,
+      clearPairingCode: true
+    });
+    await this.appendLog(managed.sessionId, `Linker rejected mismatched identity: ${message}`);
+  }
+
+  private async targetAccountForSession(
+    sessionId: string,
+    requestedWhatsAppAccountId?: string | undefined
+  ): Promise<LinkTargetAccount | null> {
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        whatsAppAccountId: true,
+        account: {
+          select: {
+            id: true,
+            displayName: true,
+            wid: true,
+            phoneNumber: true
+          }
+        }
+      }
+    }).catch(() => null);
+    const whatsAppAccountId = requestedWhatsAppAccountId ?? session?.whatsAppAccountId ?? session?.account?.id;
+    if (!whatsAppAccountId) {
+      return null;
+    }
+    const account = session?.account?.id === whatsAppAccountId
+      ? session.account
+      : await this.db.whatsAppAccount.findUnique({
+        where: { id: whatsAppAccountId },
+        select: {
+          id: true,
+          displayName: true,
+          wid: true,
+          phoneNumber: true
+        }
+      });
+    if (!account) {
+      throw Object.assign(new Error(`Unknown WhatsApp account ${whatsAppAccountId}.`), { statusCode: 404 });
+    }
+    if (session?.whatsAppAccountId !== account.id) {
+      await this.db.whatsAppSession.update({
+        where: { id: sessionId },
+        data: { whatsAppAccountId: account.id }
+      }).catch(() => undefined);
+    }
+    return account;
+  }
+
+  private async setProviderLinkStatus(
+    managed: ManagedSessionLink,
+    status: WhatsAppProviderLinkStatus,
+    data: {
+      linkedWid?: string | null | undefined;
+      lastReadyAt?: Date | null | undefined;
+      lastError?: string | null | undefined;
+    } = {}
+  ): Promise<void> {
+    const whatsAppAccountId = managed.whatsAppAccountId;
+    if (!whatsAppAccountId) {
+      return;
+    }
+    const providerId = managed.providerId ?? managed.primaryProviderId;
+    const update = {
+      whatsAppSessionId: managed.sessionId,
+      role: providerId === managed.primaryProviderId ? 'primary' : 'feature',
+      status,
+      ...(data.linkedWid !== undefined ? { linkedWid: data.linkedWid } : {}),
+      ...(data.lastReadyAt !== undefined ? { lastReadyAt: data.lastReadyAt } : {}),
+      ...(data.lastError !== undefined ? { lastError: data.lastError } : {})
+    };
+    await this.db.whatsAppProviderLink.upsert({
+      where: {
+        whatsAppAccountId_providerId: {
+          whatsAppAccountId,
+          providerId
+        }
+      },
+      create: {
+        whatsAppAccountId,
+        providerId,
+        ...update
+      },
+      update
+    }).catch(() => undefined);
   }
 
   private async setState(sessionId: string, state?: WhatsAppSessionState | undefined, data: {
@@ -724,7 +923,7 @@ function normalizeLinkNewSessionInput(rawInput: unknown): LinkNewSessionInput {
 
 function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
   const input = isRecord(rawInput) ? rawInput : {};
-  const phoneNumber = String(input.phoneNumber || '').replace(/\D/g, '');
+  const phoneNumber = normalizePhoneNumber(input.phoneNumber);
   if (!phoneNumber) {
     throw new Error('Pairing phone number is required.');
   }
@@ -735,7 +934,10 @@ function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
     primaryProviderId,
     phoneNumber,
     showNotification: input.showNotification !== false,
-    ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {})
+    ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {}),
+    ...(typeof input.whatsAppAccountId === 'string' && input.whatsAppAccountId.trim()
+      ? { whatsAppAccountId: input.whatsAppAccountId.trim() }
+      : {})
   };
 }
 
@@ -747,7 +949,10 @@ function normalizeStartLinkSessionInput(rawInput: unknown): StartLinkSessionInpu
       ? { providerId: normalizePairingProviderId(input.providerId, primaryProviderId) }
       : {}),
     primaryProviderId,
-    ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {})
+    ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {}),
+    ...(typeof input.whatsAppAccountId === 'string' && input.whatsAppAccountId.trim()
+      ? { whatsAppAccountId: input.whatsAppAccountId.trim() }
+      : {})
   };
 }
 
