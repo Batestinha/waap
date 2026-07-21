@@ -63,7 +63,7 @@ function runtimeBindingConfigControl(input: {
     label: input.label ?? input.key,
     description: input.description,
     plane: 'db-runtime-binding-config',
-    domain: input.domain ?? 'whatsapp-accounts-runtimes',
+    domain: input.domain ?? 'whatsapp-accounts-providers',
     section: input.section ?? 'WhatsApp Sessions',
     order: input.order,
     storage: { kind: 'runtime-binding-config', key: input.key },

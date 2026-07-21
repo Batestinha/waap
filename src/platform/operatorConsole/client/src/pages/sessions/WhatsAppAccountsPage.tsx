@@ -9,6 +9,7 @@ import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
 import { asRecord, stringValue } from '../../components/value';
+import { ProviderCatalogPanel } from '../platform/ProvidersPage';
 import type {
   WhatsAppSessionSummary,
   AccountRuntimeState,
@@ -52,7 +53,30 @@ type SocketTransportProviderId = string;
 const DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID = 'whatsmeow';
 const TRANSPORT_LIFECYCLE_METHOD_NAMES = new Set(['start', 'stop']);
 
-export function WhatsAppAccountsPage(props: RoutedPageProps): ReactElement {
+export function WhatsAppAccountsProvidersPage(props: RoutedPageProps): ReactElement {
+  const [section, setSection] = useState('accounts');
+  return (
+    <Tabs
+      className="whatsapp-accounts-providers-page"
+      activeKey={section}
+      onChange={setSection}
+      items={[
+        {
+          key: 'accounts',
+          label: 'Accounts',
+          children: <WhatsAppAccountsWorkspace {...props} />
+        },
+        {
+          key: 'providers',
+          label: 'Provider Catalog',
+          children: <ProviderCatalogPanel {...props} />
+        }
+      ]}
+    />
+  );
+}
+
+function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const state = usePageData<LauncherState>('/api/v1/accounts', props.refreshKey, props.onAuthLost);
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [sessionWorkspaceTab, setSessionWorkspaceTab] = useState('overview');
@@ -68,12 +92,13 @@ export function WhatsAppAccountsPage(props: RoutedPageProps): ReactElement {
               <WorkbenchLayout
                 rail={(
                   <EntityRail
-                    title="WhatsApp Accounts"
+                    title="WhatsApp Accounts & Providers"
                   >
-                    <SaveWhatsAppAccountForm
-                      onSaved={(accountId) => {
-                        setSelectedSessionId(accountId);
-                        setSessionWorkspaceTab('overview');
+                    <LinkPrimaryProviderForm
+                      transportProviders={data.transportProviders ?? defaultTransportProviders()}
+                      onStarted={(sessionId) => {
+                        setSelectedSessionId(sessionId);
+                        setSessionWorkspaceTab('linking');
                         state.reload();
                       }}
                     />
@@ -122,41 +147,43 @@ export function WhatsAppAccountsPage(props: RoutedPageProps): ReactElement {
   );
 }
 
-function SaveWhatsAppAccountForm(props: { onSaved: (accountId: string) => void }): ReactElement {
+function LinkPrimaryProviderForm(props: {
+  transportProviders: TransportProviderMetadata[];
+  onStarted: (sessionId: string) => void;
+}): ReactElement {
   const { message } = App.useApp();
-  const [form] = Form.useForm();
+  const [primaryProviderId, setPrimaryProviderId] = useState(DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID);
   return (
-    <Form
-      form={form}
-      layout="vertical"
-      className="account-save-form"
-      onFinish={async (values) => {
-        try {
-          const state = await api<LauncherState>('/api/v1/whatsapp-accounts', {
-            method: 'POST',
-            bodyJson: {
-              phoneNumber: values.phoneNumber,
-              ...(values.displayName ? { displayName: values.displayName } : {})
-            }
-          });
-          const normalizedPhone = String(values.phoneNumber ?? '').replace(/\D/g, '');
-          const account = state.accounts.find((candidate) => candidate.phoneNumber === normalizedPhone) ?? state.accounts[0];
-          form.resetFields();
-          message.success('WhatsApp account saved.');
-          props.onSaved(account?.whatsAppAccountId ?? '');
-        } catch (error) {
-          message.error(errorMessage(error));
-        }
-      }}
-    >
-      <Form.Item name="phoneNumber" label="Phone number" rules={[{ required: true }]}>
-        <Input placeholder="+351 ..." />
-      </Form.Item>
-      <Form.Item name="displayName" label="Display name">
-        <Input />
-      </Form.Item>
-      <Button type="primary" htmlType="submit" icon={<Plus size={15} />}>Save account</Button>
-    </Form>
+    <Space direction="vertical" size="small" className="full-width account-save-form">
+      <Select
+        className="full-width"
+        showSearch
+        optionFilterProp="label"
+        value={primaryProviderId}
+        options={primaryProviderOptions(props.transportProviders, primaryProviderId)}
+        onChange={setPrimaryProviderId}
+      />
+      <Button
+        type="primary"
+        icon={<Play size={15} />}
+        onClick={async () => {
+          try {
+            const linked = await api<WhatsAppSessionLinkState>('/api/v1/whatsapp-sessions/link', {
+              method: 'POST',
+              bodyJson: {
+                primaryProviderId
+              }
+            });
+            message.success('Primary provider linking started.');
+            props.onStarted(linked.session.whatsAppSessionId);
+          } catch (error) {
+            message.error(errorMessage(error));
+          }
+        }}
+      >
+        Link WhatsApp account
+      </Button>
+    </Space>
   );
 }
 

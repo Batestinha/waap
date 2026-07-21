@@ -136,9 +136,8 @@ describe('operator console', () => {
       'secret-resolution',
       'container-runtime',
       'groups',
-      'whatsapp-sessions',
+      'whatsapp-accounts-providers',
       'whatsapp-web',
-      'providers',
       'scopes',
       'access-permissions',
       'plugin-catalog',
@@ -179,9 +178,8 @@ describe('operator console', () => {
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform').map((page) => page.title)).toEqual(expect.arrayContaining([
       'Container Runtime',
-      'WhatsApp Accounts',
-      'WhatsApp Web',
-      'Providers'
+      'WhatsApp Accounts & Providers',
+      'WhatsApp Web'
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Bot').map((page) => page.title)).toEqual(expect.arrayContaining([
       'Groups & Communities',
@@ -225,15 +223,17 @@ describe('operator console', () => {
     expect(scopesModule?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'official.community-permanent-member-tag.applyScope' })
     ]));
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-sessions')).toMatchObject({
-      title: 'WhatsApp Accounts',
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-accounts-providers')).toMatchObject({
+      title: 'WhatsApp Accounts & Providers',
       apiPath: '/api/v1/accounts',
-      renderer: 'whatsAppAccountsRuntimes',
+      renderer: 'whatsAppAccountsProviders',
       rendererOptions: { mode: 'sessions' },
-      path: '/platform/whatsapp-accounts',
+      path: '/platform/whatsapp-accounts-providers',
       navGroup: { label: 'Platform' },
       refreshIntervalMs: 5000
     });
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('whatsapp-sessions');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('providers');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'accounts')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'groups')).toMatchObject({
       title: 'Groups & Communities',
@@ -253,7 +253,7 @@ describe('operator console', () => {
       renderer: 'developerActions',
       navSection: { label: 'Developer Tools' }
     });
-    expect(manifest.modules.find((module) => module.id === 'whatsapp-accounts-runtimes')?.actions).not.toEqual(expect.arrayContaining([
+    expect(manifest.modules.find((module) => module.id === 'whatsapp-accounts-providers')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
       expect.objectContaining({ id: 'whatsapp.session.unpair' })
     ]));
@@ -329,7 +329,7 @@ describe('operator console', () => {
     expect(response.json()).toMatchObject({
       product: { name: 'WA Bot Operator Console' },
       modules: expect.arrayContaining([
-        expect.objectContaining({ id: 'whatsapp-accounts-runtimes' })
+        expect.objectContaining({ id: 'whatsapp-accounts-providers' })
       ])
     });
     expect(response.json().modules.map((module: { id: string }) => module.id)).toEqual(expect.arrayContaining([
@@ -1121,12 +1121,13 @@ describe('operator console', () => {
   it('renders session-owned WhatsApp linking and session forget controls', () => {
     const app = operatorClientSource();
 
-    expect(app).toContain('WhatsAppAccountsPage');
+    expect(app).toContain('WhatsAppAccountsProvidersPage');
     expect(app).toContain("usePageData<LauncherState>('/api/v1/accounts'");
     expect(app).toContain('/api/v1/whatsapp-sessions/link');
     expect(app).toContain('/pairing-code');
     expect(app).toContain("method: 'DELETE'");
-    expect(app).toContain('Link WhatsApp Account');
+    expect(app).toContain('Link WhatsApp account');
+    expect(app).not.toContain('/api/v1/whatsapp-accounts\', {');
     expect(app).toContain('Create runtime');
     expect(app).not.toContain('/api/v1/runtimes/templates');
     expect(app).toContain('WorkbenchLayout');
@@ -2371,7 +2372,7 @@ describe('operator console', () => {
     expect(paths).not.toContain('EXPLICIT_PAGE_PATHS');
     expect(paths).toContain('page.path.startsWith');
     expect(modules).toContain("platform: { id: 'platform', label: 'Platform'");
-    expect(modules).toContain("path: '/platform/whatsapp-accounts'");
+    expect(modules).toContain("path: '/platform/whatsapp-accounts-providers'");
     expect(modules).toContain("path: '/plugins/sideload'");
     expect(topContextBar).not.toContain('<Tag');
     expect(topContextBar).not.toContain('props.manifest.remote.mode');

@@ -28,8 +28,8 @@ const COVERAGE_OPTIONS = [
   { value: 'BLOCKED', label: 'Blocked' }
 ];
 
-export function ProvidersPage(props: RoutedPageProps): ReactElement {
-  const catalog = usePageData<ProviderMethodCatalogState>(props.page.apiPath, props.refreshKey, props.onAuthLost);
+export function ProviderCatalogPanel(props: RoutedPageProps): ReactElement {
+  const catalog = usePageData<ProviderMethodCatalogState>('/api/v1/providers/method-catalog', props.refreshKey, props.onAuthLost);
   const accounts = usePageData<LauncherState>('/api/v1/accounts', props.refreshKey, props.onAuthLost);
   const [selectedProviderId, setSelectedProviderId] = useState('');
   const [selectedAccountId, setSelectedAccountId] = useState('');

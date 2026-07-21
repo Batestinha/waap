@@ -23,11 +23,6 @@ const whatsAppAccountIdParamsSchema = z.object({
   whatsAppAccountId: z.string().trim().min(1)
 });
 
-const createWhatsAppAccountBodySchema = z.object({
-  phoneNumber: z.string().trim().min(1),
-  displayName: z.string().trim().optional()
-});
-
 const runtimeActionBodySchema = z.object({
   settings: z.unknown().optional()
 });
@@ -204,9 +199,8 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     overviewModule(),
     platformSettingsModule(),
     containerRuntimeModule(),
-    whatsAppAccountsRuntimesModule(),
+    whatsAppAccountsProvidersModule(),
     whatsAppWebModule(),
-    providersModule(),
     groupsModule(),
     scopesModule(),
     accessPermissionsModule(),
@@ -462,29 +456,39 @@ function whatsAppWebModule(): OperatorConsoleModule {
   };
 }
 
-function providersModule(): OperatorConsoleModule {
+function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
+  const actions = [
+    ...operatorConsoleActionsForDomain('container-runtime').filter((action) =>
+      action.id === 'compose.bot.start' ||
+      action.id === 'compose.bot.stop' ||
+      action.id === 'compose.bot.restart'
+    ),
+  ];
   return {
     manifest: {
-      id: 'providers',
-      title: 'Providers',
-      description: 'Inspect built-in WhatsApp providers, configure account method policy, and approve adapter wiring work items.',
-      navOrder: 38,
+      id: 'whatsapp-accounts-providers',
+      title: 'WhatsApp Accounts & Providers',
+      description: 'Link primary WhatsApp providers, manage derived accounts, bot runtimes, and provider method policy.',
+      navOrder: 35,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
-      actions: [],
-      pages: [{
-        id: 'providers',
-        title: 'Providers',
-        navLabel: 'Providers',
-        description: 'Inspect built-in WhatsApp providers, configure account method policy, and approve adapter wiring work items.',
-        path: '/platform/providers',
-        apiPath: '/api/v1/providers/method-catalog',
-        renderer: 'providers',
-        order: 38,
-        navGroup: NAV_GROUPS.platform,
-        refreshIntervalMs: 30000,
-        mutation: 'durable',
-        permission: 'bot.runtime.manage'
-      }]
+      actions,
+      pages: [
+        {
+          id: 'whatsapp-accounts-providers',
+          title: 'WhatsApp Accounts & Providers',
+          navLabel: 'WhatsApp Accounts & Providers',
+          description: 'Link primary WhatsApp providers, manage derived accounts, bot runtimes, and provider method policy.',
+          path: '/platform/whatsapp-accounts-providers',
+          apiPath: '/api/v1/accounts',
+          renderer: 'whatsAppAccountsProviders',
+          rendererOptions: { mode: 'sessions' },
+          order: 35,
+          navGroup: NAV_GROUPS.platform,
+          refreshIntervalMs: 5000,
+          mutation: 'durable',
+          permission: 'bot.runtime.manage'
+        },
+      ]
     },
     registerRoutes(server, deps) {
       server.get('/api/v1/providers/method-catalog', async () => deps.operations.providerMethodCatalog());
@@ -499,49 +503,7 @@ function providersModule(): OperatorConsoleModule {
         const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
         return deps.operations.saveProviderMethodPolicy(whatsAppAccountId, request.body ?? {});
       });
-    }
-  };
-}
-
-function whatsAppAccountsRuntimesModule(): OperatorConsoleModule {
-  const actions = [
-    ...operatorConsoleActionsForDomain('container-runtime').filter((action) =>
-      action.id === 'compose.bot.start' ||
-      action.id === 'compose.bot.stop' ||
-      action.id === 'compose.bot.restart'
-    ),
-  ];
-  return {
-    manifest: {
-      id: 'whatsapp-accounts-runtimes',
-      title: 'Bots and WhatsApp Accounts',
-      description: 'Manage linked WhatsApp accounts and bot runtimes.',
-      navOrder: 35,
-      permissions: ['operator_console.read', 'bot.runtime.manage'],
-      actions,
-      pages: [
-        {
-          id: 'whatsapp-sessions',
-          title: 'WhatsApp Accounts',
-          navLabel: 'WhatsApp Accounts',
-          description: 'Link WhatsApp accounts and manage their bot deployments.',
-          path: '/platform/whatsapp-accounts',
-          apiPath: '/api/v1/accounts',
-          renderer: 'whatsAppAccountsRuntimes',
-          rendererOptions: { mode: 'sessions' },
-          order: 35,
-          navGroup: NAV_GROUPS.platform,
-          refreshIntervalMs: 5000,
-          mutation: 'durable',
-          permission: 'bot.runtime.manage'
-        },
-      ]
-    },
-    registerRoutes(server, deps) {
       server.get('/api/v1/accounts', async () => deps.accountRuntimes.launcherState());
-      server.post('/api/v1/whatsapp-accounts', async (request) =>
-        deps.accountRuntimes.createWhatsAppAccount(createWhatsAppAccountBodySchema.parse(request.body ?? {}))
-      );
       server.delete('/api/v1/whatsapp-accounts/:whatsAppAccountId', async (request) => {
         const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
         return deps.accountRuntimes.deleteWhatsAppAccount(whatsAppAccountId, request.body);
