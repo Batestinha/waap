@@ -98,6 +98,15 @@ func TestNormalizeStoreDSNReportsSchema(t *testing.T) {
 	}
 }
 
+func TestSupportedMethodsIncludesAccountDisplayName(t *testing.T) {
+	for _, method := range supportedMethods {
+		if method == "setAccountDisplayName" {
+			return
+		}
+	}
+	t.Fatalf("supportedMethods does not include setAccountDisplayName")
+}
+
 func TestJIDAliasStringsIncludeNonDeviceForms(t *testing.T) {
 	jid, err := types.ParseJID("351920121402:25@s.whatsapp.net")
 	if err != nil {

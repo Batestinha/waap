@@ -190,6 +190,10 @@ type SaveContactRequest struct {
 	DisplayName string `json:"displayName"`
 }
 
+type AccountDisplayNameRequest struct {
+	DisplayName string `json:"displayName"`
+}
+
 type GroupParticipant struct {
 	WID          string `json:"wid"`
 	DisplayName  string `json:"displayName,omitempty"`

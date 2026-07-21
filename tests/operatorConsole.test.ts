@@ -3035,6 +3035,12 @@ describe('operator console', () => {
                   totals: { fetched: 5, considered: 5, archived: 4, skipped: 1, skippedReasons: {} }
                 }
               }
+          : urlText.includes('/internal/admin/actions/whatsapp.account.displayName.set')
+            ? {
+                ok: true,
+                actionId: 'whatsapp.account.displayName.set',
+                result: { updated: true, displayName: 'Bot Platform' }
+              }
           : {
               ok: true,
               actionId: 'group.discover',
@@ -3086,6 +3092,20 @@ describe('operator console', () => {
       ok: true,
       result: { chatCount: 1 }
     });
+    await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.account.displayName.set', {
+      displayName: 'Bot Platform',
+      runtimeBindingId: 'docker-local'
+    })).rejects.toMatchObject({
+      statusCode: 409
+    });
+    await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.account.displayName.set', {
+      displayName: 'Bot Platform',
+      runtimeBindingId: 'docker-local',
+      confirm: true
+    })).resolves.toMatchObject({
+      ok: true,
+      result: { updated: true, displayName: 'Bot Platform' }
+    });
     expect(fetchMock).toHaveBeenNthCalledWith(1, new URL('http://localhost:3000/internal/runtime/status'), expect.objectContaining({
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bridge-token'
@@ -3115,6 +3135,15 @@ describe('operator console', () => {
         chatIds: ['120363427548927966@g.us', 'alice@c.us'],
         mode: 'allKnownNonEmptyChats',
         limit: 500
+      }),
+      headers: expect.objectContaining({
+        'x-wa-bot-admin-token': 'bridge-token'
+      })
+    }));
+    expect(fetchMock).toHaveBeenNthCalledWith(8, new URL('http://localhost:3000/internal/admin/actions/whatsapp.account.displayName.set'), expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        displayName: 'Bot Platform'
       }),
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bridge-token'

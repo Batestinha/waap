@@ -47,6 +47,18 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('sets the account display name through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.setAccountDisplayName('Bot Platform')).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/account/display-name', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ displayName: 'Bot Platform' })
+    }));
+  });
+
   it('sends plain text through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'msg-1',
@@ -625,6 +637,7 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(provider.capabilities.has('sendDocument')).toBe(true);
     expect(provider.capabilities.has('downloadMedia')).toBe(true);
     expect(provider.capabilities.has('saveContactToAddressBook')).toBe(true);
+    expect(provider.capabilities.has('setAccountDisplayName')).toBe(true);
     expect(provider.capabilities.has('getQuotedMessageChain')).toBe(true);
     expect(provider.capabilities.has('deleteMessage')).toBe(true);
     expect(provider.capabilities.has('getCurrentBotWid')).toBe(true);

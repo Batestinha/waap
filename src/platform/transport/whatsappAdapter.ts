@@ -88,6 +88,7 @@ type WhatsappClientLike = {
   on(event: string, listener: (...args: any[]) => void): void;
   removeAllListeners?(): void;
   requestPairingCode?(phoneNumber: string, showNotification?: boolean, intervalMs?: number): Promise<string>;
+  setDisplayName?(displayName: string): Promise<boolean>;
   sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
   createGroup?(title: string, participants?: string[], options?: CreateGroupOptions): Promise<any>;
   getChats(): Promise<any[]>;
@@ -811,6 +812,21 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   async getCurrentBotWid(): Promise<string> {
     const wid = this.requireClient().info?.wid;
     return wid?._serialized ?? (wid?.user ? `${wid.user}@c.us` : '');
+  }
+
+  async setAccountDisplayName(displayName: string): Promise<void> {
+    const normalizedDisplayName = displayName.trim();
+    if (!normalizedDisplayName) {
+      throw new Error('displayName is required');
+    }
+    const client = this.requireClient();
+    if (typeof client.setDisplayName !== 'function') {
+      throw new Error('whatsapp-web.js transport does not support setAccountDisplayName.');
+    }
+    const updated = await client.setDisplayName(normalizedDisplayName);
+    if (updated !== true) {
+      throw new Error('WhatsApp rejected the account display name update.');
+    }
   }
 
   async getContactAliases(wid: string): Promise<string[]> {

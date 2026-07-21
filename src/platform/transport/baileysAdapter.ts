@@ -381,6 +381,19 @@ export class BaileysAdapter implements TransportAdapter {
     return this.currentWid;
   }
 
+  async setAccountDisplayName(displayName: string): Promise<void> {
+    const normalizedDisplayName = displayName.trim();
+    if (!normalizedDisplayName) {
+      throw new Error('displayName is required');
+    }
+    const socket = await this.requireReadySocket();
+    const updateProfileName = (socket as unknown as { updateProfileName?: (name: string) => Promise<void> }).updateProfileName;
+    if (typeof updateProfileName !== 'function') {
+      throw new Error('Baileys socket does not expose updateProfileName.');
+    }
+    await updateProfileName(normalizedDisplayName);
+  }
+
   async getContactAliases(wid: string): Promise<string[]> {
     const normalized = platformWid(wid);
     return normalized ? [normalized] : [];

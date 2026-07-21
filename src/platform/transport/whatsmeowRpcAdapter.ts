@@ -539,6 +539,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/contacts/save', { wid, displayName });
   }
 
+  async setAccountDisplayName(displayName: string): Promise<void> {
+    await this.postOk('/v1/account/display-name', { displayName });
+  }
+
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup> {
     return this.request<CreatedGroup>('POST', '/v1/groups/create', {
       title,

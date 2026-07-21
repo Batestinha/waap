@@ -525,6 +525,7 @@ export interface TransportAdapter {
   pinMessage(messageId: string, durationSeconds: number): Promise<void>;
   unpinMessage(messageId: string): Promise<void>;
   getCurrentBotWid(): Promise<string>;
+  setAccountDisplayName(displayName: string): Promise<void>;
   getContactAliases(wid: string): Promise<string[]>;
   getKnownGroups(): Promise<KnownGroup[]>;
   getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]>;
@@ -811,6 +812,18 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async getCurrentBotWid(): Promise<string> {
     return this.botWid;
+  }
+
+  async setAccountDisplayName(displayName: string): Promise<void> {
+    const normalizedDisplayName = displayName.trim();
+    if (!normalizedDisplayName) {
+      throw new Error('displayName is required');
+    }
+    this.sent.push({
+      chatId: this.botWid,
+      kind: 'setAccountDisplayName',
+      payload: { displayName: normalizedDisplayName }
+    });
   }
 
   async getContactAliases(wid: string): Promise<string[]> {

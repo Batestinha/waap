@@ -60,6 +60,7 @@ var supportedMethods = []string{
 	"getKnownContacts",
 	"isKnownContact",
 	"saveContactToAddressBook",
+	"setAccountDisplayName",
 	"getGroupMetadataSnapshot",
 	"getGroupParticipants",
 	"getGroupCapabilities",
@@ -143,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/contact-aliases", s.handleContactAliases)
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
+	mux.HandleFunc("POST /v1/account/display-name", s.handleSetAccountDisplayName)
 	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
 	mux.HandleFunc("GET /v1/groups/{jid}/capabilities", s.handleGroupCapabilities)
@@ -641,6 +643,31 @@ func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 		"displayName": displayName,
 		"pnJid":       jidString(pnJID),
 		"lidJid":      jidString(lidJID),
+	})
+}
+
+func (s *Server) handleSetAccountDisplayName(w http.ResponseWriter, r *http.Request) {
+	var request rpc.AccountDisplayNameRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	displayName := strings.TrimSpace(request.DisplayName)
+	if displayName == "" {
+		writeError(w, http.StatusBadRequest, "displayName is required")
+		return
+	}
+	if err := client.SendAppState(r.Context(), appstate.BuildSettingPushName(displayName)); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"displayName": displayName,
 	})
 }
 

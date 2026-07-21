@@ -1995,6 +1995,9 @@ const runtimeActionSchemas = {
   communityDismantle: z.object({
     chatId: runtimeGroupChatIdSchema
   }).strict(),
+  accountDisplayName: z.object({
+    displayName: z.string().trim().min(1)
+  }).strict(),
   nativeControlMutation: z.object({
     controlId: z.string().trim().min(1).optional(),
     chatId: runtimeGroupChatIdSchema,
@@ -2460,6 +2463,14 @@ function createRuntimeAdminActions(input: {
             unpaired: true,
             providerId: parsed.providerId,
             previousWid
+          };
+        }
+        case 'whatsapp.account.displayName.set': {
+          const parsed = runtimeActionSchemas.accountDisplayName.parse(body);
+          await input.transport.setAccountDisplayName(parsed.displayName);
+          return {
+            updated: true,
+            displayName: parsed.displayName
           };
         }
         case 'whatsapp.session.unpair': {

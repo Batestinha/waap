@@ -321,6 +321,25 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
   action({
+    id: 'whatsapp.account.displayName.set',
+    title: 'Set WhatsApp display name',
+    description: 'Update the live WhatsApp account display name through the active transport provider.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        displayName: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
     id: 'account.setKnownType',
     title: 'Set known account type',
     description: 'Replace an identity known-type source for operator-managed access.',
