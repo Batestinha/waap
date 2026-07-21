@@ -19,7 +19,7 @@ Custom renderers are first-party exceptions for workflows that need substantial 
 Controls and actions are classified into one of these planes:
 
 - `compose-bootstrap`: `.env.docker.example` / `.env` bootstrap and recovery values needed before DB config is available.
-- `container-runtime`: Docker Compose service and volume state.
+- `container-runtime`: WhatsApp account bot container state and per-account lifecycle controls.
 - `db-runtime-binding-config`: `RuntimeBindingConfig` values applied by restarting the `bot` service.
 - `db-runtime-setting`: live runtime policy in `RuntimeSetting`.
 - `db-bot-setting`: global durable bot settings.
@@ -96,4 +96,4 @@ When adding a new platform knob:
 
 Coverage tests fail when app config keys, bootstrap keys, account keys, runtime settings, official plugin config paths, dangerous actions, mutable controls, secret-like keys, numeric unit controls, enum controls, or command parity entries lack required catalog metadata.
 
-Docker lifecycle controls belong to Container Runtime. Bot-admin commands are for bot-admin/domain operations, not host bootstrap. Legacy host-process lifecycle and PID-file-centered process control are not supported.
+Bot container lifecycle controls belong to Container Runtime and must be scoped to a WhatsApp account/runtime binding. Bot-admin commands are for bot-admin/domain operations, not host bootstrap. Legacy host-process lifecycle and PID-file-centered process control are not supported.

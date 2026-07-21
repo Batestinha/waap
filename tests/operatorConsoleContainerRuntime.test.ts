@@ -447,6 +447,65 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('serves one container runtime row per WhatsApp account', async () => {
+    const db = fakeDb({
+      whatsAppAccounts: [{
+        id: 'wa-account-a',
+        displayName: 'Support',
+        wid: '15551234567@c.us',
+        phoneNumber: '15551234567',
+        lastReadyAt: new Date('2026-06-16T12:00:00Z')
+      }]
+    });
+    db.state.whatsAppSessions.push({
+      id: 'account-a',
+      displayName: 'Support phone',
+      wid: '15551234567@c.us',
+      whatsAppAccountId: 'wa-account-a',
+      state: 'READY',
+      readyAt: new Date('2026-06-16T12:00:00Z')
+    });
+    db.state.runtimeBindings.push({
+      id: 'bot-a',
+      whatsAppSessionId: 'account-a',
+      whatsAppAccountId: 'wa-account-a',
+      displayName: 'Support bot',
+      envFile: '.env.bot-a',
+      appPort: 3210,
+      appBaseUrl: 'http://localhost:3210'
+    });
+    const { accountRuntimes } = fixtureInstances({
+      db,
+      envFile: '.env.bot-a',
+      envText: 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=bot-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3210\nAPP_BASE_URL=http://localhost:3210\n',
+      healthResponding: async (input) => input.port === 3210
+    });
+
+    const state = await accountRuntimes.containerRuntimeState();
+
+    expect(state).toMatchObject({
+      runtime: 'docker-compose',
+      counts: { total: 1, configured: 1, running: 1 },
+      accounts: [{
+        whatsAppAccountId: 'wa-account-a',
+        label: 'Support',
+        formattedPhoneNumber: '+15551234567',
+        wid: '15551234567@c.us',
+        runtime: {
+          runtimeBindingId: 'bot-a',
+          runtimeBindingDisplayName: 'Support bot',
+          envFile: '.env.bot-a',
+          appBaseUrl: 'http://localhost:3210',
+          status: 'running',
+          bot: {
+            running: true,
+            managed: false
+          }
+        }
+      }]
+    });
+  });
+
   it('starts named bots against shared Compose infrastructure', async () => {
     const commands: Array<{ command: string; args: string[] }> = [];
     const { accountRuntimes } = fixtureInstances({
@@ -1145,7 +1204,16 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 function fakeDb(seed: {
   runtimeBindingConfig?: { configJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   runtimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
-  whatsAppAccounts?: Array<{ id: string; displayName: string | null; wid?: string | null | undefined }> | undefined;
+  whatsAppAccounts?: Array<{
+    id: string;
+    displayName: string | null;
+    wid?: string | null | undefined;
+    phoneNumber?: string | null | undefined;
+    createdAt?: Date | undefined;
+    updatedAt?: Date | undefined;
+    phoneNumberVerifiedAt?: Date | null | undefined;
+    lastReadyAt?: Date | null | undefined;
+  }> | undefined;
   scopes?: Array<{ id: string; whatsAppAccountId: string | null; parentScopeId?: string | null | undefined }> | undefined;
   groups?: Array<{
     id?: string | undefined;
@@ -1192,7 +1260,16 @@ function fakeDb(seed: {
       localAuthPath?: string | null | undefined;
       whatsAppAccountId?: string | null | undefined;
     }>;
-    whatsAppAccounts: Array<{ id: string; displayName: string | null; wid?: string | null | undefined }>;
+    whatsAppAccounts: Array<{
+      id: string;
+      displayName: string | null;
+      wid?: string | null | undefined;
+      phoneNumber?: string | null | undefined;
+      createdAt?: Date | undefined;
+      updatedAt?: Date | undefined;
+      phoneNumberVerifiedAt?: Date | null | undefined;
+      lastReadyAt?: Date | null | undefined;
+    }>;
     runtimeBindings: Array<{
       id: string;
       whatsAppSessionId: string;
@@ -1406,6 +1483,17 @@ function fakeDb(seed: {
       findMany: async () => state.whatsAppAccounts.map((profile) => ({
         id: profile.id,
         displayName: profile.displayName,
+        phoneNumber: profile.phoneNumber ?? null,
+        wid: profile.wid ?? null,
+        createdAt: profile.createdAt ?? new Date('2026-06-16T10:00:00Z'),
+        updatedAt: profile.updatedAt ?? new Date('2026-06-16T10:00:00Z'),
+        phoneNumberVerifiedAt: profile.phoneNumberVerifiedAt ?? null,
+        lastReadyAt: profile.lastReadyAt ?? null,
+        providerLinks: [],
+        sessions: state.whatsAppSessions
+          .filter((session) => session.whatsAppAccountId === profile.id)
+          .map((session) => ({ id: session.id })),
+        runtimeBinding: state.runtimeBindings.find((binding) => binding.whatsAppAccountId === profile.id) ?? null,
         _count: {
           runtimeBindings: state.runtimeBindings.filter((binding) => binding.whatsAppAccountId === profile.id).length
         }
@@ -1498,7 +1586,7 @@ function fakeDb(seed: {
           envFile: binding.envFile ?? null,
           appPort: binding.appPort ?? null,
           appBaseUrl: binding.appBaseUrl ?? null,
-          account: account ?? { displayName: null, wid: null }
+          account: account ?? { displayName: null, wid: null, phoneNumber: null }
         } : null;
       },
       findFirst: async (input: { where?: { whatsAppSessionId?: string | undefined } | undefined }) => {

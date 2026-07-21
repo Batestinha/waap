@@ -1,10 +1,8 @@
 import { z } from 'zod';
 import { OutboxStatus } from '@prisma/client';
 import type { OperatorConsoleModule } from './moduleRegistry';
-import type { OperatorConsoleActionDescriptor, OperatorConsoleNavGroup, OperatorConsoleNavSection } from './types';
+import type { OperatorConsoleNavGroup, OperatorConsoleNavSection } from './types';
 import { operatorConsoleActionsForDomain } from './actionDefinitions';
-import { dockerLifecycleActions } from './controlCatalog/builtinActions';
-import type { ActionDescriptor } from './controlCatalog/types';
 import { ASSISTANT_MODEL_PROVIDERS, testAssistantModelProvider } from '../nlAssistant';
 
 const envFileParamsSchema = z.object({
@@ -164,34 +162,6 @@ const NAV_SECTIONS = {
 
 function fallbackPagePath(id: string): string {
   return `/pages/${encodeURIComponent(id)}`;
-}
-
-function dockerLifecycleManifestActions(): OperatorConsoleActionDescriptor[] {
-  return dockerLifecycleActions.map((action) => actionDescriptorFromCatalogAction(action));
-}
-
-function actionDescriptorFromCatalogAction(action: ActionDescriptor): OperatorConsoleActionDescriptor {
-  return {
-    id: action.id,
-    title: action.label,
-    description: action.description,
-    domain: action.domain,
-    apiPath: `/api/v1/operator-console/actions/${action.id}`,
-    method: 'POST',
-    commands: action.composeCommand ? [`docker compose ${action.composeCommand.join(' ')}`] : action.relatedCommandIds,
-    mutation: action.id === 'compose.logs' || action.id === 'compose.dependencies.check' ? 'none' : 'durable',
-    dangerous: action.dangerous,
-    permission: action.permission,
-    runtime: 'docker-compose',
-    status: 'implemented',
-    requiresReauth: action.requiresReauth,
-    confirmation: action.confirmation
-      ? {
-          required: action.confirmation.required,
-          phrase: action.confirmation.phrase
-        }
-      : undefined
-  };
 }
 
 export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
@@ -390,15 +360,15 @@ function containerRuntimeModule(): OperatorConsoleModule {
     manifest: {
       id: 'container-runtime',
       title: 'Container Runtime',
-      description: 'Docker Compose services, lifecycle actions, migrations, logs, image/build status, and named volumes.',
+      description: 'WhatsApp account bot container status and lifecycle controls.',
       navOrder: 30,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
-      actions: dockerLifecycleManifestActions(),
+      actions: [],
       pages: [{
         id: 'container-runtime',
         title: 'Container Runtime',
         navLabel: 'Container Runtime',
-        description: 'Docker Compose services, lifecycle actions, migrations, logs, image/build status, and named volumes.',
+        description: 'WhatsApp account bot container status and lifecycle controls.',
         path: '/runtime/services',
         apiPath: '/api/v1/container-runtime',
         renderer: 'containerRuntime',

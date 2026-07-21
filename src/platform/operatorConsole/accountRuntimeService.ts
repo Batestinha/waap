@@ -9,7 +9,9 @@ import type {
   WhatsAppAccountSummary,
   WhatsAppSessionSummary,
   BotRuntimeState,
+  BotContainerStatus,
   BotRuntimeConnectionStatus,
+  ContainerRuntimeState,
   AccountRuntimeNamesInput,
   OperatorConsoleConfig,
   CreateAccountRuntimeInput,
@@ -268,78 +270,43 @@ export class OperatorConsoleAccountRuntimeService {
     });
   }
 
-  async containerRuntimeState() {
+  async containerRuntimeState(): Promise<ContainerRuntimeState> {
     const state = await this.launcherState();
-    const selected = state.selectedRuntime;
-    const pendingRestart = selected?.settings
-      ? [
-          selected.settings.enableWhatsappRuntime ? 'bot service restart applies WhatsApp runtime config changes' : null
-        ].filter(Boolean)
-      : [];
-    const serviceSpecs = [
-      { service: 'postgres', actions: ['compose.infrastructure.start'] },
-      { service: 'redis', actions: ['compose.infrastructure.start'] },
-      { service: 'bot', actions: ['compose.bot.start', 'compose.bot.stop', 'compose.bot.restart'] },
-      { service: 'operator-console', actions: ['compose.operator-console.restart'] },
-      { service: 'worker', actions: ['compose.worker.start', 'compose.worker.stop'] },
-      { service: 'migrate', actions: ['compose.migrate'] }
-    ];
+    const runtimeByAccountId = new Map(state.runtimes.map((runtime) => [runtime.whatsAppAccountId, runtime]));
+    const accounts = state.accounts.map((account) => {
+      const runtime = runtimeByAccountId.get(account.whatsAppAccountId) ?? null;
+      const label = accountDisplayLabel(account);
+      return {
+        whatsAppAccountId: account.whatsAppAccountId,
+        label,
+        displayName: account.displayName,
+        phoneNumber: account.phoneNumber,
+        formattedPhoneNumber: account.formattedPhoneNumber,
+        wid: account.wid,
+        lastReadyAt: account.lastReadyAt,
+        sessionIds: account.sessionIds,
+        runtime: runtime
+          ? {
+              runtimeBindingId: runtime.runtimeBindingId,
+              runtimeBindingDisplayName: runtime.runtimeBindingDisplayName,
+              envFile: runtime.envFile,
+              appPort: runtime.appPort,
+              appBaseUrl: runtime.appBaseUrl,
+              composeInfraMode: runtime.composeInfraMode,
+              status: botContainerStatus(runtime.bot),
+              bot: runtime.bot
+            }
+          : null
+      };
+    });
     return {
       runtime: 'docker-compose',
-      adminWarning: 'operator-console mounts /var/run/docker.sock and is host/runtime admin level.',
-      startSequence: [
-        'Ensure postgres and redis.',
-        'Run migrate.',
-        'Start bot.',
-        'Wait for /health.',
-        'Show logs.'
-      ],
-      services: serviceSpecs.map(({ service, actions }) => ({
-        service,
-        actions,
-        composeStatus: service === 'bot' && selected?.bot.running ? 'running-or-health-responding' : 'unknown',
-        health: service === 'bot' && selected?.bot.external ? 'healthy' : 'unknown',
-        containerId: null,
-        containerName: null,
-        image: service === 'postgres' ? 'postgres:16-alpine' : service === 'redis' ? 'redis:7-alpine' : 'whatsapp-bot-platform app image',
-        publishedPorts: service === 'operator-console'
-          ? [`127.0.0.1:${this.config.port}:${this.config.port}`]
-          : service === 'bot' && selected ? [`${selected.appPort}:${selected.appPort}`] : [],
-        lastStartOrRestart: service === 'bot' ? selected?.bot.startedAt ?? null : null,
-        recentLogs: service === 'bot' ? selected?.logs ?? '' : '',
-        pendingRestart: service === 'bot' ? pendingRestart : []
-      })),
-      volumes: [
-        { name: 'postgres-data', warning: 'Database persistence. Back up before destructive maintenance.' },
-        { name: 'redis-data', warning: 'Queue/cache persistence.' },
-        { name: 'whatsapp-auth', warning: 'Do not delete unless intending to relink WhatsApp.' },
-        { name: 'baileys-auth', warning: 'Baileys linked-device credentials. Do not delete unless intending to relink Baileys.' },
-        { name: 'media-storage', warning: 'Stored media may contain private content.' },
-        { name: 'plugin-installations', warning: 'Plugin installations execute trusted Node code when loaded.' },
-        { name: 'app-logs', warning: 'Logs can include operational metadata.' },
-        { name: 'app-tmp', warning: 'Temporary runtime data.' },
-        { name: 'backups', warning: 'Backups may include secrets/auth material.' }
-      ],
-      platformActions: [
-        'compose.build',
-        'compose.logs',
-        'compose.backup.now',
-        'compose.dependencies.check'
-      ],
-      actions: [
-        'compose.build',
-        'compose.migrate',
-        'compose.infrastructure.start',
-        'compose.bot.start',
-        'compose.bot.stop',
-        'compose.bot.restart',
-        'compose.worker.start',
-        'compose.worker.stop',
-        'compose.operator-console.restart',
-        'compose.logs',
-        'compose.backup.now',
-        'compose.dependencies.check'
-      ]
+      accounts,
+      counts: {
+        total: accounts.length,
+        configured: accounts.filter((account) => account.runtime !== null).length,
+        running: accounts.filter((account) => account.runtime?.bot.running === true).length
+      }
     };
   }
 
@@ -1975,6 +1942,24 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
   if (!left) return right;
   if (!right) return left;
   return right > left ? right : left;
+}
+
+function accountDisplayLabel(account: WhatsAppAccountSummary): string {
+  return account.displayName?.trim()
+    || account.formattedPhoneNumber?.trim()
+    || account.phoneNumber?.trim()
+    || account.wid?.trim()
+    || account.whatsAppAccountId;
+}
+
+function botContainerStatus(bot: BotRuntimeState): BotContainerStatus {
+  if (!bot.running) {
+    return 'stopped';
+  }
+  if (bot.managed && bot.task === 'docker stop bot') {
+    return 'stopping';
+  }
+  return bot.managed && bot.task && bot.task !== 'docker up bot' ? 'starting' : 'running';
 }
 
 function positiveIntegerValue(value: unknown, fallback: number): number {

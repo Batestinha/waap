@@ -187,6 +187,39 @@ export interface LauncherState {
   };
 }
 
+export type BotContainerStatus = 'running' | 'starting' | 'stopping' | 'stopped' | 'not-configured';
+
+export interface ContainerRuntimeAccountState {
+  whatsAppAccountId: string;
+  label: string;
+  displayName: string | null;
+  phoneNumber: string | null;
+  formattedPhoneNumber: string | null;
+  wid: string | null;
+  lastReadyAt: string | null;
+  sessionIds: string[];
+  runtime: {
+    runtimeBindingId: string;
+    runtimeBindingDisplayName: string | null;
+    envFile: string;
+    appPort: number;
+    appBaseUrl: string;
+    composeInfraMode: ComposeInfraMode;
+    status: BotContainerStatus;
+    bot: BotRuntimeState;
+  } | null;
+}
+
+export interface ContainerRuntimeState {
+  runtime: 'docker-compose';
+  accounts: ContainerRuntimeAccountState[];
+  counts: {
+    total: number;
+    configured: number;
+    running: number;
+  };
+}
+
 export interface TransportProviderMetadata {
   id: string;
   label: string;

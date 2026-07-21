@@ -188,11 +188,7 @@ describe('operator console', () => {
       'Scopes',
       'Access & Permissions'
     ]));
-    expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'compose.bot.start', runtime: 'docker-compose' }),
-      expect.objectContaining({ id: 'compose.bot.stop', runtime: 'docker-compose' }),
-      expect.objectContaining({ id: 'compose.bot.restart', runtime: 'docker-compose', dangerous: true })
-    ]));
+    expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'chatArchive.replay' })
     ]));
@@ -819,7 +815,7 @@ describe('operator console', () => {
     }));
   });
 
-  it('serves container runtime action ownership from runtime metadata', async () => {
+  it('serves container runtime account bot state from runtime metadata', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -827,13 +823,19 @@ describe('operator console', () => {
     });
     const runtimeState = {
       runtime: 'docker-compose',
-      platformActions: ['compose.logs'],
-      actions: ['compose.logs', 'compose.bot.start'],
-      services: [
-        { service: 'bot', actions: ['compose.bot.start'] },
-        { service: 'worker', actions: [] }
+      accounts: [
+        {
+          whatsAppAccountId: 'account-1',
+          label: 'Main account',
+          runtime: {
+            runtimeBindingId: 'runtime-1',
+            envFile: '.env.account-1',
+            status: 'running',
+            bot: { running: true }
+          }
+        }
       ],
-      volumes: []
+      counts: { total: 1, configured: 1, running: 1 }
     };
     const accountRuntimes = {
       containerRuntimeState: vi.fn(async () => runtimeState)
@@ -856,11 +858,17 @@ describe('operator console', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
-      platformActions: ['compose.logs'],
-      services: [
-        expect.objectContaining({ service: 'bot', actions: ['compose.bot.start'] }),
-        expect.objectContaining({ service: 'worker', actions: [] })
-      ]
+      accounts: [
+        expect.objectContaining({
+          whatsAppAccountId: 'account-1',
+          label: 'Main account',
+          runtime: expect.objectContaining({
+            runtimeBindingId: 'runtime-1',
+            status: 'running'
+          })
+        })
+      ],
+      counts: { total: 1, configured: 1, running: 1 }
     });
     expect(accountRuntimes.containerRuntimeState).toHaveBeenCalledOnce();
   });
@@ -2115,19 +2123,25 @@ describe('operator console', () => {
 
   it('routes Container Runtime to a dedicated lifecycle UI', () => {
     const app = operatorClientSource();
+    const page = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/runtime/ContainerRuntimePage.tsx'), 'utf8');
 
-    expect(app).toContain('function ContainerRuntimePage');
+    expect(page).toContain('function ContainerRuntimePage');
     expect(app).toContain('containerRuntime:');
-    expect(app).toContain('Platform Actions');
-    expect(app).toContain('Persistent Volumes');
-    expect(app).toContain('data.platformActions');
-    expect(app).toContain('props.service.actions');
-    expect(app).not.toContain('function actionIdsForService');
-    expect(app).not.toContain('function platformActionIds');
-    expect(app).not.toContain("'compose.bot.start'");
-    expect(app).not.toContain("'compose.worker.start'");
-    expect(app).not.toContain("'compose.operator-console.restart'");
-    expect(app).toContain('runOperatorAction(props.action.id');
+    expect(page).toContain('function AccountBotCard');
+    expect(page).toContain('Search accounts');
+    expect(page).toContain('data.accounts');
+    expect(page).toContain('/api/v1/runtimes/');
+    expect(page).not.toContain('Platform Actions');
+    expect(page).not.toContain('Persistent Volumes');
+    expect(page).not.toContain('data.platformActions');
+    expect(page).not.toContain('props.service.actions');
+    expect(page).not.toContain('StringListInput');
+    expect(page).not.toContain('function actionIdsForService');
+    expect(page).not.toContain('function platformActionIds');
+    expect(page).not.toContain("'compose.bot.start'");
+    expect(page).not.toContain("'compose.worker.start'");
+    expect(page).not.toContain("'compose.operator-console.restart'");
+    expect(page).not.toContain('runOperatorAction(props.action.id');
   });
 
   it('does not keep legacy browser-launch wrapper paths', () => {
