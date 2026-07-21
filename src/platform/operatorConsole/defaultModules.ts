@@ -202,10 +202,8 @@ function actionDescriptorFromCatalogAction(action: ActionDescriptor): OperatorCo
 export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
   return [
     overviewModule(),
-    databaseModule(),
     platformSettingsModule(),
     containerRuntimeModule(),
-    runtimePolicyModule(),
     whatsAppAccountsRuntimesModule(),
     whatsAppWebModule(),
     providersModule(),
@@ -248,14 +246,6 @@ function platformSettingsModule(): OperatorConsoleModule {
       path: '/runtime/language',
       order: 22,
       renderer: 'language' as const
-    },
-    {
-      id: 'model-providers',
-      title: 'Model Providers',
-      description: 'Encrypted assistant model-provider credentials used by natural-language integrations.',
-      path: '/runtime/model-providers',
-      order: 22.2,
-      controlFilter: { domains: ['model-providers'] }
     },
     {
       id: 'chat-archive',
@@ -715,25 +705,6 @@ function whatsAppAccountsRuntimesModule(): OperatorConsoleModule {
   };
 }
 
-function runtimePolicyModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'runtime-policy',
-    title: 'Runtime Policy',
-    description: 'DB-backed RuntimeSetting and BotSetting controls, pending restart state, and raw advanced DB setting view.',
-    navOrder: 60,
-    path: '/runtime/policy',
-    apiPath: '/api/v1/settings',
-    renderer: 'workbench',
-    rendererOptions: {
-      sections: [{ kind: 'resource', title: 'Runtime Policy' }]
-    },
-    navGroup: NAV_GROUPS.operatorConsole,
-    register(server, deps) {
-      server.get('/api/v1/settings', async () => deps.operations.botSettings());
-    }
-  });
-}
-
 function accessPermissionsModule(): OperatorConsoleModule {
   return dataModule({
     id: 'access-permissions',
@@ -885,27 +856,6 @@ function advancedCatalogModule(): OperatorConsoleModule {
     },
     registerRoutes() {}
   };
-}
-
-function databaseModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'database',
-    title: 'Database',
-    description: 'Database connectivity and migration readiness.',
-    navOrder: 15,
-    path: '/runtime/database',
-    apiPath: '/api/v1/database',
-    renderer: 'workbench',
-    rendererOptions: {
-      sections: [{ kind: 'resource', title: 'Database' }]
-    },
-    navGroup: NAV_GROUPS.operatorConsole,
-    refreshIntervalMs: 30000,
-    permissions: ['operator_console.read'],
-    register(server, deps) {
-      server.get('/api/v1/database', async () => deps.operations.databaseStatus());
-    }
-  });
 }
 
 function overviewModule(): OperatorConsoleModule {

@@ -130,11 +130,9 @@ describe('operator console', () => {
     expect(manifest.remote.mode).toBe('private');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'overview',
-      'database',
       'operator-console-settings',
       'platform-remote-access',
       'platform-language',
-      'model-providers',
       'chat-archive',
       'secret-resolution',
       'app-bootstrap',
@@ -145,7 +143,6 @@ describe('operator console', () => {
       'whatsapp-web',
       'providers',
       'scopes',
-      'runtime-policy',
       'access-permissions',
       'plugin-catalog',
       'plugin-sideload',
@@ -155,6 +152,9 @@ describe('operator console', () => {
       'developer-actions'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('platform-settings');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('database');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('model-providers');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('runtime-policy');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
       title: 'WABS',
       description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
@@ -184,23 +184,12 @@ describe('operator console', () => {
       title: 'Language',
       renderer: 'language'
     });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'model-providers')).toMatchObject({
-      title: 'Model Providers',
-      apiPath: '/api/v1/operator-console/controls',
-      renderer: 'controls',
-      path: '/runtime/model-providers',
-      navGroup: { label: 'Operator Console' },
-      controlFilter: { domains: ['model-providers'] }
-    });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([
-      'Database',
       'Operator Console Settings',
       'Remote Access',
-      'Model Providers',
       'Secret Resolution',
       'App Bootstrap',
-      'Database Settings',
-      'Runtime Policy'
+      'Database Settings'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform').map((page) => page.title)).toEqual(expect.arrayContaining([
       'Container Runtime',
@@ -2614,7 +2603,7 @@ describe('operator console', () => {
     expect(modules).toContain("renderer: 'workbench'");
     expect(modules).toContain("title: 'Command Parity'");
     expect(modules).toContain("valuePath: 'controls'");
-    expect(modules).toContain("path: '/runtime/policy'");
+    expect(modules).not.toContain("path: '/runtime/policy'");
     expect(app).toContain('auditOps:');
     expect(app).not.toContain('audit:');
     expect(app).not.toContain('outbox:');
