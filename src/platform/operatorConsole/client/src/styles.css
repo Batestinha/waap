@@ -430,13 +430,16 @@ select {
   right: 22px;
   bottom: 22px;
   display: flex;
+  overflow: hidden;
+  background: #25d366;
+  border-radius: 999px;
   pointer-events: auto;
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
 }
 
 .whatsapp-web-overlay-button,
 .whatsapp-web-overlay-settings-button {
-  height: 44px;
+  height: 38px;
   color: #ffffff;
   background: #25d366;
   border-color: #25d366;
@@ -444,8 +447,8 @@ select {
 }
 
 .whatsapp-web-overlay-button {
-  min-width: 148px;
-  padding-inline: 18px;
+  min-width: 128px;
+  padding-inline: 16px;
   border-start-start-radius: 999px;
   border-end-start-radius: 999px;
   border-start-end-radius: 0;
@@ -454,8 +457,8 @@ select {
 }
 
 .whatsapp-web-overlay-launcher .whatsapp-web-overlay-settings-button.ant-btn-icon-only {
-  width: 48px;
-  min-width: 48px;
+  width: 42px;
+  min-width: 42px;
   padding-inline: 0;
   border-inline-start-color: rgba(255, 255, 255, 0.38);
   border-start-start-radius: 0;
