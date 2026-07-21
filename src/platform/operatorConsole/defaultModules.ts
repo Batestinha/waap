@@ -220,23 +220,11 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
 function platformSettingsModule(): OperatorConsoleModule {
   const pages = [
     {
-      id: 'operator-console-settings',
-      title: 'Operator Console Settings',
-      description: 'Operator-console host, port, auth, origin, and boot settings.',
-      path: '/runtime/console',
-      order: 20,
-      controlFilter: {
-        sections: ['Operator Console Settings'],
-        ids: ['botSetting.operatorConsole.startOnBoot']
-      }
-    },
-    {
       id: 'platform-remote-access',
       title: 'Remote Access',
       description: 'Remote operator-console access and private Tailscale exposure.',
       path: '/runtime/remote-access',
       order: 21,
-      navParentId: 'operator-console-settings',
       renderer: 'remoteAccess' as const
     },
     {
@@ -263,29 +251,13 @@ function platformSettingsModule(): OperatorConsoleModule {
       path: '/runtime/secrets',
       order: 23,
       controlFilter: { sections: ['Secret Resolution'] }
-    },
-    {
-      id: 'app-bootstrap',
-      title: 'App Bootstrap',
-      description: 'Application bootstrap environment settings.',
-      path: '/runtime/bootstrap',
-      order: 24,
-      controlFilter: { sections: ['App Bootstrap'] }
-    },
-    {
-      id: 'database-settings',
-      title: 'Database Settings',
-      description: 'Database and Redis bootstrap settings.',
-      path: '/runtime/database-settings',
-      order: 25,
-      controlFilter: { sections: ['Database Settings'] }
     }
   ];
   return {
     manifest: {
       id: 'platform-settings',
       title: 'Platform Settings',
-      description: 'Operator console, private remote access, secret resolution, app bootstrap, and database bootstrap settings.',
+      description: 'Private remote access, language, chat archive, and secret resolution settings.',
       navOrder: 20,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions: [
@@ -304,7 +276,6 @@ function platformSettingsModule(): OperatorConsoleModule {
         order: page.order,
         navGroup: page.id === 'chat-archive' || page.id === 'platform-language' ? NAV_GROUPS.bot : NAV_GROUPS.operatorConsole,
         ...(page.id === 'chat-archive' ? { navSection: NAV_SECTIONS.people } : {}),
-        ...(page.navParentId ? { navParentId: page.navParentId } : {}),
         ...(page.refreshIntervalMs ? { refreshIntervalMs: page.refreshIntervalMs } : {}),
         ...(page.id === 'chat-archive' || page.id === 'platform-language' ? { runtimeContext: 'single-required' as const } : {}),
         mutation: 'none'

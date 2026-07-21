@@ -130,13 +130,10 @@ describe('operator console', () => {
     expect(manifest.remote.mode).toBe('private');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'overview',
-      'operator-console-settings',
       'platform-remote-access',
       'platform-language',
       'chat-archive',
       'secret-resolution',
-      'app-bootstrap',
-      'database-settings',
       'container-runtime',
       'groups',
       'whatsapp-sessions',
@@ -155,6 +152,9 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('database');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('model-providers');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('runtime-policy');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('operator-console-settings');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('app-bootstrap');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('database-settings');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
       title: 'WABS',
       description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
@@ -163,33 +163,19 @@ describe('operator console', () => {
       navGroup: { label: 'Plugins' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('plugin-management');
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-console-settings')).toMatchObject({
-      title: 'Operator Console Settings',
-      apiPath: '/api/v1/operator-console/controls',
-      renderer: 'controls',
-      path: '/runtime/console',
-      navGroup: { label: 'Operator Console' },
-      controlFilter: {
-        sections: ['Operator Console Settings'],
-        ids: ['botSetting.operatorConsole.startOnBoot']
-      }
-    });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toMatchObject({
       title: 'Remote Access',
       renderer: 'remoteAccess',
-      navParentId: 'operator-console-settings',
       navGroup: { label: 'Operator Console' }
     });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).not.toHaveProperty('navParentId');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
       title: 'Language',
       renderer: 'language'
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([
-      'Operator Console Settings',
       'Remote Access',
-      'Secret Resolution',
-      'App Bootstrap',
-      'Database Settings'
+      'Secret Resolution'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform').map((page) => page.title)).toEqual(expect.arrayContaining([
       'Container Runtime',
@@ -2615,12 +2601,12 @@ describe('operator console', () => {
     expect(app).toContain('SchemaValueInput');
     expect(app).not.toContain('Raw Action Runner');
     expect(app).not.toContain('JSON body');
-    expect(modules).toContain('operator-console-settings');
+    expect(modules).not.toContain('operator-console-settings');
     expect(modules).toContain('platform-language');
     expect(modules).toContain('platform-remote-access');
     expect(modules).toContain('secret-resolution');
-    expect(modules).toContain('app-bootstrap');
-    expect(modules).toContain('database-settings');
+    expect(modules).not.toContain('app-bootstrap');
+    expect(modules).not.toContain('database-settings');
     expect(app).not.toContain("page === 'platform-settings'");
     expect(app).not.toContain("page === 'language'");
     expect(app).toContain('DeveloperToolsPage');
