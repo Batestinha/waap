@@ -56,9 +56,7 @@ select {
 }
 
 .operator-nav-menu.ant-menu-inline .ant-menu-submenu-title .ant-menu-submenu-arrow {
-  inset-inline-end: 8px;
-  width: 32px;
-  height: 100%;
+  inset-inline-end: 16px;
 }
 
 .operator-nav-menu .ant-menu-item-group-title {

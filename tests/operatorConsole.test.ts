@@ -2318,7 +2318,7 @@ describe('operator console', () => {
     expect(css).toContain('max-height: calc(100vh - 104px);');
     expect(css).toContain('overscroll-behavior: contain;');
     expect(css).toContain('.operator-nav-menu.ant-menu-inline .ant-menu-submenu-title .ant-menu-submenu-arrow');
-    expect(css).toContain('width: 32px;');
+    expect(css).toContain('padding-inline-end: 44px !important;');
     expect(app).not.toContain('className="data-table"');
   });
 
