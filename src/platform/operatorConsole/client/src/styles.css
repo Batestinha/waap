@@ -40,7 +40,25 @@ select {
 
 .operator-nav-parent-label {
   display: inline-flex;
-  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operator-nav-menu.ant-menu-inline .ant-menu-submenu-title {
+  padding-inline-end: 44px !important;
+}
+
+.operator-nav-menu.ant-menu-inline .ant-menu-submenu-title .ant-menu-title-content {
+  min-width: 0;
+}
+
+.operator-nav-menu.ant-menu-inline .ant-menu-submenu-title .ant-menu-submenu-arrow {
+  inset-inline-end: 8px;
+  width: 32px;
+  height: 100%;
 }
 
 .operator-nav-menu .ant-menu-item-group-title {
