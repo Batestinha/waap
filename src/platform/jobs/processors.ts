@@ -1,4 +1,5 @@
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../config/configModel';
+import { ensureRuntimeBinding } from '../tenancy/accountTenant';
 import { logger } from '../logging/logger';
 import { OutboxService } from '../outbox/outboxService';
 import { createRuntimeTransport } from '../transport/factory';
@@ -40,6 +41,7 @@ import type { PluginServiceRegistrationContext } from '../pluginRuntime/types';
 async function main(): Promise<void> {
   assertContainerRuntime('Standalone worker', 'docker compose --profile worker up worker');
   const config = await loadConfigWithDbOverrides();
+  await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const transport: TransportAdapter = createRuntimeTransport(config, { mockBotWid: 'bot@mock' });
 
   const ownerManager = new OwnerManager(config);

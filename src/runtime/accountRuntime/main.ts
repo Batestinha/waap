@@ -2,6 +2,7 @@ import { basename, extname } from 'node:path';
 import { z } from 'zod';
 import { Prisma, WhatsAppProviderLinkStatus, WhatsAppSessionState } from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../../platform/config/configModel';
+import { ensureRuntimeBinding } from '../../platform/tenancy/accountTenant';
 import { logger } from '../../platform/logging/logger';
 import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
 import { OutboxService } from '../../platform/outbox/outboxService';
@@ -149,6 +150,7 @@ type RuntimePluginCancellationRegistration = PluginCancellationRegistration & {
 async function main(): Promise<void> {
   assertContainerRuntime('Bot instance runtime', 'docker compose up bot operator-console');
   const config = await loadConfigWithDbOverrides();
+  await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const transport: TransportAdapter = createRuntimeTransport(config, {
     mockBotWid: 'bot@mock',

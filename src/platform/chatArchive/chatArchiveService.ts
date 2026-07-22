@@ -3,7 +3,7 @@ import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, 
 import { prisma } from '../db/prisma';
 import type { ChatContext, ChatHistoryPreparationResult, ChatHistorySyncResult, DownloadedMedia, JsonValue, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
 import { isTransportUndecodedPlaceholder } from '../transport/messageSemantics';
-import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
@@ -375,7 +375,6 @@ export class ChatArchiveService {
     let writtenStorageKey: string | undefined;
     const oldStorageKeys: string[] = [];
 
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     try {
       if (mediaPlan?.buffer) {
         writtenStorageKey = await this.mediaStore.write({
