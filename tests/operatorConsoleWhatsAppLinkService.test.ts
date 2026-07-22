@@ -639,6 +639,42 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     });
   });
 
+  it('contains linker exit cleanup when the session row is already gone', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      await service.startSessionLink('session-a');
+      db.whatsAppSession.update.mockRejectedValueOnce(missingWhatsAppSessionUpdateError());
+
+      child.emit('exit', 1, null);
+      await flushPromises();
+
+      expect(consoleError).not.toHaveBeenCalled();
+      expect(db.whatsAppSession.update).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: { id: 'session-a' },
+        data: expect.objectContaining({ state: WhatsAppSessionState.FAILED })
+      }));
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it('requires explicit runtime stop confirmation before forgetting a running session', async () => {
     const db = linkDbFixture();
     const profiles = {
@@ -995,5 +1031,18 @@ function accountRow(input: {
 async function flushPromises(): Promise<void> {
   await new Promise<void>((resolve) => {
     setImmediate(resolve);
+  });
+}
+
+function missingWhatsAppSessionUpdateError(): Error & {
+  code: string;
+  meta: { modelName: string; cause: string };
+} {
+  return Object.assign(new Error('No record was found for an update.'), {
+    code: 'P2025',
+    meta: {
+      modelName: 'WhatsAppSession',
+      cause: 'No record was found for an update.'
+    }
   });
 }

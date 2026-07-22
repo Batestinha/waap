@@ -405,20 +405,39 @@ export class OperatorConsoleWhatsAppLinkService {
     this.managed.set(managed.sessionId, managed);
     const child = managed.child;
     child.on('message', (message) => {
-      void this.handleChildMessage(managed, message as LinkerChildMessage);
+      this.runChildTask(managed, 'message', () => this.handleChildMessage(managed, message as LinkerChildMessage));
     });
     child.stdout?.on('data', (chunk) => {
-      void this.appendLog(managed.sessionId, chunk.toString());
+      this.runChildTask(managed, 'stdout', () => this.appendLog(managed.sessionId, chunk.toString()));
     });
     child.stderr?.on('data', (chunk) => {
-      void this.appendLog(managed.sessionId, chunk.toString());
+      this.runChildTask(managed, 'stderr', () => this.appendLog(managed.sessionId, chunk.toString()));
     });
     child.on('error', (error) => {
-      void this.failSession(managed, error.message);
+      this.runChildTask(managed, 'error', () => this.failSession(managed, error.message));
     });
     child.on('exit', (code, signal) => {
-      void this.handleExit(managed, code, signal);
+      this.runChildTask(managed, 'exit', () => this.handleExit(managed, code, signal));
     });
+  }
+
+  private runChildTask(managed: ManagedSessionLink, eventName: string, task: () => Promise<void>): void {
+    void Promise.resolve()
+      .then(task)
+      .catch((error) => this.reportChildTaskError(managed, eventName, error));
+  }
+
+  private async reportChildTaskError(
+    managed: ManagedSessionLink,
+    eventName: string,
+    error: unknown
+  ): Promise<void> {
+    if (isMissingWhatsAppSessionUpdateError(error)) {
+      return;
+    }
+    const detail = errorMessage(error);
+    console.error(`WhatsApp linker ${eventName} handler failed for ${managed.sessionId}: ${detail}`);
+    await this.appendLog(managed.sessionId, `WhatsApp linker ${eventName} handler failed: ${detail}`).catch(() => undefined);
   }
 
   private async stopSessionRuntimes(sessionId: string, input: Record<string, unknown>, action: string): Promise<Array<{ envFile: string; runtimeBindingId: string; whatsAppAccountId: string }>> {
@@ -854,24 +873,31 @@ export class OperatorConsoleWhatsAppLinkService {
     clearQr?: boolean | undefined;
     clearPairingCode?: boolean | undefined;
   } = {}): Promise<void> {
-    await this.db.whatsAppSession.update({
-      where: { id: sessionId },
-      data: {
-        ...(state !== undefined ? { state } : {}),
-        ...(data.wid !== undefined ? { wid: data.wid } : {}),
-        ...(data.whatsAppAccountId !== undefined
-          ? { account: data.whatsAppAccountId ? { connect: { id: data.whatsAppAccountId } } : { disconnect: true } }
-          : {}),
-        ...(data.qrCodeJson !== undefined ? { qrCodeJson: data.qrCodeJson } : {}),
-        ...(data.pairingCodeJson !== undefined ? { pairingCodeJson: data.pairingCodeJson } : {}),
-        ...(data.lastQrAt !== undefined ? { lastQrAt: data.lastQrAt } : {}),
-        ...(data.readyAt !== undefined ? { readyAt: data.readyAt } : {}),
-        ...(data.disconnectedAt !== undefined ? { disconnectedAt: data.disconnectedAt } : {}),
-        ...(data.lastError !== undefined ? { lastError: data.lastError } : {}),
-        ...(data.clearQr ? { qrCodeJson: Prisma.JsonNull, lastQrAt: null } : {}),
-        ...(data.clearPairingCode ? { pairingCodeJson: Prisma.JsonNull } : {})
+    try {
+      await this.db.whatsAppSession.update({
+        where: { id: sessionId },
+        data: {
+          ...(state !== undefined ? { state } : {}),
+          ...(data.wid !== undefined ? { wid: data.wid } : {}),
+          ...(data.whatsAppAccountId !== undefined
+            ? { account: data.whatsAppAccountId ? { connect: { id: data.whatsAppAccountId } } : { disconnect: true } }
+            : {}),
+          ...(data.qrCodeJson !== undefined ? { qrCodeJson: data.qrCodeJson } : {}),
+          ...(data.pairingCodeJson !== undefined ? { pairingCodeJson: data.pairingCodeJson } : {}),
+          ...(data.lastQrAt !== undefined ? { lastQrAt: data.lastQrAt } : {}),
+          ...(data.readyAt !== undefined ? { readyAt: data.readyAt } : {}),
+          ...(data.disconnectedAt !== undefined ? { disconnectedAt: data.disconnectedAt } : {}),
+          ...(data.lastError !== undefined ? { lastError: data.lastError } : {}),
+          ...(data.clearQr ? { qrCodeJson: Prisma.JsonNull, lastQrAt: null } : {}),
+          ...(data.clearPairingCode ? { pairingCodeJson: Prisma.JsonNull } : {})
+        }
+      });
+    } catch (error) {
+      if (isMissingWhatsAppSessionUpdateError(error)) {
+        return;
       }
-    });
+      throw error;
+    }
   }
 
   private requireManaged(sessionId: string): ManagedSessionLink {
@@ -911,12 +937,19 @@ export class OperatorConsoleWhatsAppLinkService {
     if (!current) {
       return;
     }
-    await this.db.whatsAppSession.update({
-      where: { id: sessionId },
-      data: {
-        logs: boundedLog(`${current.logs}${text}`)
+    try {
+      await this.db.whatsAppSession.update({
+        where: { id: sessionId },
+        data: {
+          logs: boundedLog(`${current.logs}${text}`)
+        }
+      });
+    } catch (error) {
+      if (isMissingWhatsAppSessionUpdateError(error)) {
+        return;
       }
-    });
+      throw error;
+    }
   }
 
   private waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
@@ -1330,6 +1363,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNoLinkedSessionAvailable(message: string): boolean {
   return message.toLowerCase().includes('no linked whatsapp session was available to unlink');
+}
+
+function isMissingWhatsAppSessionUpdateError(error: unknown): boolean {
+  if (!isRecord(error) || error.code !== 'P2025') {
+    return false;
+  }
+  const meta = isRecord(error.meta) ? error.meta : {};
+  if (meta.modelName !== undefined && meta.modelName !== 'WhatsAppSession') {
+    return false;
+  }
+  if (typeof meta.cause !== 'string') {
+    return true;
+  }
+  return meta.cause.includes('No record was found for an update') ||
+    meta.cause.includes('Record to update not found');
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function isMockWid(wid: string): boolean {
