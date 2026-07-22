@@ -131,9 +131,12 @@ function navigationItems(
     (group) => group.id
   );
   const grouped = groups.map((group) => ({
+    type: 'group' as const,
     key: navGroupKey(group.id),
-    label: group.id === 'bot' ? selectedBotGroupLabel(group.label, runtimeContext) : group.label,
-    icon: navIcon(group.icon),
+    label: navSeparatorLabel(
+      group.id === 'bot' ? selectedBotGroupLabel(group.label, runtimeContext) : group.label,
+      group.icon
+    ),
     children: groupChildren(group.id, pages, runtimeContext, navigateToPage)
   }));
   return [...standalone, ...grouped] as NonNullable<MenuProps['items']>;
@@ -208,9 +211,12 @@ function sectionMenuItem(
   parentId?: string | undefined
 ): NonNullable<MenuProps['items']>[number] {
   return {
+    type: 'group' as const,
     key: navSectionKey(groupId, section.id, parentId),
-    label: section.id === 'account-bot' ? selectedBotGroupLabel(section.label, runtimeContext) : section.label,
-    icon: navIcon(section.icon),
+    label: navSeparatorLabel(
+      section.id === 'account-bot' ? selectedBotGroupLabel(section.label, runtimeContext) : section.label,
+      section.icon
+    ),
     children: pages
       .filter((page) => page.navSection?.id === section.id)
       .sort(pageSort)
@@ -290,13 +296,21 @@ function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
   }
 }
 
+function navSeparatorLabel(label: string, icon: OperatorConsoleNavIcon | undefined): ReactNode {
+  return (
+    <span className="operator-nav-separator-label">
+      {navIcon(icon)}
+      <span>{label}</span>
+    </span>
+  );
+}
+
 function defaultOpenKeys(activePageId: string, pages: OperatorConsolePageDescriptor[]): string[] {
   const page = pages.find((candidate) => candidate.id === activePageId);
   const parentPageIds = new Set(pages.map((candidate) => candidate.navParentId).filter((id): id is string => Boolean(id)));
   return [
-    page?.navGroup ? navGroupKey(page.navGroup.id) : undefined,
+    ...parentPageIds,
     page?.navParentId,
-    page?.navGroup && page.navSection ? navSectionKey(page.navGroup.id, page.navSection.id, page.navParentId) : undefined,
     parentPageIds.has(activePageId) ? activePageId : undefined
   ].filter((key): key is string => Boolean(key));
 }

@@ -148,14 +148,12 @@ const assistantProviderTestSchema = z.object({
 
 const NAV_GROUPS = {
   operatorConsole: { id: 'operator-console', label: 'Operator Console', order: 10, icon: 'runtime' },
-  platform: { id: 'platform', label: 'Platform', order: 20, icon: 'whatsapp' },
-  plugins: { id: 'plugins', label: 'Plugins', order: 30, icon: 'plugins' },
-  bot: { id: 'bot', label: 'Bot', order: 40, icon: 'bot' },
-  policyGovernance: { id: 'policy-governance', label: 'Policy & Governance', order: 45, icon: 'database' }
+  platform: { id: 'platform', label: 'Platform', order: 20, icon: 'whatsapp' }
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const NAV_SECTIONS = {
-  accountBot: { id: 'account-bot', label: 'Bot', order: 40, icon: 'bot' }
+  accountBot: { id: 'account-bot', label: 'Bot', order: 40, icon: 'bot' },
+  platformPlugins: { id: 'platform-plugins', label: 'Plugins', order: 90, icon: 'plugins' }
 } satisfies Record<string, OperatorConsoleNavSection>;
 
 const WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID = 'whatsapp-accounts-providers';
@@ -435,9 +433,10 @@ function whatsAppWebModule(): OperatorConsoleModule {
         path: '/platform/whatsapp-web',
         apiPath: '/api/v1/whatsapp-web/status',
         renderer: 'whatsAppWeb',
-        order: 32,
+        order: 40,
         navGroup: NAV_GROUPS.platform,
         navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+        navSection: NAV_SECTIONS.accountBot,
         runtimeContext: 'single-required',
         refreshIntervalMs: 15000,
         mutation: 'durable',
@@ -868,7 +867,8 @@ function pluginsModule(): OperatorConsoleModule {
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',
           order: 90,
-          navGroup: NAV_GROUPS.plugins,
+          navGroup: NAV_GROUPS.platform,
+          navSection: NAV_SECTIONS.platformPlugins,
           mutation: 'durable',
           permission: 'plugin.inspect'
         },
@@ -881,7 +881,8 @@ function pluginsModule(): OperatorConsoleModule {
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginSideload',
           order: 95,
-          navGroup: NAV_GROUPS.plugins,
+          navGroup: NAV_GROUPS.platform,
+          navSection: NAV_SECTIONS.platformPlugins,
           mutation: 'durable',
           dangerous: true,
           permission: 'plugin.install'

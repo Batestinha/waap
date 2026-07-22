@@ -43,6 +43,32 @@ select {
   width: 100%;
 }
 
+.operator-nav-menu .ant-menu-item-group-title {
+  cursor: default;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.operator-nav-separator-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.operator-nav-separator-label svg {
+  flex: 0 0 auto;
+}
+
+.operator-nav-menu.ant-menu-inline > .ant-menu-item-group > .ant-menu-item-group-list > .ant-menu-item,
+.operator-nav-menu.ant-menu-inline > .ant-menu-item-group > .ant-menu-item-group-list > .ant-menu-submenu > .ant-menu-submenu-title,
+.operator-nav-menu.ant-menu-inline > .ant-menu-item-group > .ant-menu-item-group-list > .ant-menu-item-group > .ant-menu-item-group-title {
+  padding-inline-start: 32px !important;
+}
+
+.operator-nav-menu.ant-menu-inline > .ant-menu-item-group > .ant-menu-item-group-list > .ant-menu-item-group > .ant-menu-item-group-list > .ant-menu-item {
+  padding-inline-start: 48px !important;
+}
+
 .operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline {
   position: relative;
   background: transparent;
@@ -58,8 +84,13 @@ select {
 }
 
 .operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-item,
-.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-submenu-title {
+.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-submenu-title,
+.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-item-group-title {
   padding-inline-start: 64px !important;
+}
+
+.operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-item-group-list .ant-menu-item {
+  padding-inline-start: 80px !important;
 }
 
 .operator-nav-menu.ant-menu-inline .ant-menu-sub.ant-menu-inline .ant-menu-sub.ant-menu-inline::before {

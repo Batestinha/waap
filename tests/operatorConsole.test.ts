@@ -160,8 +160,10 @@ describe('operator console', () => {
       description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
       apiPath: '/api/v1/plugin-store',
       path: '/plugins/wabs',
-      navGroup: { label: 'Plugins' }
+      navGroup: { label: 'Platform' },
+      navSection: { id: 'platform-plugins', label: 'Plugins' }
     });
+    expect(manifest.modules.flatMap((module) => module.pages).flatMap((page) => page.navGroup ? [page.navGroup.label] : [])).not.toContain('Plugins');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('plugin-management');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toMatchObject({
       title: 'Tailscale / remote access',
@@ -195,6 +197,12 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
       title: 'Language',
       renderer: 'language',
+      navParentId: 'whatsapp-accounts-providers',
+      navSection: { id: 'account-bot' }
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-web')).toMatchObject({
+      title: 'WhatsApp Web',
+      renderer: 'whatsAppWeb',
       navParentId: 'whatsapp-accounts-providers',
       navSection: { id: 'account-bot' }
     });
@@ -279,7 +287,8 @@ describe('operator console', () => {
       navLabel: 'Sideload',
       path: '/plugins/sideload',
       renderer: 'pluginSideload',
-      navGroup: { label: 'Plugins' }
+      navGroup: { label: 'Platform' },
+      navSection: { id: 'platform-plugins', label: 'Plugins' }
     });
     expect(manifest.modules.find((module) => module.id === 'whatsapp-accounts-providers')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
@@ -2331,8 +2340,11 @@ describe('operator console', () => {
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(layout).toContain('navigationItems(props.pages, props.runtimeContext, navigateToPage)');
-    expect(layout).toContain('navGroupKey(page.navGroup.id)');
-    expect(layout).toContain('navSectionKey(page.navGroup.id, page.navSection.id, page.navParentId)');
+    expect(layout).toContain("type: 'group' as const");
+    expect(layout).toContain('navSeparatorLabel(');
+    expect(layout).toContain('...parentPageIds');
+    expect(layout).not.toContain('page?.navGroup ? navGroupKey(page.navGroup.id) : undefined');
+    expect(layout).not.toContain('page?.navGroup && page.navSection ? navSectionKey(page.navGroup.id, page.navSection.id, page.navParentId) : undefined');
     expect(layout).not.toContain("pageItem('database')");
     expect(layout).not.toContain("label: 'Runtime'");
     expect(layout).toContain('operator-mobile-nav');
