@@ -790,6 +790,7 @@ describe('operator console', () => {
     const disabled = await service.patchControl('botSetting.operatorConsole.startOnBoot', { value: false });
     const enabled = await service.patchControl('botSetting.operatorConsole.startOnBoot', { value: true });
 
+    expect(enabled.descriptor.label).toBe('Start on machine boot');
     expect(disabled.effectiveValue).toBe(false);
     expect(enabled.effectiveValue).toBe(true);
     expect(setBootServiceEnabled).toHaveBeenNthCalledWith(1, {
