@@ -179,7 +179,7 @@ describe('app server runtime admin actions', () => {
             ready: false,
             connected: false,
             state: 'idle',
-            message: 'Baileys feature provider is idle and starts on demand.'
+            message: 'Baileys secondary provider is idle and starts on demand.'
           },
           {
             providerId: 'web',
@@ -187,7 +187,7 @@ describe('app server runtime admin actions', () => {
             ready: false,
             connected: false,
             state: 'idle',
-            message: 'whatsapp-web.js feature provider is idle and starts on demand.'
+            message: 'whatsapp-web.js secondary provider is idle and starts on demand.'
           }
         ]
       }

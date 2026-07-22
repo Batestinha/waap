@@ -156,7 +156,7 @@ export function defaultTransportStatus(config: AppConfig): TransportStatusSnapsh
           connected: false,
           state: primary ? 'starting' as const : 'idle' as const,
           ...catalog,
-          ...(primary ? {} : { message: `${transportProviderLabel(provider.id)} feature provider is idle and starts on demand.` })
+          ...(primary ? {} : { message: `${transportProviderLabel(provider.id)} secondary provider is idle and starts on demand.` })
         };
       })
     };

@@ -647,7 +647,7 @@ class TransportRouterCore {
         connected: false,
         state: 'idle',
         ...providerCatalog,
-        message: `${provider.id} feature provider is idle and starts on demand.`
+        message: `${provider.id} secondary provider is idle and starts on demand.`
       };
     }
     try {

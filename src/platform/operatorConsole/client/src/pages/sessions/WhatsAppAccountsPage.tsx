@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { App, Alert, Button, Card, Descriptions, Drawer, Empty, Form, Input, InputNumber, Select, Space, Switch, Tabs, Typography } from 'antd';
-import { Play, Plus, RefreshCw, RotateCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { App, Alert, Button, Card, Descriptions, Empty, Input, Select, Space, Table, Tabs, Typography } from 'antd';
+import { Play, RefreshCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
@@ -15,20 +15,17 @@ import type {
   AccountRuntimeState,
   LauncherState,
   LinkableTransportProviderId,
-  TransportProviderStatus,
   TransportProviderMetadata,
-  TransportStatusSnapshot,
   WhatsAppAccountSummary,
   WhatsAppProviderLinkSummary,
   WhatsAppSessionProviderLinkState,
-  WhatsAppSessionLinkState,
-  WhatsappConnectionState,
-  WhatsappSessionState
+  WhatsAppSessionLinkState
 } from '../../types';
 import { api, errorMessage } from '../../api/client';
 
 interface WhatsAppSessionGroup {
   id: string;
+  displayLabel: string;
   whatsAppAccountId: string | null;
   whatsAppAccountDisplayName: string | null;
   whatsAppAccountWid: string | null;
@@ -79,7 +76,6 @@ export function WhatsAppAccountsProvidersPage(props: RoutedPageProps): ReactElem
 function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const state = usePageData<LauncherState>('/api/v1/accounts', props.refreshKey, props.onAuthLost);
   const [selectedSessionId, setSelectedSessionId] = useState('');
-  const [sessionWorkspaceTab, setSessionWorkspaceTab] = useState('overview');
 
   return (
     <AsyncBoundary state={state}>
@@ -92,23 +88,21 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
               <WorkbenchLayout
                 rail={(
                   <EntityRail
-                    title="WhatsApp Accounts & Providers"
+                    title="Primary Provider"
                   >
                     <LinkPrimaryProviderForm
                       transportProviders={data.transportProviders ?? defaultTransportProviders()}
                       onStarted={(sessionId) => {
                         setSelectedSessionId(sessionId);
-                        setSessionWorkspaceTab('linking');
                         state.reload();
                       }}
                     />
                     <ResourceList
                       rows={sessions}
-                      preferredColumns={['whatsAppAccountDisplayName', 'whatsAppAccountFormattedPhoneNumber', 'whatsAppAccountWid', 'sessionCount', 'runtimeCount', 'runningRuntimes', 'lastReadyAt']}
-                      hiddenColumns={['id', 'runtimes', 'sessions', 'whatsAppAccountId', 'whatsAppAccountPhoneNumber', 'providerLinks', 'whatsAppSessionId', 'whatsAppSessionDisplayName', 'wid', 'state', 'enabledRuntimes']}
+                      preferredColumns={['displayLabel', 'whatsAppAccountFormattedPhoneNumber', 'whatsAppAccountWid', 'sessionCount', 'runtimeCount', 'runningRuntimes', 'lastReadyAt']}
+                      hiddenColumns={['id', 'runtimes', 'sessions', 'whatsAppAccountId', 'whatsAppAccountPhoneNumber', 'providerLinks', 'whatsAppSessionId', 'whatsAppSessionDisplayName', 'wid', 'state', 'enabledRuntimes', 'whatsAppAccountDisplayName']}
                       onInspect={(row) => {
                         setSelectedSessionId(stringValue(asRecord(row).id));
-                        setSessionWorkspaceTab('overview');
                       }}
                       actions={(row) => (
                         <AccountRailActions
@@ -122,23 +116,13 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
                 workspace={(
                   <SessionWorkspace
                     account={selectedSession}
-                    allRuntimes={data.runtimes}
                     transportProviders={data.transportProviders ?? defaultTransportProviders()}
-                    activeTab={sessionWorkspaceTab}
-                    onTabChange={setSessionWorkspaceTab}
-                    onClose={() => {
-                      setSelectedSessionId('');
-                      setSessionWorkspaceTab('overview');
-                    }}
                     onChanged={state.reload}
                     refreshKey={props.refreshKey}
                     onAuthLost={props.onAuthLost}
                   />
                 )}
               />
-              <Card title="Launcher Logs">
-                <pre className="log-block">{data.launcher.logs || 'No launcher logs.'}</pre>
-              </Card>
             </WorkspaceStack>
           </>
         );
@@ -153,6 +137,7 @@ function LinkPrimaryProviderForm(props: {
 }): ReactElement {
   const { message } = App.useApp();
   const [primaryProviderId, setPrimaryProviderId] = useState(DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID);
+  const [phoneNumber, setPhoneNumber] = useState('');
   return (
     <Space direction="vertical" size="small" className="full-width account-save-form">
       <Select
@@ -163,26 +148,34 @@ function LinkPrimaryProviderForm(props: {
         options={primaryProviderOptions(props.transportProviders, primaryProviderId)}
         onChange={setPrimaryProviderId}
       />
-      <Button
-        type="primary"
-        icon={<Play size={15} />}
-        onClick={async () => {
-          try {
-            const linked = await api<WhatsAppSessionLinkState>('/api/v1/whatsapp-sessions/link', {
-              method: 'POST',
-              bodyJson: {
-                primaryProviderId
-              }
-            });
-            message.success('Primary provider linking started.');
-            props.onStarted(linked.session.whatsAppSessionId);
-          } catch (error) {
-            message.error(errorMessage(error));
-          }
-        }}
-      >
-        Link WhatsApp account
-      </Button>
+      <div className="pairing-code-request-row">
+        <Input
+          value={phoneNumber}
+          onChange={(event) => setPhoneNumber(event.target.value)}
+          placeholder="Phone number with country code"
+        />
+        <Button
+          type="primary"
+          icon={<Play size={15} />}
+          onClick={async () => {
+            try {
+              const linked = await api<WhatsAppSessionLinkState>('/api/v1/whatsapp-sessions/link', {
+                method: 'POST',
+                bodyJson: {
+                  primaryProviderId,
+                  ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {})
+                }
+              });
+              message.success('Primary provider linking started.');
+              props.onStarted(linked.session.whatsAppSessionId);
+            } catch (error) {
+              message.error(errorMessage(error));
+            }
+          }}
+        >
+          Link Primary Provider
+        </Button>
+      </div>
     </Space>
   );
 }
@@ -195,10 +188,7 @@ function AccountRailActions(props: { account: WhatsAppSessionGroup; onChanged: (
     if (!props.account.whatsAppAccountId) {
       return;
     }
-    const label = props.account.whatsAppAccountDisplayName
-      ?? props.account.whatsAppAccountFormattedPhoneNumber
-      ?? props.account.whatsAppAccountWid
-      ?? props.account.whatsAppAccountId;
+    const label = props.account.displayLabel;
     modal.confirm({
       title: 'Delete WhatsApp account',
       content: props.account.runningRuntimes > 0
@@ -243,33 +233,15 @@ function AccountRailActions(props: { account: WhatsAppSessionGroup; onChanged: (
 
 function SessionWorkspace(props: {
   account: WhatsAppSessionGroup | null;
-  allRuntimes: AccountRuntimeState[];
   transportProviders: TransportProviderMetadata[];
-  activeTab: string;
-  onTabChange: (tab: string) => void;
-  onClose: () => void;
   onChanged: () => void;
   refreshKey: number;
   onAuthLost: () => void;
 }): ReactElement | null {
   const account = props.account;
-  const [selectedEnvFile, setSelectedEnvFile] = useState('');
-  const [createRuntimeOpen, setCreateRuntimeOpen] = useState(false);
-  const selectedRuntime = useMemo(() => {
-    if (!account) return null;
-    return account.runtimes.find((runtime) => runtime.envFile === selectedEnvFile)
-      ?? account.runtimes.find((runtime) => runtime.bot.running)
-      ?? account.runtimes[0]
-      ?? null;
-  }, [account, selectedEnvFile]);
-
-  useEffect(() => {
-    setSelectedEnvFile('');
-  }, [account?.whatsAppSessionId]);
-
-	  const linkState = useOptionalPageData<WhatsAppSessionLinkState>(
-	    account ? `/api/v1/whatsapp-sessions/${encodeURIComponent(account.whatsAppSessionId)}/link` : null,
-	    props.refreshKey,
+  const linkState = useOptionalPageData<WhatsAppSessionLinkState>(
+    account ? `/api/v1/whatsapp-sessions/${encodeURIComponent(account.whatsAppSessionId)}/link` : null,
+    props.refreshKey,
     props.onAuthLost
   );
 
@@ -283,121 +255,24 @@ function SessionWorkspace(props: {
   }
 
   return (
-    <>
-      <EntityWorkspace
-	        title={account.whatsAppAccountDisplayName ?? account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppSessionDisplayName ?? account.whatsAppSessionId}
-	        description={account.whatsAppAccountWid ?? account.wid ?? account.whatsAppAccountFormattedPhoneNumber ?? 'Not linked'}
-	      >
-        <Tabs
-          activeKey={props.activeTab}
-          onChange={props.onTabChange}
-          items={[
-            {
-              key: 'overview',
-              label: 'Overview',
-              children: (
-                <Space direction="vertical" size="large" className="full-width">
-	                  <Descriptions bordered size="small" column={1}>
-	                    <Descriptions.Item label="Account">{account.whatsAppAccountDisplayName ?? account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppSessionDisplayName ?? account.id}</Descriptions.Item>
-	                    <Descriptions.Item label="Account ID">{account.whatsAppAccountId ?? 'Pending link'}</Descriptions.Item>
-	                    <Descriptions.Item label="Phone number">{account.whatsAppAccountFormattedPhoneNumber ?? 'Unset'}</Descriptions.Item>
-	                    <Descriptions.Item label="WhatsApp WID">{account.whatsAppAccountWid ?? account.wid ?? 'Not linked'}</Descriptions.Item>
-	                    <Descriptions.Item label="Linked device sessions">{account.sessionCount}</Descriptions.Item>
-	                    <Descriptions.Item label="Bots">{account.runtimeCount}</Descriptions.Item>
-	                    <Descriptions.Item label="Running bots">{account.runningRuntimes}</Descriptions.Item>
-	                    <Descriptions.Item label="Last ready">{account.lastReadyAt ?? 'Never'}</Descriptions.Item>
-	                  </Descriptions>
-	                  <ResourceList
-	                    rows={account.sessions}
-	                    preferredColumns={['whatsAppSessionDisplayName', 'whatsAppSessionId', 'whatsAppSessionRole', 'whatsAppSessionState', 'whatsAppSessionLastReadyAt']}
-	                    hiddenColumns={['whatsAppAccountId', 'whatsAppAccountDisplayName', 'whatsAppAccountWid']}
-	                  />
-	                  <SessionStatusPanel session={selectedRuntime?.whatsappSession} />
-	                </Space>
-              )
-            },
-	            {
-	              key: 'linking',
-	              label: 'WhatsApp Link',
-	              children: (
-	                <SessionLinkingPanel
-	                  account={account}
-	                  selectedRuntime={selectedRuntime}
-	                  transportProviders={props.transportProviders}
-	                  linkState={linkState}
-	                  refreshKey={props.refreshKey}
-	                  onAuthLost={props.onAuthLost}
-	                  onChanged={props.onChanged}
-	                />
-	               )
-	             },
-	             {
-	               key: 'runtimes',
-	              label: 'Bots',
-	              children: (
-	                <Space direction="vertical" size="large" className="full-width">
-	                  <Button icon={<Plus size={15} />} disabled={account.runtimeCount > 0 || !account.whatsAppAccountId} onClick={() => setCreateRuntimeOpen(true)}>Create runtime</Button>
-	                  <ResourceList
-	                    rows={account.runtimes}
-	                    preferredColumns={['runtimeBindingDisplayName', 'runtimeBindingId', 'whatsAppAccountDisplayName', 'whatsAppAccountId', 'envFile', 'appPort', 'appBaseUrl']}
-                    actions={(row) => (
-                      <Space size={4}>
-                        <Button size="small" onClick={() => setSelectedEnvFile(stringValue(asRecord(row).envFile))}>Select</Button>
-                      </Space>
-                    )}
-                  />
-                </Space>
-              )
-            },
-            {
-              key: 'names',
-              label: 'Names',
-              children: selectedRuntime
-                ? <RuntimeIdentityForm runtime={selectedRuntime} onChanged={props.onChanged} />
-                : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No bot selected" />
-            },
-            {
-              key: 'logs',
-              label: 'Logs',
-              children: <pre className="log-block">{selectedRuntime?.logs || 'No bot logs.'}</pre>
-            },
-            {
-              key: 'danger',
-              label: 'Danger Zone',
-              children: (
-                <DangerZone
-                  account={account}
-                  runtime={selectedRuntime}
-                  linkState={linkState.data}
-                  onChanged={() => {
-                    linkState.reload();
-                    props.onChanged();
-                  }}
-                  onClose={props.onClose}
-                />
-              )
-            }
-          ]}
-        />
-      </EntityWorkspace>
-	      <CreateRuntimeDrawer
-	        account={account}
-	        runtimes={props.allRuntimes}
-	        transportProviders={props.transportProviders}
-	        open={createRuntimeOpen}
-	        onClose={() => setCreateRuntimeOpen(false)}
-	        onCreated={() => {
-	          setCreateRuntimeOpen(false);
-	          props.onChanged();
-	        }}
-	      />
-    </>
+    <EntityWorkspace
+      title={account.displayLabel}
+      description={account.whatsAppAccountWid ?? account.wid ?? account.whatsAppAccountFormattedPhoneNumber ?? 'Not linked'}
+    >
+      <SessionLinkingPanel
+        account={account}
+        transportProviders={props.transportProviders}
+        linkState={linkState}
+        refreshKey={props.refreshKey}
+        onAuthLost={props.onAuthLost}
+        onChanged={props.onChanged}
+      />
+    </EntityWorkspace>
   );
 }
 
 function SessionLinkingPanel(props: {
   account: WhatsAppSessionGroup;
-  selectedRuntime: AccountRuntimeState | null;
   transportProviders: TransportProviderMetadata[];
   linkState: AsyncState<WhatsAppSessionLinkState>;
   refreshKey: number;
@@ -406,13 +281,8 @@ function SessionLinkingPanel(props: {
 }): ReactElement {
   const { message, modal } = App.useApp();
   const [featureSetupOpen, setFeatureSetupOpen] = useState<Record<string, boolean>>({});
-  const selectedRuntimePrimaryProviderId = primarySocketProviderId(props.selectedRuntime);
-  const [primaryProviderDraft, setPrimaryProviderDraft] = useState(selectedRuntimePrimaryProviderId);
-  const runtimeConnection = useOptionalPageData<WhatsappConnectionState>(
-    props.selectedRuntime ? `/api/v1/runtimes/${encodeURIComponent(props.selectedRuntime.envFile)}/whatsapp-connection` : null,
-    props.refreshKey,
-    props.onAuthLost
-  );
+  const accountPrimaryProviderId = primaryProviderIdForAccount(props.account);
+  const [primaryProviderDraft, setPrimaryProviderDraft] = useState(accountPrimaryProviderId);
 
   useEffect(() => {
     const active = props.linkState.data?.session?.active;
@@ -426,61 +296,22 @@ function SessionLinkingPanel(props: {
   }, [props.account.whatsAppSessionId]);
 
   useEffect(() => {
-    setPrimaryProviderDraft(selectedRuntimePrimaryProviderId);
-  }, [props.selectedRuntime?.envFile, selectedRuntimePrimaryProviderId]);
-
-  useEffect(() => {
-    if (!props.selectedRuntime?.bot.running) {
-      return;
-    }
-    const timer = window.setInterval(() => runtimeConnection.reload(), 5000);
-    return () => window.clearInterval(timer);
-  }, [runtimeConnection, props.selectedRuntime?.bot.running]);
+    setPrimaryProviderDraft(accountPrimaryProviderId);
+  }, [props.account.whatsAppSessionId, accountPrimaryProviderId]);
 
   const refresh = () => {
     props.linkState.reload();
-    runtimeConnection.reload();
     props.onChanged();
   };
 
-  const runtimeBridgeAvailable = Boolean(
-    props.selectedRuntime?.bot.running &&
-    runtimeConnection.data?.bridge.liveWhatsappActionsAvailable
-  );
-  const runtimeBridgeChecking = Boolean(props.selectedRuntime?.bot.running && runtimeConnection.loading && !runtimeConnection.data);
-  const primaryProviderId = normalizeProviderId(primaryProviderDraft, selectedRuntimePrimaryProviderId);
+  const primaryProviderId = normalizeProviderId(primaryProviderDraft, accountPrimaryProviderId);
   const primaryProviderLabel = transportProviderLabel(primaryProviderId, props.transportProviders);
   const isPrimaryProvider = (providerId: LinkableTransportProviderId) => providerId === primaryProviderId;
-
-  const savePrimaryProvider = async (providerId: string) => {
-    if (!props.selectedRuntime) {
-      return;
-    }
-    const normalizedProviderId = normalizeProviderId(providerId);
-    setPrimaryProviderDraft(normalizedProviderId);
-    try {
-      await api(`/api/v1/runtimes/${encodeURIComponent(props.selectedRuntime.envFile)}/settings`, {
-        method: 'POST',
-        bodyJson: {
-          ...props.selectedRuntime.settings,
-          waPrimaryTransportProvider: normalizedProviderId,
-          waLinkMethod: 'qr'
-        }
-      });
-      message.success(`Primary provider set to ${transportProviderLabel(normalizedProviderId, props.transportProviders)}.`);
-      props.linkState.reload();
-      runtimeConnection.reload();
-      props.onChanged();
-    } catch (error) {
-      setPrimaryProviderDraft(selectedRuntimePrimaryProviderId);
-      message.error(errorMessage(error));
-    }
-  };
 
   const confirmExternalLinkerRuntimeStop = (providerId: LinkableTransportProviderId, action: string): Promise<boolean> => new Promise((resolve) => {
     const reason = isPrimaryProvider(providerId)
       ? 'Primary account linking starts a separate linker process that owns the WhatsApp credentials until login completes.'
-      : `${transportProviderLabel(providerId, props.transportProviders)} setup starts a separate feature-provider client until login completes.`;
+      : `${transportProviderLabel(providerId, props.transportProviders)} setup starts a separate secondary provider client until login completes.`;
     const botText = props.account.runningRuntimes === 1 ? 'running bot' : 'running bots';
     modal.confirm({
       title: `Stop ${botText} for ${action}?`,
@@ -511,27 +342,6 @@ function SessionLinkingPanel(props: {
   };
 
   const startProviderLink = async (providerId: LinkableTransportProviderId) => {
-    if (!isPrimaryProvider(providerId) && props.selectedRuntime?.bot.running) {
-      if (runtimeBridgeChecking) {
-        message.info('Runtime bridge status is still loading.');
-        return;
-      }
-      if (runtimeBridgeAvailable && props.selectedRuntime) {
-        try {
-          await api(`/api/v1/runtimes/${encodeURIComponent(props.selectedRuntime.envFile)}/transport/${encodeURIComponent(providerId)}/qr`, {
-            method: 'POST',
-            bodyJson: {
-              ...(props.account.whatsAppAccountId ? { whatsAppAccountId: props.account.whatsAppAccountId } : {})
-            }
-          });
-          message.success(`${transportProviderLabel(providerId, props.transportProviders)} QR setup started.`);
-          refresh();
-        } catch (error) {
-          message.error(errorMessage(error));
-        }
-        return;
-      }
-    }
     if (props.account.runningRuntimes > 0) {
       if (await confirmExternalLinkerRuntimeStop(providerId, 'start linking')) {
         await startProviderLinkRequest(providerId, true);
@@ -556,26 +366,6 @@ function SessionLinkingPanel(props: {
     phoneNumber: string,
     sessionActive: boolean
   ): Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void> => {
-    if (runtimeBridgeChecking) {
-      message.info('Runtime bridge status is still loading.');
-      return { canceled: true };
-    }
-    if (runtimeBridgeAvailable && props.selectedRuntime) {
-      const result = await api<{ result?: { code?: string | undefined } }>(
-        `/api/v1/runtimes/${encodeURIComponent(props.selectedRuntime.envFile)}/transport/${encodeURIComponent(providerId)}/pairing-code`,
-        {
-          method: 'POST',
-          bodyJson: {
-            phoneNumber,
-            ...(props.account.whatsAppAccountId ? { whatsAppAccountId: props.account.whatsAppAccountId } : {})
-          }
-        }
-      );
-      runtimeConnection.reload();
-      props.linkState.reload();
-      return { code: result.result?.code };
-    }
-
     let stopRunningRuntime = false;
     if (!sessionActive && props.account.runningRuntimes > 0) {
       stopRunningRuntime = await confirmExternalLinkerRuntimeStop(providerId, 'request a pairing code');
@@ -599,7 +389,6 @@ function SessionLinkingPanel(props: {
 
   const unlinkProvider = (providerId: LinkableTransportProviderId) => {
     const providerLabel = transportProviderLabel(providerId, props.transportProviders);
-    const usesRuntime = runtimeBridgeAvailable && Boolean(props.selectedRuntime);
     const isPrimary = isPrimaryProvider(providerId);
     const externalStopText = props.account.runningRuntimes > 0
       ? ` The ${props.account.runningRuntimes === 1 ? 'running bot' : 'running bots'} for this account will be stopped first because an external unlinker needs exclusive session ownership.`
@@ -607,29 +396,17 @@ function SessionLinkingPanel(props: {
     modal.confirm({
       title: `Unlink ${providerLabel}?`,
       content: isPrimary
-        ? usesRuntime
-          ? `This asks the running bot runtime to log out the primary ${providerLabel} transport and clear the account WID.`
-          : `This logs out the primary ${providerLabel} transport and clears the account WID.${externalStopText}`
-        : usesRuntime
-          ? `This asks the running bot runtime to log out only the ${providerLabel} feature provider. The primary ${primaryProviderLabel} transport remains linked.`
-          : `This logs out only the ${providerLabel} feature provider. The primary ${primaryProviderLabel} transport remains linked.${externalStopText}`,
+        ? `This logs out the primary ${providerLabel} transport and clears the account WID.${externalStopText}`
+        : `This logs out only the ${providerLabel} secondary provider. The primary ${primaryProviderLabel} transport remains linked.${externalStopText}`,
       okText: `Unlink ${providerLabel}`,
       okButtonProps: { danger: true },
       async onOk() {
         try {
-          if (usesRuntime && props.selectedRuntime) {
-            await api(`/api/v1/runtimes/${encodeURIComponent(props.selectedRuntime.envFile)}/transport/${providerId}`, {
-              method: 'DELETE',
-              bodyJson: { confirm: true }
-            });
-            message.success(`${providerLabel} unlinked.`);
-          } else {
-            await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${providerId}`, {
-              method: 'DELETE',
-              bodyJson: { confirm: true, primaryProviderId, stopRunningRuntime: props.account.runningRuntimes > 0 }
-            });
-            message.success(`${providerLabel} unlink requested.`);
-          }
+          await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${providerId}`, {
+            method: 'DELETE',
+            bodyJson: { confirm: true, primaryProviderId, stopRunningRuntime: props.account.runningRuntimes > 0 }
+          });
+          message.success(`${providerLabel} unlink requested.`);
           refresh();
         } catch (error) {
           message.error(errorMessage(error));
@@ -644,74 +421,49 @@ function SessionLinkingPanel(props: {
         const providers = providerLinkRows(
           data.session,
           primaryProviderId,
-          props.transportProviders,
-          runtimeConnection.data?.runtimeStatus?.transport ?? null
+          props.transportProviders
         );
         const primaryProvider = providers.find((provider) => provider.providerId === primaryProviderId) ??
           decorateProviderRole(primaryProviderFallback(data.session, primaryProviderId, props.transportProviders), primaryProviderId, props.transportProviders);
-        const featureProviders = providers.filter((provider) => provider.providerId !== primaryProvider.providerId && providerShouldRenderAsFeature(provider));
+        const secondaryProviders = providers.filter((provider) => provider.providerId !== primaryProvider.providerId && providerShouldRenderAsSecondary(provider));
         const linked = primaryProvider.linked || Boolean(primaryProvider.userWid);
         const stale = !linked && isStaleLinkSession(data.session);
         const canCancel = data.session?.active && data.session.state !== 'UNLINKING';
         return (
           <Space direction="vertical" size="large" className="full-width whatsapp-link-panel">
-            <RuntimeOwnershipNotice
-              account={props.account}
-              runtime={props.selectedRuntime}
-              connection={runtimeConnection}
-              runtimeBridgeAvailable={runtimeBridgeAvailable}
-            />
-            <PrimaryProviderRoutingPanel
-              runtime={props.selectedRuntime}
-              primaryProviderId={primaryProviderId}
-              transportProviders={props.transportProviders}
-              onChange={(providerId) => void savePrimaryProvider(providerId)}
-            />
             <PrimaryWhatsAppLinkPanel
+              account={props.account}
               session={data}
               provider={primaryProvider}
+              primaryProviderId={primaryProviderId}
               transportProviders={props.transportProviders}
               accountPhoneNumber={props.account.whatsAppAccountPhoneNumber}
               stale={stale}
               canCancel={canCancel}
+              onPrimaryProviderChange={(providerId) => setPrimaryProviderDraft(normalizeProviderId(providerId))}
               onCancelLinking={cancelLinking}
               onRefresh={refresh}
               onStartLink={() => startProviderLink(primaryProvider.providerId)}
               onUnlinkProvider={() => unlinkProvider(primaryProvider.providerId)}
               onRequestPairingCode={(phoneNumber) => requestProviderPairingCode(primaryProvider.providerId, phoneNumber, data.session.active)}
             />
-            {featureProviders.map((provider) => (
-              <WebFeatureProviderPanel
-                key={provider.providerId}
-                session={data}
-                provider={provider}
-                transportProviders={props.transportProviders}
-                accountPhoneNumber={props.account.whatsAppAccountPhoneNumber}
-                stale={stale}
-                setupOpen={featureSetupOpen[provider.providerId] === true}
-                runtimeBridgeAvailable={runtimeBridgeAvailable}
-                canCancel={canCancel}
-                onOpenSetup={() => setFeatureSetupOpen((current) => ({ ...current, [provider.providerId]: true }))}
-                onCloseSetup={() => setFeatureSetupOpen((current) => ({ ...current, [provider.providerId]: false }))}
-                onCancelLinking={cancelLinking}
-                onRefresh={refresh}
-                onStartLink={() => startProviderLink(provider.providerId)}
-                onUnlinkProvider={() => unlinkProvider(provider.providerId)}
-                onRequestPairingCode={(phoneNumber) => requestProviderPairingCode(provider.providerId, phoneNumber, data.session.active)}
-              />
-            ))}
-            {data.session?.lastError && !stale && !linked ? <Alert type="error" showIcon message={data.session.lastError} /> : null}
-            <SelectedRuntimeLinkPanel
-              runtime={props.selectedRuntime}
-              connectionState={runtimeConnection}
+            <SecondaryProvidersPanel
+              session={data}
+              providers={secondaryProviders}
               transportProviders={props.transportProviders}
-              linkProviders={providers}
-              onRuntimeAction={refresh}
-              onChanged={props.onChanged}
+              accountPhoneNumber={props.account.whatsAppAccountPhoneNumber}
+              stale={stale}
+              setupOpen={featureSetupOpen}
+              canCancel={canCancel}
+              onOpenSetup={(providerId) => setFeatureSetupOpen((current) => ({ ...current, [providerId]: true }))}
+              onCloseSetup={(providerId) => setFeatureSetupOpen((current) => ({ ...current, [providerId]: false }))}
+              onCancelLinking={cancelLinking}
+              onRefresh={refresh}
+              onStartLink={startProviderLink}
+              onUnlinkProvider={unlinkProvider}
+              onRequestPairingCode={(providerId, phoneNumber) => requestProviderPairingCode(providerId, phoneNumber, data.session.active)}
             />
-            <Card title="Linker Logs" size="small">
-              <pre className="log-block">{data.session?.logs || 'No linker logs.'}</pre>
-            </Card>
+            {data.session?.lastError && !stale && !linked ? <Alert type="error" showIcon message={data.session.lastError} /> : null}
           </Space>
         );
       }}
@@ -719,72 +471,16 @@ function SessionLinkingPanel(props: {
   );
 }
 
-function PrimaryProviderRoutingPanel(props: {
-  runtime: AccountRuntimeState | null;
-  primaryProviderId: string;
-  transportProviders: TransportProviderMetadata[];
-  onChange: (providerId: string) => void;
-}): ReactElement {
-  return (
-    <Card title="Provider Routing" size="small">
-      <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="Bot">{props.runtime?.runtimeBindingDisplayName ?? props.runtime?.runtimeBindingId ?? 'No bot attached'}</Descriptions.Item>
-        <Descriptions.Item label="Primary socket provider">
-          <Select
-            className="full-width"
-            disabled={!props.runtime}
-            showSearch
-            optionFilterProp="label"
-            value={props.primaryProviderId}
-            options={primaryProviderOptions(props.transportProviders, props.primaryProviderId)}
-            onChange={props.onChange}
-          />
-        </Descriptions.Item>
-      </Descriptions>
-    </Card>
-  );
-}
-
-function RuntimeOwnershipNotice(props: {
-  account: WhatsAppSessionGroup;
-  runtime: AccountRuntimeState | null;
-  connection: AsyncState<WhatsappConnectionState>;
-  runtimeBridgeAvailable: boolean;
-}): ReactElement {
-  const running = props.account.runningRuntimes > 0;
-  const bridgeLabel = props.runtime?.bot.running
-    ? props.connection.loading && !props.connection.data
-      ? 'checking'
-      : props.runtimeBridgeAvailable
-        ? 'available'
-        : 'unavailable'
-    : 'not running';
-  return (
-    <Descriptions bordered size="small" column={1}>
-      <Descriptions.Item label="Bot runtime">
-        <StatusTag value={running ? 'running' : 'stopped'} positive={['running']} negative={['stopped']} />
-      </Descriptions.Item>
-      <Descriptions.Item label="Runtime bridge">
-        <StatusTag value={bridgeLabel} positive={['available']} negative={['unavailable']} />
-      </Descriptions.Item>
-      <Descriptions.Item label="Action path">
-        {props.runtimeBridgeAvailable
-          ? 'Running runtime handles supported pairing and unlink actions.'
-          : running
-            ? 'External linker actions require exclusive session ownership.'
-            : 'External linker can own this session while the bot is stopped.'}
-      </Descriptions.Item>
-    </Descriptions>
-  );
-}
-
 function PrimaryWhatsAppLinkPanel(props: {
+  account: WhatsAppSessionGroup;
   session: WhatsAppSessionLinkState;
   provider: WhatsAppSessionProviderLinkState;
+  primaryProviderId: string;
   transportProviders: TransportProviderMetadata[];
   accountPhoneNumber: string | null;
   stale: boolean;
   canCancel: boolean;
+  onPrimaryProviderChange: (providerId: string) => void;
   onCancelLinking: () => Promise<void>;
   onRefresh: () => void;
   onStartLink: () => Promise<void>;
@@ -797,15 +493,23 @@ function PrimaryWhatsAppLinkPanel(props: {
   const providerLabel = transportProviderLabel(props.provider.providerId, props.transportProviders);
   return (
     <Card
-      title={`${providerLabel} Primary Provider`}
+      title="Primary Provider"
       size="small"
       extra={<StatusTag value={providerStatusLabel(props.provider.status)} positive={['linked']} negative={['unlinked', 'unlinking']} />}
     >
       <Space direction="vertical" size="middle" className="full-width">
         <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Provider status">{providerStatusLabel(props.provider.status)}</Descriptions.Item>
-          <Descriptions.Item label="Role">primary</Descriptions.Item>
-          <Descriptions.Item label="Account">{props.session.session.displayName ?? props.session.session.whatsAppSessionId}</Descriptions.Item>
+          <Descriptions.Item label="Primary Provider">
+            <Select
+              className="full-width"
+              showSearch
+              optionFilterProp="label"
+              value={props.primaryProviderId}
+              options={primaryProviderOptions(props.transportProviders, props.primaryProviderId)}
+              onChange={props.onPrimaryProviderChange}
+            />
+          </Descriptions.Item>
+          <Descriptions.Item label="Account">{props.account.displayLabel}</Descriptions.Item>
           <Descriptions.Item label="WhatsApp WID">{linked && providerWid ? providerWid : 'Not linked'}</Descriptions.Item>
           <Descriptions.Item label="Last ready">{props.session.session.readyAt ?? 'Never'}</Descriptions.Item>
           {providerActive ? <Descriptions.Item label="Last QR">{props.session.session.lastQrAt ?? 'Unset'}</Descriptions.Item> : null}
@@ -866,64 +570,85 @@ function PrimaryWhatsAppLinkPanel(props: {
   );
 }
 
-function WebFeatureProviderPanel(props: {
+function SecondaryProvidersPanel(props: {
   session: WhatsAppSessionLinkState;
-  provider: WhatsAppSessionProviderLinkState;
+  providers: WhatsAppSessionProviderLinkState[];
   transportProviders: TransportProviderMetadata[];
   accountPhoneNumber: string | null;
   stale: boolean;
-  setupOpen: boolean;
-  runtimeBridgeAvailable: boolean;
+  setupOpen: Record<string, boolean>;
   canCancel: boolean;
-  onOpenSetup: () => void;
-  onCloseSetup: () => void;
+  onOpenSetup: (providerId: LinkableTransportProviderId) => void;
+  onCloseSetup: (providerId: LinkableTransportProviderId) => void;
   onCancelLinking: () => Promise<void>;
   onRefresh: () => void;
-  onStartLink: () => Promise<void>;
-  onUnlinkProvider: () => void;
-  onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
+  onStartLink: (providerId: LinkableTransportProviderId) => Promise<void>;
+  onUnlinkProvider: (providerId: LinkableTransportProviderId) => void;
+  onRequestPairingCode: (providerId: LinkableTransportProviderId, phoneNumber: string) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
 }): ReactElement {
-  const provider = props.provider;
-  const providerLabel = transportProviderLabel(provider.providerId, props.transportProviders);
-  const effectiveFeatures = provider.effectiveFeatures ?? [];
-  const setupQrCode = qrCodeForProvider(props.session.session.qrCode, provider.providerId);
+  const activeProvider = props.providers.find((provider) => provider.active)
+    ?? props.providers.find((provider) => props.setupOpen[provider.providerId]);
+  const setupQrCode = activeProvider ? qrCodeForProvider(props.session.session.qrCode, activeProvider.providerId) : null;
   return (
-    <Card
-      title={`${providerLabel} Feature Provider`}
-      size="small"
-      extra={<StatusTag value={providerStatusLabel(provider.status)} positive={['linked', 'on demand']} negative={['unlinked', 'unlinking']} />}
-    >
+    <Card title="Secondary Providers" size="small">
       <Space direction="vertical" size="middle" className="full-width">
-        <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Provider status">{providerStatusLabel(provider.status)}</Descriptions.Item>
-          <Descriptions.Item label="Routing features">{featureListLabel(effectiveFeatures)}</Descriptions.Item>
-          {provider.userWid ? <Descriptions.Item label="WhatsApp WID"><Typography.Text copyable>{provider.userWid}</Typography.Text></Descriptions.Item> : null}
-          {provider.authPath ? <Descriptions.Item label="Credential path"><Typography.Text copyable>{provider.authPath}</Typography.Text></Descriptions.Item> : null}
-          {provider.message ? <Descriptions.Item label="Detail">{provider.message}</Descriptions.Item> : null}
-        </Descriptions>
-        {provider.status === 'saved_credentials' && !provider.linked ? (
-          <Alert
-            type="warning"
-            showIcon
-            message={`${providerLabel} has saved credentials but is not confirmed connected.`}
-            description="The live runtime provider must be ready before this provider is treated as linked. Request a new pairing code to replace stale credentials."
-          />
-        ) : null}
-        {provider.linked && !provider.active ? (
-          <Space wrap>
-            <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
-            {provider.canUnlink ? (
-              <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlinkProvider}>Unlink provider</Button>
-            ) : null}
-          </Space>
-        ) : null}
-        {!provider.linked && !provider.active && !props.setupOpen ? (
-          <Space wrap>
-            <Button icon={<Play size={15} />} onClick={props.onOpenSetup}>Set up {providerLabel}</Button>
-            <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
-          </Space>
-        ) : null}
-        {!provider.linked && !provider.active && props.setupOpen ? (
+        <Table
+          size="small"
+          rowKey="providerId"
+          pagination={false}
+          dataSource={props.providers}
+          columns={[
+            {
+              title: 'Type',
+              key: 'type',
+              render: (_value, provider) => providerTypeLabel(provider.providerId, props.transportProviders)
+            },
+            {
+              title: 'Provider',
+              key: 'provider',
+              render: (_value, provider) => transportProviderLabel(provider.providerId, props.transportProviders)
+            },
+            {
+              title: 'Features',
+              key: 'features',
+              render: (_value, provider) => featureListLabel(provider.effectiveFeatures ?? [])
+            },
+            {
+              title: 'State',
+              key: 'state',
+              render: (_value, provider) => (
+                <StatusTag
+                  value={providerStatusLabel(provider.status)}
+                  positive={['linked', 'on demand']}
+                  negative={['unlinked', 'unlinking']}
+                />
+              )
+            },
+            {
+              title: '',
+              key: 'actions',
+              render: (_value, provider) => (
+                <Space size={4} wrap>
+                  {provider.linked && !provider.active ? (
+                    <>
+                      <Button size="small" icon={<RefreshCw size={14} />} onClick={props.onRefresh}>Refresh</Button>
+                      {provider.canUnlink ? (
+                        <Button size="small" danger icon={<ShieldAlert size={14} />} onClick={() => props.onUnlinkProvider(provider.providerId)}>Unlink</Button>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {!provider.linked && !provider.active ? (
+                    <>
+                      <Button size="small" icon={<Play size={14} />} onClick={() => props.onOpenSetup(provider.providerId)}>Set up</Button>
+                      <Button size="small" icon={<RefreshCw size={14} />} onClick={props.onRefresh}>Refresh</Button>
+                    </>
+                  ) : null}
+                </Space>
+              )
+            }
+          ]}
+        />
+        {activeProvider && !activeProvider.linked && !activeProvider.active && props.setupOpen[activeProvider.providerId] ? (
           <Space direction="vertical" size="middle" className="full-width">
             <div className="provider-link-qr">
               {setupQrCode?.matrix?.length && !props.stale
@@ -931,36 +656,36 @@ function WebFeatureProviderPanel(props: {
                 : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Waiting for WhatsApp QR update" />}
             </div>
             <PairingCodeRequestForm
-              id={`session:${props.session.session.whatsAppSessionId}:${provider.providerId}:setup`}
-              pairingCode={pairingCodeForProvider(props.session.session.pairingCode, provider.providerId)}
-              successMessage={`${transportProviderLabel(provider.providerId, props.transportProviders)} pairing code requested.`}
+              id={`session:${props.session.session.whatsAppSessionId}:${activeProvider.providerId}:setup`}
+              pairingCode={pairingCodeForProvider(props.session.session.pairingCode, activeProvider.providerId)}
+              successMessage={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} pairing code requested.`}
               phoneNumber={props.accountPhoneNumber}
-              onRequestPairingCode={props.onRequestPairingCode}
+              onRequestPairingCode={(phoneNumber) => props.onRequestPairingCode(activeProvider.providerId, phoneNumber)}
             />
             <Space wrap>
-              {provider.canLink ? (
-                <Button icon={<Play size={15} />} onClick={() => void props.onStartLink()}>
-                  {props.runtimeBridgeAvailable ? 'Start QR setup' : 'Start linking'}
+              {activeProvider.canLink ? (
+                <Button icon={<Play size={15} />} onClick={() => void props.onStartLink(activeProvider.providerId)}>
+                  Start linking
                 </Button>
               ) : null}
-              <Button onClick={props.onCloseSetup}>Cancel setup</Button>
+              <Button onClick={() => props.onCloseSetup(activeProvider.providerId)}>Cancel setup</Button>
             </Space>
           </Space>
         ) : null}
-        {provider.active ? (
+        {activeProvider?.active ? (
           <ActiveLinkingPanel
-            title={`${providerLabel} feature-provider linking`}
-            provider={provider}
-            qrCode={qrCodeForProvider(props.session.session.qrCode, provider.providerId)}
-            pairingCode={pairingCodeForProvider(props.session.session.pairingCode, provider.providerId)}
+            title={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} linking`}
+            provider={activeProvider}
+            qrCode={qrCodeForProvider(props.session.session.qrCode, activeProvider.providerId)}
+            pairingCode={pairingCodeForProvider(props.session.session.pairingCode, activeProvider.providerId)}
             stale={props.stale}
             canCancel={props.canCancel}
             qrEmptyDescription="Waiting for WhatsApp QR update"
-            successMessage={`${transportProviderLabel(provider.providerId, props.transportProviders)} pairing code requested.`}
+            successMessage={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} pairing code requested.`}
             phoneNumber={props.accountPhoneNumber}
             onCancelLinking={props.onCancelLinking}
             onRefresh={props.onRefresh}
-            onRequestPairingCode={props.onRequestPairingCode}
+            onRequestPairingCode={(phoneNumber) => props.onRequestPairingCode(activeProvider.providerId, phoneNumber)}
           />
         ) : null}
       </Space>
@@ -1008,366 +733,6 @@ function ActiveLinkingPanel(props: {
   );
 }
 
-function LinkNewWhatsAppSessionDrawer(props: {
-  open: boolean;
-  onClose: () => void;
-  onCreated: (sessionId: string) => void;
-}): ReactElement {
-  const { message } = App.useApp();
-  const [form] = Form.useForm();
-  const displayName = Form.useWatch('displayName', form) as string | undefined;
-  const canStartLinking = Boolean(displayName?.trim());
-
-  return (
-    <Drawer title="Link WhatsApp Account" open={props.open} onClose={props.onClose} width={640} destroyOnClose>
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{
-          displayName: ''
-        }}
-        onFinish={async (values) => {
-          try {
-            const linked = await api<WhatsAppSessionLinkState>('/api/v1/whatsapp-sessions/link', {
-              method: 'POST',
-              bodyJson: { displayName: values.displayName }
-            });
-            message.success('WhatsApp linking started. A stopped bot will be created after the account links.');
-            props.onCreated(linked.session.whatsAppSessionId);
-          } catch (error) {
-            message.error(errorMessage(error));
-          }
-        }}
-      >
-        <Form.Item name="displayName" label="Bot name" rules={[{ required: true }]}><Input /></Form.Item>
-        <Button type="primary" htmlType="submit" disabled={!canStartLinking}>Start linking</Button>
-      </Form>
-    </Drawer>
-  );
-}
-
-function CreateRuntimeDrawer(props: {
-  account: WhatsAppSessionGroup;
-  runtimes: AccountRuntimeState[];
-  transportProviders: TransportProviderMetadata[];
-  open: boolean;
-  onClose: () => void;
-  onCreated: () => void;
-}): ReactElement {
-  const { message } = App.useApp();
-  const hasAccount = Boolean(props.account.whatsAppAccountId);
-  return (
-    <Drawer title="Create Runtime" open={props.open} onClose={props.onClose} width={640} destroyOnClose>
-      <Form
-        layout="vertical"
-        initialValues={{
-          whatsAppSessionId: props.account.whatsAppSessionId,
-          whatsAppAccountId: props.account.whatsAppAccountId ?? '',
-          runtimeBindingDisplayName: props.account.whatsAppAccountDisplayName ?? props.account.whatsAppSessionDisplayName ?? props.account.whatsAppSessionId,
-          appPort: nextAvailablePort(props.runtimes),
-          settings: defaultSharedSettings()
-        }}
-        onFinish={async (values) => {
-          try {
-            await api('/api/v1/runtimes', {
-              method: 'POST',
-              bodyJson: {
-                ...values,
-                whatsAppSessionId: props.account.whatsAppSessionId,
-                whatsAppAccountId: props.account.whatsAppAccountId,
-                settings: {
-                  ...values.settings,
-                  waLinkMethod: 'qr'
-                }
-              }
-            });
-            message.success('Runtime created.');
-            props.onCreated();
-          } catch (error) {
-            message.error(errorMessage(error));
-          }
-        }}
-      >
-        <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="WhatsApp account">{props.account.whatsAppSessionDisplayName ?? props.account.whatsAppSessionId}</Descriptions.Item>
-          <Descriptions.Item label="Account ID">{props.account.whatsAppAccountId ?? 'Pending link'}</Descriptions.Item>
-        </Descriptions>
-        {!hasAccount ? (
-          <Alert
-            type="info"
-            showIcon
-            message="Link this WhatsApp account before creating a runtime."
-          />
-        ) : null}
-        <Form.Item name="runtimeBindingId" label="Bot ID"><Input /></Form.Item>
-        <Form.Item name="runtimeBindingDisplayName" label="Bot display name"><Input /></Form.Item>
-        <Form.Item name="appPort" label="App port" rules={[{ required: true }]}><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
-        <Form.Item name={['settings', 'enableWhatsappRuntime']} label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
-        <Form.Item name={['settings', 'startOnOperatorConsoleBoot']} label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
-        <Button type="primary" htmlType="submit" disabled={!hasAccount}>Create runtime</Button>
-      </Form>
-    </Drawer>
-  );
-}
-
-function RuntimeIdentityForm(props: { runtime: AccountRuntimeState; onChanged: () => void }): ReactElement {
-  const { message } = App.useApp();
-  return (
-    <Form
-      layout="vertical"
-      initialValues={{
-        whatsAppSessionDisplayName: props.runtime.whatsAppSessionDisplayName ?? '',
-        runtimeBindingDisplayName: props.runtime.runtimeBindingDisplayName ?? '',
-        whatsAppAccountDisplayName: props.runtime.whatsAppAccountDisplayName ?? ''
-      }}
-      onFinish={async (values) => {
-        try {
-          await api(`/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}/names`, {
-            method: 'PATCH',
-            bodyJson: {
-              whatsAppSessionDisplayName: values.whatsAppSessionDisplayName || null,
-              runtimeBindingDisplayName: values.runtimeBindingDisplayName || null,
-              whatsAppAccountDisplayName: values.whatsAppAccountDisplayName || null
-            }
-          });
-          message.success('Names saved.');
-          props.onChanged();
-        } catch (error) {
-          message.error(errorMessage(error));
-        }
-      }}
-    >
-      <Form.Item name="whatsAppSessionDisplayName" label="Session display name"><Input /></Form.Item>
-      <Form.Item name="runtimeBindingDisplayName" label="Bot display name"><Input /></Form.Item>
-      <Form.Item name="whatsAppAccountDisplayName" label="Account display name"><Input /></Form.Item>
-      <Button type="primary" htmlType="submit">Save names</Button>
-    </Form>
-  );
-}
-
-function RuntimeSettingsForm(props: { runtime: AccountRuntimeState; transportProviders: TransportProviderMetadata[]; onChanged: () => void }): ReactElement {
-  const { message } = App.useApp();
-  return (
-    <Form
-      layout="vertical"
-      initialValues={props.runtime.settings}
-      onValuesChange={async (_changed, values) => {
-        try {
-          await api(`/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}/settings`, {
-            method: 'POST',
-            bodyJson: {
-              ...props.runtime.settings,
-              ...values,
-              waLinkMethod: 'qr'
-            }
-          });
-        } catch (error) {
-          message.error(errorMessage(error));
-        }
-      }}
-    >
-      <Form.Item name="enableWhatsappRuntime" label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
-      <Form.Item name="startOnOperatorConsoleBoot" label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
-      <Form.Item name="waPrimaryTransportProvider" label="Primary socket provider">
-        <Select showSearch optionFilterProp="label" options={primaryProviderOptions(props.transportProviders, props.runtime.settings.waPrimaryTransportProvider)} />
-      </Form.Item>
-    </Form>
-  );
-}
-
-function SelectedRuntimeLinkPanel(props: {
-  runtime: AccountRuntimeState | null;
-  connectionState: AsyncState<WhatsappConnectionState>;
-  transportProviders: TransportProviderMetadata[];
-  linkProviders: WhatsAppSessionProviderLinkState[];
-  onRuntimeAction: () => void;
-  onChanged: () => void;
-}): ReactElement {
-  if (!props.runtime) {
-    return (
-      <Alert
-        type="info"
-        showIcon
-        message="Create a runtime to manage WhatsApp linking for this account."
-      />
-    );
-  }
-  return (
-    <Space direction="vertical" size="large" className="full-width">
-      <SessionRuntimeControls
-        runtime={props.runtime}
-        connectionState={props.connectionState}
-        transportProviders={props.transportProviders}
-        linkProviders={props.linkProviders}
-        onRuntimeAction={props.onRuntimeAction}
-        onChanged={props.onChanged}
-      />
-      <Card title="Bot Settings" size="small">
-        <RuntimeSettingsForm runtime={props.runtime} transportProviders={props.transportProviders} onChanged={props.onChanged} />
-      </Card>
-    </Space>
-  );
-}
-
-function SessionRuntimeControls(props: {
-  runtime: AccountRuntimeState;
-  connectionState: AsyncState<WhatsappConnectionState>;
-  transportProviders: TransportProviderMetadata[];
-  linkProviders: WhatsAppSessionProviderLinkState[];
-  onRuntimeAction: () => void;
-  onChanged: () => void;
-}): ReactElement {
-  const { message } = App.useApp();
-  const requestRuntimeAction = async (action: 'start' | 'stop' | 'restart') => {
-    try {
-      await api(`/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}/${action}`, { method: 'POST' });
-      message.success(action === 'start' ? 'Bot start requested.' : action === 'stop' ? 'Bot stop requested.' : 'Bot restart requested.');
-      props.connectionState.reload();
-      props.onRuntimeAction();
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  return (
-    <Card title="Bot Container" size="small">
-      <Space direction="vertical" size="middle" className="full-width">
-        <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Bot">{props.runtime.runtimeBindingDisplayName ?? props.runtime.runtimeBindingId}</Descriptions.Item>
-          <Descriptions.Item label="Account">{props.runtime.whatsAppAccountDisplayName ?? props.runtime.whatsAppAccountId}</Descriptions.Item>
-          <Descriptions.Item label="Env file">{props.runtime.envFile}</Descriptions.Item>
-          <Descriptions.Item label="Status"><StatusTag value={props.runtime.bot.running ? 'running' : 'stopped'} /></Descriptions.Item>
-        </Descriptions>
-        <Space wrap>
-          <Button type="primary" icon={<Play size={15} />} disabled={props.runtime.bot.running} onClick={() => void requestRuntimeAction('start')}>
-            Start bot
-          </Button>
-          <Button icon={<Square size={15} />} disabled={!props.runtime.bot.running} onClick={() => void requestRuntimeAction('stop')}>
-            Stop
-          </Button>
-          <Button icon={<RotateCw size={15} />} disabled={!props.runtime.bot.running} onClick={() => void requestRuntimeAction('restart')}>
-            Restart
-          </Button>
-        </Space>
-        <AsyncBoundary state={props.connectionState}>
-          {(connection) => (
-            <RuntimeTransportStatus
-              connection={connection}
-              transportProviders={props.transportProviders}
-              linkProviders={props.linkProviders}
-            />
-          )}
-        </AsyncBoundary>
-      </Space>
-    </Card>
-  );
-}
-
-function RuntimeTransportStatus(props: {
-  connection: WhatsappConnectionState;
-  transportProviders: TransportProviderMetadata[];
-  linkProviders: WhatsAppSessionProviderLinkState[];
-}): ReactElement {
-  const status = props.connection.runtimeStatus;
-  if (!status) {
-    return (
-      <Alert
-        type="info"
-        showIcon
-        message="Runtime status unavailable"
-        description={props.connection.runtimeStatusError?.message ?? 'The bot runtime is not reachable from the operator console.'}
-      />
-    );
-  }
-  return (
-    <Space direction="vertical" size="middle" className="full-width">
-      <TransportStatusSnapshotView
-        status={status.transport}
-        whatsappReady={status.whatsappReady}
-        runtime={status.runtime}
-        transportProviders={props.transportProviders}
-        linkProviders={props.linkProviders}
-      />
-    </Space>
-  );
-}
-
-function TransportStatusSnapshotView(props: {
-  status: TransportStatusSnapshot;
-  whatsappReady: boolean;
-  runtime: string;
-  transportProviders: TransportProviderMetadata[];
-  linkProviders: WhatsAppSessionProviderLinkState[];
-}): ReactElement {
-  return (
-    <Space direction="vertical" size="middle" className="full-width">
-      {props.status.fallbackActive ? (
-        <Alert
-          type="warning"
-          showIcon
-          message="Primary transport degraded"
-          description={props.status.fallbackReason ?? 'The primary transport provider reported degraded status.'}
-        />
-      ) : null}
-      <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="Runtime">{props.runtime}</Descriptions.Item>
-        <Descriptions.Item label="Transport mode"><StatusTag value={props.status.mode} positive={['mock', 'web', 'baileys', 'whatsmeow', 'hybrid']} /></Descriptions.Item>
-        <Descriptions.Item label="Active provider">{props.status.activeProviderId ?? 'none'}</Descriptions.Item>
-        <Descriptions.Item label="WhatsApp ready"><StatusTag value={props.whatsappReady ? 'ready' : 'not ready'} positive={['ready']} negative={['not ready']} /></Descriptions.Item>
-      </Descriptions>
-      <Space direction="vertical" size={8} className="full-width transport-provider-list">
-        {props.status.components.map((component) => (
-          <TransportProviderStatusRow
-            key={`${component.providerId}-${component.role}`}
-            component={component}
-            transportProviders={props.transportProviders}
-            linkProvider={props.linkProviders.find((provider) => provider.providerId === component.providerId)}
-          />
-        ))}
-      </Space>
-    </Space>
-  );
-}
-
-function TransportProviderStatusRow(props: {
-  component: TransportProviderStatus;
-  transportProviders: TransportProviderMetadata[];
-  linkProvider?: WhatsAppSessionProviderLinkState | undefined;
-}): ReactElement {
-  const component = props.component;
-  const provider = providerMetadataOrDefault(component.providerId, props.transportProviders);
-  const linkedOnDemand = component.state === 'idle' && Boolean(props.linkProvider?.linked);
-  const roleLabel = component.role === 'primary'
-    ? 'primary'
-    : component.role === 'mock'
-      ? 'mock'
-      : `secondary (${provider.kind})`;
-  const readinessLabel = component.ready
-    ? 'ready'
-    : linkedOnDemand ? 'ready (on demand)' : 'not ready';
-  const linkLabel = component.connected ? 'connected' : linkedOnDemand ? 'linked' : 'not linked';
-  const renderedFeatures = component.role === 'feature' || component.role === 'fallback'
-    ? component.effectiveFeatures ?? []
-    : [];
-  return (
-    <div className="transport-provider-row">
-      <Space direction="vertical" size={2} className="full-width">
-        <Space size={6} wrap>
-          <Typography.Text strong>{transportProviderLabel(component.providerId, props.transportProviders)}</Typography.Text>
-          <StatusTag value={roleLabel} positive={['primary', 'secondary (socket)', 'secondary (web)', 'mock']} />
-          <StatusTag value={linkLabel} positive={['connected', 'linked']} negative={['not linked']} />
-          <StatusTag value={readinessLabel} positive={['ready', 'ready (on demand)']} negative={['not ready']} />
-        </Space>
-        {renderedFeatures.length ? (
-          <Typography.Text type="secondary">
-            Routing features: {featureListLabel(renderedFeatures)}
-          </Typography.Text>
-        ) : null}
-        {component.userWid ? <Typography.Text type="secondary" copyable>{component.userWid}</Typography.Text> : null}
-        {component.message ? <Typography.Text type="secondary">{component.message}</Typography.Text> : null}
-      </Space>
-    </div>
-  );
-}
 
 function defaultTransportProviders(): TransportProviderMetadata[] {
   return [
@@ -1389,7 +754,7 @@ function defaultTransportProviders(): TransportProviderMetadata[] {
     },
     {
       id: 'web',
-      label: 'WhatsApp Web',
+      label: 'whatsapp-web.js',
       kind: 'web',
       primaryEligible: false,
       linkable: true,
@@ -1429,8 +794,10 @@ function primaryProviderOptions(providers: TransportProviderMetadata[], current?
   return options;
 }
 
-function primarySocketProviderId(runtime: AccountRuntimeState | null): SocketTransportProviderId {
-  return normalizeProviderId(runtime?.settings.waPrimaryTransportProvider);
+function primaryProviderIdForAccount(account: WhatsAppSessionGroup): SocketTransportProviderId {
+  const linkedPrimary = account.providerLinks.find((link) => link.role === 'primary' && link.status === 'LINKED')?.providerId;
+  const knownPrimary = account.providerLinks.find((link) => link.role === 'primary')?.providerId;
+  return normalizeProviderId(linkedPrimary ?? knownPrimary);
 }
 
 function pairingCodeForProvider(
@@ -1456,73 +823,20 @@ function qrCodeForProvider(
 function providerLinkRows(
   session: WhatsAppSessionLinkState['session'],
   primaryProviderId: SocketTransportProviderId,
-  transportProviders: TransportProviderMetadata[],
-  runtimeTransportStatus?: TransportStatusSnapshot | null | undefined
+  transportProviders: TransportProviderMetadata[]
 ): WhatsAppSessionProviderLinkState[] {
   const sourceRows = session.providers?.length
     ? session.providers
     : linkableProviderIds(primaryProviderId, transportProviders).map((providerId) => providerFallback(session, providerId, primaryProviderId, transportProviders));
   const sourceByProvider = new Map(sourceRows.map((provider) => [provider.providerId, provider]));
   const providerOrder = linkableProviderIds(primaryProviderId, transportProviders, sourceRows.map((provider) => provider.providerId));
-  return providerOrder.map((providerId) => mergeLiveProviderStatus(
+  return providerOrder.map((providerId) => (
     decorateProviderRole(
       sourceByProvider.get(providerId) ?? providerFallback(session, providerId, primaryProviderId, transportProviders),
       primaryProviderId,
       transportProviders
-    ),
-    runtimeTransportStatus,
-    transportProviders
+    )
   ));
-}
-
-function mergeLiveProviderStatus(
-  provider: WhatsAppSessionProviderLinkState,
-  runtimeTransportStatus: TransportStatusSnapshot | null | undefined,
-  transportProviders: TransportProviderMetadata[]
-): WhatsAppSessionProviderLinkState {
-  const runtimeProvider = runtimeTransportStatus?.components.find((component) => component.providerId === provider.providerId);
-  if (!runtimeProvider) {
-    return provider;
-  }
-  const providerLabel = transportProviderLabel(provider.providerId, transportProviders);
-  if (!runtimeProvider.ready) {
-    const hasSavedAuth = provider.status === 'linked' || provider.status === 'saved_credentials' || provider.linked || Boolean(provider.userWid);
-    const savedAuthIdle = provider.role === 'feature' && runtimeProvider.state === 'idle' && hasSavedAuth;
-    return {
-      ...provider,
-      status: savedAuthIdle ? 'on_demand' : hasSavedAuth ? 'saved_credentials' : 'unlinked',
-      linked: savedAuthIdle,
-      active: false,
-      canLink: !savedAuthIdle,
-      canUnlink: provider.canUnlink || hasSavedAuth,
-      ...(runtimeProvider.capabilities ? { capabilities: runtimeProvider.capabilities } : {}),
-      ...(runtimeProvider.features ? { features: runtimeProvider.features } : {}),
-      ...(runtimeProvider.effectiveFeatures ? { effectiveFeatures: runtimeProvider.effectiveFeatures } : {}),
-      ...(runtimeProvider.coveredByHigherPriorityFeatures ? { coveredByHigherPriorityFeatures: runtimeProvider.coveredByHigherPriorityFeatures } : {}),
-      message: savedAuthIdle
-        ? `${providerLabel} feature provider is linked and idle; it starts on demand for routed features.`
-        : runtimeProvider.message
-        ? `${providerLabel} live runtime provider is not ready: ${runtimeProvider.message}`
-        : `${providerLabel} live runtime provider is ${runtimeProvider.state}.`
-    };
-  }
-  return {
-    ...provider,
-    status: 'linked',
-    linked: true,
-    // A ready runtime component is the live provider state; do not keep showing setup/linking controls from persisted linker rows.
-    active: false,
-    canLink: false,
-    canUnlink: true,
-    ...(runtimeProvider.userWid ? { userWid: runtimeProvider.userWid } : {}),
-    ...(runtimeProvider.capabilities ? { capabilities: runtimeProvider.capabilities } : {}),
-    ...(runtimeProvider.features ? { features: runtimeProvider.features } : {}),
-    ...(runtimeProvider.effectiveFeatures ? { effectiveFeatures: runtimeProvider.effectiveFeatures } : {}),
-    ...(runtimeProvider.coveredByHigherPriorityFeatures ? { coveredByHigherPriorityFeatures: runtimeProvider.coveredByHigherPriorityFeatures } : {}),
-    message: runtimeProvider.userWid
-      ? `${providerLabel} live runtime provider is connected as ${runtimeProvider.userWid}.`
-      : `${providerLabel} live runtime provider is connected.`
-  };
 }
 
 function providerIsConfirmedLinked(provider: WhatsAppSessionProviderLinkState): boolean {
@@ -1628,8 +942,15 @@ function providerCapabilityViews(
   return catalogs;
 }
 
-function providerShouldRenderAsFeature(provider: WhatsAppSessionProviderLinkState): boolean {
+function providerShouldRenderAsSecondary(provider: WhatsAppSessionProviderLinkState): boolean {
   return provider.active || Boolean(provider.effectiveFeatures?.length);
+}
+
+function providerTypeLabel(providerId: string, providers: TransportProviderMetadata[]): string {
+  const kind = providerMetadataOrDefault(providerId, providers).kind;
+  if (kind === 'socket') return 'Socket';
+  if (kind === 'web') return 'Browser';
+  return 'Other';
 }
 
 function uniqueTransportFeatures(capabilities: readonly string[]): string[] {
@@ -1750,8 +1071,8 @@ function providerCredentialsMessage(
       : `No primary ${providerLabel} transport is linked.`;
   }
   return linked
-    ? `Saved ${providerLabel} feature-provider credentials are present.`
-    : `No saved ${providerLabel} feature-provider credentials were found.`;
+    ? `Saved ${providerLabel} secondary provider credentials are present.`
+    : `No saved ${providerLabel} secondary provider credentials were found.`;
 }
 
 interface WhatsAppQrCodeView {
@@ -1832,164 +1153,6 @@ function providerStatusLabel(status: WhatsAppSessionProviderLinkState['status'])
   return status;
 }
 
-function SharedRuntimeSettingsFields(props: { transportProviders: TransportProviderMetadata[] }): ReactElement {
-  return (
-    <>
-      <Form.Item name={['settings', 'enableWhatsappRuntime']} label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
-      <Form.Item name={['settings', 'startOnOperatorConsoleBoot']} label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
-      <Form.Item name={['settings', 'waPrimaryTransportProvider']} label="Primary socket provider">
-        <Select
-          showSearch
-          optionFilterProp="label"
-          options={primaryProviderOptions(props.transportProviders)}
-        />
-      </Form.Item>
-      <Form.Item name={['settings', 'waPairingCodeShowNotification']} label="Show pairing-code notification" valuePropName="checked"><Switch /></Form.Item>
-      <Form.Item name={['settings', 'waPairingCodeIntervalMs']} label="Pairing-code interval ms">
-        <InputNumber min={30000} max={600000} step={30000} className="full-width" />
-      </Form.Item>
-    </>
-  );
-}
-
-function defaultSharedSettings(): Omit<AccountRuntimeState['settings'], 'envExists'> {
-  return {
-    enableWhatsappRuntime: true,
-    startOnOperatorConsoleBoot: false,
-    waPrimaryTransportProvider: DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID,
-    waLinkMethod: 'qr',
-    waPairingPhoneNumber: '',
-    waPairingCodeShowNotification: true,
-    waPairingCodeIntervalMs: 180000
-  };
-}
-
-function normalizedSharedSettings(settings: Partial<AccountRuntimeState['settings']> | undefined): Omit<AccountRuntimeState['settings'], 'envExists'> {
-  const fallback = defaultSharedSettings();
-  return {
-    enableWhatsappRuntime: settings?.enableWhatsappRuntime === true,
-    startOnOperatorConsoleBoot: settings?.startOnOperatorConsoleBoot === true,
-    waPrimaryTransportProvider: normalizeProviderId(settings?.waPrimaryTransportProvider),
-    waLinkMethod: 'qr',
-    waPairingPhoneNumber: '',
-    waPairingCodeShowNotification: settings?.waPairingCodeShowNotification !== false,
-    waPairingCodeIntervalMs: Number(settings?.waPairingCodeIntervalMs) > 0
-      ? Number(settings?.waPairingCodeIntervalMs)
-      : fallback.waPairingCodeIntervalMs
-  };
-}
-
-function DangerZone(props: {
-  account: WhatsAppSessionGroup;
-  runtime: AccountRuntimeState | null;
-  linkState?: WhatsAppSessionLinkState | null;
-  onChanged: () => void;
-  onClose: () => void;
-}): ReactElement {
-  const { message, modal } = App.useApp();
-  const linked = Boolean(props.account.wid);
-  const activeLinking = Boolean(props.linkState?.session?.active && props.linkState.session.state !== 'UNLINKING');
-  const runtimeRunning = props.account.runningRuntimes > 0;
-  const selectedRuntime = props.runtime;
-  const forgetSession = () => {
-    const sessionName = props.account.whatsAppSessionDisplayName ?? props.account.whatsAppSessionId;
-    const bindingText = `${props.account.runtimeCount} bot${props.account.runtimeCount === 1 ? '' : 's'}`;
-    const linkEffect = linked
-      ? 'WhatsApp will be unlinked before the account is deleted.'
-      : activeLinking
-        ? 'The active account linker will be stopped first; because no WhatsApp WID is bound, deletion then happens immediately.'
-        : 'No WhatsApp WID is bound, so deletion happens immediately.';
-    modal.confirm({
-      title: 'Forget WhatsApp account',
-      content: runtimeRunning
-        ? `Forget ${sessionName}? This deletes the WhatsApp account and ${bindingText}. It has ${props.account.runningRuntimes} running bot${props.account.runningRuntimes === 1 ? '' : 's'}; the console will stop them first. ${linkEffect}`
-        : `Forget ${sessionName}? This deletes the WhatsApp account and ${bindingText}. ${linkEffect}`,
-      okText: 'Forget account',
-      okType: 'danger',
-      async onOk() {
-        try {
-          const result = await api<{ deleted?: boolean; deletePending?: boolean }>(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}`, {
-            method: 'DELETE',
-            bodyJson: { confirm: true, stopRunningRuntime: runtimeRunning }
-          });
-          message.success(linked ? 'Account unlink and forget requested.' : 'Account forgotten.');
-          props.onChanged();
-          if (result.deleted || !linked) {
-            props.onClose();
-            return;
-          }
-          if (result.deletePending) {
-            window.setTimeout(props.onChanged, 1500);
-            window.setTimeout(props.onChanged, 5000);
-          }
-        } catch (error) {
-          message.error(errorMessage(error));
-        }
-      }
-    });
-  };
-
-  return (
-    <Space direction="vertical" size="large" className="full-width">
-      <Alert type="warning" showIcon message="Dangerous account and bot operations" />
-      {linked ? (
-        <Alert
-          type="warning"
-          showIcon
-          message="Forgetting this account will unlink WhatsApp first, then delete the WhatsApp account and its bots."
-        />
-      ) : null}
-      {!linked && activeLinking ? (
-        <Alert
-          type="warning"
-          showIcon
-          message="Forgetting this account will stop the active linker, then delete the account because no WhatsApp WID is bound."
-        />
-      ) : null}
-      {runtimeRunning ? (
-        <Alert
-          type="warning"
-          showIcon
-          message="Forgetting this account will stop running bots first."
-        />
-      ) : null}
-      <Space wrap>
-        <Button danger icon={<Trash2 size={15} />} onClick={forgetSession}>
-          {runtimeRunning ? 'Stop bots and forget account' : 'Forget account'}
-        </Button>
-        {selectedRuntime ? (
-          <Button danger icon={<Trash2 size={15} />} onClick={async () => {
-          try {
-            await api(`/api/v1/runtimes/${encodeURIComponent(selectedRuntime.envFile)}`, { method: 'DELETE' });
-            message.success('Bot deleted.');
-            props.onChanged();
-            props.onClose();
-          } catch (error) {
-            message.error(errorMessage(error));
-          }
-        }}>Delete selected bot</Button>
-        ) : null}
-      </Space>
-    </Space>
-  );
-}
-
-function SessionStatusPanel(props: { session: WhatsappSessionState | undefined }): ReactElement | null {
-  const session = props.session;
-  if (!session) return null;
-  return (
-    <Space direction="vertical" size="middle" className="full-width">
-      <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="Web auth strategy">{session.authStrategy}</Descriptions.Item>
-        <Descriptions.Item label="Web auth client ID">{session.clientId}</Descriptions.Item>
-        <Descriptions.Item label="Storage scope"><StatusTag value={session.storageScope} /></Descriptions.Item>
-        <Descriptions.Item label="Web LocalAuth path">{session.localAuthPath ?? 'Web RemoteAuth'}</Descriptions.Item>
-        <Descriptions.Item label="Recommended Web path">{session.recommendedLocalAuthPath ?? 'Web RemoteAuth'}</Descriptions.Item>
-      </Descriptions>
-      {session.message ? <Typography.Text type="secondary">{session.message}</Typography.Text> : null}
-    </Space>
-  );
-}
 
 const QR_QUIET_ZONE_MODULES = 4;
 const QR_TARGET_SIZE_PX = 360;
@@ -2037,6 +1200,7 @@ function whatsAppSessionGroups(
     const firstSessionId = account.sessionIds[0] ?? account.whatsAppAccountId;
     groups.set(account.whatsAppAccountId, {
       id: account.whatsAppAccountId,
+      displayLabel: accountDisplayLabel(account.displayName, account.formattedPhoneNumber, account.wid, account.whatsAppAccountId),
       whatsAppAccountId: account.whatsAppAccountId,
       whatsAppAccountDisplayName: account.displayName,
       whatsAppAccountWid: account.wid,
@@ -2071,6 +1235,12 @@ function whatsAppSessionGroups(
     }
     groups.set(groupId, {
       id: groupId,
+      displayLabel: accountDisplayLabel(
+        session.whatsAppAccountDisplayName ?? session.whatsAppSessionDisplayName,
+        session.whatsAppAccountFormattedPhoneNumber,
+        session.whatsAppAccountWid ?? session.whatsAppSessionWid,
+        session.whatsAppSessionId
+      ),
       whatsAppAccountId: session.whatsAppAccountId,
       whatsAppAccountDisplayName: session.whatsAppAccountDisplayName,
       whatsAppAccountWid: session.whatsAppAccountWid,
@@ -2109,9 +1279,53 @@ function whatsAppSessionGroups(
     group.runningRuntimes += runtime.bot.running ? 1 : 0;
     group.enabledRuntimes += runtime.settings.enableWhatsappRuntime ? 1 : 0;
     group.runtimes.push(runtime);
+    group.displayLabel = sessionGroupDisplayLabel(group);
     groups.set(groupId, group);
   }
-  return [...groups.values()];
+  return [...groups.values()].map((group) => ({ ...group, displayLabel: sessionGroupDisplayLabel(group) }));
+}
+
+function sessionGroupDisplayLabel(group: WhatsAppSessionGroup): string {
+  return accountDisplayLabel(
+    group.whatsAppAccountDisplayName ?? group.whatsAppSessionDisplayName,
+    group.whatsAppAccountFormattedPhoneNumber,
+    group.whatsAppAccountWid ?? group.wid,
+    group.whatsAppAccountId ?? group.whatsAppSessionId
+  );
+}
+
+function accountDisplayLabel(
+  displayName: string | null | undefined,
+  formattedPhoneNumber: string | null | undefined,
+  wid: string | null | undefined,
+  fallback: string
+): string {
+  return readableAccountDisplayName(displayName, [formattedPhoneNumber, wid, fallback])
+    || formattedPhoneNumber?.trim()
+    || wid?.trim()
+    || fallback;
+}
+
+function readableAccountDisplayName(value: string | null | undefined, placeholders: Array<string | null | undefined>): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const normalized = normalizeLabelPlaceholder(trimmed);
+  if (/^wa-(?:link|session)-[a-z0-9-]+$/i.test(trimmed)) {
+    return null;
+  }
+  for (const placeholder of placeholders) {
+    const candidate = placeholder?.trim();
+    if (candidate && normalized === normalizeLabelPlaceholder(candidate)) {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
+function normalizeLabelPlaceholder(value: string): string {
+  return value.trim().toLowerCase().replace(/[^\da-z@.]/gi, '');
 }
 
 function latestTimestamp(left: string | null, right: string | null): string | null {
@@ -2123,19 +1337,4 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
 function isStaleLinkSession(session: WhatsAppSessionLinkState['session']): boolean {
   if (!session || session.active) return false;
   return ['STARTING', 'QR_WAITING', 'PAIRING_CODE_WAITING', 'UNLINKING', 'DISCONNECTED'].includes(session.state);
-}
-
-function nextAvailablePort(runtimes: AccountRuntimeState[]): number {
-  return nextAvailablePorts(runtimes, 1)[0] ?? 3200;
-}
-
-function nextAvailablePorts(runtimes: AccountRuntimeState[], count: number, startPort = 3200): number[] {
-  const used = new Set(runtimes.map((runtime) => runtime.appPort));
-  const ports: number[] = [];
-  for (let port = Math.max(1, startPort); port <= 65535 && ports.length < count; port++) {
-    if (!used.has(port)) {
-      ports.push(port);
-    }
-  }
-  return ports;
 }

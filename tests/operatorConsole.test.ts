@@ -1293,63 +1293,63 @@ describe('operator console', () => {
   });
 
   it('renders session-owned WhatsApp linking and session forget controls', () => {
-    const app = operatorClientSource();
+    const app = whatsAppAccountsPageSource();
 
     expect(app).toContain('WhatsAppAccountsProvidersPage');
     expect(app).toContain("usePageData<LauncherState>('/api/v1/accounts'");
     expect(app).toContain('/api/v1/whatsapp-sessions/link');
     expect(app).toContain('/pairing-code');
     expect(app).toContain("method: 'DELETE'");
-    expect(app).toContain('Link WhatsApp account');
+    expect(app).toContain('Link Primary Provider');
+    expect(app).toContain('SecondaryProvidersPanel');
+    expect(app).toContain('Secondary Providers');
+    expect(app).toContain('providerTypeLabel');
+    expect(app).toContain("'Browser'");
+    expect(app).toContain("'Socket'");
     expect(app).not.toContain('/api/v1/whatsapp-accounts\', {');
-    expect(app).toContain('Create runtime');
+    expect(app).not.toContain('Create runtime');
     expect(app).not.toContain('/api/v1/runtimes/templates');
     expect(app).toContain('WorkbenchLayout');
     expect(app).toContain('EntityWorkspace');
     expect(app).toContain('function SessionWorkspace');
     expect(app).not.toContain('function WhatsAppAccountDrawer');
     expect(app).not.toContain('function AccountDrawer');
-    expect(app).toContain('function useOptionalPageData');
-    expect(app).toContain('lastPathRef');
-    expect(app).toContain('loading || pathChanged');
-    expect(app).toContain('setData(null);');
-    expect(app).not.toContain("path ?? '/api/v1/health'");
-    expect(app).toContain('Bot Container');
-    expect(app).toContain('SelectedRuntimeLinkPanel');
-    expect(app).toContain('Primary transport degraded');
-    expect(app).toContain('Transport mode');
+    expect(app).not.toContain('Bot Container');
+    expect(app).not.toContain('SelectedRuntimeLinkPanel');
+    expect(app).not.toContain('Primary transport degraded');
+    expect(app).not.toContain('Transport mode');
     expect(app).toContain('PrimaryWhatsAppLinkPanel');
-    expect(app).toContain('WebFeatureProviderPanel');
-    expect(app).toContain('${providerLabel} Feature Provider');
-    expect(app).toContain('Runtime bridge');
+    expect(app).not.toContain('WebFeatureProviderPanel');
+    expect(app).not.toContain('${providerLabel} Feature Provider');
     expect(app).toContain('PairingCodeRequestForm');
-    expect(app).toContain('/transport/${encodeURIComponent(providerId)}/pairing-code');
-    expect(app).toContain('/transport/${encodeURIComponent(providerId)}/qr');
+    expect(app).toContain('/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/pairing-code');
+    expect(app).toContain('/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${providerId}');
     expect(app).not.toContain('Runtime QR Code');
     expect(app).not.toContain('providerSupportsPairingCode');
     expect(app).not.toContain('PairingCodeRequestPanel');
     expect(app).not.toContain("label: 'Bot Settings'");
-    expect(app).toContain('Start bot');
-    expect(app).toContain("/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}/${action}");
-    expect(app).toContain("void requestRuntimeAction('start')");
-    expect(app).toContain('/api/v1/runtimes');
-    expect(app).toContain('WhatsApp Link');
-    expect(app).toContain('Bot name');
+    expect(app).not.toContain('Start bot');
+    expect(app).not.toContain("/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}/${action}");
+    expect(app).not.toContain("void requestRuntimeAction('start')");
+    expect(app).not.toContain('/api/v1/runtimes');
+    expect(app).not.toContain('WhatsApp Link');
+    expect(app).not.toContain('Bot name');
     expect(app).toContain('ActiveLinkingPanel');
     expect(app).not.toContain('ProviderLinkCredentialPanel');
     expect(app).toContain('providerLinkRows');
-    expect(app).toContain('runtimeConnection.data?.runtimeStatus?.transport');
-    expect(app).toContain('live runtime provider is connected');
-    expect(app).toContain("status: savedAuthIdle ? 'on_demand'");
-    expect(app).toContain("provider.role === 'feature' && runtimeProvider.state === 'idle' && hasSavedAuth");
+    expect(app).toContain('primaryProviderIdForAccount');
+    expect(app).not.toContain('runtimeConnection.data?.runtimeStatus?.transport');
+    expect(app).not.toContain('live runtime provider is connected');
+    expect(app).not.toContain("status: savedAuthIdle ? 'on_demand'");
+    expect(app).not.toContain("provider.role === 'feature' && runtimeProvider.state === 'idle' && hasSavedAuth");
     expect(app).toContain("return 'on demand';");
-    expect(app).toContain("`secondary (${provider.kind})`");
-    expect(app).toContain("'ready (on demand)'");
-    expect(app).toContain('linkProviders={providers}');
-    expect(app).toContain("const linkedOnDemand = component.state === 'idle' && Boolean(props.linkProvider?.linked);");
-    expect(app).toContain("component.connected ? 'connected' : linkedOnDemand ? 'linked' : 'not linked'");
+    expect(app).not.toContain("`secondary (${provider.kind})`");
+    expect(app).not.toContain("'ready (on demand)'");
+    expect(app).not.toContain('linkProviders={providers}');
+    expect(app).not.toContain("const linkedOnDemand = component.state === 'idle' && Boolean(props.linkProvider?.linked);");
+    expect(app).not.toContain("component.connected ? 'connected' : linkedOnDemand ? 'linked' : 'not linked'");
     expect(app).toContain('Cancel linking');
-    expect(app).toContain('Set up {providerLabel}');
+    expect(app).toContain('Set up');
     expect(app).toContain('Stop ${botText} for ${action}?');
     expect(app).not.toContain('Stop bot and ${action}?');
     expect(app).toContain('stopRunningRuntime: true');
@@ -1358,17 +1358,17 @@ describe('operator console', () => {
     expect(app).not.toContain('Provider rows below show');
     expect(app).toContain('saved auth');
     expect(app).toContain('/providers/${providerId}');
-    expect(app).toContain('No WhatsApp WID is bound, so deletion happens immediately.');
-    expect(app).toContain('Provider Routing');
-    expect(app).toContain('Primary socket provider');
+    expect(app).not.toContain('No WhatsApp WID is bound, so deletion happens immediately.');
+    expect(app).not.toContain('Provider Routing');
+    expect(app).toContain('Primary Provider');
     expect(app).toContain('Waiting for WhatsApp QR update');
     expect(app).not.toContain("data.account.wid ?? 'Unlinked'");
     expect(app).toContain('Request code');
-    expect(app).toContain('Forget account');
-    expect(app).toContain('Stop bots and forget account');
-    expect(app).toContain('Forgetting this account will unlink WhatsApp first');
-    expect(app).toContain('stopRunningRuntime: runtimeRunning');
-    expect(app).toContain("setSessionWorkspaceTab('overview')");
+    expect(app).not.toContain('Forget account');
+    expect(app).not.toContain('Stop bots and forget account');
+    expect(app).not.toContain('Forgetting this account will unlink WhatsApp first');
+    expect(app).not.toContain('stopRunningRuntime: runtimeRunning');
+    expect(app).not.toContain("setSessionWorkspaceTab('overview')");
     expect(app).not.toContain("setSessionWorkspaceTab('profiles')");
     expect(app).toContain('qr-canvas');
     expect(app).toContain('QR_QUIET_ZONE_MODULES');
@@ -3024,6 +3024,94 @@ describe('operator console', () => {
     expect(whatsappLinks.forgetSession).toHaveBeenCalledWith('account-a', { confirm: true });
   });
 
+  it('logs out account providers before deleting WhatsApp account records', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const providerLogout = { attempted: [{ sessionId: 'session-a', providerId: 'whatsmeow' }], skipped: [], failed: [] };
+    const whatsappLinks = {
+      unlinkAccountProvidersForDeletion: vi.fn(async () => providerLogout)
+    };
+    const accountRuntimes = {
+      launcherState: vi.fn(),
+      deleteWhatsAppAccount: vi.fn(async () => ({ whatsAppAccountId: 'account-a', deleted: true, deletedEnvFiles: [] }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      accountRuntimes: accountRuntimes as never,
+      operations: {} as never,
+      whatsappLinks: whatsappLinks as never
+    });
+
+    const response = await server.inject({
+      method: 'DELETE',
+      url: '/api/v1/whatsapp-accounts/account-a',
+      headers: await authenticatedHeaders(server),
+      payload: { confirm: true, stopRunningRuntime: true }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      whatsAppAccountId: 'account-a',
+      deleted: true,
+      providerLogout
+    });
+    expect(whatsappLinks.unlinkAccountProvidersForDeletion).toHaveBeenCalledWith('account-a', {
+      confirm: true,
+      stopRunningRuntime: true
+    });
+    expect(accountRuntimes.deleteWhatsAppAccount).toHaveBeenCalledWith('account-a', {
+      confirm: true,
+      stopRunningRuntime: true
+    });
+  });
+
+  it('does not delete WhatsApp account records when provider logout fails', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const whatsappLinks = {
+      unlinkAccountProvidersForDeletion: vi.fn(async () => ({
+        attempted: [{ sessionId: 'session-a', providerId: 'whatsmeow' }],
+        skipped: [],
+        failed: [{ sessionId: 'session-a', providerId: 'whatsmeow', error: 'Timed out waiting for logout.' }]
+      }))
+    };
+    const accountRuntimes = {
+      launcherState: vi.fn(),
+      deleteWhatsAppAccount: vi.fn()
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      accountRuntimes: accountRuntimes as never,
+      operations: {} as never,
+      whatsappLinks: whatsappLinks as never
+    });
+
+    const response = await server.inject({
+      method: 'DELETE',
+      url: '/api/v1/whatsapp-accounts/account-a',
+      headers: await authenticatedHeaders(server),
+      payload: { confirm: true }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({
+      error: expect.stringContaining('WhatsApp provider logout failed before account deletion')
+    });
+    expect(accountRuntimes.deleteWhatsAppAccount).not.toHaveBeenCalled();
+  });
+
   it('routes bot lifecycle catalog actions through the instance service', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -3628,6 +3716,10 @@ function operatorClientSource(): string {
     .join('\n');
 }
 
+function whatsAppAccountsPageSource(): string {
+  return readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/sessions/WhatsAppAccountsPage.tsx'), 'utf8');
+}
+
 function operatorClientStyles(): string {
   return readFileSync(path.resolve('src/platform/operatorConsole/client/src/styles.css'), 'utf8');
 }
@@ -3717,7 +3809,7 @@ function hybridFeatureTransportStatus() {
         ready: false,
         connected: false,
         state: 'idle' as const,
-        message: 'web feature provider is idle and starts on demand.'
+        message: 'web secondary provider is idle and starts on demand.'
       },
       {
         providerId: 'whatsapp-rust' as const,
@@ -3725,7 +3817,7 @@ function hybridFeatureTransportStatus() {
         ready: false,
         connected: false,
         state: 'idle' as const,
-        message: 'whatsapp-rust feature provider is idle and starts on demand.'
+        message: 'whatsapp-rust secondary provider is idle and starts on demand.'
       }
     ]
   };

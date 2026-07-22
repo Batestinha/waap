@@ -126,7 +126,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     );
   });
 
-  it('rejects feature-provider linking before a WhatsApp account exists', async () => {
+  it('rejects secondary-provider linking before a WhatsApp account exists', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture({ wid: null });
     const profiles = {
@@ -136,10 +136,33 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     await expect(service.startSessionLink('session-a', { providerId: 'web' })).rejects.toThrow(
-      'Feature-provider linking requires a WhatsApp account'
+      'Secondary provider linking requires a WhatsApp account'
     );
 
     expect(vi.mocked(fork)).not.toHaveBeenCalled();
+  });
+
+  it('keeps phone-only linked accounts from storing phone numbers as display names', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.linkNewSession({
+      primaryProviderId: 'whatsmeow',
+      phoneNumber: '+351 920 121 402'
+    })).resolves.toMatchObject({
+      session: { state: WhatsAppSessionState.STARTING, activeProviderId: 'whatsmeow' }
+    });
+
+    const account = [...db.accounts.values()].find((row) => row.phoneNumber === '351920121402');
+    expect(account).toMatchObject({
+      phoneNumber: '351920121402',
+      displayName: null
+    });
   });
 
   it('requests account pairing codes from the whatsmeow linker provider by default', async () => {
@@ -456,7 +479,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     });
   });
 
-  it('rejects feature-provider pairing before a WhatsApp account exists', async () => {
+  it('rejects secondary-provider pairing before a WhatsApp account exists', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture({ wid: null });
     const profiles = {
@@ -468,7 +491,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     await expect(service.requestPairingCode('session-a', {
       providerId: 'web',
       phoneNumber: '+351 912 345 678'
-    })).rejects.toThrow('Feature-provider linking requires a WhatsApp account');
+    })).rejects.toThrow('Secondary provider linking requires a WhatsApp account');
 
     expect(vi.mocked(fork)).not.toHaveBeenCalled();
   });
@@ -835,6 +858,54 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     }));
     expect(db.whatsAppSession.delete).toHaveBeenCalledWith({ where: { id: 'session-a' } });
   });
+
+  it('attempts linked provider logout before deleting a WhatsApp account', async () => {
+    const db = linkDbFixture({
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351111111111',
+      accountWid: '351111111111@c.us'
+    });
+    db.providerLinks.set('account-a:whatsmeow', {
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'whatsmeow',
+      role: 'primary',
+      status: WhatsAppProviderLinkStatus.LINKED
+    });
+    db.providerLinks.set('account-a:web', {
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'web',
+      role: 'feature',
+      status: WhatsAppProviderLinkStatus.LINKED
+    });
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, {} as never, db as never);
+    const unlinkProvider = vi.spyOn(service, 'unlinkProvider').mockResolvedValue({});
+
+    await expect(service.unlinkAccountProvidersForDeletion('account-a', {
+      stopRunningRuntime: true
+    })).resolves.toMatchObject({
+      attempted: [
+        { sessionId: 'session-a', providerId: 'web' },
+        { sessionId: 'session-a', providerId: 'whatsmeow' }
+      ],
+      skipped: [],
+      failed: []
+    });
+
+    expect(unlinkProvider).toHaveBeenNthCalledWith(1, 'session-a', {
+      providerId: 'web',
+      primaryProviderId: 'whatsmeow',
+      confirm: true,
+      stopRunningRuntime: true
+    });
+    expect(unlinkProvider).toHaveBeenNthCalledWith(2, 'session-a', {
+      providerId: 'whatsmeow',
+      primaryProviderId: 'whatsmeow',
+      confirm: true,
+      stopRunningRuntime: true
+    });
+  });
 });
 
 function linkDbFixture(options: {
@@ -909,11 +980,32 @@ function linkDbFixture(options: {
     })
   };
   const whatsAppAccount = {
-    findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string; phoneNumber?: string } }) => {
-      if (where.id) return accounts.get(where.id) ?? null;
-      if (where.wid) return [...accounts.values()].find((account) => account.wid === where.wid) ?? null;
-      if (where.phoneNumber) return [...accounts.values()].find((account) => account.phoneNumber === where.phoneNumber) ?? null;
-      return null;
+    findUnique: vi.fn(async ({ where, include }: {
+      where: { id?: string; wid?: string; phoneNumber?: string };
+      include?: { sessions?: unknown; providerLinks?: unknown };
+    }) => {
+      const account = where.id
+        ? accounts.get(where.id) ?? null
+        : where.wid
+          ? [...accounts.values()].find((row) => row.wid === where.wid) ?? null
+          : where.phoneNumber
+            ? [...accounts.values()].find((row) => row.phoneNumber === where.phoneNumber) ?? null
+            : null;
+      if (!account || !include) {
+        return account;
+      }
+      return {
+        ...account,
+        ...(include.sessions ? {
+          sessions: [...rows.values()]
+            .filter((row) => row.whatsAppAccountId === account.id)
+            .map((row) => ({ id: row.id, wid: row.wid, localAuthPath: row.localAuthPath }))
+        } : {}),
+        ...(include.providerLinks ? {
+          providerLinks: [...providerLinks.values()]
+            .filter((link) => link.whatsAppAccountId === account.id)
+        } : {})
+      };
     }),
     findFirst: vi.fn(async ({ where }: { where?: { OR?: Array<{ wid?: string; phoneNumber?: string }> } } = {}) => {
       const clauses = where?.OR ?? [];

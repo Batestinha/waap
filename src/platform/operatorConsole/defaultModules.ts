@@ -505,7 +505,7 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
     manifest: {
       id: 'whatsapp-accounts-providers',
       title: 'WhatsApp Accounts & Providers',
-      description: 'Link primary WhatsApp providers, manage derived accounts, bot runtimes, and provider method policy.',
+      description: 'Link primary WhatsApp providers, inspect account links, and manage secondary provider policy.',
       navOrder: 30,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions,
@@ -514,7 +514,7 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
           id: 'whatsapp-accounts-providers',
           title: 'WhatsApp Accounts & Providers',
           navLabel: 'WhatsApp Accounts & Providers',
-          description: 'Link primary WhatsApp providers, manage derived accounts, bot runtimes, and provider method policy.',
+          description: 'Link primary WhatsApp providers, inspect account links, and manage secondary provider policy.',
           path: '/platform/whatsapp-accounts-providers',
           apiPath: '/api/v1/accounts',
           renderer: 'whatsAppAccountsProviders',
@@ -543,7 +543,18 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
       server.get('/api/v1/accounts', async () => deps.accountRuntimes.launcherState());
       server.delete('/api/v1/whatsapp-accounts/:whatsAppAccountId', async (request) => {
         const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
-        return deps.accountRuntimes.deleteWhatsAppAccount(whatsAppAccountId, request.body);
+        const providerLogout = await deps.whatsappLinks.unlinkAccountProvidersForDeletion(whatsAppAccountId, request.body);
+        if (providerLogout.failed.length) {
+          const failedProviders = providerLogout.failed.map((failure) => `${failure.providerId} (${failure.error})`).join(', ');
+          throw Object.assign(new Error(`WhatsApp provider logout failed before account deletion: ${failedProviders}`), {
+            statusCode: 409,
+            providerLogout
+          });
+        }
+        return {
+          ...(await deps.accountRuntimes.deleteWhatsAppAccount(whatsAppAccountId, request.body)),
+          providerLogout
+        };
       });
       server.get('/api/v1/runtime-context', async () => deps.accountRuntimes.runtimeContext());
       server.post('/api/v1/runtime-context/lifecycle', async (request) => {

@@ -173,9 +173,9 @@ export class OperatorConsoleAccountRuntimeService {
     if (!phoneNumber) {
       throw new Error('Phone number is required.');
     }
-    const displayName = optionalDisplayName(body.displayName) ?? formattedPhoneNumber(phoneNumber) ?? phoneNumber;
+    const displayName = optionalDisplayName(body.displayName);
     const account = await ensureWhatsAppAccountForPhone(this.db, phoneNumber, displayName);
-    await this.ensureDefaultSessionForAccount(account.id, phoneNumber, displayName);
+    await this.ensureDefaultSessionForAccount(account.id, phoneNumber, displayName ?? formattedPhoneNumber(phoneNumber) ?? phoneNumber);
     this.appendLauncherLog(`[operator-console] Saved WhatsApp account ${formattedPhoneNumber(phoneNumber) ?? phoneNumber}.`);
     return this.launcherState();
   }
@@ -221,12 +221,7 @@ export class OperatorConsoleAccountRuntimeService {
     const runtimes = await Promise.all(this.listEnvFiles().map((envFile) => this.runtimeState(envFile)));
     const bots = runtimes.map((runtime) => ({
       runtimeBindingId: runtime.runtimeBindingId,
-      label: runtime.runtimeBindingDisplayName?.trim()
-        || runtime.whatsAppSessionDisplayName?.trim()
-        || runtime.whatsAppAccountDisplayName?.trim()
-        || runtime.whatsAppAccountFormattedPhoneNumber?.trim()
-        || runtime.whatsAppAccountWid?.trim()
-        || runtime.runtimeBindingId,
+      label: runtimeContextLabel(runtime),
       envFile: runtime.envFile,
       whatsAppSessionId: runtime.whatsAppSessionId,
       whatsAppSessionDisplayName: runtime.whatsAppSessionDisplayName,
@@ -508,7 +503,7 @@ export class OperatorConsoleAccountRuntimeService {
         id: true,
         displayName: true,
         wid: true,
-        account: { select: { id: true, displayName: true } }
+        account: { select: { id: true, displayName: true, wid: true, phoneNumber: true } }
       }
     });
     if (!session) {
@@ -531,17 +526,37 @@ export class OperatorConsoleAccountRuntimeService {
       return this.runtimeState(existing.envFile);
     }
 
-    const botName = session.displayName?.trim() || account.displayName?.trim() || session.wid || session.id;
+    const botName = botRuntimeDisplayName({
+      accountDisplayName: account.displayName,
+      accountPhoneNumber: account.phoneNumber,
+      accountWid: account.wid,
+      sessionDisplayName: session.displayName,
+      sessionWid: session.wid,
+      sessionId: session.id
+    });
     const safeSessionId = safeFileComponent(session.id).toLowerCase();
     const runtimeBindingId = await this.uniqueRuntimeBindingId(`bot-${safeSessionId}`);
     const envFile = `.env.${safeFileComponent(runtimeBindingId)}`;
     const appPort = await this.nextAvailablePort();
     const settings = defaultRuntimeSettings();
 
-    if (!account.displayName?.trim()) {
+    const sessionDisplayName = readableDisplayName(session.displayName, [
+      formattedPhoneNumber(account.phoneNumber),
+      account.phoneNumber,
+      account.wid,
+      session.wid,
+      session.id
+    ]);
+    if (!readableDisplayName(account.displayName, [
+      formattedPhoneNumber(account.phoneNumber),
+      account.phoneNumber,
+      account.wid,
+      session.wid,
+      session.id
+    ]) && sessionDisplayName) {
       await this.db.whatsAppAccount.update({
         where: { id: account.id },
-        data: { displayName: botName }
+        data: { displayName: sessionDisplayName }
       });
     }
     await this.createNormalizedRuntime({
@@ -1945,11 +1960,100 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
 }
 
 function accountDisplayLabel(account: WhatsAppAccountSummary): string {
-  return account.displayName?.trim()
+  return readableDisplayName(account.displayName, [
+    account.formattedPhoneNumber,
+    account.phoneNumber,
+    account.wid,
+    account.whatsAppAccountId
+  ])
     || account.formattedPhoneNumber?.trim()
     || account.phoneNumber?.trim()
     || account.wid?.trim()
     || account.whatsAppAccountId;
+}
+
+function runtimeContextLabel(runtime: AccountRuntimeState): string {
+  const placeholders = [
+    runtime.whatsAppAccountFormattedPhoneNumber,
+    runtime.whatsAppAccountPhoneNumber,
+    runtime.whatsAppAccountWid,
+    runtime.whatsAppSessionWid,
+    runtime.whatsAppSessionId,
+    runtime.runtimeBindingId,
+    runtime.whatsAppAccountId
+  ];
+  return readableDisplayName(runtime.whatsAppAccountDisplayName, placeholders)
+    || runtime.whatsAppAccountFormattedPhoneNumber?.trim()
+    || runtime.whatsAppAccountPhoneNumber?.trim()
+    || runtime.whatsAppAccountWid?.trim()
+    || readableDisplayName(runtime.whatsAppSessionDisplayName, [
+      runtime.whatsAppAccountFormattedPhoneNumber,
+      runtime.whatsAppAccountPhoneNumber,
+      runtime.whatsAppAccountWid,
+      runtime.whatsAppSessionWid,
+      runtime.whatsAppSessionId,
+      runtime.runtimeBindingId
+    ])
+    || readableDisplayName(runtime.runtimeBindingDisplayName, [
+      runtime.whatsAppAccountFormattedPhoneNumber,
+      runtime.whatsAppAccountPhoneNumber,
+      runtime.whatsAppAccountWid,
+      runtime.whatsAppSessionWid,
+      runtime.whatsAppSessionId,
+      runtime.runtimeBindingId
+    ])
+    || runtime.whatsAppAccountId
+    || runtime.runtimeBindingId;
+}
+
+function botRuntimeDisplayName(input: {
+  accountDisplayName: string | null | undefined;
+  accountPhoneNumber: string | null | undefined;
+  accountWid: string | null | undefined;
+  sessionDisplayName: string | null | undefined;
+  sessionWid: string | null | undefined;
+  sessionId: string;
+}): string {
+  const formattedPhone = formattedPhoneNumber(input.accountPhoneNumber);
+  const placeholders = [
+    formattedPhone,
+    input.accountPhoneNumber,
+    input.accountWid,
+    input.sessionWid,
+    input.sessionId
+  ];
+  return readableDisplayName(input.accountDisplayName, placeholders)
+    || readableDisplayName(input.sessionDisplayName, placeholders)
+    || formattedPhone?.trim()
+    || input.accountPhoneNumber?.trim()
+    || input.accountWid?.trim()
+    || input.sessionWid?.trim()
+    || input.sessionId;
+}
+
+function readableDisplayName(value: string | null | undefined, placeholders: Array<string | null | undefined>): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const normalized = normalizeLabelPlaceholder(trimmed);
+  if (/^wa-(?:link|session)-[a-z0-9-]+$/i.test(trimmed)) {
+    return null;
+  }
+  for (const placeholder of placeholders) {
+    const candidate = placeholder?.trim();
+    if (!candidate) {
+      continue;
+    }
+    if (normalized === normalizeLabelPlaceholder(candidate)) {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
+function normalizeLabelPlaceholder(value: string): string {
+  return value.trim().toLowerCase().replace(/[^\da-z@.]/gi, '');
 }
 
 function botContainerStatus(bot: BotRuntimeState): BotContainerStatus {
