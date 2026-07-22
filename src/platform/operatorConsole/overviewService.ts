@@ -171,8 +171,7 @@ function overviewPlugins(pluginStore: unknown): OperatorConsoleOverviewState['pl
     rows: rows.filter((plugin) =>
       plugin.installed ||
       plugin.updateAvailable ||
-      !plugin.compatible ||
-      plugin.dangerousActions > 0
+      (plugin.installed && !plugin.compatible)
     ).slice(0, 8)
   };
 }
