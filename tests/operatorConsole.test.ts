@@ -450,17 +450,29 @@ describe('operator console', () => {
         }
       },
       pluginStore: {
-        plugins: [{
-          pluginId: 'official.events',
-          name: 'Events',
-          installed: true,
-          installedVersion: '1.0.0',
-          compatible: true,
-          updateAvailable: true,
-          enabledScopeCount: 2,
-          trust: 'OFFICIAL',
-          dangerousActions: ['calendar.publish']
-        }],
+        plugins: [
+          {
+            pluginId: 'official.events',
+            name: 'Events',
+            installed: true,
+            installedVersion: '1.0.0',
+            compatible: true,
+            updateAvailable: true,
+            enabledScopeCount: 2,
+            trust: 'OFFICIAL',
+            dangerousActions: ['calendar.publish']
+          },
+          {
+            pluginId: 'official.not-installed',
+            name: 'Not installed',
+            installed: false,
+            compatible: true,
+            updateAvailable: false,
+            enabledScopeCount: 0,
+            trust: 'OFFICIAL',
+            dangerousActions: ['account.delete']
+          }
+        ],
         registries: [{ id: 'official', ok: true }],
         skippedRuntimePlugins: []
       },
@@ -488,6 +500,7 @@ describe('operator console', () => {
       relinkRequired: true,
       lastError: 'Bot is stopped.'
     });
+    expect(overview.plugins.rows.map((plugin) => plugin.pluginId)).toEqual(['official.events']);
     expect(overview.incidents).toEqual(expect.arrayContaining([
       expect.objectContaining({
         id: 'runtime-stopped-runtime-1',
