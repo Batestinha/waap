@@ -90,6 +90,7 @@ import {
   ChatArchiveExportService,
   ChatArchiveService,
   LocalChatArchiveMediaStore,
+  type ChatArchiveEligibleWriteResult,
   type ChatArchiveReplayResult
 } from '../../platform/chatArchive';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
@@ -1003,13 +1004,13 @@ async function main(): Promise<void> {
     participantRefreshTimer = undefined;
   };
 
-  const archiveIncomingMessage = async (message: NormalizedMessage): Promise<void> => {
+  const archiveIncomingMessage = async (message: NormalizedMessage): Promise<ChatArchiveEligibleWriteResult | undefined> => {
     const chatArchivePolicy = await runtimeConfig.cachedChatArchivePolicy(config);
     try {
       if (!(await accountRouting.shouldArchiveMessage(message))) {
-        return;
+        return undefined;
       }
-      await chatArchive.archiveMessageIfEligible(message, chatArchivePolicy, {
+      return await chatArchive.archiveMessageIfEligible(message, chatArchivePolicy, {
         downloadMedia: (messageId) => transport.downloadMedia(messageId)
       });
     } catch (error) {
@@ -1018,6 +1019,7 @@ async function main(): Promise<void> {
         messageId: message.id,
         chatId: message.chatId
       }, 'Chat archive write failed');
+      return undefined;
     }
   };
 
@@ -1856,7 +1858,10 @@ async function main(): Promise<void> {
           }, 'Skipped undecoded WhatsApp transport placeholder');
           return;
         }
-        await messageLedger.remember(message);
+        const archiveResult = await archiveIncomingMessage(message);
+        if (!archiveResult?.archived) {
+          await messageLedger.remember(message);
+        }
         await rememberOutboundAssistantThreadMessage({
           store: assistantThreadStore,
           message,
@@ -1864,7 +1869,6 @@ async function main(): Promise<void> {
         }).catch((error) => {
           logger.debug({ error, messageId: message.id, chatId: message.chatId }, 'Unable to remember outbound assistant quote-thread message');
         });
-        await archiveIncomingMessage(message);
         const routeDecision = await accountRouting.shouldProcessMessage(message);
         if (!routeDecision.handle) {
           logger.debug({

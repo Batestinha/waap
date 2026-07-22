@@ -372,6 +372,7 @@ export class ChatArchiveService {
     const context = toPrismaChatContext(message.context);
     const mentionedWids = uniqueStrings(message.mentionedWids);
     const mediaPlan = await this.prepareMediaArchive(message, options.downloadMedia);
+    const shouldReconcileMedia = Boolean(mediaPlan || message.hasMedia || message.media || message.mediaMimeType);
     let writtenStorageKey: string | undefined;
     const oldStorageKeys: string[] = [];
 
@@ -476,27 +477,29 @@ export class ChatArchiveService {
         });
       }
 
-      const existingMedia = await tx.waMessageMedia.findMany({
-        where: { waMessageId: waMessage.id },
-        select: { storageKey: true }
-      });
-      oldStorageKeys.push(...existingMedia.flatMap((row) => row.storageKey ? [row.storageKey] : []));
-      await tx.waMessageMedia.deleteMany({ where: { waMessageId: waMessage.id } });
-      if (mediaPlan) {
-        await tx.waMessageMedia.create({
-          data: {
-            id: mediaPlan.id,
-            runtimeBindingId: this.runtimeBindingId,
-            waMessageId: waMessage.id,
-            filename: mediaPlan.filename ?? null,
-            mimeType: mediaPlan.mimeType ?? null,
-            sizeBytes: mediaPlan.sizeBytes ?? null,
-            sha256: mediaPlan.sha256 ?? null,
-            storageKey: writtenStorageKey ?? null,
-            retentionClass: mediaPlan.retentionClass,
-            expiresAt: mediaPlan.expiresAt ?? null
-          }
+      if (shouldReconcileMedia) {
+        const existingMedia = await tx.waMessageMedia.findMany({
+          where: { waMessageId: waMessage.id },
+          select: { storageKey: true }
         });
+        oldStorageKeys.push(...existingMedia.flatMap((row) => row.storageKey ? [row.storageKey] : []));
+        await tx.waMessageMedia.deleteMany({ where: { waMessageId: waMessage.id } });
+        if (mediaPlan) {
+          await tx.waMessageMedia.create({
+            data: {
+              id: mediaPlan.id,
+              runtimeBindingId: this.runtimeBindingId,
+              waMessageId: waMessage.id,
+              filename: mediaPlan.filename ?? null,
+              mimeType: mediaPlan.mimeType ?? null,
+              sizeBytes: mediaPlan.sizeBytes ?? null,
+              sha256: mediaPlan.sha256 ?? null,
+              storageKey: writtenStorageKey ?? null,
+              retentionClass: mediaPlan.retentionClass,
+              expiresAt: mediaPlan.expiresAt ?? null
+            }
+          });
+        }
       }
 
       return {

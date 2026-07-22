@@ -273,6 +273,9 @@ describe('ChatArchiveService', () => {
       ],
       skipDuplicates: true
     });
+    expect(tx.waMessageMedia.findMany).not.toHaveBeenCalled();
+    expect(tx.waMessageMedia.deleteMany).not.toHaveBeenCalled();
+    expect(tx.waMessageMedia.create).not.toHaveBeenCalled();
   });
 
   it('archives media-only messages with conservative binary retention defaults', async () => {
