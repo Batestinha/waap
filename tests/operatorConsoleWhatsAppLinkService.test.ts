@@ -219,6 +219,51 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.rows.get('session-a')?.logs).toContain('whatsmeow provider is already linked; skipped pairing-code request.');
   });
 
+  it('repairs primary provider link status when pairing is requested for an already linked primary provider', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351111111111',
+      accountWid: '351111111111@c.us'
+    });
+    db.providerLinks.set('account-a:whatsmeow', {
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'whatsmeow',
+      role: 'primary',
+      status: WhatsAppProviderLinkStatus.ERROR,
+      linkedWid: '351111111111@c.us',
+      lastError: 'websocket failure after a previous ready'
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.requestPairingCode('session-a', {
+      whatsAppAccountId: 'account-a',
+      phoneNumber: '+351 111 111 111'
+    })).resolves.toMatchObject({
+      session: {
+        whatsAppSessionId: 'session-a',
+        wid: '351111111111@c.us',
+        active: false
+      }
+    });
+
+    expect(vi.mocked(fork)).not.toHaveBeenCalled();
+    expect(db.providerLinks.get('account-a:whatsmeow')).toMatchObject({
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'whatsmeow',
+      role: 'primary',
+      status: WhatsAppProviderLinkStatus.LINKED,
+      linkedWid: '351111111111@c.us',
+      lastError: null
+    });
+  });
+
   it('uses the selected account phone number for pairing codes and rejects mismatches', async () => {
     vi.mocked(fork).mockClear();
     const child = new EventEmitter() as EventEmitter & {
@@ -642,6 +687,53 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       state: WhatsAppSessionState.READY,
       wid: '351111111111@c.us'
     });
+  });
+
+  it('preserves a verified provider link when a linker later reports an error', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351111111111',
+      accountWid: '351111111111@c.us'
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      createBotForLinkedSession: vi.fn(async () => ({ runtimeBindingId: 'binding-a' }))
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' });
+    child.emit('message', { type: 'ready', botWid: '351111111111@s.whatsapp.net' });
+    await flushPromises();
+    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+      status: WhatsAppProviderLinkStatus.LINKED,
+      linkedWid: '351111111111@c.us',
+      lastError: null
+    });
+
+    child.emit('message', { type: 'error', message: 'late websocket failure' });
+    await flushPromises();
+
+    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+      status: WhatsAppProviderLinkStatus.LINKED,
+      linkedWid: '351111111111@c.us',
+      lastError: null
+    });
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.FAILED,
+      lastError: 'late websocket failure'
+    });
+    expect(db.rows.get('session-a')?.logs).toContain('Preserved linked web provider status after linker failure');
   });
 
   it('stores provider metadata from linker pairing code messages', async () => {
@@ -1082,6 +1174,9 @@ function linkDbFixture(options: {
     })
   };
   const whatsAppProviderLink = {
+    findUnique: vi.fn(async ({ where }: {
+      where: { whatsAppAccountId_providerId: { whatsAppAccountId: string; providerId: string } };
+    }) => providerLinks.get(`${where.whatsAppAccountId_providerId.whatsAppAccountId}:${where.whatsAppAccountId_providerId.providerId}`) ?? null),
     upsert: vi.fn(async ({ where, create, update }: {
       where: { whatsAppAccountId_providerId: { whatsAppAccountId: string; providerId: string } };
       create: Record<string, unknown>;

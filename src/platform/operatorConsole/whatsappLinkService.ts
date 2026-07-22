@@ -834,9 +834,18 @@ export class OperatorConsoleWhatsAppLinkService {
   }
 
   private async failSession(managed: ManagedSessionLink, message: string): Promise<void> {
-    await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.ERROR, {
-      lastError: message
-    });
+    const providerId = managed.providerId ?? managed.primaryProviderId;
+    const existingLink = await this.providerLinkForManaged(managed);
+    if (existingLink?.status === WhatsAppProviderLinkStatus.LINKED && existingLink.linkedWid) {
+      await this.appendLog(
+        managed.sessionId,
+        `Preserved linked ${providerId} provider status after linker failure: ${message}`
+      );
+    } else {
+      await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.ERROR, {
+        lastError: message
+      });
+    }
     await this.setState(managed.sessionId, WhatsAppSessionState.FAILED, {
       disconnectedAt: new Date(),
       lastError: message
@@ -949,6 +958,29 @@ export class OperatorConsoleWhatsAppLinkService {
     }).catch(() => undefined);
   }
 
+  private async providerLinkForManaged(managed: ManagedSessionLink): Promise<SessionProviderLinkRow | null> {
+    const whatsAppAccountId = managed.whatsAppAccountId;
+    if (!whatsAppAccountId) {
+      return null;
+    }
+    const providerId = managed.providerId ?? managed.primaryProviderId;
+    return this.db.whatsAppProviderLink.findUnique({
+      where: {
+        whatsAppAccountId_providerId: {
+          whatsAppAccountId,
+          providerId
+        }
+      },
+      select: {
+        providerId: true,
+        status: true,
+        linkedWid: true,
+        lastReadyAt: true,
+        lastError: true
+      }
+    }).catch(() => null);
+  }
+
   private async pairingProviderAlreadyLinked(
     sessionId: string,
     providerId: TransportProviderRuntimeId,
@@ -958,6 +990,8 @@ export class OperatorConsoleWhatsAppLinkService {
       where: { id: sessionId },
       select: {
         wid: true,
+        readyAt: true,
+        whatsAppAccountId: true,
         providerLinks: {
           where: { providerId },
           select: { status: true }
@@ -968,9 +1002,56 @@ export class OperatorConsoleWhatsAppLinkService {
       return false;
     }
     if (providerId === primaryProviderId && session.wid) {
+      await this.markProviderAlreadyLinked({
+        sessionId,
+        whatsAppAccountId: session.whatsAppAccountId,
+        providerId,
+        primaryProviderId,
+        linkedWid: normalizedPlatformWid(session.wid) ?? session.wid,
+        lastReadyAt: session.readyAt ?? new Date()
+      });
       return true;
     }
     return (session.providerLinks ?? []).some((link) => link.status === WhatsAppProviderLinkStatus.LINKED);
+  }
+
+  private async markProviderAlreadyLinked(input: {
+    sessionId: string;
+    whatsAppAccountId: string | null;
+    providerId: TransportProviderRuntimeId;
+    primaryProviderId: PrimaryTransportProviderId;
+    linkedWid: string;
+    lastReadyAt: Date;
+  }): Promise<void> {
+    if (!input.whatsAppAccountId) {
+      return;
+    }
+    await this.db.whatsAppProviderLink.upsert({
+      where: {
+        whatsAppAccountId_providerId: {
+          whatsAppAccountId: input.whatsAppAccountId,
+          providerId: input.providerId
+        }
+      },
+      create: {
+        whatsAppAccountId: input.whatsAppAccountId,
+        whatsAppSessionId: input.sessionId,
+        providerId: input.providerId,
+        role: input.providerId === input.primaryProviderId ? 'primary' : 'feature',
+        status: WhatsAppProviderLinkStatus.LINKED,
+        linkedWid: input.linkedWid,
+        lastReadyAt: input.lastReadyAt,
+        lastError: null
+      },
+      update: {
+        whatsAppSessionId: input.sessionId,
+        role: input.providerId === input.primaryProviderId ? 'primary' : 'feature',
+        status: WhatsAppProviderLinkStatus.LINKED,
+        linkedWid: input.linkedWid,
+        lastReadyAt: input.lastReadyAt,
+        lastError: null
+      }
+    }).catch(() => undefined);
   }
 
   private async setState(sessionId: string, state?: WhatsAppSessionState | undefined, data: {
