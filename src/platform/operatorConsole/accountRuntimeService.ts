@@ -180,7 +180,7 @@ export class OperatorConsoleAccountRuntimeService {
     return this.launcherState();
   }
 
-  async deleteWhatsAppAccount(whatsAppAccountId: string, rawInput: unknown): Promise<{ whatsAppAccountId: string; deleted: true; deletedEnvFiles: string[] }> {
+  async deleteWhatsAppAccount(whatsAppAccountId: string, rawInput: unknown): Promise<{ whatsAppAccountId: string; deleted: true; deletedEnvFiles: string[]; deletedSessionIds: string[] }> {
     const input = isRecord(rawInput) ? rawInput : {};
     if (input.confirm !== true) {
       throw new Error('Confirm is required to delete a WhatsApp account.');
@@ -195,7 +195,11 @@ export class OperatorConsoleAccountRuntimeService {
     if (!account) {
       throw Object.assign(new Error(`Unknown WhatsApp account ${whatsAppAccountId}.`), { statusCode: 404 });
     }
-    const deletedEnvFiles: string[] = [];
+    const sessionIdsForDeletion = uniqueStrings([
+      ...stringArrayInput(input.whatsAppSessionIds),
+      ...account.sessions.map((session) => session.id)
+    ]);
+    const deletedEnvFiles = new Set<string>();
     if (account.runtimeBinding?.envFile) {
       const state = await this.runtimeState(account.runtimeBinding.envFile);
       if (state.bot.running || this.managed.get(state.envFile)?.process) {
@@ -207,14 +211,25 @@ export class OperatorConsoleAccountRuntimeService {
       }
       if (state.envFile !== DEFAULT_BOT_ENV_FILE) {
         await this.deleteRuntime(state.envFile);
-        deletedEnvFiles.push(state.envFile);
+        deletedEnvFiles.add(state.envFile);
       } else {
         await this.detachDefaultRuntimeFromSession(state);
       }
     }
+    for (const sessionId of sessionIdsForDeletion) {
+      const cleanup = await this.deleteSessionBindings(sessionId);
+      for (const envFile of cleanup.deletedEnvFiles) {
+        deletedEnvFiles.add(envFile);
+      }
+    }
+    if (sessionIdsForDeletion.length) {
+      await this.db.whatsAppSession.deleteMany({
+        where: { id: { in: sessionIdsForDeletion } }
+      });
+    }
     await this.db.whatsAppAccount.delete({ where: { id: whatsAppAccountId } });
     this.appendLauncherLog(`[operator-console] Deleted WhatsApp account ${account.displayName ?? account.phoneNumber ?? account.wid ?? whatsAppAccountId}.`);
-    return { whatsAppAccountId, deleted: true, deletedEnvFiles };
+    return { whatsAppAccountId, deleted: true, deletedEnvFiles: [...deletedEnvFiles], deletedSessionIds: sessionIdsForDeletion };
   }
 
   async runtimeContext(): Promise<RuntimeContextState> {
@@ -2171,6 +2186,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function stringArrayInput(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item): item is string => typeof item === 'string');
 }
 
 function isRuntimeProviderId(value: unknown): value is string {

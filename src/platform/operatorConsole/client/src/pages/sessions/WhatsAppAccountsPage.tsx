@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { App, Alert, Button, Card, Descriptions, Empty, Input, Select, Space, Table, Tabs, Typography } from 'antd';
+import { App, Alert, Button, Card, Descriptions, Empty, Input, Select, Space, Table, Typography } from 'antd';
 import { Play, RefreshCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
@@ -9,7 +9,6 @@ import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
 import { asRecord, stringValue } from '../../components/value';
-import { ProviderCatalogPanel } from '../platform/ProvidersPage';
 import type {
   WhatsAppSessionSummary,
   AccountRuntimeState,
@@ -51,25 +50,10 @@ const DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID = 'whatsmeow';
 const TRANSPORT_LIFECYCLE_METHOD_NAMES = new Set(['start', 'stop']);
 
 export function WhatsAppAccountsProvidersPage(props: RoutedPageProps): ReactElement {
-  const [section, setSection] = useState('accounts');
   return (
-    <Tabs
-      className="whatsapp-accounts-providers-page"
-      activeKey={section}
-      onChange={setSection}
-      items={[
-        {
-          key: 'accounts',
-          label: 'Accounts',
-          children: <WhatsAppAccountsWorkspace {...props} />
-        },
-        {
-          key: 'providers',
-          label: 'Provider Catalog',
-          children: <ProviderCatalogPanel {...props} />
-        }
-      ]}
-    />
+    <div className="whatsapp-accounts-providers-page">
+      <WhatsAppAccountsWorkspace {...props} />
+    </div>
   );
 }
 

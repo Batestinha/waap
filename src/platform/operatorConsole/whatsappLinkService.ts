@@ -115,6 +115,7 @@ interface SessionProviderLinkRow {
 }
 
 interface AccountProviderLogoutResult {
+  sessionIds: string[];
   attempted: Array<{ sessionId: string; providerId: string }>;
   skipped: Array<{ sessionId: string; providerId: string; reason: string }>;
   failed: Array<{ sessionId: string; providerId: string; error: string }>;
@@ -393,10 +394,11 @@ export class OperatorConsoleWhatsAppLinkService {
         providerLinks: true
       }
     }).catch(() => null);
-    const result: AccountProviderLogoutResult = { attempted: [], skipped: [], failed: [] };
+    const result: AccountProviderLogoutResult = { sessionIds: [], attempted: [], skipped: [], failed: [] };
     if (!account) {
       return result;
     }
+    result.sessionIds = account.sessions.map((session) => session.id);
     const input = isRecord(rawInput) ? rawInput : {};
     const stopRunningRuntime = input.stopRunningRuntime === true;
     const linksBySession = new Map<string, typeof account.providerLinks>();

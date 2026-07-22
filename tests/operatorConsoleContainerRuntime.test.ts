@@ -743,6 +743,46 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('deletes WhatsApp sessions remembered before provider logout detached them from an account', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
+    const db = fakeDb({
+      whatsAppAccounts: [{
+        id: 'wa-account-a',
+        displayName: 'Support WA',
+        phoneNumber: '351111111111',
+        wid: '351111111111@c.us'
+      }]
+    });
+    db.state.whatsAppSessions.push({
+      id: 'session-a',
+      displayName: null,
+      wid: null,
+      state: 'UNLINKED',
+      whatsAppAccountId: null
+    });
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
+    });
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
+      db: db as never,
+      healthResponding: async () => false
+    });
+
+    await expect(accountRuntimes.deleteWhatsAppAccount('wa-account-a', {
+      confirm: true,
+      whatsAppSessionIds: ['session-a']
+    })).resolves.toMatchObject({
+      whatsAppAccountId: 'wa-account-a',
+      deleted: true,
+      deletedSessionIds: ['session-a']
+    });
+
+    expect(db.state.whatsAppAccounts).toEqual([]);
+    expect(db.state.whatsAppSessions).toEqual([]);
+  });
+
   it('restores missing named runtime env files from database bindings', async () => {
     const repoRoot = makeTempDir();
     const envFile = '.env.account-a-wa';
@@ -1452,6 +1492,18 @@ function fakeDb(seed: {
           account
         };
       },
+      deleteMany: async (input: { where: { id?: string | { in?: string[] } } }) => {
+        const ids = Array.isArray((input.where.id as { in?: string[] } | undefined)?.in)
+          ? new Set((input.where.id as { in: string[] }).in)
+          : typeof input.where.id === 'string'
+            ? new Set([input.where.id])
+            : null;
+        const before = state.whatsAppSessions.length;
+        state.whatsAppSessions = ids
+          ? state.whatsAppSessions.filter((session) => !ids.has(session.id))
+          : [];
+        return { count: before - state.whatsAppSessions.length };
+      },
       findMany: async () => state.whatsAppSessions.map((session) => ({
         account: session.whatsAppAccountId
           ? state.whatsAppAccounts.find((row) => row.id === session.whatsAppAccountId) ?? null
@@ -1513,11 +1565,24 @@ function fakeDb(seed: {
         }
         return existing;
       },
-      findUnique: async (input: { where: { id?: string; wid?: string } }) =>
-        state.whatsAppAccounts.find((account) =>
-          (input.where.id !== undefined && account.id === input.where.id) ||
-          (input.where.wid !== undefined && account.wid === input.where.wid)
-        ) ?? null,
+      findUnique: async (input: { where: { id?: string; wid?: string }; include?: { sessions?: unknown; runtimeBinding?: unknown } }) => {
+        const account = state.whatsAppAccounts.find((candidate) =>
+          (input.where.id !== undefined && candidate.id === input.where.id) ||
+          (input.where.wid !== undefined && candidate.wid === input.where.wid)
+        ) ?? null;
+        if (!account || !input.include) {
+          return account;
+        }
+        return {
+          ...account,
+          ...(input.include.sessions
+            ? { sessions: state.whatsAppSessions.filter((session) => session.whatsAppAccountId === account.id).map((session) => ({ id: session.id })) }
+            : {}),
+          ...(input.include.runtimeBinding
+            ? { runtimeBinding: state.runtimeBindings.find((binding) => binding.whatsAppAccountId === account.id) ?? null }
+            : {})
+        };
+      },
       findMany: async () => state.whatsAppAccounts.map((profile) => ({
         id: profile.id,
         displayName: profile.displayName,

@@ -551,8 +551,14 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
             providerLogout
           });
         }
+        const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? request.body
+          : {};
         return {
-          ...(await deps.accountRuntimes.deleteWhatsAppAccount(whatsAppAccountId, request.body)),
+          ...(await deps.accountRuntimes.deleteWhatsAppAccount(whatsAppAccountId, {
+            ...body,
+            whatsAppSessionIds: providerLogout.sessionIds
+          })),
           providerLogout
         };
       });

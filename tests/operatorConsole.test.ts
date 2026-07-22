@@ -3030,7 +3030,7 @@ describe('operator console', () => {
       repoRoot,
       env: consoleEnv()
     });
-    const providerLogout = { attempted: [{ sessionId: 'session-a', providerId: 'whatsmeow' }], skipped: [], failed: [] };
+    const providerLogout = { sessionIds: ['session-a'], attempted: [{ sessionId: 'session-a', providerId: 'whatsmeow' }], skipped: [], failed: [] };
     const whatsappLinks = {
       unlinkAccountProvidersForDeletion: vi.fn(async () => providerLogout)
     };
@@ -3067,7 +3067,8 @@ describe('operator console', () => {
     });
     expect(accountRuntimes.deleteWhatsAppAccount).toHaveBeenCalledWith('account-a', {
       confirm: true,
-      stopRunningRuntime: true
+      stopRunningRuntime: true,
+      whatsAppSessionIds: ['session-a']
     });
   });
 
@@ -3079,6 +3080,7 @@ describe('operator console', () => {
     });
     const whatsappLinks = {
       unlinkAccountProvidersForDeletion: vi.fn(async () => ({
+        sessionIds: ['session-a'],
         attempted: [{ sessionId: 'session-a', providerId: 'whatsmeow' }],
         skipped: [],
         failed: [{ sessionId: 'session-a', providerId: 'whatsmeow', error: 'Timed out waiting for logout.' }]
