@@ -925,6 +925,44 @@ describe('operator console container runtime catalog', () => {
     expect(botEnv).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
   });
 
+  it('does not persist phone placeholders as linked account display names when creating a bot', async () => {
+    const db = fakeDb({
+      whatsAppAccounts: [{
+        id: 'wa-account-a',
+        displayName: null,
+        wid: '15551234567@c.us',
+        phoneNumber: '15551234567'
+      }]
+    });
+    db.state.whatsAppSessions.push({
+      id: 'wa-link-phone-a',
+      displayName: '+15551234567',
+      wid: '15551234567@c.us',
+      state: 'READY',
+      readyAt: new Date('2026-07-01T11:00:00Z'),
+      localAuthPath: '/app/data/wwebjs_auth/sessions/wa-link-phone-a',
+      whatsAppAccountId: 'wa-account-a'
+    });
+    const { accountRuntimes } = fixtureInstances({
+      envText: 'WHATSAPP_ACCOUNT_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      db,
+      healthResponding: async () => false
+    });
+
+    const state = await accountRuntimes.createBotForLinkedSession('wa-link-phone-a');
+
+    expect(state.runtimeBindingDisplayName).toBe('+15551234567');
+    expect(state.whatsAppAccountDisplayName).toBe(null);
+    expect(db.state.whatsAppAccounts).toEqual([expect.objectContaining({
+      id: 'wa-account-a',
+      displayName: null
+    })]);
+    expect(db.state.runtimeBindings).toEqual([expect.objectContaining({
+      id: 'bot-wa-link-phone-a',
+      displayName: '+15551234567'
+    })]);
+  });
+
   it('skips host ports with a responding stale runtime when creating a linked-session bot', async () => {
     const db = fakeDb();
     db.state.whatsAppSessions.push({

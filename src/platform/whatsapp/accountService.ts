@@ -31,16 +31,17 @@ export async function ensureWhatsAppAccountForWid(
     return null;
   }
   const phoneNumber = phoneNumberFromWid(cleanWid);
+  const cleanDisplayName = cleanAccountDisplayName(displayName, phoneNumber, cleanWid);
   if (!accounts.findFirst || !accounts.update || !accounts.create) {
     return accounts.upsert({
       where: { wid: cleanWid },
       create: {
         wid: cleanWid,
         ...(phoneNumber ? { phoneNumber } : {}),
-        displayName: displayName?.trim() || formattedPhoneNumber(phoneNumber) || cleanWid
+        ...(cleanDisplayName ? { displayName: cleanDisplayName } : {})
       },
       update: {
-        ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
+        ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
         ...(phoneNumber ? { phoneNumber, phoneNumberVerifiedAt: new Date() } : {}),
         lastReadyAt: new Date()
       },
@@ -58,7 +59,7 @@ export async function ensureWhatsAppAccountForWid(
   });
   const update = {
     wid: cleanWid,
-    ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
+    ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
     ...(phoneNumber ? { phoneNumber, phoneNumberVerifiedAt: new Date() } : {}),
     lastReadyAt: new Date()
   };
@@ -73,7 +74,7 @@ export async function ensureWhatsAppAccountForWid(
     data: {
       wid: cleanWid,
       ...(phoneNumber ? { phoneNumber, phoneNumberVerifiedAt: new Date() } : {}),
-      displayName: displayName?.trim() || formattedPhoneNumber(phoneNumber) || cleanWid,
+      ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
       lastReadyAt: new Date()
     },
     select: { id: true, wid: true, displayName: true, phoneNumber: true }
@@ -89,7 +90,7 @@ export async function ensureWhatsAppAccountForPhone(
   if (!phoneNumber) {
     throw new Error('WhatsApp account phone number is required.');
   }
-  const cleanDisplayName = displayName?.trim();
+  const cleanDisplayName = cleanAccountDisplayName(displayName, phoneNumber);
   const accounts = (db as PrismaClient & { whatsAppAccount?: WhatsAppAccountModel }).whatsAppAccount;
   if (!accounts?.upsert) {
     throw new Error('WhatsApp account storage is unavailable.');
@@ -103,6 +104,34 @@ export async function ensureWhatsAppAccountForPhone(
     update: cleanDisplayName ? { displayName: cleanDisplayName } : {},
     select: { id: true, wid: true, phoneNumber: true, displayName: true }
   });
+}
+
+function cleanAccountDisplayName(
+  displayName: string | null | undefined,
+  phoneNumber?: string | null | undefined,
+  wid?: string | null | undefined
+): string | undefined {
+  const trimmed = displayName?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (/^wa-(?:link|session)-[a-z0-9-]+$/i.test(trimmed)) {
+    return undefined;
+  }
+  const normalized = normalizeDisplayPlaceholder(trimmed);
+  const placeholders = [
+    phoneNumber,
+    formattedPhoneNumber(phoneNumber),
+    wid
+  ];
+  if (placeholders.some((placeholder) => placeholder && normalized === normalizeDisplayPlaceholder(placeholder))) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function normalizeDisplayPlaceholder(value: string): string {
+  return value.trim().toLowerCase().replace(/[^\da-z@.]/gi, '');
 }
 
 export function normalizePhoneNumber(rawPhoneNumber: unknown): string | null {

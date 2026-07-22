@@ -526,6 +526,15 @@ export class OperatorConsoleAccountRuntimeService {
       return this.runtimeState(existing.envFile);
     }
 
+    const displayNamePlaceholders = [
+      formattedPhoneNumber(account.phoneNumber),
+      account.phoneNumber,
+      account.wid,
+      session.wid,
+      session.id
+    ];
+    const accountDisplayName = readableDisplayName(account.displayName, displayNamePlaceholders);
+    const sessionDisplayName = readableDisplayName(session.displayName, displayNamePlaceholders);
     const botName = botRuntimeDisplayName({
       accountDisplayName: account.displayName,
       accountPhoneNumber: account.phoneNumber,
@@ -540,31 +549,19 @@ export class OperatorConsoleAccountRuntimeService {
     const appPort = await this.nextAvailablePort();
     const settings = defaultRuntimeSettings();
 
-    const sessionDisplayName = readableDisplayName(session.displayName, [
-      formattedPhoneNumber(account.phoneNumber),
-      account.phoneNumber,
-      account.wid,
-      session.wid,
-      session.id
-    ]);
-    if (!readableDisplayName(account.displayName, [
-      formattedPhoneNumber(account.phoneNumber),
-      account.phoneNumber,
-      account.wid,
-      session.wid,
-      session.id
-    ]) && sessionDisplayName) {
+    if (!accountDisplayName && sessionDisplayName) {
       await this.db.whatsAppAccount.update({
         where: { id: account.id },
         data: { displayName: sessionDisplayName }
       });
     }
+    const normalizedAccountDisplayName = accountDisplayName ?? sessionDisplayName ?? undefined;
     await this.createNormalizedRuntime({
       whatsAppSessionId: session.id,
       runtimeBindingId,
       runtimeBindingDisplayName: botName,
       whatsAppAccountId: account.id,
-      whatsAppAccountDisplayName: botName,
+      ...(normalizedAccountDisplayName ? { whatsAppAccountDisplayName: normalizedAccountDisplayName } : {}),
       envFile,
       appPort,
       appBaseUrl: `http://host.docker.internal:${appPort}`,
