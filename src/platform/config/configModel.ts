@@ -85,6 +85,13 @@ const chatArchivePolicySchema = z.object({
 
 const chatArchivePolicyInputSchema = chatArchivePolicySchema.strict();
 
+const DEFAULT_RUNTIME_CONFIG_HOT_CACHE_TTL_MS = 5_000;
+
+export interface RuntimeConfigServiceOptions {
+  hotCacheTtlMs?: number | undefined;
+  now?: (() => number) | undefined;
+}
+
 export async function loadConfigWithDbOverrides(
   env: NodeJS.ProcessEnv = process.env,
   db: PrismaClient = prisma
@@ -119,10 +126,14 @@ export async function loadConfigWithDbOverrides(
 }
 
 export class RuntimeConfigService {
+  private chatArchivePolicyCache: { value: ChatArchivePolicy; expiresAtMs: number } | undefined;
+  private chatArchivePolicyLoad: Promise<ChatArchivePolicy> | undefined;
+
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly whatsAppAccountId?: string | undefined,
-    private readonly runtimeBindingId?: string | undefined
+    private readonly runtimeBindingId?: string | undefined,
+    private readonly options: RuntimeConfigServiceOptions = {}
   ) {}
 
   async chatArchivePolicy(fallback: Pick<
@@ -144,6 +155,51 @@ export class RuntimeConfigService {
     });
   }
 
+  async cachedChatArchivePolicy(fallback: Pick<
+    AppConfig,
+    | 'CHAT_ARCHIVE_RETENTION_DAYS'
+  >): Promise<ChatArchivePolicy> {
+    const ttlMs = this.hotCacheTtlMs();
+    if (ttlMs <= 0) {
+      return this.chatArchivePolicy(fallback);
+    }
+    const now = this.now();
+    if (this.chatArchivePolicyCache && this.chatArchivePolicyCache.expiresAtMs > now) {
+      return this.chatArchivePolicyCache.value;
+    }
+    if (this.chatArchivePolicyLoad) {
+      return this.chatArchivePolicyLoad;
+    }
+    const load = this.chatArchivePolicy(fallback)
+      .then((policy) => {
+        this.chatArchivePolicyCache = {
+          value: policy,
+          expiresAtMs: this.now() + ttlMs
+        };
+        return policy;
+      })
+      .finally(() => {
+        if (this.chatArchivePolicyLoad === load) {
+          this.chatArchivePolicyLoad = undefined;
+        }
+      });
+    this.chatArchivePolicyLoad = load;
+    return load;
+  }
+
+  clearChatArchivePolicyCache(): void {
+    this.chatArchivePolicyCache = undefined;
+    this.chatArchivePolicyLoad = undefined;
+  }
+
+  async reloadChatArchivePolicy(fallback: Pick<
+    AppConfig,
+    | 'CHAT_ARCHIVE_RETENTION_DAYS'
+  >): Promise<ChatArchivePolicy> {
+    this.clearChatArchivePolicyCache();
+    return this.cachedChatArchivePolicy(fallback);
+  }
+
   async setChatArchivePolicy(policy: ChatArchivePolicy): Promise<ChatArchivePolicy> {
     const parsed = normalizeChatArchivePolicy(chatArchivePolicyInputSchema.parse(policy));
     await this.upsertSetting({
@@ -152,6 +208,13 @@ export class RuntimeConfigService {
       restartRequirement: ConfigRestartRequirement.NO_RESTART,
       description: 'Live chat archive policy for this account.'
     });
+    if (this.hotCacheTtlMs() > 0) {
+      this.chatArchivePolicyCache = {
+        value: parsed,
+        expiresAtMs: this.now() + this.hotCacheTtlMs()
+      };
+      this.chatArchivePolicyLoad = undefined;
+    }
     return parsed;
   }
 
@@ -306,6 +369,14 @@ export class RuntimeConfigService {
       where: { whatsAppAccountId: null, key },
       orderBy: { updatedAt: 'desc' }
     });
+  }
+
+  private hotCacheTtlMs(): number {
+    return this.options.hotCacheTtlMs ?? DEFAULT_RUNTIME_CONFIG_HOT_CACHE_TTL_MS;
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
   }
 }
 

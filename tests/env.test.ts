@@ -295,6 +295,32 @@ describe('runtime env loading', () => {
     });
   });
 
+  it('caches chat archive policy for hot runtime reads and expires it by ttl', async () => {
+    let now = 1_000;
+    let retentionDays = 14;
+    const runtimeSetting = {
+      findUnique: vi.fn(async () => ({
+        valueJson: {
+          retentionDays
+        }
+      })),
+      findFirst: vi.fn()
+    };
+    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a', undefined, {
+      hotCacheTtlMs: 1_000,
+      now: () => now
+    });
+
+    await expect(service.cachedChatArchivePolicy(loadConfig(baseEnv()))).resolves.toMatchObject({ retentionDays: 14 });
+    retentionDays = 30;
+    await expect(service.cachedChatArchivePolicy(loadConfig(baseEnv()))).resolves.toMatchObject({ retentionDays: 14 });
+    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(1);
+
+    now = 2_001;
+    await expect(service.cachedChatArchivePolicy(loadConfig(baseEnv()))).resolves.toMatchObject({ retentionDays: 30 });
+    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps Puppeteer env defaults when account config does not override them', async () => {
     const db = {
       runtimeBindingConfig: {

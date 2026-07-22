@@ -37,6 +37,29 @@ describe('WhatsAppAccountRoutingService', () => {
     });
     expect(db.whatsAppAccountProcessingReceipt.create).toHaveBeenCalledOnce();
   });
+
+  it('reuses runtime session context for archive and processing decisions inside the cache window', async () => {
+    let now = 1_000;
+    const db = routingDbFixture();
+    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a', {
+      sessionContextCacheTtlMs: 1_000,
+      now: () => now
+    });
+
+    await expect(service.shouldArchiveMessage(message({ id: 'message-1' }))).resolves.toBe(true);
+    await expect(service.shouldProcessMessage(message({ id: 'message-1' }))).resolves.toMatchObject({
+      handle: true,
+      accountId: 'account-a'
+    });
+    expect(db.whatsAppSession.findUnique).toHaveBeenCalledTimes(1);
+
+    now = 2_001;
+    await expect(service.shouldProcessMessage(message({ id: 'message-2' }))).resolves.toMatchObject({
+      handle: true,
+      accountId: 'account-a'
+    });
+    expect(db.whatsAppSession.findUnique).toHaveBeenCalledTimes(2);
+  });
 });
 
 function routingDbFixture(input: { duplicateReceipt?: boolean | undefined } = {}) {
@@ -50,6 +73,9 @@ function routingDbFixture(input: { duplicateReceipt?: boolean | undefined } = {}
     },
     runtimeBinding: {
       findFirst: vi.fn(async () => ({ whatsAppAccountId: 'account-a' }))
+    },
+    whatsAppAccountArchiveReceipt: {
+      create: vi.fn(async () => ({}))
     },
     whatsAppAccountProcessingReceipt: {
       create: vi.fn(async () => {

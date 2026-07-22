@@ -1004,7 +1004,7 @@ async function main(): Promise<void> {
   };
 
   const archiveIncomingMessage = async (message: NormalizedMessage): Promise<void> => {
-    const chatArchivePolicy = await runtimeConfig.chatArchivePolicy(config);
+    const chatArchivePolicy = await runtimeConfig.cachedChatArchivePolicy(config);
     try {
       if (!(await accountRouting.shouldArchiveMessage(message))) {
         return;

@@ -15,16 +15,27 @@ interface RuntimeSessionContext {
   role?: WhatsAppSessionRole | undefined;
 }
 
+const DEFAULT_SESSION_CONTEXT_CACHE_TTL_MS = 5_000;
+
+export interface WhatsAppAccountRoutingOptions {
+  sessionContextCacheTtlMs?: number | undefined;
+  now?: (() => number) | undefined;
+}
+
 export class WhatsAppAccountRoutingService {
+  private sessionContextCache: { value: RuntimeSessionContext; expiresAtMs: number } | undefined;
+  private sessionContextLoad: Promise<RuntimeSessionContext> | undefined;
+
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
-    private readonly whatsAppSessionId: string = resolveWhatsAppSessionId(undefined, whatsAppAccountId)
+    private readonly whatsAppSessionId: string = resolveWhatsAppSessionId(undefined, whatsAppAccountId),
+    private readonly options: WhatsAppAccountRoutingOptions = {}
   ) {}
 
   async shouldArchiveMessage(message: NormalizedMessage): Promise<boolean> {
-    const session = await this.runtimeSessionContext();
+    const session = await this.cachedRuntimeSessionContext();
     if (!session.accountId) {
       return true;
     }
@@ -47,7 +58,7 @@ export class WhatsAppAccountRoutingService {
   }
 
   async shouldProcessMessage(message: NormalizedMessage): Promise<AccountRouteDecision> {
-    const session = await this.runtimeSessionContext();
+    const session = await this.cachedRuntimeSessionContext();
     if (!session.accountId) {
       return { handle: true, reason: 'legacy-session' };
     }
@@ -70,7 +81,7 @@ export class WhatsAppAccountRoutingService {
   }
 
   async shouldProcessPollVote(vote: PollVoteUpdate): Promise<AccountRouteDecision> {
-    const session = await this.runtimeSessionContext();
+    const session = await this.cachedRuntimeSessionContext();
     if (!session.accountId || !vote.pollChatId) {
       return { handle: true, reason: 'legacy-session' };
     }
@@ -121,7 +132,46 @@ export class WhatsAppAccountRoutingService {
     }
   }
 
-  private async runtimeSessionContext(): Promise<RuntimeSessionContext> {
+  clearRuntimeSessionCache(): void {
+    this.sessionContextCache = undefined;
+    this.sessionContextLoad = undefined;
+  }
+
+  async reloadRuntimeSessionContext(): Promise<RuntimeSessionContext> {
+    this.clearRuntimeSessionCache();
+    return this.cachedRuntimeSessionContext();
+  }
+
+  private async cachedRuntimeSessionContext(): Promise<RuntimeSessionContext> {
+    const ttlMs = this.sessionContextCacheTtlMs();
+    if (ttlMs <= 0) {
+      return this.loadRuntimeSessionContext();
+    }
+    const now = this.now();
+    if (this.sessionContextCache && this.sessionContextCache.expiresAtMs > now) {
+      return this.sessionContextCache.value;
+    }
+    if (this.sessionContextLoad) {
+      return this.sessionContextLoad;
+    }
+    const load = this.loadRuntimeSessionContext()
+      .then((context) => {
+        this.sessionContextCache = {
+          value: context,
+          expiresAtMs: this.now() + ttlMs
+        };
+        return context;
+      })
+      .finally(() => {
+        if (this.sessionContextLoad === load) {
+          this.sessionContextLoad = undefined;
+        }
+      });
+    this.sessionContextLoad = load;
+    return load;
+  }
+
+  private async loadRuntimeSessionContext(): Promise<RuntimeSessionContext> {
     if (!this.whatsAppSessionId) {
       return { sessionId: '', role: WhatsAppSessionRole.ACTIVE_ROUTED };
     }
@@ -138,6 +188,14 @@ export class WhatsAppAccountRoutingService {
       accountId: session?.whatsAppAccountId,
       role: session?.role ?? WhatsAppSessionRole.ACTIVE_ROUTED
     };
+  }
+
+  private sessionContextCacheTtlMs(): number {
+    return this.options.sessionContextCacheTtlMs ?? DEFAULT_SESSION_CONTEXT_CACHE_TTL_MS;
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
   }
 }
 
