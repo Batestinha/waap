@@ -400,16 +400,29 @@ export class PluginEventDispatcher {
     buildEvent(plugin: BotPlugin, scope: DispatchScope): Event;
   }): Promise<void> {
     await this.initialize();
+    const candidatePlugins = this.deps.plugins.filter((plugin) => {
+      const pluginId = plugin.manifest.pluginId;
+      if (input.targetPluginId && pluginId !== input.targetPluginId) {
+        return false;
+      }
+      if (!(plugin.manifest.eventSubscriptions ?? []).includes(input.subscription)) {
+        return false;
+      }
+      const hook = this.hooks.get(pluginId)?.[input.hookName];
+      return typeof hook === 'function';
+    });
+    if (candidatePlugins.length === 0 || input.scopes.length === 0) {
+      return;
+    }
+    const dispatchConfigs = await this.deps.pluginManager.resolveDispatchConfigs({
+      pluginIds: candidatePlugins.map((plugin) => plugin.manifest.pluginId),
+      scopeIds: input.scopes.map((scope) => scope.scopeId)
+    });
     for (const scope of input.scopes) {
-      for (const plugin of this.deps.plugins) {
+      for (const plugin of candidatePlugins) {
         const pluginId = plugin.manifest.pluginId;
-        if (input.targetPluginId && pluginId !== input.targetPluginId) {
-          continue;
-        }
-        if (!(plugin.manifest.eventSubscriptions ?? []).includes(input.subscription)) {
-          continue;
-        }
-        if (!(await this.deps.pluginManager.isEnabled(pluginId, scope.scopeId))) {
+        const configResolution = dispatchConfigs.get(scope.scopeId)?.get(pluginId);
+        if (!configResolution) {
           continue;
         }
         const hooks = this.hooks.get(pluginId);
@@ -418,7 +431,9 @@ export class PluginEventDispatcher {
           continue;
         }
         try {
-          await this.deps.pluginManager.resolveConfig(pluginId, scope.scopeId);
+          if (configResolution.kind === 'invalid-config') {
+            throw configResolution.error;
+          }
           const actions = normalizeActions(await hook(input.buildEvent(plugin, scope) as never));
           await this.deps.actionExecutor.executeMany({
             pluginId,

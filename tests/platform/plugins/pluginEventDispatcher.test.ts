@@ -37,6 +37,12 @@ describe('PluginEventDispatcher', () => {
       sourceMessage: expect.objectContaining({ id: 'msg-1', chatId: 'group@g.us' }),
       actions: [{ type: 'audit.record', action: 'seen' }]
     }));
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
+      pluginIds: ['enabled.plugin', 'disabled.plugin'],
+      scopeIds: ['scope-1']
+    });
+    expect(manager.isEnabled).not.toHaveBeenCalled();
+    expect(manager.resolveConfig).not.toHaveBeenCalled();
   });
 
   it('audits hook failures and continues dispatching', async () => {
@@ -391,7 +397,22 @@ function manifest(pluginId: string, eventSubscriptions: BotPlugin['manifest']['e
 function managerMock(input: { enabled: Record<string, boolean> }) {
   return {
     isEnabled: vi.fn((pluginId: string) => Promise.resolve(input.enabled[pluginId] ?? false)),
-    resolveConfig: vi.fn(() => Promise.resolve({ config: {}, sources: [] }))
+    resolveConfig: vi.fn(() => Promise.resolve({ config: {}, sources: [] })),
+    resolveDispatchConfigs: vi.fn(async ({ pluginIds, scopeIds }: { pluginIds: string[]; scopeIds: string[] }) => {
+      const result = new Map<string, Map<string, unknown>>();
+      for (const scopeId of scopeIds) {
+        const scopeResult = new Map<string, unknown>();
+        for (const pluginId of pluginIds) {
+          if (input.enabled[pluginId]) {
+            scopeResult.set(pluginId, { kind: 'enabled', pluginId, scopeId, config: {}, sources: [] });
+          }
+        }
+        if (scopeResult.size > 0) {
+          result.set(scopeId, scopeResult);
+        }
+      }
+      return result;
+    })
   };
 }
 

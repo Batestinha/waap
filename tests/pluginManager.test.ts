@@ -339,6 +339,63 @@ describe('PluginManager', () => {
     });
   });
 
+  it('resolves dispatch configs for plugins and scopes in one plugin-instance query', async () => {
+    const db = createDb({
+      scopes: {
+        global: null,
+        community: 'global',
+        group: 'community'
+      },
+      pluginInstances: [
+        {
+          pluginId: 'example.plugin',
+          scopeId: 'global',
+          enabled: true,
+          configJson: { baseUrl: 'https://photos.example.test/' }
+        },
+        {
+          pluginId: 'example.plugin',
+          scopeId: 'group',
+          enabled: false,
+          configJson: { authMode: 'session_login' }
+        }
+      ]
+    });
+    const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
+
+    const configs = await manager.resolveDispatchConfigs({
+      pluginIds: ['example.plugin'],
+      scopeIds: ['group']
+    });
+    const entry = configs.get('group')?.get('example.plugin');
+
+    expect(entry?.kind).toBe('enabled');
+    if (entry?.kind !== 'enabled') {
+      throw new Error('Expected enabled dispatch config.');
+    }
+    expect(entry.config).toEqual({
+      baseUrl: 'https://photos.example.test/',
+      authMode: 'session_login'
+    });
+    expect(entry.sources).toEqual([
+      {
+        scopeId: 'global',
+        config: { baseUrl: 'https://photos.example.test/' }
+      },
+      {
+        scopeId: 'group',
+        config: { authMode: 'session_login' }
+      }
+    ]);
+    expect(db.pluginInstance.findMany).toHaveBeenCalledTimes(1);
+    expect(db.pluginInstance.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        pluginId: { in: ['example.plugin'] },
+        scopeId: { in: ['global', 'community', 'group'] }
+      }
+    }));
+  });
+
   it('deep-merges nested plugin config from parent scopes to child scopes', async () => {
     const db = createDb({
       scopes: {
@@ -871,13 +928,13 @@ function createDb(input: {
       ),
       findMany: vi.fn(async ({ where }: {
         where: {
-          pluginId: string;
+          pluginId: string | { in: string[] };
           scopeId: { in: string[] };
           enabled?: boolean | undefined;
         };
       }) =>
         input.pluginInstances.filter((instance) =>
-          instance.pluginId === where.pluginId &&
+          pluginIdMatches(instance.pluginId, where.pluginId) &&
           where.scopeId.in.includes(instance.scopeId) &&
           (where.enabled === undefined || instance.enabled === where.enabled)
         )
@@ -1032,4 +1089,10 @@ function scopeIdMatches(scopeId: string, filter: string | { in: string[] } | und
   return typeof filter === 'string'
     ? scopeId === filter
     : filter.in.includes(scopeId);
+}
+
+function pluginIdMatches(pluginId: string, filter: string | { in: string[] }): boolean {
+  return typeof filter === 'string'
+    ? pluginId === filter
+    : filter.in.includes(pluginId);
 }

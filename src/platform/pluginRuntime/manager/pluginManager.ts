@@ -75,7 +75,22 @@ type IdentityConfigEntry = {
   config: Record<string, unknown>;
 };
 
-type ConfigEntry = ScopeConfigEntry | IdentityConfigEntry;
+export type ConfigEntry = ScopeConfigEntry | IdentityConfigEntry;
+
+export type PluginDispatchConfigResolution =
+  | {
+      kind: 'enabled';
+      pluginId: string;
+      scopeId: string;
+      config: Record<string, unknown>;
+      sources: ConfigEntry[];
+    }
+  | {
+      kind: 'invalid-config';
+      pluginId: string;
+      scopeId: string;
+      error: unknown;
+    };
 
 export interface PluginManagerOptions {
   installDir?: string | undefined;
@@ -250,6 +265,101 @@ export class PluginManager {
       orderBy: { pluginId: 'asc' }
     });
     return unique(instances.map((instance) => instance.pluginId));
+  }
+
+  async resolveDispatchConfigs(input: {
+    pluginIds: string[];
+    scopeIds: string[];
+  }): Promise<Map<string, Map<string, PluginDispatchConfigResolution>>> {
+    const pluginIds = unique(input.pluginIds);
+    const scopeIds = unique(input.scopeIds);
+    const result = new Map<string, Map<string, PluginDispatchConfigResolution>>();
+    if (pluginIds.length === 0 || scopeIds.length === 0) {
+      return result;
+    }
+
+    const lineageByScope = new Map<string, string[]>();
+    for (const scopeId of scopeIds) {
+      if (!(await this.scopeBelongsToInstance(scopeId))) {
+        lineageByScope.set(scopeId, []);
+        continue;
+      }
+      lineageByScope.set(scopeId, await this.scopeLineage(scopeId));
+    }
+
+    const effectiveScopeIds = unique([...lineageByScope.values()].flat());
+    if (effectiveScopeIds.length === 0) {
+      return result;
+    }
+
+    const instances = await this.db.pluginInstance.findMany({
+      where: {
+        pluginId: { in: pluginIds },
+        scopeId: { in: effectiveScopeIds }
+      },
+      select: {
+        pluginId: true,
+        scopeId: true,
+        enabled: true,
+        configJson: true
+      }
+    });
+    const instancesByPluginScope = new Map<string, typeof instances[number]>();
+    for (const instance of instances) {
+      instancesByPluginScope.set(pluginScopeConfigKey(instance.pluginId, instance.scopeId), instance);
+    }
+
+    for (const scopeId of scopeIds) {
+      const scopeLineage = lineageByScope.get(scopeId) ?? [];
+      if (scopeLineage.length === 0) {
+        continue;
+      }
+      const scopeResult = new Map<string, PluginDispatchConfigResolution>();
+      for (const pluginId of pluginIds) {
+        const manifest = this.getManifest(pluginId);
+        if (!manifest) {
+          continue;
+        }
+        const scopeInstances = scopeLineage
+          .map((inheritedScopeId) => instancesByPluginScope.get(pluginScopeConfigKey(pluginId, inheritedScopeId)))
+          .filter((instance): instance is NonNullable<typeof instance> => Boolean(instance));
+        if (!scopeInstances.some((instance) => instance.enabled)) {
+          continue;
+        }
+        const sources: ConfigEntry[] = [];
+        const merged: Record<string, unknown> = {};
+        for (const inheritedScopeId of scopeLineage) {
+          const instance = instancesByPluginScope.get(pluginScopeConfigKey(pluginId, inheritedScopeId));
+          if (!instance) {
+            continue;
+          }
+          const config = asConfigRecord(instance.configJson);
+          mergeConfigRecords(merged, config);
+          sources.push({ scopeId: inheritedScopeId, config });
+        }
+        try {
+          scopeResult.set(pluginId, {
+            kind: 'enabled',
+            pluginId,
+            scopeId,
+            config: manifest.configSchema.parse(merged),
+            sources
+          });
+        } catch (error) {
+          scopeResult.set(pluginId, {
+            kind: 'invalid-config',
+            pluginId,
+            scopeId,
+            error
+          });
+        }
+      }
+      if (scopeResult.size > 0) {
+        result.set(scopeId, scopeResult);
+      }
+    }
+
+    return result;
   }
 
   async listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]> {
@@ -2006,4 +2116,8 @@ function redactSensitiveConfig(config: Record<string, unknown>): Record<string, 
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+function pluginScopeConfigKey(pluginId: string, scopeId: string): string {
+  return `${pluginId}\u0000${scopeId}`;
 }
