@@ -12,6 +12,7 @@ import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorCo
 import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
+import { buildOperatorConsoleOverview } from '../src/platform/operatorConsole/overviewService';
 import { whatsappSessionLocalAuthPath, loadAccountRuntimeSettings, normalizeCreateAccountRuntimeInput } from '../src/platform/operatorConsole/envFile';
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
@@ -129,6 +130,7 @@ describe('operator console', () => {
 
     expect(manifest.remote.mode).toBe('private');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
+      'operator-overview',
       'console-auth-token',
       'platform-remote-access',
       'secret-resolution',
@@ -143,6 +145,13 @@ describe('operator console', () => {
       'plugin-catalog',
       'plugin-sideload'
     ]);
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-overview')).toMatchObject({
+      title: 'Overview',
+      renderer: 'overview',
+      apiPath: '/api/v1/operator-console/overview',
+      path: '/operator-console/overview',
+      mutation: 'none'
+    });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('overview');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('audit-ops');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('command-parity');
@@ -343,6 +352,166 @@ describe('operator console', () => {
     ]));
   });
 
+  it('builds an actionable operator-console overview from runtime, plugin, and audit signals', () => {
+    const overview = buildOperatorConsoleOverview({
+      database: { ok: true, connected: true, migrated: true },
+      launcher: {
+        selectedEnvFile: '.env.bot',
+        accounts: [{
+          whatsAppAccountId: 'account-1',
+          displayName: 'Climbing Ops',
+          phoneNumber: '+15550001111',
+          formattedPhoneNumber: '+1 555 000 1111',
+          wid: '15550001111@s.whatsapp.net',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          phoneNumberVerifiedAt: null,
+          lastReadyAt: null,
+          providerLinks: [{
+            providerId: 'whatsmeow',
+            providerLabel: 'whatsmeow',
+            status: 'MISMATCHED',
+            role: 'primary',
+            linkedWid: null,
+            authStateRef: null,
+            lastReadyAt: null,
+            lastError: null
+          }],
+          sessionIds: ['session-1'],
+          runtimeBindingId: 'runtime-1',
+          envFile: '.env.bot',
+          running: false
+        }],
+        runtimes: [{
+          envFile: '.env.bot',
+          envPath: '/repo/.env.bot',
+          composeInfraMode: 'local',
+          whatsAppSessionId: 'session-1',
+          runtimeBindingId: 'runtime-1',
+          whatsAppAccountId: 'account-1',
+          safeBindingId: 'runtime-1',
+          safeAccountId: 'account-1',
+          appPort: 3101,
+          appBaseUrl: 'http://localhost:3101',
+          logPath: '/repo/logs/bot.log',
+          pidPath: '/repo/tmp/bot.pid',
+          whatsAppAccountDisplayName: 'Climbing Ops',
+          whatsAppAccountWid: '15550001111@s.whatsapp.net',
+          whatsAppAccountPhoneNumber: '+15550001111',
+          whatsAppAccountFormattedPhoneNumber: '+1 555 000 1111',
+          whatsAppSessionRole: 'primary',
+          whatsAppSessionDisplayName: 'Ops phone',
+          whatsAppSessionWid: null,
+          whatsAppSessionState: 'DISCONNECTED',
+          whatsAppSessionLastReadyAt: null,
+          runtimeBindingDisplayName: 'Ops bot',
+          whatsappSession: {
+            authStrategy: 'local',
+            whatsAppSessionId: 'session-1',
+            runtimeBindingId: 'runtime-1',
+            whatsAppAccountId: 'account-1',
+            clientId: 'session-1',
+            storageScope: 'session',
+            localAuthPath: null,
+            recommendedLocalAuthPath: null,
+            relinkRequired: true,
+            message: null
+          },
+          settings: {
+            enableWhatsappRuntime: true,
+            startOnOperatorConsoleBoot: true,
+            waPrimaryTransportProvider: 'whatsmeow',
+            waLinkMethod: 'qr',
+            waPairingPhoneNumber: '',
+            waPairingCodeShowNotification: false,
+            waPairingCodeIntervalMs: 60000,
+            envExists: true
+          },
+          bot: {
+            running: false,
+            managed: false,
+            external: null,
+            pid: null,
+            task: null,
+            startedAt: null,
+            exit: null
+          },
+          logs: ''
+        }],
+        sessions: [],
+        transportProviders: [],
+        launcher: {
+          host: '127.0.0.1',
+          port: 3100,
+          publicOrigin: 'http://localhost:3100',
+          remoteEnabled: false,
+          requireAuth: true,
+          logs: ''
+        }
+      },
+      pluginStore: {
+        plugins: [{
+          pluginId: 'official.events',
+          name: 'Events',
+          installed: true,
+          installedVersion: '1.0.0',
+          compatible: true,
+          updateAvailable: true,
+          enabledScopeCount: 2,
+          trust: 'OFFICIAL',
+          dangerousActions: ['calendar.publish']
+        }],
+        registries: [{ id: 'official', ok: true }],
+        skippedRuntimePlugins: []
+      },
+      auditEvents: [{
+        id: 'audit-1',
+        createdAt: new Date('2026-01-02T03:04:05.000Z'),
+        action: 'operator_console.runtime.restart',
+        actorDisplayName: 'Operator',
+        targetJson: { id: 'runtime-1', label: 'Ops bot' }
+      }],
+      connections: [{ envFile: '.env.bot', error: 'Bot is stopped.' }]
+    });
+
+    expect(overview.overallStatus).toBe('warning');
+    expect(overview.summary).toMatchObject({
+      totalAccounts: 1,
+      totalRuntimes: 1,
+      runningRuntimes: 0,
+      installedPlugins: 1,
+      pluginUpdates: 1
+    });
+    expect(overview.runtimes[0]).toMatchObject({
+      label: 'Ops bot',
+      whatsAppAccountLabel: 'Climbing Ops',
+      relinkRequired: true,
+      lastError: 'Bot is stopped.'
+    });
+    expect(overview.incidents).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'runtime-stopped-runtime-1',
+        title: 'Bot runtime is stopped',
+        actions: expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'request',
+            label: 'Start',
+            path: '/api/v1/runtimes/.env.bot/start'
+          })
+        ])
+      }),
+      expect.objectContaining({
+        id: 'plugin-updates',
+        actions: [expect.objectContaining({ path: '/plugins/wabs' })]
+      })
+    ]));
+    expect(overview.recentActivity[0]).toMatchObject({
+      createdAt: '2026-01-02T03:04:05.000Z',
+      actorLabel: 'Operator',
+      targetLabel: 'Ops bot'
+    });
+  });
+
   it('serves the operator-console manifest without an authenticated session', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -371,6 +540,7 @@ describe('operator console', () => {
     });
     const moduleIds = response.json().modules.map((module: { id: string }) => module.id);
     expect(moduleIds).toEqual(expect.arrayContaining([
+      'operator-overview',
       'platform-settings',
       'container-runtime',
       'whatsapp-accounts-providers'
@@ -2561,10 +2731,17 @@ describe('operator console', () => {
     expect(operations.scopesDump).toHaveBeenCalledOnce();
   });
 
-  it('does not expose removed overview or developer workflows in the operator-console UI', () => {
+  it('exposes the actionable overview without restoring removed developer workflows or legacy overview routes', () => {
     const app = operatorClientSource();
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
+    expect(app).toContain('function OverviewPage');
+    expect(app).toContain('overview: (props) => <OverviewPage');
+    expect(app).toContain('/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}');
+    expect(app).toContain("props.runtime.running ? 'restart' : 'start'");
+    expect(modules).toContain("id: 'operator-overview'");
+    expect(modules).toContain("path: '/operator-console/overview'");
+    expect(modules).toContain("renderer: 'overview'");
     expect(app).toContain('function QuickActions');
     expect(app).toContain('function WorkbenchPage');
     expect(modules).not.toContain("title: 'Command Parity'");

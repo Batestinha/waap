@@ -485,6 +485,131 @@ export type OperatorConsoleDatabaseStatus =
       missingTables?: string[] | undefined;
     };
 
+export type OperatorConsoleOverviewSeverity = 'ok' | 'info' | 'warning' | 'critical';
+
+export interface OperatorConsoleOverviewState {
+  generatedAt: string;
+  overallStatus: OperatorConsoleOverviewSeverity;
+  summary: {
+    totalAccounts: number;
+    totalRuntimes: number;
+    runningRuntimes: number;
+    whatsappReadyRuntimes: number;
+    actionRequired: number;
+    installedPlugins: number;
+    pluginUpdates: number;
+    recentAuditEvents: number;
+  };
+  health: {
+    operatorConsole: {
+      ok: true;
+      service: 'operator-console';
+    };
+    database: OperatorConsoleDatabaseStatus;
+    runtimeBridge: {
+      available: number;
+      unavailable: number;
+    };
+  };
+  runtimes: OperatorConsoleOverviewRuntime[];
+  plugins: {
+    installed: number;
+    updatesAvailable: number;
+    incompatible: number;
+    skippedRuntimePlugins: number;
+    registryIssues: number;
+    dangerousInstalled: number;
+    rows: OperatorConsoleOverviewPlugin[];
+  };
+  incidents: OperatorConsoleOverviewIncident[];
+  recentActivity: OperatorConsoleOverviewAuditEvent[];
+}
+
+export interface OperatorConsoleOverviewRuntime {
+  runtimeBindingId: string;
+  envFile: string;
+  label: string;
+  whatsAppAccountId: string;
+  whatsAppAccountLabel: string;
+  whatsAppSessionId: string;
+  whatsAppSessionLabel: string | null;
+  appBaseUrl: string;
+  running: boolean;
+  managed: boolean;
+  task: string | null;
+  startedAt: string | null;
+  lastReadyAt: string | null;
+  sessionState: string | null;
+  relinkRequired: boolean;
+  bridgeReachable: boolean;
+  bridgeActionsAvailable: boolean;
+  whatsappReady: boolean;
+  whatsappEnabled: boolean;
+  transportState: string | null;
+  activeProviderId: string | null;
+  lastError: string | null;
+  hasQrCode: boolean;
+  hasPairingCode: boolean;
+}
+
+export interface OperatorConsoleOverviewPlugin {
+  pluginId: string;
+  name: string;
+  installed: boolean;
+  installedVersion: string | null;
+  compatible: boolean;
+  updateAvailable: boolean;
+  enabledScopeCount: number;
+  trust: string | null;
+  dangerousActions: number;
+}
+
+export interface OperatorConsoleOverviewIncident {
+  id: string;
+  severity: Exclude<OperatorConsoleOverviewSeverity, 'ok'>;
+  domain: 'database' | 'runtime' | 'whatsapp' | 'plugins' | 'security' | 'system';
+  title: string;
+  detail: string;
+  primaryLabel?: string | undefined;
+  referenceId?: string | undefined;
+  actions: OperatorConsoleOverviewAction[];
+}
+
+export type OperatorConsoleOverviewAction =
+  | {
+      kind: 'navigate';
+      label: string;
+      path: string;
+      icon: OperatorConsoleOverviewActionIcon;
+    }
+  | {
+      kind: 'request';
+      label: string;
+      method: 'POST' | 'PATCH' | 'DELETE';
+      path: string;
+      icon: OperatorConsoleOverviewActionIcon;
+      confirm?: boolean | undefined;
+    };
+
+export type OperatorConsoleOverviewActionIcon =
+  | 'eye'
+  | 'settings'
+  | 'play'
+  | 'stop'
+  | 'restart'
+  | 'refresh'
+  | 'external';
+
+export interface OperatorConsoleOverviewAuditEvent {
+  id: string;
+  createdAt: string;
+  action: string;
+  actorLabel: string;
+  targetLabel: string | null;
+  scopeLabel: string | null;
+  groupLabel: string | null;
+}
+
 export interface OperatorConsoleCommandSummary {
   command: string;
   namespace: string;
@@ -609,6 +734,7 @@ export interface OperatorConsoleNavSection {
 export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | 'database' | 'plugins' | 'developer';
 
 export type OperatorConsolePageRenderer =
+  | 'overview'
   | 'controls'
   | 'resource'
   | 'workbench'

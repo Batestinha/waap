@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { OperatorConsoleModule } from './moduleRegistry';
 import type { OperatorConsoleNavGroup, OperatorConsoleNavSection } from './types';
 import { operatorConsoleActionsForDomain } from './actionDefinitions';
+import { operatorConsoleOverview } from './overviewService';
 import { ASSISTANT_MODEL_PROVIDERS, testAssistantModelProvider } from '../nlAssistant';
 
 const envFileParamsSchema = z.object({
@@ -164,6 +165,7 @@ function fallbackPagePath(id: string): string {
 
 export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
   return [
+    overviewModule(),
     platformSettingsModule(),
     containerRuntimeModule(),
     whatsAppAccountsProvidersModule(),
@@ -173,6 +175,38 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     accessPermissionsModule(),
     pluginsModule()
   ];
+}
+
+function overviewModule(): OperatorConsoleModule {
+  return {
+    manifest: {
+      id: 'operator-overview',
+      title: 'Overview',
+      description: 'Operational health, attention items, and next actions for the WhatsApp bot platform.',
+      navOrder: 1,
+      permissions: ['operator_console.read'],
+      actions: [],
+      pages: [{
+        id: 'operator-overview',
+        title: 'Overview',
+        navLabel: 'Overview',
+        description: 'Operational health, attention items, and next actions for the WhatsApp bot platform.',
+        path: '/operator-console/overview',
+        apiPath: '/api/v1/operator-console/overview',
+        renderer: 'overview',
+        order: 1,
+        refreshIntervalMs: 10000,
+        mutation: 'none',
+        permission: 'operator_console.read'
+      }]
+    },
+    registerRoutes(server, deps) {
+      server.get('/api/v1/operator-console/overview', async () => operatorConsoleOverview({
+        accountRuntimes: deps.accountRuntimes,
+        operations: deps.operations
+      }));
+    }
+  };
 }
 
 function platformSettingsModule(): OperatorConsoleModule {

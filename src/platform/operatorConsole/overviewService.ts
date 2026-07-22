@@ -1,0 +1,456 @@
+import type { AuditEventRecord } from '../audit';
+import type {
+  AccountRuntimeState,
+  LauncherState,
+  OperatorConsoleDatabaseStatus,
+  OperatorConsoleOverviewAction,
+  OperatorConsoleOverviewAuditEvent,
+  OperatorConsoleOverviewIncident,
+  OperatorConsoleOverviewPlugin,
+  OperatorConsoleOverviewRuntime,
+  OperatorConsoleOverviewSeverity,
+  OperatorConsoleOverviewState,
+  WhatsappConnectionState
+} from './types';
+import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
+import type { OperatorConsoleOperationsService } from './operationsService';
+
+const OVERVIEW_ACCOUNTS_PATH = '/platform/whatsapp-accounts-providers';
+const OVERVIEW_PLUGINS_PATH = '/plugins/wabs';
+const OVERVIEW_REMOTE_ACCESS_PATH = '/runtime/remote-access';
+
+export interface OperatorConsoleOverviewDeps {
+  accountRuntimes: OperatorConsoleAccountRuntimeService;
+  operations: OperatorConsoleOperationsService;
+}
+
+export async function operatorConsoleOverview(deps: OperatorConsoleOverviewDeps): Promise<OperatorConsoleOverviewState> {
+  const [launcher, database, pluginStore, auditEvents] = await Promise.all([
+    deps.accountRuntimes.launcherState(),
+    deps.operations.databaseStatus(),
+    deps.operations.pluginStoreOverview().catch((error) => ({
+      generatedAt: new Date().toISOString(),
+      plugins: [],
+      installations: [],
+      instances: [],
+      registries: [],
+      skippedRuntimePlugins: [{ pluginId: 'plugin-store', reason: errorMessage(error) }]
+    })),
+    deps.operations.auditRecent({ limit: 6 }).catch(() => [])
+  ]);
+  const connections = await Promise.all(
+    launcher.runtimes.map((runtime) =>
+      deps.accountRuntimes.whatsappConnectionStatus(runtime.envFile)
+        .then((connection) => ({ envFile: runtime.envFile, connection }))
+        .catch((error) => ({ envFile: runtime.envFile, error: errorMessage(error) }))
+    )
+  );
+  return buildOperatorConsoleOverview({
+    launcher,
+    database,
+    pluginStore,
+    auditEvents,
+    connections
+  });
+}
+
+export function buildOperatorConsoleOverview(input: {
+  launcher: LauncherState;
+  database: OperatorConsoleDatabaseStatus;
+  pluginStore: unknown;
+  auditEvents: AuditEventRecord[];
+  connections: Array<{ envFile: string; connection?: WhatsappConnectionState | undefined; error?: string | undefined }>;
+}): OperatorConsoleOverviewState {
+  const connectionByEnvFile = new Map(input.connections.map((entry) => [entry.envFile, entry]));
+  const runtimes = input.launcher.runtimes.map((runtime) =>
+    overviewRuntime(runtime, connectionByEnvFile.get(runtime.envFile), input.launcher)
+  );
+  const plugins = overviewPlugins(input.pluginStore);
+  const incidents = [
+    ...databaseIncidents(input.database),
+    ...runtimeIncidents(runtimes),
+    ...whatsappAccountIncidents(input.launcher),
+    ...pluginIncidents(plugins)
+  ].slice(0, 12);
+  const overallStatus = incidentStatus(incidents, input.database);
+  return {
+    generatedAt: new Date().toISOString(),
+    overallStatus,
+    summary: {
+      totalAccounts: input.launcher.accounts.length,
+      totalRuntimes: runtimes.length,
+      runningRuntimes: runtimes.filter((runtime) => runtime.running).length,
+      whatsappReadyRuntimes: runtimes.filter((runtime) => runtime.whatsappReady).length,
+      actionRequired: incidents.filter((incident) => incident.severity === 'warning' || incident.severity === 'critical').length,
+      installedPlugins: plugins.installed,
+      pluginUpdates: plugins.updatesAvailable,
+      recentAuditEvents: input.auditEvents.length
+    },
+    health: {
+      operatorConsole: {
+        ok: true,
+        service: 'operator-console'
+      },
+      database: input.database,
+      runtimeBridge: {
+        available: runtimes.filter((runtime) => runtime.bridgeActionsAvailable).length,
+        unavailable: runtimes.filter((runtime) => runtime.running && !runtime.bridgeActionsAvailable).length
+      }
+    },
+    runtimes,
+    plugins,
+    incidents,
+    recentActivity: input.auditEvents.map(overviewAuditEvent)
+  };
+}
+
+function overviewRuntime(
+  runtime: AccountRuntimeState,
+  connectionEntry: { connection?: WhatsappConnectionState | undefined; error?: string | undefined } | undefined,
+  launcher: LauncherState
+): OperatorConsoleOverviewRuntime {
+  const connection = connectionEntry?.connection;
+  const account = launcher.accounts.find((candidate) => candidate.whatsAppAccountId === runtime.whatsAppAccountId);
+  const lastError = connectionEntry?.error
+    ?? connection?.runtimeStatusError?.message
+    ?? connection?.runtimeStatus?.lastError
+    ?? connection?.bridge.lastBridgeError?.message
+    ?? runtime.bot.exit?.reason
+    ?? null;
+  return {
+    runtimeBindingId: runtime.runtimeBindingId,
+    envFile: runtime.envFile,
+    label: runtimeLabel(runtime),
+    whatsAppAccountId: runtime.whatsAppAccountId,
+    whatsAppAccountLabel: account ? accountLabel(account) : runtimeLabel(runtime),
+    whatsAppSessionId: runtime.whatsAppSessionId,
+    whatsAppSessionLabel: runtime.whatsAppSessionDisplayName,
+    appBaseUrl: runtime.appBaseUrl,
+    running: runtime.bot.running,
+    managed: runtime.bot.managed,
+    task: runtime.bot.task,
+    startedAt: runtime.bot.startedAt,
+    lastReadyAt: runtime.whatsAppSessionLastReadyAt,
+    sessionState: runtime.whatsAppSessionState,
+    relinkRequired: runtime.whatsappSession.relinkRequired,
+    bridgeReachable: connection?.bridge.healthReachable ?? false,
+    bridgeActionsAvailable: connection?.bridge.bridgeActionAvailability === 'available',
+    whatsappReady: connection?.runtimeStatus?.whatsappReady ?? false,
+    whatsappEnabled: connection?.runtimeStatus?.whatsappEnabled ?? runtime.settings.enableWhatsappRuntime,
+    transportState: connection?.runtimeStatus?.state ?? null,
+    activeProviderId: connection?.runtimeStatus?.transport.activeProviderId ?? null,
+    lastError,
+    hasQrCode: Boolean(connection?.runtimeStatus?.qrCode),
+    hasPairingCode: Boolean(connection?.runtimeStatus?.pairingCode)
+  };
+}
+
+function overviewPlugins(pluginStore: unknown): OperatorConsoleOverviewState['plugins'] {
+  const store = record(pluginStore);
+  const rows = array(store.plugins).map(record).map((plugin): OperatorConsoleOverviewPlugin => ({
+    pluginId: stringValue(plugin.pluginId),
+    name: stringValue(plugin.name ?? plugin.pluginId, 'Unknown plugin'),
+    installed: plugin.installed === true,
+    installedVersion: nullableString(plugin.installedVersion),
+    compatible: plugin.compatible !== false,
+    updateAvailable: plugin.updateAvailable === true,
+    enabledScopeCount: numberValue(plugin.enabledScopeCount),
+    trust: nullableString(plugin.installedTrustLevel ?? plugin.trust),
+    dangerousActions: array(plugin.dangerousActions).length
+  }));
+  const installed = rows.filter((plugin) => plugin.installed);
+  const registries = array(store.registries).map(record);
+  const skippedRuntimePlugins = array(store.skippedRuntimePlugins);
+  return {
+    installed: installed.length,
+    updatesAvailable: installed.filter((plugin) => plugin.updateAvailable).length,
+    incompatible: rows.filter((plugin) => plugin.installed && !plugin.compatible).length,
+    skippedRuntimePlugins: skippedRuntimePlugins.length,
+    registryIssues: registries.filter((registry) => registry.ok === false).length,
+    dangerousInstalled: installed.filter((plugin) => plugin.dangerousActions > 0).length,
+    rows: rows.filter((plugin) =>
+      plugin.installed ||
+      plugin.updateAvailable ||
+      !plugin.compatible ||
+      plugin.dangerousActions > 0
+    ).slice(0, 8)
+  };
+}
+
+function databaseIncidents(database: OperatorConsoleDatabaseStatus): OperatorConsoleOverviewIncident[] {
+  if (database.ok) {
+    return [];
+  }
+  return [{
+    id: 'database-unhealthy',
+    severity: 'critical',
+    domain: 'database',
+    title: 'Database requires attention',
+    detail: database.message,
+    referenceId: database.reason,
+    actions: [{
+      kind: 'navigate',
+      label: 'Open settings',
+      path: OVERVIEW_REMOTE_ACCESS_PATH,
+      icon: 'settings'
+    }]
+  }];
+}
+
+function runtimeIncidents(runtimes: OperatorConsoleOverviewRuntime[]): OperatorConsoleOverviewIncident[] {
+  const incidents: OperatorConsoleOverviewIncident[] = [];
+  for (const runtime of runtimes) {
+    if (!runtime.running) {
+      incidents.push({
+        id: `runtime-stopped-${runtime.runtimeBindingId}`,
+        severity: 'warning',
+        domain: 'runtime',
+        title: 'Bot runtime is stopped',
+        detail: `${runtime.label} is configured but not running.`,
+        primaryLabel: runtime.label,
+        referenceId: runtime.runtimeBindingId,
+        actions: [
+          requestAction('Start', 'POST', `/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/start`, 'play'),
+          inspectAccountsAction()
+        ]
+      });
+      continue;
+    }
+    if (!runtime.bridgeActionsAvailable) {
+      incidents.push({
+        id: `runtime-bridge-unavailable-${runtime.runtimeBindingId}`,
+        severity: 'warning',
+        domain: 'runtime',
+        title: 'Runtime bridge is unavailable',
+        detail: runtime.lastError ?? `${runtime.label} is running, but live bridge actions are unavailable.`,
+        primaryLabel: runtime.label,
+        referenceId: runtime.runtimeBindingId,
+        actions: [
+          requestAction('Restart', 'POST', `/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/restart`, 'restart', true),
+          inspectAccountsAction()
+        ]
+      });
+    }
+    if (runtime.whatsappEnabled && !runtime.whatsappReady) {
+      incidents.push({
+        id: `whatsapp-not-ready-${runtime.runtimeBindingId}`,
+        severity: runtime.hasQrCode || runtime.hasPairingCode ? 'warning' : 'info',
+        domain: 'whatsapp',
+        title: runtime.hasQrCode || runtime.hasPairingCode ? 'WhatsApp login is waiting' : 'WhatsApp is not ready',
+        detail: runtime.lastError ?? `${runtime.label} has WhatsApp enabled but is not ready.`,
+        primaryLabel: runtime.label,
+        referenceId: runtime.whatsAppSessionId,
+        actions: [inspectAccountsAction()]
+      });
+    }
+    if (runtime.relinkRequired) {
+      incidents.push({
+        id: `whatsapp-relink-${runtime.runtimeBindingId}`,
+        severity: 'warning',
+        domain: 'whatsapp',
+        title: 'WhatsApp session needs relinking',
+        detail: `${runtime.label} has a session storage mismatch or missing credentials.`,
+        primaryLabel: runtime.label,
+        referenceId: runtime.whatsAppSessionId,
+        actions: [inspectAccountsAction()]
+      });
+    }
+  }
+  return incidents;
+}
+
+function whatsappAccountIncidents(launcher: LauncherState): OperatorConsoleOverviewIncident[] {
+  if (launcher.accounts.length === 0) {
+    return [{
+      id: 'no-whatsapp-accounts',
+      severity: 'info',
+      domain: 'whatsapp',
+      title: 'No WhatsApp accounts are linked',
+      detail: 'Link an account before starting managed bot runtimes.',
+      actions: [inspectAccountsAction()]
+    }];
+  }
+  return launcher.accounts.flatMap((account) =>
+    account.providerLinks
+      .filter((provider) => provider.status === 'ERROR' || provider.status === 'MISMATCHED')
+      .map((provider): OperatorConsoleOverviewIncident => ({
+        id: `provider-${provider.status.toLowerCase()}-${account.whatsAppAccountId}-${provider.providerId}`,
+        severity: provider.status === 'ERROR' ? 'critical' : 'warning',
+        domain: 'whatsapp',
+        title: `Provider ${provider.status.toLowerCase()}`,
+        detail: provider.lastError ?? `${provider.providerLabel} for ${accountLabel(account)} is ${provider.status.toLowerCase()}.`,
+        primaryLabel: accountLabel(account),
+        referenceId: provider.providerId,
+        actions: [inspectAccountsAction()]
+      }))
+  );
+}
+
+function pluginIncidents(plugins: OperatorConsoleOverviewState['plugins']): OperatorConsoleOverviewIncident[] {
+  const incidents: OperatorConsoleOverviewIncident[] = [];
+  if (plugins.registryIssues > 0) {
+    incidents.push({
+      id: 'plugin-registry-issues',
+      severity: 'warning',
+      domain: 'plugins',
+      title: 'Plugin registry issue',
+      detail: `${plugins.registryIssues} plugin registry source${plugins.registryIssues === 1 ? '' : 's'} reported an error.`,
+      actions: [pluginsAction()]
+    });
+  }
+  if (plugins.incompatible > 0) {
+    incidents.push({
+      id: 'plugin-incompatible',
+      severity: 'critical',
+      domain: 'plugins',
+      title: 'Installed plugin incompatibility',
+      detail: `${plugins.incompatible} installed plugin${plugins.incompatible === 1 ? ' is' : 's are'} incompatible with this runtime.`,
+      actions: [pluginsAction()]
+    });
+  }
+  if (plugins.skippedRuntimePlugins > 0) {
+    incidents.push({
+      id: 'plugin-runtime-skipped',
+      severity: 'warning',
+      domain: 'plugins',
+      title: 'Plugin runtime skipped entries',
+      detail: `${plugins.skippedRuntimePlugins} plugin runtime entr${plugins.skippedRuntimePlugins === 1 ? 'y was' : 'ies were'} skipped.`,
+      actions: [pluginsAction()]
+    });
+  }
+  if (plugins.updatesAvailable > 0) {
+    incidents.push({
+      id: 'plugin-updates',
+      severity: 'info',
+      domain: 'plugins',
+      title: 'Plugin updates available',
+      detail: `${plugins.updatesAvailable} installed plugin update${plugins.updatesAvailable === 1 ? ' is' : 's are'} available.`,
+      actions: [pluginsAction()]
+    });
+  }
+  return incidents;
+}
+
+function overviewAuditEvent(event: AuditEventRecord): OperatorConsoleOverviewAuditEvent {
+  return {
+    id: event.id,
+    createdAt: event.createdAt.toISOString(),
+    action: event.action,
+    actorLabel: event.actorDisplayName?.trim() || event.actorWid?.trim() || 'system',
+    targetLabel: targetLabel(event.targetJson),
+    scopeLabel: event.scopeName?.trim() || event.scopeId?.trim() || null,
+    groupLabel: event.groupDisplayName?.trim() || event.groupChatId?.trim() || event.groupId?.trim() || null
+  };
+}
+
+function incidentStatus(
+  incidents: OperatorConsoleOverviewIncident[],
+  database: OperatorConsoleDatabaseStatus
+): OperatorConsoleOverviewSeverity {
+  if (!database.ok || incidents.some((incident) => incident.severity === 'critical')) {
+    return 'critical';
+  }
+  if (incidents.some((incident) => incident.severity === 'warning')) {
+    return 'warning';
+  }
+  if (incidents.some((incident) => incident.severity === 'info')) {
+    return 'info';
+  }
+  return 'ok';
+}
+
+function inspectAccountsAction(): OperatorConsoleOverviewAction {
+  return {
+    kind: 'navigate',
+    label: 'Inspect',
+    path: OVERVIEW_ACCOUNTS_PATH,
+    icon: 'eye'
+  };
+}
+
+function pluginsAction(): OperatorConsoleOverviewAction {
+  return {
+    kind: 'navigate',
+    label: 'Open plugins',
+    path: OVERVIEW_PLUGINS_PATH,
+    icon: 'settings'
+  };
+}
+
+function requestAction(
+  label: string,
+  method: 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  icon: OperatorConsoleOverviewAction['icon'],
+  confirm = false
+): OperatorConsoleOverviewAction {
+  return {
+    kind: 'request',
+    label,
+    method,
+    path,
+    icon,
+    ...(confirm ? { confirm } : {})
+  };
+}
+
+function runtimeLabel(runtime: AccountRuntimeState): string {
+  return runtime.runtimeBindingDisplayName?.trim()
+    || runtime.whatsAppSessionDisplayName?.trim()
+    || runtime.whatsAppAccountDisplayName?.trim()
+    || runtime.whatsAppAccountFormattedPhoneNumber?.trim()
+    || runtime.whatsAppAccountWid?.trim()
+    || runtime.runtimeBindingId;
+}
+
+function accountLabel(account: LauncherState['accounts'][number]): string {
+  return account.displayName?.trim()
+    || account.formattedPhoneNumber?.trim()
+    || account.phoneNumber?.trim()
+    || account.wid?.trim()
+    || account.whatsAppAccountId;
+}
+
+function targetLabel(value: unknown): string | null {
+  const target = record(value);
+  return nullableString(
+    target.displayName ??
+    target.label ??
+    target.name ??
+    target.title ??
+    target.pluginId ??
+    target.scopeId ??
+    target.chatId ??
+    target.wid ??
+    target.id
+  );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function array(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function stringValue(value: unknown, fallback = ''): string {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  return String(value);
+}
+
+function nullableString(value: unknown): string | null {
+  const text = stringValue(value).trim();
+  return text || null;
+}
+
+function numberValue(value: unknown): number {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}

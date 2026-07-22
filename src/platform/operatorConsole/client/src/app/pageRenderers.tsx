@@ -3,6 +3,7 @@ import { ArchivePage } from '../pages/archive/ArchivePage';
 import { AccessPage } from '../pages/access/AccessPage';
 import { PluginSideloadPage } from '../pages/developer/PluginSideloadPage';
 import { GroupsPage } from '../pages/groups/GroupsPage';
+import { OverviewPage } from '../pages/overview/OverviewPage';
 import { ScopesPage } from '../pages/groups/ScopesPage';
 import { PluginsPage } from '../pages/plugins/PluginsPage';
 import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
@@ -19,6 +20,7 @@ import type { RoutedPageProps } from './routes';
 export type OperatorPageRenderer = (props: RoutedPageProps) => ReactElement;
 
 const PAGE_RENDERERS = {
+  overview: (props) => <OverviewPage {...props} />,
   controls: (props) => <ControlsPage {...props} />,
   resource: (props) => <ResourcePage {...props} />,
   workbench: (props) => <WorkbenchPage {...props} />,

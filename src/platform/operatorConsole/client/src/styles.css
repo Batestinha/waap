@@ -247,6 +247,154 @@ select {
   gap: 16px;
 }
 
+.overview-page {
+  gap: 18px;
+}
+
+.overview-toolbar,
+.overview-section-header,
+.overview-incident,
+.overview-runtime-row,
+.overview-plugin-row,
+.overview-activity-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.overview-toolbar {
+  align-items: center;
+}
+
+.overview-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.overview-metric {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  min-height: 108px;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.overview-metric-ok {
+  border-color: rgba(82, 196, 26, 0.35);
+}
+
+.overview-metric-info {
+  border-color: rgba(79, 140, 255, 0.38);
+}
+
+.overview-metric-warning {
+  border-color: rgba(250, 173, 20, 0.45);
+}
+
+.overview-metric-critical {
+  border-color: rgba(255, 77, 79, 0.45);
+}
+
+.overview-metric-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.overview-grid {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.overview-grid-two {
+  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);
+  align-items: start;
+}
+
+.overview-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.overview-section-header {
+  align-items: center;
+}
+
+.overview-section-header .ant-typography {
+  margin: 0;
+}
+
+.overview-incident-list,
+.overview-runtime-list,
+.overview-plugin-list,
+.overview-activity-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.overview-incident,
+.overview-runtime-row,
+.overview-plugin-row,
+.overview-activity-row {
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.overview-incident-critical {
+  border-color: rgba(255, 77, 79, 0.5);
+}
+
+.overview-incident-warning {
+  border-color: rgba(250, 173, 20, 0.5);
+}
+
+.overview-incident-info {
+  border-color: rgba(79, 140, 255, 0.42);
+}
+
+.overview-item-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.overview-item-main .ant-typography {
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.overview-actions {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+}
+
+.overview-plugin-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .send-history-group-select {
   width: min(420px, calc(100vw - 64px));
   min-width: min(320px, calc(100vw - 64px));
@@ -1628,6 +1776,16 @@ select {
   }
 }
 
+@media (max-width: 1199px) {
+  .overview-metric-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .overview-grid-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 767px) {
   html,
   body,
@@ -1666,6 +1824,11 @@ select {
   .ant-table-thead > tr > th,
   .ant-table-tbody > tr > td,
   .resource-list-item,
+  .overview-metric,
+  .overview-incident,
+  .overview-runtime-row,
+  .overview-plugin-row,
+  .overview-activity-row,
   .archive-chat-card,
   .guided-builder-card,
   .guided-template-builder,
@@ -1790,6 +1953,24 @@ select {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .overview-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .overview-toolbar,
+  .overview-section-header,
+  .overview-incident,
+  .overview-runtime-row,
+  .overview-plugin-row,
+  .overview-activity-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .overview-actions {
+    justify-content: flex-start;
+  }
+
   .operator-workbench {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1861,5 +2042,11 @@ select {
   .member-row {
     align-items: flex-start;
     flex-direction: column;
+  }
+}
+
+@media (max-width: 460px) {
+  .overview-metric-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
