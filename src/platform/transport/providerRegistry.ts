@@ -41,7 +41,7 @@ export const BUILTIN_TRANSPORT_PROVIDERS = [
   },
   {
     id: 'web',
-    label: 'WhatsApp Web',
+    label: 'whatsapp-web.js',
     kind: 'web',
     primaryEligible: false,
     linkable: true,

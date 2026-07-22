@@ -104,6 +104,14 @@ interface LinkTargetAccount {
   phoneNumber: string | null;
 }
 
+interface SessionProviderLinkRow {
+  providerId: string;
+  status: WhatsAppProviderLinkStatus;
+  linkedWid: string | null;
+  lastReadyAt?: Date | null | undefined;
+  lastError?: string | null | undefined;
+}
+
 export class OperatorConsoleWhatsAppLinkService {
   private readonly managed = new Map<string, ManagedSessionLink>();
 
@@ -142,7 +150,20 @@ export class OperatorConsoleWhatsAppLinkService {
   }
 
   async sessionState(sessionId: string): Promise<unknown> {
-    const session = await this.db.whatsAppSession.findUnique({ where: { id: sessionId } });
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: sessionId },
+      include: {
+        providerLinks: {
+          select: {
+            providerId: true,
+            status: true,
+            linkedWid: true,
+            lastReadyAt: true,
+            lastError: true
+          }
+        }
+      }
+    });
     if (!session) {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
     }
@@ -1062,6 +1083,7 @@ function sessionView(session: {
   logs: string;
   createdAt: Date;
   updatedAt: Date;
+  providerLinks?: SessionProviderLinkRow[] | undefined;
 }, managed: ManagedSessionLink | undefined): unknown {
   const providers = sessionProviderViews(session, managed);
   return {
@@ -1091,18 +1113,25 @@ function sessionProviderViews(
     id: string;
     wid: string | null;
     localAuthPath: string;
+    providerLinks?: SessionProviderLinkRow[] | undefined;
   },
   managed: ManagedSessionLink | undefined
 ): Array<Record<string, unknown>> {
   const primaryProviderId = managed?.primaryProviderId ?? DEFAULT_PRIMARY_PROVIDER_ID;
+  const providerLinks = new Map((session.providerLinks ?? []).map((link) => [link.providerId, link]));
+  const baileysLink = providerLinks.get('baileys');
+  const webLink = providerLinks.get('web');
   const whatsmeowActive = providerIsActive(managed, 'whatsmeow');
   const baileysActive = providerIsActive(managed, 'baileys');
   const webActive = providerIsActive(managed, 'web');
   const baileysAuthPath = whatsappSessionBaileysAuthPath(session.id);
   const baileysSavedCredentials = baileysAuthHasRegisteredCredentials(baileysAuthPath);
-  const baileysStatus = providerSavedCredentialStatus(baileysSavedCredentials, baileysActive, managed?.mode);
+  const baileysVerified = providerLinkIsVerified(baileysLink, session.wid);
+  const baileysStatus = providerStoredLinkStatus(baileysLink, baileysVerified, baileysSavedCredentials, baileysActive, managed?.mode);
   const webAuthPath = session.localAuthPath || whatsappSessionLocalAuthPath(session.id);
   const webSavedCredentials = localAuthHasSavedCredentials(webAuthPath, session.id);
+  const webVerified = providerLinkIsVerified(webLink, session.wid);
+  const webStatus = providerStoredLinkStatus(webLink, webVerified, webSavedCredentials, webActive, managed?.mode);
   const providerRows = new Map<string, Record<string, unknown>>([
     ['whatsmeow', providerView({
       providerId: 'whatsmeow',
@@ -1119,27 +1148,27 @@ function sessionProviderViews(
       providerId: 'baileys',
       primaryProviderId,
       status: baileysStatus,
-      linked: false,
+      linked: baileysVerified,
       active: baileysActive,
-      canLink: true,
+      canLink: !baileysVerified,
       canRequestPairingCode: true,
-      canUnlink: baileysSavedCredentials,
+      canUnlink: baileysVerified || baileysSavedCredentials,
       authPath: baileysAuthPath,
-      ...(baileysSavedCredentials
-        ? { message: 'Saved Baileys credentials are present, but Baileys is only linked when the live runtime provider is ready. Request a new pairing code to replace stale credentials.' }
-        : {})
+      ...(baileysVerified && baileysLink?.linkedWid ? { userWid: normalizedPlatformWid(baileysLink.linkedWid) ?? baileysLink.linkedWid } : {}),
+      message: providerStoredLinkMessage('baileys', baileysLink, baileysVerified, baileysSavedCredentials)
     })],
     ['web', providerView({
       providerId: 'web',
       primaryProviderId,
-      status: providerLinkStatus(webSavedCredentials, webActive, managed?.mode, 'saved_credentials'),
-      linked: webSavedCredentials,
+      status: webStatus,
+      linked: webVerified,
       active: webActive,
-      canLink: !webSavedCredentials,
+      canLink: !webVerified,
       canRequestPairingCode: true,
-      canUnlink: webSavedCredentials,
+      canUnlink: webVerified || webSavedCredentials,
       authPath: path.join(webAuthPath, `session-${session.id}`),
-      ...(webSavedCredentials && session.wid ? { userWid: session.wid } : {})
+      ...(webVerified && webLink?.linkedWid ? { userWid: normalizedPlatformWid(webLink.linkedWid) ?? webLink.linkedWid } : {}),
+      message: providerStoredLinkMessage('web', webLink, webVerified, webSavedCredentials)
     })]
   ]);
   for (const providerId of providerIdsForSessionView(primaryProviderId, managed?.providerId)) {
@@ -1309,7 +1338,9 @@ function providerLinkStatus(
   return linked ? linkedStatus : 'unlinked';
 }
 
-function providerSavedCredentialStatus(
+function providerStoredLinkStatus(
+  link: SessionProviderLinkRow | undefined,
+  verified: boolean,
   savedCredentials: boolean,
   active: boolean,
   mode: ManagedSessionLink['mode'] | undefined
@@ -1320,7 +1351,50 @@ function providerSavedCredentialStatus(
   if (active && mode === 'link') {
     return 'linking';
   }
-  return savedCredentials ? 'saved_credentials' : 'unlinked';
+  if (verified) {
+    return 'linked';
+  }
+  if (link?.status === WhatsAppProviderLinkStatus.LINKING) {
+    return 'linking';
+  }
+  if (savedCredentials) {
+    return 'saved_credentials';
+  }
+  return 'unlinked';
+}
+
+function providerLinkIsVerified(link: SessionProviderLinkRow | undefined, sessionWid: string | null): boolean {
+  if (link?.status !== WhatsAppProviderLinkStatus.LINKED || !link.linkedWid) {
+    return false;
+  }
+  if (!sessionWid) {
+    return true;
+  }
+  const linkedWid = normalizedPlatformWid(link.linkedWid) ?? link.linkedWid.trim();
+  const expectedWid = normalizedPlatformWid(sessionWid) ?? sessionWid.trim();
+  return linkedWid === expectedWid;
+}
+
+function providerStoredLinkMessage(
+  providerId: TransportProviderRuntimeId,
+  link: SessionProviderLinkRow | undefined,
+  verified: boolean,
+  savedCredentials: boolean
+): string {
+  const providerLabel = transportProviderLabel(providerId);
+  if (verified) {
+    return `${providerLabel} secondary provider is linked.`;
+  }
+  if (link?.status === WhatsAppProviderLinkStatus.MISMATCHED) {
+    return link.lastError ?? `${providerLabel} secondary provider identity does not match this WhatsApp account.`;
+  }
+  if (link?.status === WhatsAppProviderLinkStatus.ERROR) {
+    return link.lastError ?? `${providerLabel} secondary provider linking failed.`;
+  }
+  if (savedCredentials) {
+    return `Saved ${providerLabel} credentials are present, but this secondary provider is not verified linked. Link again or unlink to clear stale credentials.`;
+  }
+  return `No saved ${providerLabel} credentials were found.`;
 }
 
 function localAuthHasSavedCredentials(localAuthPath: string, sessionId: string): boolean {

@@ -530,7 +530,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
           expect.objectContaining({
             providerId: 'web',
             status: 'saved_credentials',
-            linked: true,
+            linked: false,
             effectiveFeatures: expect.not.arrayContaining(['setGroupMemberTag', 'deleteChat', 'pinMessage', 'unpinMessage']),
             authPath: sessionDir
           })

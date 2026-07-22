@@ -187,7 +187,7 @@ describe('app server runtime admin actions', () => {
             ready: false,
             connected: false,
             state: 'idle',
-            message: 'WhatsApp Web feature provider is idle and starts on demand.'
+            message: 'whatsapp-web.js feature provider is idle and starts on demand.'
           }
         ]
       }
