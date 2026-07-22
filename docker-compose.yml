@@ -260,6 +260,9 @@ services:
   worker:
     <<: *wa-bot-app
     command: ["node", "dist/src/platform/jobs/processors.js"]
+    networks:
+      default:
+      wabp-integration:
     profiles:
       - worker
 
