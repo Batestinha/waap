@@ -192,6 +192,10 @@ export class OperatorConsoleWhatsAppLinkService {
     const input = normalizePairingCodeInput(rawInput);
     let managed = this.managed.get(sessionId);
     if (!managed) {
+      if (await this.pairingProviderAlreadyLinked(sessionId, input.providerId, input.primaryProviderId)) {
+        await this.appendLog(sessionId, `${input.providerId} provider is already linked; skipped pairing-code request.`);
+        return this.sessionState(sessionId);
+      }
       await this.startLinkSession(sessionId, {
         providerId: input.providerId,
         primaryProviderId: input.primaryProviderId,
@@ -943,6 +947,30 @@ export class OperatorConsoleWhatsAppLinkService {
       },
       update
     }).catch(() => undefined);
+  }
+
+  private async pairingProviderAlreadyLinked(
+    sessionId: string,
+    providerId: TransportProviderRuntimeId,
+    primaryProviderId: PrimaryTransportProviderId
+  ): Promise<boolean> {
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        wid: true,
+        providerLinks: {
+          where: { providerId },
+          select: { status: true }
+        }
+      }
+    }).catch(() => null);
+    if (!session) {
+      return false;
+    }
+    if (providerId === primaryProviderId && session.wid) {
+      return true;
+    }
+    return (session.providerLinks ?? []).some((link) => link.status === WhatsAppProviderLinkStatus.LINKED);
   }
 
   private async setState(sessionId: string, state?: WhatsAppSessionState | undefined, data: {

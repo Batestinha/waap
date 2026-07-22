@@ -198,6 +198,27 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.rows.get('session-a')?.logs).toContain('Requested whatsmeow pairing code for ********5678.');
   });
 
+  it('does not restart a linker when requesting a pairing code for an already linked primary provider', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture();
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.requestPairingCode('session-a', { phoneNumber: '+351 111 111 111' })).resolves.toMatchObject({
+      session: {
+        whatsAppSessionId: 'session-a',
+        wid: '351111111111@c.us',
+        active: false
+      }
+    });
+
+    expect(vi.mocked(fork)).not.toHaveBeenCalled();
+    expect(db.rows.get('session-a')?.logs).toContain('whatsmeow provider is already linked; skipped pairing-code request.');
+  });
+
   it('uses the selected account phone number for pairing codes and rejects mismatches', async () => {
     vi.mocked(fork).mockClear();
     const child = new EventEmitter() as EventEmitter & {
