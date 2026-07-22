@@ -213,16 +213,17 @@ function platformSettingsModule(): OperatorConsoleModule {
   const pages = [
     {
       id: 'console-auth-token',
-      title: 'Console auth/token',
-      description: 'Operator console authentication token and session secret controls.',
-      path: '/operator-console/auth-token',
+      title: 'Settings',
+      description: 'Operator console authentication and recovery settings.',
+      path: '/operator-console/settings',
       order: 10,
       renderer: 'controls' as const,
       navGroup: NAV_GROUPS.operatorConsole,
       controlFilter: {
         ids: [
           'bootstrap.OPERATOR_CONSOLE_ADMIN_TOKEN',
-          'bootstrap.OPERATOR_CONSOLE_SESSION_SECRET'
+          'bootstrap.OPERATOR_CONSOLE_SESSION_SECRET',
+          'botSetting.operatorConsole.startOnBoot'
         ]
       }
     },

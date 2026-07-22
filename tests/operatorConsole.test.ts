@@ -181,12 +181,14 @@ describe('operator console', () => {
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).not.toHaveProperty('navParentId');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'console-auth-token')).toMatchObject({
-      title: 'Console auth/token',
+      title: 'Settings',
       renderer: 'controls',
+      path: '/operator-console/settings',
       controlFilter: {
         ids: expect.arrayContaining([
           'bootstrap.OPERATOR_CONSOLE_ADMIN_TOKEN',
-          'bootstrap.OPERATOR_CONSOLE_SESSION_SECRET'
+          'bootstrap.OPERATOR_CONSOLE_SESSION_SECRET',
+          'botSetting.operatorConsole.startOnBoot'
         ])
       },
       navGroup: { label: 'Operator Console' }
@@ -216,7 +218,7 @@ describe('operator console', () => {
       navSection: { id: 'account-bot' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([
-      'Console auth/token',
+      'Settings',
       'Tailscale / remote access',
       'Secret Resolution'
     ]);
