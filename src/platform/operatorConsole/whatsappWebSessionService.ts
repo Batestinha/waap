@@ -75,7 +75,7 @@ type ScreencastFrameEvent = {
 
 const SETTINGS_KEY = 'operatorConsole.whatsappWeb';
 const DEFAULT_SETTINGS: WhatsAppWebSettings = {
-  overlayEnabled: false,
+  overlayEnabled: true,
   defaultMode: 'view_only'
 };
 

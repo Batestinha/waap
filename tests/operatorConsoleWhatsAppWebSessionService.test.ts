@@ -49,6 +49,16 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     });
   });
 
+  it('enables the floating overlay by default', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+
+    await expect(service.getSettings()).resolves.toEqual({
+      overlayEnabled: true,
+      defaultMode: 'view_only'
+    });
+  });
+
   it('accepts Fastify-style query arrays for the selected WhatsApp session', async () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
