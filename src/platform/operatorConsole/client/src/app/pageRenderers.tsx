@@ -6,7 +6,6 @@ import { GroupsPage } from '../pages/groups/GroupsPage';
 import { OverviewPage } from '../pages/overview/OverviewPage';
 import { ScopesPage } from '../pages/groups/ScopesPage';
 import { PluginsPage } from '../pages/plugins/PluginsPage';
-import { BotOverviewPage } from '../pages/runtime/BotOverviewPage';
 import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
 import { LanguagePage } from '../pages/runtime/LanguagePage';
@@ -27,7 +26,6 @@ const PAGE_RENDERERS = {
   workbench: (props) => <WorkbenchPage {...props} />,
   remoteAccess: (props) => <RemoteAccessPage {...props} />,
   whatsAppAccountsProviders: (props) => <WhatsAppAccountsProvidersPage {...props} />,
-  botOverview: (props) => <BotOverviewPage {...props} />,
   containerRuntime: (props) => <ContainerRuntimePage {...props} />,
   groups: (props) => <GroupsPage {...props} />,
   scopes: (props) => <ScopesPage {...props} />,

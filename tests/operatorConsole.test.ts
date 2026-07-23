@@ -138,7 +138,6 @@ describe('operator console', () => {
       'chat-archive',
       'whatsapp-accounts-providers',
       'container-runtime',
-      'bot-overview',
       'whatsapp-web',
       'scopes',
       'groups',
@@ -212,15 +211,6 @@ describe('operator console', () => {
       navParentId: 'whatsapp-accounts-providers',
       navSection: { id: 'account-bot' }
     });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'bot-overview')).toMatchObject({
-      title: 'Bot overview',
-      navLabel: 'Overview',
-      renderer: 'botOverview',
-      path: '/bot/overview',
-      runtimeContext: 'single-required',
-      navParentId: 'whatsapp-accounts-providers',
-      navSection: { id: 'account-bot' }
-    });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-web')).toMatchObject({
       title: 'WhatsApp Web',
       renderer: 'whatsAppWeb',
@@ -234,7 +224,6 @@ describe('operator console', () => {
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform').map((page) => page.title)).toEqual(expect.arrayContaining([
       'Bot containers',
-      'Bot overview',
       'WhatsApp Accounts & Providers',
       'WhatsApp Web',
       'Groups & Communities',
@@ -248,7 +237,6 @@ describe('operator console', () => {
       'Language',
       'Chat Archive',
       'Bot containers',
-      'Bot overview',
       'WhatsApp Web',
       'Scopes',
       'Groups & Communities',
@@ -686,7 +674,6 @@ describe('operator console', () => {
       'operator-overview',
       'platform-settings',
       'container-runtime',
-      'bot-overview',
       'whatsapp-accounts-providers'
     ]));
     expect(moduleIds).not.toContain('overview');

@@ -168,7 +168,6 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     overviewModule(),
     platformSettingsModule(),
     containerRuntimeModule(),
-    botOverviewModule(),
     whatsAppAccountsProvidersModule(),
     whatsAppWebModule(),
     groupsModule(),
@@ -417,36 +416,6 @@ function platformSettingsModule(): OperatorConsoleModule {
         return reply.send(document.body);
       });
     }
-  };
-}
-
-function botOverviewModule(): OperatorConsoleModule {
-  return {
-    manifest: {
-      id: 'bot-overview',
-      title: 'Bot overview',
-      description: 'Selected bot runtime, account context, and common management paths.',
-      navOrder: 32,
-      permissions: ['operator_console.read'],
-      actions: [],
-      pages: [{
-        id: 'bot-overview',
-        title: 'Bot overview',
-        navLabel: 'Overview',
-        description: 'Selected bot runtime, account context, and common management paths.',
-        path: '/bot/overview',
-        apiPath: '/api/v1/runtime-context',
-        renderer: 'botOverview',
-        order: 32,
-        navGroup: NAV_GROUPS.platform,
-        navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
-        navSection: NAV_SECTIONS.accountBot,
-        runtimeContext: 'single-required',
-        mutation: 'none',
-        permission: 'operator_console.read'
-      }]
-    },
-    registerRoutes() {}
   };
 }
 
