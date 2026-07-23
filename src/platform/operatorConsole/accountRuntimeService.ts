@@ -304,6 +304,7 @@ export class OperatorConsoleAccountRuntimeService {
               appBaseUrl: runtime.appBaseUrl,
               composeInfraMode: runtime.composeInfraMode,
               status: botContainerStatus(runtime.bot),
+              settings: runtime.settings,
               bot: runtime.bot
             }
           : null

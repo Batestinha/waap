@@ -2402,6 +2402,10 @@ describe('operator console', () => {
     expect(page).toContain('Search accounts');
     expect(page).toContain('data.accounts');
     expect(page).toContain('/api/v1/runtimes/');
+    expect(page).toContain('Start on Operator Console boot');
+    expect(page).toContain('runtimeBinding.START_ON_OPERATOR_CONSOLE_BOOT');
+    expect(page).toContain('/api/v1/operator-console/controls/');
+    expect(page).toContain('<Switch');
     expect(page).not.toContain('Platform Actions');
     expect(page).not.toContain('Persistent Volumes');
     expect(page).not.toContain('data.platformActions');

@@ -497,6 +497,9 @@ describe('operator console container runtime catalog', () => {
           envFile: '.env.bot-a',
           appBaseUrl: 'http://localhost:3210',
           status: 'running',
+          settings: {
+            startOnOperatorConsoleBoot: false
+          },
           bot: {
             running: true,
             managed: false

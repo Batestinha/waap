@@ -205,6 +205,7 @@ export interface ContainerRuntimeAccountState {
     appBaseUrl: string;
     composeInfraMode: ComposeInfraMode;
     status: BotContainerStatus;
+    settings: AccountRuntimeSettings;
     bot: BotRuntimeState;
   } | null;
 }

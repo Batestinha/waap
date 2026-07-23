@@ -95,6 +95,7 @@ export interface ContainerRuntimeAccountState {
     appBaseUrl: string;
     composeInfraMode: 'local' | 'external';
     status: BotContainerStatus;
+    settings: AccountRuntimeSettings;
     bot: AccountRuntimeState['bot'];
   } | null;
 }

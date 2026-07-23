@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
-import { useState } from 'react';
-import { App, Button, Card, Descriptions, Empty, Input, Space, Typography } from 'antd';
+import { useEffect, useState } from 'react';
+import { App, Button, Card, Descriptions, Empty, Input, Space, Switch, Typography } from 'antd';
 import { Play, RotateCw, Search, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
@@ -11,6 +11,7 @@ import { api, errorMessage } from '../../api/client';
 import { readableDisplayNameForRecord } from '../../components/value';
 
 type LifecycleAction = 'start' | 'stop' | 'restart';
+const BOOT_START_CONTROL_ID = 'runtimeBinding.START_ON_OPERATOR_CONSOLE_BOOT';
 
 export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
   const state = usePageData<ContainerRuntimeState>(props.page.apiPath, props.refreshKey, props.onAuthLost);
@@ -58,12 +59,19 @@ function AccountBotCard(props: {
 }): ReactElement {
   const { message } = App.useApp();
   const [busyAction, setBusyAction] = useState<LifecycleAction | null>(null);
+  const [savingBootStart, setSavingBootStart] = useState(false);
+  const [bootStartDraft, setBootStartDraft] = useState<boolean | null>(null);
   const runtime = props.account.runtime;
   const status: BotContainerStatus = runtime?.status ?? 'not-configured';
   const busy = busyAction !== null;
   const canStart = Boolean(runtime && !runtime.bot.running && !busy);
   const canStop = Boolean(runtime && runtime.bot.running && !busy);
   const canRestart = Boolean(runtime && runtime.bot.running && !busy);
+  const bootStartEnabled = bootStartDraft ?? runtime?.settings.startOnOperatorConsoleBoot ?? false;
+
+  useEffect(() => {
+    setBootStartDraft(null);
+  }, [runtime?.runtimeBindingId, runtime?.settings.startOnOperatorConsoleBoot]);
 
   const requestRuntimeAction = async (action: LifecycleAction) => {
     if (!runtime || busy) {
@@ -81,6 +89,30 @@ function AccountBotCard(props: {
     }
   };
 
+  const setStartOnOperatorConsoleBoot = async (enabled: boolean) => {
+    if (!runtime || savingBootStart) {
+      return;
+    }
+    setSavingBootStart(true);
+    setBootStartDraft(enabled);
+    try {
+      await api(`/api/v1/operator-console/controls/${encodeURIComponent(BOOT_START_CONTROL_ID)}`, {
+        method: 'PATCH',
+        bodyJson: {
+          runtimeBindingId: runtime.runtimeBindingId,
+          value: enabled
+        }
+      });
+      message.success(enabled ? 'Bot will start on Operator Console boot.' : 'Bot will stay manual on Operator Console boot.');
+      props.onChanged();
+    } catch (error) {
+      setBootStartDraft(null);
+      message.error(errorMessage(error));
+    } finally {
+      setSavingBootStart(false);
+    }
+  };
+
   return (
     <Card
       size="small"
@@ -95,6 +127,19 @@ function AccountBotCard(props: {
           <Descriptions.Item label="Env file">{runtime?.envFile ?? 'None'}</Descriptions.Item>
           <Descriptions.Item label="Endpoint">{runtime?.appBaseUrl ?? 'None'}</Descriptions.Item>
           <Descriptions.Item label="Last start">{runtime?.bot.startedAt ?? 'Never'}</Descriptions.Item>
+          {runtime ? (
+            <Descriptions.Item label="Start on Operator Console boot">
+              <Switch
+                size="small"
+                checked={bootStartEnabled}
+                loading={savingBootStart}
+                checkedChildren="On"
+                unCheckedChildren="Off"
+                aria-label={`Start ${runtimeBotLabel(props.account)} on Operator Console boot`}
+                onChange={(enabled) => void setStartOnOperatorConsoleBoot(enabled)}
+              />
+            </Descriptions.Item>
+          ) : null}
         </Descriptions>
         <Space wrap>
           <Button
@@ -200,6 +245,7 @@ function searchableAccountText(account: ContainerRuntimeAccountState): string {
     account.runtime?.runtimeBindingDisplayName,
     account.runtime?.runtimeBindingId,
     account.runtime?.envFile,
-    account.runtime?.appBaseUrl
+    account.runtime?.appBaseUrl,
+    account.runtime?.settings.startOnOperatorConsoleBoot ? 'start on operator console boot' : 'manual operator console boot'
   ].filter((value): value is string => Boolean(value?.trim())).join('\n').toLowerCase();
 }
