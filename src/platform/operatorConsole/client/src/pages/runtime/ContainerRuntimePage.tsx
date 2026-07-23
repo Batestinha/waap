@@ -1,8 +1,10 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { App, Button, Card, Descriptions, Empty, Input, Space, Switch, Typography } from 'antd';
-import { Play, RotateCw, Search, Square } from 'lucide-react';
+import { Play, RotateCw, Search, Settings, Square } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
+import { routeForPage } from '../../app/paths';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { StatusTag } from '../../components/StatusTag';
@@ -14,8 +16,17 @@ type LifecycleAction = 'start' | 'stop' | 'restart';
 const BOOT_START_CONTROL_ID = 'runtimeBinding.START_ON_OPERATOR_CONSOLE_BOOT';
 
 export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
+  const navigate = useNavigate();
   const state = usePageData<ContainerRuntimeState>(props.page.apiPath, props.refreshKey, props.onAuthLost);
   const [query, setQuery] = useState('');
+  const botOverviewPage = props.manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'bot-overview');
+
+  const manageBot = (runtimeBindingId: string) => {
+    props.runtimeContext.setSelectedRuntimeBindingId(runtimeBindingId);
+    if (botOverviewPage) {
+      navigate(routeForPage(botOverviewPage));
+    }
+  };
 
   return (
     <AsyncBoundary state={state}>
@@ -36,6 +47,7 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
                   <AccountBotCard
                     key={account.whatsAppAccountId}
                     account={account}
+                    onManage={manageBot}
                     onChanged={() => {
                       void state.reload();
                       void props.runtimeContext.reload();
@@ -55,6 +67,7 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
 
 function AccountBotCard(props: {
   account: ContainerRuntimeAccountState;
+  onManage: (runtimeBindingId: string) => void;
   onChanged: () => void;
 }): ReactElement {
   const { message } = App.useApp();
@@ -142,6 +155,13 @@ function AccountBotCard(props: {
               />
             </Space>
           ) : null}
+          <Button
+            icon={<Settings size={15} />}
+            disabled={!runtime}
+            onClick={() => runtime ? props.onManage(runtime.runtimeBindingId) : undefined}
+          >
+            Manage bot
+          </Button>
           <Button
             type="primary"
             icon={<Play size={15} />}
