@@ -2408,6 +2408,12 @@ describe('operator console', () => {
     expect(page).toContain('runtime-action-row');
     expect(page).toContain('runtime-boot-action');
     expect(page).toContain('<Switch');
+    expect(page).toContain('Manage bot');
+    expect(page).toContain('onManage={props.runtimeContext.setSelectedRuntimeBindingId}');
+    expect(page).toContain('props.onManage(runtime.runtimeBindingId)');
+    expect(page).not.toContain('useNavigate');
+    expect(page).not.toContain('routeForPage');
+    expect(page).not.toContain('bot-overview');
     expect(page).not.toContain('Platform Actions');
     expect(page).not.toContain('Persistent Volumes');
     expect(page).not.toContain('data.platformActions');
