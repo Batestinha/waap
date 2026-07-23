@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { Select, Space, Typography } from 'antd';
 import type { RuntimeContextBot, RuntimeContextSelection } from '../types';
 import { StatusTag } from '../components/StatusTag';
+import { runtimeBotReference, runtimeBotStatus, selectedRuntimeBot } from '../app/runtimeContext';
 
 interface RuntimeSelectOption {
   value: string;
@@ -23,7 +24,7 @@ export function RuntimeContextControls(props: {
       <Space wrap className="operator-runtime-controls">
         <Typography.Text type="secondary">Bot:</Typography.Text>
         <Typography.Text strong>{selectedBot.label}</Typography.Text>
-        <StatusTag value={runtimeStatus(selectedBot)} positive={['running']} negative={['stopped']} />
+        <StatusTag value={runtimeBotStatus(selectedBot)} positive={['running']} negative={['stopped']} />
       </Space>
     );
   }
@@ -57,25 +58,18 @@ export function RuntimeContextControls(props: {
         }}
         onChange={(value) => props.runtimeContext.setSelectedRuntimeBindingId(value ?? '')}
       />
-      {selectedBot ? <StatusTag value={runtimeStatus(selectedBot)} positive={['running']} negative={['stopped']} /> : null}
+      {selectedBot ? <StatusTag value={runtimeBotStatus(selectedBot)} positive={['running']} negative={['stopped']} /> : null}
     </Space>
   );
 }
 
-function selectedRuntimeBot(bots: RuntimeContextBot[], runtimeBindingId: string): RuntimeContextBot | undefined {
-  const selected = runtimeBindingId
-    ? bots.find((bot) => bot.runtimeBindingId === runtimeBindingId)
-    : undefined;
-  return selected ?? (bots.length === 1 ? bots[0] : undefined);
-}
-
 function runtimeSelectOption(bot: RuntimeContextBot): RuntimeSelectOption {
-  const reference = runtimeReference(bot);
+  const reference = runtimeBotReference(bot);
   return {
     value: bot.runtimeBindingId,
     label: bot.label,
     ...(reference ? { reference } : {}),
-    status: runtimeStatus(bot),
+    status: runtimeBotStatus(bot),
     searchText: [
       bot.label,
       reference,
@@ -85,22 +79,4 @@ function runtimeSelectOption(bot: RuntimeContextBot): RuntimeSelectOption {
       bot.envFile
     ].filter(Boolean).join(' ')
   };
-}
-
-function runtimeReference(bot: RuntimeContextBot): string {
-  return [
-    bot.whatsAppAccountDisplayName,
-    bot.whatsAppSessionDisplayName,
-    bot.envFile
-  ].filter((value): value is string => Boolean(value?.trim() && value !== bot.label)).join(' / ');
-}
-
-function runtimeStatus(bot: RuntimeContextBot): string {
-  if (bot.managed && bot.task === 'docker stop bot') {
-    return 'stopping';
-  }
-  if (bot.managed && bot.task && !bot.running) {
-    return 'starting';
-  }
-  return bot.running ? 'running' : 'stopped';
 }

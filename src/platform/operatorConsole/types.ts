@@ -741,6 +741,7 @@ export type OperatorConsolePageRenderer =
   | 'workbench'
   | 'remoteAccess'
   | 'whatsAppAccountsProviders'
+  | 'botOverview'
   | 'containerRuntime'
   | 'groups'
   | 'scopes'
