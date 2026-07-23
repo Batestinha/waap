@@ -39,31 +39,15 @@ export function rowKey(row: unknown, index: number): string {
 
 export function displayNameForRecord(row: unknown, fallback = 'Item'): string {
   const record = asRecord(row);
-  const value = [
-    record.displayName,
-    record.displayLabel,
-    record.label,
-    record.name,
-    record.title,
-    record.username,
-    record.pushName,
-    record.groupName,
-    record.communityName,
-    record.scopeName,
-    record.profileName,
-    record.whatsAppAccountDisplayName,
-    record.runtimeBindingDisplayName,
-    record.whatsAppAccountDisplayName,
-    record.whatsAppSessionDisplayName,
-    record.pluginName,
-    record.pluginId,
-    record.scopeId,
-    record.id,
-    record.chatId,
-    record.wid,
-    record.lid
-  ].find((candidate) => candidate !== undefined && candidate !== null && String(candidate).trim().length > 0);
+  const candidates = displayNameCandidatesForRecord(record);
+  const value = readableDisplayNameFromCandidates(candidates, labelPlaceholdersForRecord(record))
+    ?? candidates.find(hasText);
   return stringValue(value, fallback);
+}
+
+export function readableDisplayNameForRecord(row: unknown): string | null {
+  const record = asRecord(row);
+  return readableDisplayNameFromCandidates(displayNameCandidatesForRecord(record), labelPlaceholdersForRecord(record));
 }
 
 export function referenceIdsForRecord(row: unknown): string[] {
@@ -85,6 +69,105 @@ export function referenceIdsForRecord(row: unknown): string[] {
     record.whatsAppSessionWid,
     record.envFile
   ].map((value) => stringValue(value)).filter(Boolean));
+}
+
+function displayNameCandidatesForRecord(record: JsonRecord): unknown[] {
+  return [
+    record.displayName,
+    record.displayLabel,
+    record.label,
+    record.name,
+    record.title,
+    record.username,
+    record.pushName,
+    record.pushname,
+    record.notify,
+    record.fullName,
+    record.businessName,
+    record.principalDisplayName,
+    record.principalName,
+    record.contactName,
+    record.groupName,
+    record.communityName,
+    record.scopeName,
+    record.profileName,
+    record.whatsAppAccountDisplayName,
+    record.runtimeBindingDisplayName,
+    record.whatsAppSessionDisplayName,
+    record.pluginName,
+    record.formattedPhoneNumber,
+    record.whatsAppAccountFormattedPhoneNumber,
+    record.phoneNumber,
+    record.whatsAppAccountPhoneNumber,
+    record.pluginId,
+    record.scopeId,
+    record.id,
+    record.chatId,
+    record.wid,
+    record.lid
+  ];
+}
+
+function labelPlaceholdersForRecord(record: JsonRecord): string[] {
+  return uniqueStrings([
+    record.formattedPhoneNumber,
+    record.phoneNumber,
+    record.whatsAppAccountFormattedPhoneNumber,
+    record.whatsAppAccountPhoneNumber,
+    record.wid,
+    record.lid,
+    record.targetWid,
+    record.principalWid,
+    record.whatsAppAccountId,
+    record.runtimeBindingId,
+    record.whatsAppAccountWid,
+    record.whatsAppSessionId,
+    record.whatsAppSessionWid,
+    record.id,
+    record.chatId
+  ].map((value) => stringValue(value).trim()).filter(Boolean));
+}
+
+function readableDisplayNameFromCandidates(candidates: unknown[], placeholders: string[]): string | null {
+  for (const candidate of candidates) {
+    const readable = readableDisplayName(candidate, placeholders);
+    if (readable) {
+      return readable;
+    }
+  }
+  return null;
+}
+
+function readableDisplayName(value: unknown, placeholders: string[]): string | null {
+  const trimmed = stringValue(value).trim();
+  if (!trimmed) {
+    return null;
+  }
+  const normalizedValues = normalizeLabelPlaceholderCandidates(trimmed);
+  if (/^wa-(?:link|session)-[a-z0-9-]+$/i.test(trimmed)) {
+    return null;
+  }
+  for (const placeholder of placeholders) {
+    const placeholderValues = normalizeLabelPlaceholderCandidates(placeholder);
+    if (normalizedValues.some((candidate) => placeholderValues.includes(candidate))) {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
+function normalizeLabelPlaceholderCandidates(value: string): string[] {
+  const normalized = value.trim().toLowerCase().replace(/[^\da-z@.]/gi, '');
+  const values = [normalized];
+  const [localPart, server] = normalized.split('@', 2);
+  if (server && localPart && /^\d{7,15}$/.test(localPart)) {
+    values.push(localPart);
+  }
+  return uniqueStrings(values.filter(Boolean));
+}
+
+function hasText(value: unknown): boolean {
+  return value !== undefined && value !== null && String(value).trim().length > 0;
 }
 
 export function searchableText(value: unknown, depth = 0): string {

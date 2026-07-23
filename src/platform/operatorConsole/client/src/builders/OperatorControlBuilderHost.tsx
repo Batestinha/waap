@@ -12,7 +12,7 @@ import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
 import { SchemaForm, StringListInput, type StringListInputOption } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
-import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, type JsonRecord } from '../components/value';
+import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, numberValue, rowKey, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
 import {
   operatorControlBuilder,
@@ -3176,8 +3176,8 @@ function eventAccountAliasWids(account: JsonRecord): string[] {
 
 function eventAccountLabel(account: JsonRecord): string {
   const wid = eventAccountOptionValue(account);
-  const displayName = stringValue(account.displayName ?? account.principalDisplayName).trim();
-  if (displayName && displayName !== wid) {
+  const displayName = readableDisplayNameForRecord(account);
+  if (displayName) {
     return displayName;
   }
   return displayNameForRecord(account, wid || 'Unknown account');

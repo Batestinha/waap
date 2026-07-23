@@ -527,6 +527,122 @@ describe('operator console', () => {
     });
   });
 
+  it('prefers account display names over phone-shaped runtime labels in the overview', () => {
+    const overview = buildOperatorConsoleOverview({
+      database: { ok: true, connected: true, migrated: true },
+      launcher: {
+        selectedEnvFile: '.env.bot-magnelson',
+        accounts: [{
+          whatsAppAccountId: 'account-magnelson',
+          displayName: 'Magnelson',
+          phoneNumber: '351920121402',
+          formattedPhoneNumber: '+351920121402',
+          wid: '351920121402@c.us',
+          createdAt: '2026-07-22T22:45:23.574Z',
+          updatedAt: '2026-07-22T22:45:23.574Z',
+          phoneNumberVerifiedAt: null,
+          lastReadyAt: '2026-07-22T22:45:23.574Z',
+          providerLinks: [],
+          sessionIds: ['wa-link-phone'],
+          runtimeBindingId: 'bot-wa-351920121402',
+          envFile: '.env.bot-magnelson',
+          running: false
+        }],
+        runtimes: [{
+          envFile: '.env.bot-magnelson',
+          envPath: '/repo/.env.bot-magnelson',
+          composeInfraMode: 'local',
+          whatsAppSessionId: 'wa-link-phone',
+          runtimeBindingId: 'bot-wa-351920121402',
+          whatsAppAccountId: 'account-magnelson',
+          safeBindingId: 'bot-wa-351920121402',
+          safeAccountId: 'account-magnelson',
+          appPort: 3201,
+          appBaseUrl: 'http://localhost:3201',
+          logPath: '/repo/logs/bot.log',
+          pidPath: '/repo/tmp/bot.pid',
+          whatsAppAccountDisplayName: 'Magnelson',
+          whatsAppAccountWid: '351920121402@c.us',
+          whatsAppAccountPhoneNumber: '351920121402',
+          whatsAppAccountFormattedPhoneNumber: '+351920121402',
+          whatsAppSessionRole: 'primary',
+          whatsAppSessionDisplayName: '+351920121402',
+          whatsAppSessionWid: '351920121402@c.us',
+          whatsAppSessionState: 'READY',
+          whatsAppSessionLastReadyAt: '2026-07-22T22:45:23.574Z',
+          runtimeBindingDisplayName: '+351920121402',
+          whatsappSession: {
+            authStrategy: 'local',
+            whatsAppSessionId: 'wa-link-phone',
+            runtimeBindingId: 'bot-wa-351920121402',
+            whatsAppAccountId: 'account-magnelson',
+            clientId: 'wa-link-phone',
+            storageScope: 'session',
+            localAuthPath: null,
+            recommendedLocalAuthPath: null,
+            relinkRequired: false,
+            message: null
+          },
+          settings: {
+            enableWhatsappRuntime: true,
+            startOnOperatorConsoleBoot: false,
+            waPrimaryTransportProvider: 'whatsmeow',
+            waLinkMethod: 'qr',
+            waPairingPhoneNumber: '',
+            waPairingCodeShowNotification: false,
+            waPairingCodeIntervalMs: 60000,
+            envExists: true
+          },
+          bot: {
+            running: false,
+            managed: false,
+            external: null,
+            pid: null,
+            task: null,
+            startedAt: null,
+            exit: null
+          },
+          logs: ''
+        }],
+        sessions: [],
+        transportProviders: [],
+        launcher: {
+          host: '127.0.0.1',
+          port: 3100,
+          publicOrigin: 'http://localhost:3100',
+          remoteEnabled: false,
+          requireAuth: true,
+          logs: ''
+        }
+      },
+      pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
+      auditEvents: [{
+        id: 'audit-phone-label',
+        createdAt: new Date('2026-07-22T22:46:00.000Z'),
+        action: 'operator_console.account.inspect',
+        actorDisplayName: 'Operator',
+        targetJson: {
+          displayName: '+351920121402',
+          principalDisplayName: 'Magnelson',
+          principalWid: '351920121402@c.us'
+        }
+      }],
+      connections: []
+    });
+
+    expect(overview.runtimes[0]).toMatchObject({
+      label: 'Magnelson',
+      whatsAppAccountLabel: 'Magnelson'
+    });
+    expect(overview.incidents).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        primaryLabel: 'Magnelson',
+        detail: 'Magnelson is configured but not running.'
+      })
+    ]));
+    expect(overview.recentActivity[0]?.targetLabel).toBe('Magnelson');
+  });
+
   it('serves the operator-console manifest without an authenticated session', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -1416,6 +1532,7 @@ describe('operator console', () => {
     expect(app).toContain("key: 'assignments'");
     expect(app).toContain("key: 'overrides'");
     expect(app).toContain('Known Accounts');
+    expect(app).toContain('readableDisplayNameForRecord(account)');
     expect(app).not.toContain('Raw Inventory');
     expect(app).not.toContain('<ActionRunner actions={props.actions}');
     expect(actions).toContain("id: 'subowner.list'");
@@ -2280,6 +2397,8 @@ describe('operator console', () => {
     expect(page).toContain('function ContainerRuntimePage');
     expect(app).toContain('containerRuntime:');
     expect(page).toContain('function AccountBotCard');
+    expect(page).toContain('function runtimeBotLabel');
+    expect(page).toContain('readableDisplayNameForRecord');
     expect(page).toContain('Search accounts');
     expect(page).toContain('data.accounts');
     expect(page).toContain('/api/v1/runtimes/');
@@ -2294,6 +2413,20 @@ describe('operator console', () => {
     expect(page).not.toContain("'compose.worker.start'");
     expect(page).not.toContain("'compose.operator-console.restart'");
     expect(page).not.toContain('runOperatorAction(props.action.id');
+  });
+
+  it('routes generic account labels through readable display-name helpers', () => {
+    const valueHelper = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/value.tsx'), 'utf8');
+    const providersPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/platform/ProvidersPage.tsx'), 'utf8');
+    const scopesPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/groups/ScopesPage.tsx'), 'utf8');
+    const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
+
+    expect(valueHelper).toContain('export function readableDisplayNameForRecord');
+    expect(valueHelper).toContain('normalizeLabelPlaceholderCandidates');
+    expect(valueHelper).toContain('record.principalDisplayName');
+    expect(providersPage).toContain('displayNameForRecord(account');
+    expect(scopesPage).toContain('scopeRoleIdentityLabel(assignment)');
+    expect(builderHost).toContain('readableDisplayNameForRecord(account)');
   });
 
   it('does not keep legacy browser-launch wrapper paths', () => {

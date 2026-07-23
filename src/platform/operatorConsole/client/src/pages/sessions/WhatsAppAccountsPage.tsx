@@ -1306,21 +1306,27 @@ function readableAccountDisplayName(value: string | null | undefined, placeholde
   if (!trimmed) {
     return null;
   }
-  const normalized = normalizeLabelPlaceholder(trimmed);
+  const normalizedValues = normalizeLabelPlaceholderCandidates(trimmed);
   if (/^wa-(?:link|session)-[a-z0-9-]+$/i.test(trimmed)) {
     return null;
   }
   for (const placeholder of placeholders) {
     const candidate = placeholder?.trim();
-    if (candidate && normalized === normalizeLabelPlaceholder(candidate)) {
+    if (candidate && normalizedValues.some((valueCandidate) => normalizeLabelPlaceholderCandidates(candidate).includes(valueCandidate))) {
       return null;
     }
   }
   return trimmed;
 }
 
-function normalizeLabelPlaceholder(value: string): string {
-  return value.trim().toLowerCase().replace(/[^\da-z@.]/gi, '');
+function normalizeLabelPlaceholderCandidates(value: string): string[] {
+  const normalized = value.trim().toLowerCase().replace(/[^\da-z@.]/gi, '');
+  const values = [normalized];
+  const [localPart, server] = normalized.split('@', 2);
+  if (server && localPart && /^\d{7,15}$/.test(localPart)) {
+    values.push(localPart);
+  }
+  return [...new Set(values.filter(Boolean))];
 }
 
 function latestTimestamp(left: string | null, right: string | null): string | null {

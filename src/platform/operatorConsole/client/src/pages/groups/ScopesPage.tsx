@@ -15,7 +15,7 @@ import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
 import { api, errorMessage, withQueryParams } from '../../api/client';
-import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
+import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
@@ -742,7 +742,7 @@ function ScopeRolesPanel(props: { scope: JsonRecord; roles: string[]; runAction:
     ? assignments.filter((assignment) => {
       const identity = asRecord(assignment.identity);
       return [
-        stringValue(identity.displayName ?? assignment.principalDisplayName),
+        scopeRoleIdentityLabel(assignment),
         stringValue(identity.wid ?? assignment.principalWid ?? assignment.targetWid),
         stringValue(assignment.roleName)
       ].join(' ').toLowerCase().includes(normalizedQuery);
@@ -764,10 +764,11 @@ function ScopeRolesPanel(props: { scope: JsonRecord; roles: string[]; runAction:
           const targetWid = stringValue(identity.wid ?? assignment.principalWid ?? assignment.targetWid);
           const currentRole = stringValue(assignment.roleName);
           const choices = uniqueStrings([currentRole, ...props.roles].filter(Boolean));
+          const identityLabel = scopeRoleIdentityLabel(assignment);
           return (
             <article className="resource-list-item scope-role-row" key={rowKey(assignment, index)}>
               <div className="resource-list-title">
-                <Typography.Text>{stringValue(identity.displayName ?? assignment.principalDisplayName ?? targetWid, 'Unknown identity')}</Typography.Text>
+                <Typography.Text>{identityLabel}</Typography.Text>
                 <Typography.Text code>{targetWid}</Typography.Text>
               </div>
               <Select
@@ -785,6 +786,18 @@ function ScopeRolesPanel(props: { scope: JsonRecord; roles: string[]; runAction:
       {assignments.length && !visibleAssignments.length ? <Typography.Text type="secondary">No matching role assignments.</Typography.Text> : null}
     </Space>
   );
+}
+
+function scopeRoleIdentityLabel(assignment: JsonRecord): string {
+  const identity = asRecord(assignment.identity);
+  const targetWid = stringValue(identity.wid ?? assignment.principalWid ?? assignment.targetWid);
+  return readableDisplayNameForRecord({
+    ...identity,
+    principalDisplayName: assignment.principalDisplayName,
+    principalWid: assignment.principalWid,
+    targetWid,
+    wid: targetWid
+  }) ?? (targetWid || 'Unknown identity');
 }
 
 async function saveScopeRole(input: { runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; targetWid: string; scopeId: string; currentRole: string; nextRole: string }): Promise<void> {

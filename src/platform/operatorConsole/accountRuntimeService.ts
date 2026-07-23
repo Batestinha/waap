@@ -2048,7 +2048,7 @@ function readableDisplayName(value: string | null | undefined, placeholders: Arr
   if (!trimmed) {
     return null;
   }
-  const normalized = normalizeLabelPlaceholder(trimmed);
+  const normalizedValues = normalizeLabelPlaceholderCandidates(trimmed);
   if (/^wa-(?:link|session)-[a-z0-9-]+$/i.test(trimmed)) {
     return null;
   }
@@ -2057,15 +2057,21 @@ function readableDisplayName(value: string | null | undefined, placeholders: Arr
     if (!candidate) {
       continue;
     }
-    if (normalized === normalizeLabelPlaceholder(candidate)) {
+    if (normalizedValues.some((valueCandidate) => normalizeLabelPlaceholderCandidates(candidate).includes(valueCandidate))) {
       return null;
     }
   }
   return trimmed;
 }
 
-function normalizeLabelPlaceholder(value: string): string {
-  return value.trim().toLowerCase().replace(/[^\da-z@.]/gi, '');
+function normalizeLabelPlaceholderCandidates(value: string): string[] {
+  const normalized = value.trim().toLowerCase().replace(/[^\da-z@.]/gi, '');
+  const values = [normalized];
+  const [localPart, server] = normalized.split('@', 2);
+  if (server && localPart && /^\d{7,15}$/.test(localPart)) {
+    values.push(localPart);
+  }
+  return [...new Set(values.filter(Boolean))];
 }
 
 function botContainerStatus(bot: BotRuntimeState): BotContainerStatus {

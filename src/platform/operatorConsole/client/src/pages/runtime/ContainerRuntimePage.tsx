@@ -8,6 +8,7 @@ import { AsyncBoundary } from '../../components/AsyncState';
 import { StatusTag } from '../../components/StatusTag';
 import type { BotContainerStatus, ContainerRuntimeAccountState, ContainerRuntimeState } from '../../types';
 import { api, errorMessage } from '../../api/client';
+import { readableDisplayNameForRecord } from '../../components/value';
 
 type LifecycleAction = 'start' | 'stop' | 'restart';
 
@@ -89,7 +90,7 @@ function AccountBotCard(props: {
       <Space direction="vertical" size="middle" className="full-width">
         <AccountReference account={props.account} />
         <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Bot">{runtime?.runtimeBindingDisplayName ?? runtime?.runtimeBindingId ?? 'No bot configured'}</Descriptions.Item>
+          <Descriptions.Item label="Bot">{runtimeBotLabel(props.account)}</Descriptions.Item>
           <Descriptions.Item label="Container"><StatusTag value={statusLabel(status)} positive={['running']} negative={['stopped', 'not configured']} /></Descriptions.Item>
           <Descriptions.Item label="Env file">{runtime?.envFile ?? 'None'}</Descriptions.Item>
           <Descriptions.Item label="Endpoint">{runtime?.appBaseUrl ?? 'None'}</Descriptions.Item>
@@ -157,6 +158,27 @@ function statusLabel(status: BotContainerStatus): string {
     return 'not configured';
   }
   return status;
+}
+
+function runtimeBotLabel(account: ContainerRuntimeAccountState): string {
+  const runtime = account.runtime;
+  if (!runtime) {
+    return 'No bot configured';
+  }
+  return readableDisplayNameForRecord({
+    displayName: runtime.runtimeBindingDisplayName,
+    label: account.label,
+    whatsAppAccountDisplayName: account.displayName,
+    formattedPhoneNumber: account.formattedPhoneNumber,
+    phoneNumber: account.phoneNumber,
+    wid: account.wid,
+    whatsAppAccountId: account.whatsAppAccountId,
+    runtimeBindingId: runtime.runtimeBindingId
+  })
+    ?? account.formattedPhoneNumber?.trim()
+    ?? account.phoneNumber?.trim()
+    ?? account.wid?.trim()
+    ?? runtime.runtimeBindingId;
 }
 
 function filterAccounts(accounts: ContainerRuntimeAccountState[], query: string): ContainerRuntimeAccountState[] {

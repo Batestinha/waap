@@ -9,7 +9,7 @@ import { ApiError, errorMessage, runOperatorAction, withQueryParams } from '../.
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
-import { asArray, asRecord, displayNameForRecord, rowKey, searchableText, stringValue, type JsonRecord } from '../../components/value';
+import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, rowKey, searchableText, stringValue, type JsonRecord } from '../../components/value';
 
 export function AccessPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
@@ -418,9 +418,8 @@ function accountMatchesFilter(account: JsonRecord, filter: string): boolean {
 }
 
 function accountDisplayLabel(account: JsonRecord): string {
-  const references = [account.wid, account.lid].filter(Boolean).map(String);
-  const displayName = stringValue(account.displayName).trim();
-  if (displayName && !references.includes(displayName)) {
+  const displayName = readableDisplayNameForRecord(account);
+  if (displayName) {
     return displayName;
   }
   return phoneLabelFromWid(accountWid(account)) ?? groupLabelFromWid(accountWid(account)) ?? displayNameForRecord(account, 'Unknown account');

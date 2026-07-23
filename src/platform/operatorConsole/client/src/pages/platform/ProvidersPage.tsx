@@ -9,7 +9,7 @@ import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
-import { asRecord, stringValue } from '../../components/value';
+import { asRecord, displayNameForRecord, stringValue } from '../../components/value';
 import type {
   LauncherState,
   ProviderMethodCatalogEntryState,
@@ -142,7 +142,7 @@ function ProviderWorkspace(props: {
   ), [props.provider.methods, props.coverageFilter, props.query]);
   const accountOptions = props.accounts.map((account) => ({
     value: account.whatsAppAccountId,
-    label: account.displayName ?? account.formattedPhoneNumber ?? account.wid ?? account.whatsAppAccountId
+    label: displayNameForRecord(account, account.formattedPhoneNumber ?? account.wid ?? account.whatsAppAccountId)
   }));
 
   return (

@@ -394,16 +394,31 @@ function requestAction(
 }
 
 function runtimeLabel(runtime: AccountRuntimeState): string {
-  return runtime.runtimeBindingDisplayName?.trim()
-    || runtime.whatsAppSessionDisplayName?.trim()
-    || runtime.whatsAppAccountDisplayName?.trim()
+  const placeholders = [
+    runtime.whatsAppAccountFormattedPhoneNumber,
+    runtime.whatsAppAccountPhoneNumber,
+    runtime.whatsAppAccountWid,
+    runtime.whatsAppSessionWid,
+    runtime.whatsAppSessionId,
+    runtime.runtimeBindingId,
+    runtime.whatsAppAccountId
+  ];
+  return readableDisplayName(runtime.runtimeBindingDisplayName, placeholders)
+    || readableDisplayName(runtime.whatsAppAccountDisplayName, placeholders)
+    || readableDisplayName(runtime.whatsAppSessionDisplayName, placeholders)
     || runtime.whatsAppAccountFormattedPhoneNumber?.trim()
+    || runtime.whatsAppAccountPhoneNumber?.trim()
     || runtime.whatsAppAccountWid?.trim()
     || runtime.runtimeBindingId;
 }
 
 function accountLabel(account: LauncherState['accounts'][number]): string {
-  return account.displayName?.trim()
+  return readableDisplayName(account.displayName, [
+    account.formattedPhoneNumber,
+    account.phoneNumber,
+    account.wid,
+    account.whatsAppAccountId
+  ])
     || account.formattedPhoneNumber?.trim()
     || account.phoneNumber?.trim()
     || account.wid?.trim()
@@ -412,17 +427,82 @@ function accountLabel(account: LauncherState['accounts'][number]): string {
 
 function targetLabel(value: unknown): string | null {
   const target = record(value);
-  return nullableString(
-    target.displayName ??
-    target.label ??
-    target.name ??
-    target.title ??
-    target.pluginId ??
-    target.scopeId ??
-    target.chatId ??
-    target.wid ??
+  const candidates = [
+    target.displayName,
+    target.label,
+    target.name,
+    target.title,
+    target.principalDisplayName,
+    target.pushName,
+    target.pushname,
+    target.notify,
+    target.fullName,
+    target.businessName,
+    target.pluginId,
+    target.scopeId,
+    target.chatId,
+    target.wid,
     target.id
+  ];
+  const placeholders = [
+    target.formattedPhoneNumber,
+    target.phoneNumber,
+    target.whatsAppAccountFormattedPhoneNumber,
+    target.whatsAppAccountPhoneNumber,
+    target.wid,
+    target.lid,
+    target.targetWid,
+    target.principalWid,
+    target.whatsAppAccountId,
+    target.runtimeBindingId,
+    target.whatsAppAccountWid,
+    target.whatsAppSessionId,
+    target.whatsAppSessionWid,
+    target.id,
+    target.chatId
+  ];
+  return nullableString(
+    readableDisplayNameFromCandidates(candidates, placeholders)
+      ?? candidates.find((candidate) => nullableString(candidate))
   );
+}
+
+function readableDisplayNameFromCandidates(candidates: unknown[], placeholders: unknown[]): string | null {
+  for (const candidate of candidates) {
+    const readable = readableDisplayName(candidate, placeholders);
+    if (readable) {
+      return readable;
+    }
+  }
+  return null;
+}
+
+function readableDisplayName(value: unknown, placeholders: unknown[]): string | null {
+  const trimmed = nullableString(value);
+  if (!trimmed) {
+    return null;
+  }
+  const normalizedValues = normalizeLabelPlaceholderCandidates(trimmed);
+  if (/^wa-(?:link|session)-[a-z0-9-]+$/i.test(trimmed)) {
+    return null;
+  }
+  for (const placeholder of placeholders) {
+    const candidate = nullableString(placeholder);
+    if (candidate && normalizedValues.some((valueCandidate) => normalizeLabelPlaceholderCandidates(candidate).includes(valueCandidate))) {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
+function normalizeLabelPlaceholderCandidates(value: string): string[] {
+  const normalized = value.trim().toLowerCase().replace(/[^\da-z@.]/gi, '');
+  const values = [normalized];
+  const [localPart, server] = normalized.split('@', 2);
+  if (server && localPart && /^\d{7,15}$/.test(localPart)) {
+    values.push(localPart);
+  }
+  return [...new Set(values.filter(Boolean))];
 }
 
 function errorMessage(error: unknown): string {
