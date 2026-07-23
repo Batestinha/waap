@@ -944,6 +944,20 @@ select {
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
 }
 
+.runtime-action-row {
+  align-items: center;
+}
+
+.runtime-boot-action {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgba(124, 155, 191, 0.28);
+  border-radius: 6px;
+  background: rgba(76, 118, 174, 0.12);
+}
+
 .resource-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

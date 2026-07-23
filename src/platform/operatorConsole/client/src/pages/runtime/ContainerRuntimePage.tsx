@@ -127,10 +127,12 @@ function AccountBotCard(props: {
           <Descriptions.Item label="Env file">{runtime?.envFile ?? 'None'}</Descriptions.Item>
           <Descriptions.Item label="Endpoint">{runtime?.appBaseUrl ?? 'None'}</Descriptions.Item>
           <Descriptions.Item label="Last start">{runtime?.bot.startedAt ?? 'Never'}</Descriptions.Item>
+        </Descriptions>
+        <Space wrap className="runtime-action-row">
           {runtime ? (
-            <Descriptions.Item label="Start on Operator Console boot">
+            <Space className="runtime-boot-action" size={8}>
+              <Typography.Text strong>Start on Operator Console boot</Typography.Text>
               <Switch
-                size="small"
                 checked={bootStartEnabled}
                 loading={savingBootStart}
                 checkedChildren="On"
@@ -138,10 +140,8 @@ function AccountBotCard(props: {
                 aria-label={`Start ${runtimeBotLabel(props.account)} on Operator Console boot`}
                 onChange={(enabled) => void setStartOnOperatorConsoleBoot(enabled)}
               />
-            </Descriptions.Item>
+            </Space>
           ) : null}
-        </Descriptions>
-        <Space wrap>
           <Button
             type="primary"
             icon={<Play size={15} />}
