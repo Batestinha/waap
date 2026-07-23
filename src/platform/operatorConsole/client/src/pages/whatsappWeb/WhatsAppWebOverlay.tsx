@@ -1,11 +1,11 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { App, Button, Form, Popconfirm, Popover, Select, Space, Switch, Tooltip, Typography } from 'antd';
-import { Minus, MoveDiagonal2, Settings, Trash2, X } from 'lucide-react';
+import { Button, Space, Tooltip } from 'antd';
+import { Minus, MoveDiagonal2, X } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
-import { api, errorMessage, withQueryParams } from '../../api/client';
-import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebSettings, WhatsAppWebStatus } from '../../types';
+import { api, withQueryParams } from '../../api/client';
+import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
 
 const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay';
@@ -91,26 +91,6 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
                 WhatsApp Web
               </Button>
             </Tooltip>
-            <Popover
-              trigger="click"
-              placement="topRight"
-              overlayClassName="whatsapp-web-settings-popover"
-              content={(
-                <WhatsAppWebLauncherSettings
-                  status={status}
-                  selectedBot={selectedBot}
-                  onStatus={setStatus}
-                  onOpenOverlay={() => setOpen(true)}
-                />
-              )}
-            >
-              <Button
-                className="whatsapp-web-overlay-settings-button"
-                type="primary"
-                icon={<Settings size={16} />}
-                aria-label="WhatsApp Web settings"
-              />
-            </Popover>
           </div>
           {open ? (
             <WhatsAppWebFloatingWindow
@@ -124,96 +104,6 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
         document.body
       ) : null}
     </>
-  );
-}
-
-function WhatsAppWebLauncherSettings(props: {
-  status: WhatsAppWebStatus;
-  selectedBot: RuntimeContextBot;
-  onStatus: (status: WhatsAppWebStatus) => void;
-  onOpenOverlay: () => void;
-}): ReactElement {
-  const { message } = App.useApp();
-  const [form] = Form.useForm<WhatsAppWebSettings>();
-
-  useEffect(() => {
-    form.setFieldsValue(props.status.settings);
-  }, [form, props.status.settings]);
-
-  const save = async (_changed: Partial<WhatsAppWebSettings>, values: WhatsAppWebSettings) => {
-    try {
-      const result = await api<{ settings: WhatsAppWebSettings; status: WhatsAppWebStatus }>('/api/v1/whatsapp-web/settings', {
-        method: 'PATCH',
-        bodyJson: values
-      });
-      props.onStatus(result.status);
-      message.success('WhatsApp Web settings saved.');
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-
-  const clearProfile = async () => {
-    try {
-      const result = await api<{ cleared: true; status: WhatsAppWebStatus }>('/api/v1/whatsapp-web/profile', {
-        method: 'DELETE',
-        bodyJson: { whatsAppSessionId: props.selectedBot.whatsAppSessionId, confirm: true }
-      });
-      props.onStatus(result.status);
-      message.success('WhatsApp Web profile cleared.');
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-
-  return (
-    <div className="whatsapp-web-launcher-settings">
-      <Space direction="vertical" size="middle" className="full-width">
-        <Space className="whatsapp-web-launcher-settings-header">
-          <Typography.Text strong>WhatsApp Web</Typography.Text>
-          <Typography.Text type="secondary">{props.selectedBot.label}</Typography.Text>
-        </Space>
-        <Button type="primary" className="whatsapp-web-launcher-open" onClick={props.onOpenOverlay}>
-          Open floating window
-        </Button>
-        <Form
-          form={form}
-          layout="vertical"
-          initialValues={props.status.settings}
-          onValuesChange={save}
-        >
-          <Form.Item name="overlayEnabled" label="Enable floating overlay" valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Form.Item name="defaultMode" label="Default control mode">
-            <Select
-              options={[
-                { value: 'view_only', label: 'View only' },
-                { value: 'interactive', label: 'Interactive' },
-                { value: 'locked', label: 'Locked' }
-              ]}
-            />
-          </Form.Item>
-        </Form>
-        <Space wrap>
-          <Button onClick={() => {
-            window.localStorage.removeItem(OVERLAY_STORAGE_KEY);
-            message.success('Overlay position reset.');
-          }}>
-            Reset overlay position
-          </Button>
-          <Popconfirm
-            title="Clear WhatsApp Web profile?"
-            description="This removes the browser profile for the selected WhatsApp account and requires logging in again."
-            okText="Clear profile"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => void clearProfile()}
-          >
-            <Button danger icon={<Trash2 size={15} />}>Clear browser profile</Button>
-          </Popconfirm>
-        </Space>
-      </Space>
-    </div>
   );
 }
 

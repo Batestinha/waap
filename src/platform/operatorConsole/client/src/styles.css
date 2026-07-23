@@ -645,72 +645,26 @@ select {
   right: 22px;
   bottom: 22px;
   display: flex;
-  overflow: hidden;
-  background: #25d366;
-  border-radius: 999px;
   pointer-events: auto;
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
-}
-
-.whatsapp-web-overlay-button,
-.whatsapp-web-overlay-settings-button {
-  height: 38px;
-  color: #ffffff;
-  background: #25d366;
-  border-color: #25d366;
-  box-shadow: none;
 }
 
 .whatsapp-web-overlay-button {
+  height: 38px;
   min-width: 128px;
   padding-inline: 16px;
-  border-start-start-radius: 999px;
-  border-end-start-radius: 999px;
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
+  color: #ffffff;
+  background: #25d366;
+  border-color: #25d366;
+  border-radius: 999px;
   font-weight: 700;
-}
-
-.whatsapp-web-overlay-launcher .whatsapp-web-overlay-settings-button.ant-btn-icon-only {
-  width: 42px;
-  min-width: 42px;
-  padding-inline: 0;
-  border-inline-start-color: rgba(255, 255, 255, 0.38);
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
-  border-start-end-radius: 999px;
-  border-end-end-radius: 999px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
 }
 
 .whatsapp-web-overlay-button:hover,
-.whatsapp-web-overlay-settings-button:hover,
-.whatsapp-web-overlay-button:focus-visible,
-.whatsapp-web-overlay-settings-button:focus-visible {
+.whatsapp-web-overlay-button:focus-visible {
   color: #ffffff !important;
   background: #1ebe5d !important;
   border-color: #1ebe5d !important;
-}
-
-.whatsapp-web-launcher-settings {
-  width: min(340px, calc(100vw - 48px));
-}
-
-.whatsapp-web-launcher-settings .ant-form-item:last-child {
-  margin-bottom: 0;
-}
-
-.whatsapp-web-launcher-settings-header {
-  max-width: 100%;
-  justify-content: space-between;
-}
-
-.whatsapp-web-launcher-settings-header .ant-typography {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.whatsapp-web-launcher-open {
-  width: 100%;
 }
 
 .whatsapp-web-floating {
