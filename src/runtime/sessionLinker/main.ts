@@ -2,7 +2,7 @@ import { loadRuntimeEnv } from '../../platform/config/env';
 import { parseAppConfigInput } from '../../platform/config/runtimeConfig';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
-import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode } from '../../platform/transport/transportTypes';
+import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode, TransportReadyInfo } from '../../platform/transport/transportTypes';
 
 type ParentMessage = {
   type: 'requestPairingCode';
@@ -34,6 +34,8 @@ type ChildMessage = {
 } | {
   type: 'ready';
   botWid: string;
+  providerId?: TransportProviderRuntimeId | undefined;
+  displayName?: string | undefined;
 } | {
   type: 'unpaired';
   providerId?: TransportProviderRuntimeId | undefined;
@@ -91,7 +93,7 @@ async function main(): Promise<void> {
     },
     onPairingCode: (code, providerId) => sendPairingCode(code, providerId),
     onPairingCodeError: (message) => send({ type: 'pairingCodeError', message }),
-    onReady: async (botWid) => {
+    onReady: async (botWid, info) => {
       if (mode === 'unlink') {
         if (targetProviderId) {
           return;
@@ -104,7 +106,7 @@ async function main(): Promise<void> {
         process.exit(0);
         return;
       }
-      send({ type: 'ready', botWid });
+      send({ type: 'ready', botWid, ...readyInfoPayload(info) });
       if (exitOnReady) {
         await stopTransport();
         process.exit(0);
@@ -258,6 +260,14 @@ function send(message: ChildMessage): void {
     return;
   }
   console.log(JSON.stringify(message));
+}
+
+function readyInfoPayload(info: TransportReadyInfo | undefined): Pick<Extract<ChildMessage, { type: 'ready' }>, 'providerId' | 'displayName'> {
+  const displayName = info?.displayName?.trim();
+  return {
+    ...(info?.providerId ? { providerId: info.providerId } : {}),
+    ...(displayName ? { displayName } : {})
+  };
 }
 
 function errorMessage(error: unknown): string {

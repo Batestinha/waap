@@ -70,7 +70,7 @@ export function OperatorLayout(props: {
     <Layout className="operator-shell">
       {!isMobile ? (
         <Sider
-          width={280}
+          width={304}
           collapsedWidth={72}
           collapsed={collapsed}
           className="operator-sider"
@@ -83,7 +83,7 @@ export function OperatorLayout(props: {
         placement="left"
         open={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
-        width={300}
+        width={320}
         styles={{ body: { padding: 0 } }}
       >
         {nav}

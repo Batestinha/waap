@@ -197,6 +197,46 @@ describe('BaileysAdapter', () => {
     expect(onReady).toHaveBeenCalledWith('351111111111@c.us');
   });
 
+  it('reports the current push name from the open Baileys socket user', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      socketUser: { id: '351111111111:1@s.whatsapp.net', notify: 'Magnelson', name: 'Saved Bot' }
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    const onReady = vi.fn();
+
+    await adapter.start({ onReady });
+    await waitUntil(() => onReady.mock.calls.length > 0);
+
+    expect(onReady).toHaveBeenCalledWith('351111111111@c.us', { displayName: 'Magnelson' });
+  });
+
+  it('falls back to the Baileys auth credentials contact name', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net', notify: 'Magnelson Creds', name: 'Saved Creds' },
+      registered: true
+    }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      socketUser: { id: '351111111111:1@s.whatsapp.net' }
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    const onReady = vi.fn();
+
+    await adapter.start({ onReady });
+    await waitUntil(() => onReady.mock.calls.length > 0);
+
+    expect(onReady).toHaveBeenCalledWith('351111111111@c.us', { displayName: 'Magnelson Creds' });
+  });
+
   it('clears registered auth before relinking a connected but non-ready provider', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({

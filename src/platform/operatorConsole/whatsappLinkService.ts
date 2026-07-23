@@ -10,6 +10,7 @@ import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeServi
 import { ensureLocalAuthPathWritable, runtimeUserChildEnvironment, runtimeUserChildOptions } from './localAuthPermissions';
 import {
   accountIdentityMatchesWid,
+  cleanWhatsAppAccountDisplayName,
   ensureWhatsAppAccountForPhone,
   ensureWhatsAppAccountForWid,
   formattedPhoneNumber,
@@ -52,6 +53,8 @@ type LinkerChildMessage = {
 } | {
   type: 'ready';
   botWid: string;
+  providerId?: TransportProviderRuntimeId | undefined;
+  displayName?: string | undefined;
 } | {
   type: 'unpaired';
   providerId?: TransportProviderRuntimeId | undefined;
@@ -655,6 +658,17 @@ export class OperatorConsoleWhatsAppLinkService {
         return;
       case 'ready':
         {
+          if (
+            managed.providerId &&
+            message.providerId &&
+            message.providerId !== managed.providerId
+          ) {
+            await this.appendLog(
+              managed.sessionId,
+              `Ignored ${message.providerId} ready event while linking ${managed.providerId}.`
+            );
+            return;
+          }
           const session = await this.db.whatsAppSession.findUnique({
             where: { id: managed.sessionId },
             select: {
@@ -672,7 +686,7 @@ export class OperatorConsoleWhatsAppLinkService {
             }
           });
           const normalizedBotWid = normalizedPlatformWid(message.botWid) ?? message.botWid;
-          const providerId = managed.providerId ?? managed.primaryProviderId;
+          const providerId = message.providerId ?? managed.providerId ?? managed.primaryProviderId;
           const accountId = session?.account?.id ?? session?.whatsAppAccountId ?? managed.whatsAppAccountId;
           const account = session?.account ?? (accountId
             ? await this.db.whatsAppAccount.findUnique({
@@ -687,11 +701,13 @@ export class OperatorConsoleWhatsAppLinkService {
               return;
             }
             const now = new Date();
+            const readyDisplayName = cleanWhatsAppAccountDisplayName(message.displayName, match.phoneNumber, match.normalizedWid);
             await this.db.whatsAppAccount.update({
               where: { id: account.id },
               data: {
                 wid: match.normalizedWid,
                 ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {}),
+                ...(!cleanWhatsAppAccountDisplayName(account.displayName, match.phoneNumber, match.normalizedWid) && readyDisplayName ? { displayName: readyDisplayName } : {}),
                 lastReadyAt: now
               }
             });
@@ -715,7 +731,7 @@ export class OperatorConsoleWhatsAppLinkService {
             await this.failSession(managed, 'Secondary provider ready cannot create a WhatsApp account. Link a primary provider first.');
             return;
           } else {
-            const account = await ensureWhatsAppAccountForWid(this.db, normalizedBotWid, session?.displayName);
+            const account = await ensureWhatsAppAccountForWid(this.db, normalizedBotWid, message.displayName ?? session?.displayName);
             if (account?.id) {
               managed.whatsAppAccountId = account.id;
               await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.LINKED, {
@@ -1612,11 +1628,11 @@ function providerStoredLinkStatus(
   if (active && mode === 'unlink') {
     return 'unlinking';
   }
-  if (active && mode === 'link') {
-    return 'linking';
-  }
   if (verified) {
     return 'linked';
+  }
+  if (active && mode === 'link') {
+    return 'linking';
   }
   if (link?.status === WhatsAppProviderLinkStatus.LINKING) {
     return 'linking';

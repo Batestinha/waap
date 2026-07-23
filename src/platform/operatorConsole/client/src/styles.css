@@ -53,6 +53,7 @@ select {
 
 .operator-nav-menu.ant-menu-inline .ant-menu-submenu-title .ant-menu-title-content {
   min-width: 0;
+  overflow: visible;
 }
 
 .operator-nav-menu.ant-menu-inline .ant-menu-submenu-title .ant-menu-submenu-arrow {
@@ -461,6 +462,20 @@ select {
 .provider-link-qr {
   width: 100%;
   min-width: 0;
+}
+
+.secondary-providers-table .provider-type-cell,
+.secondary-providers-table .provider-name-cell,
+.secondary-providers-table .provider-state-cell,
+.secondary-providers-table .provider-actions-cell {
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.secondary-providers-table .provider-features-cell {
+  min-width: 360px;
+  word-break: normal;
 }
 
 .whatsapp-link-panel .log-block {

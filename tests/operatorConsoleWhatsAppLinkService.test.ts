@@ -369,13 +369,13 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     await service.startSessionLink('session-a', { primaryProviderId: 'whatsmeow' });
-    child.emit('message', { type: 'ready', botWid: '351912345678@s.whatsapp.net' });
+    child.emit('message', { type: 'ready', botWid: '351912345678@s.whatsapp.net', displayName: 'Magnelson' });
     await flushPromises();
 
     const derivedAccount = [...db.accounts.values()].find((account) => account.wid === '351912345678@c.us');
     expect(derivedAccount).toMatchObject({
       phoneNumber: '351912345678',
-      displayName: 'Session A'
+      displayName: 'Magnelson'
     });
     expect(db.rows.get('session-a')).toMatchObject({
       state: WhatsAppSessionState.READY,
@@ -388,6 +388,131 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       linkedWid: '351912345678@c.us'
     });
     expect(profiles.createBotForLinkedSession).toHaveBeenCalledWith('session-a');
+  });
+
+  it('stores a provider display name for an existing placeholder-named account on ready', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({
+      wid: null,
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351222333444',
+      accountDisplayName: '+351222333444'
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      createBotForLinkedSession: vi.fn(async () => ({ runtimeBindingId: 'binding-a' }))
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a', { providerId: 'whatsmeow', whatsAppAccountId: 'account-a' });
+    child.emit('message', {
+      type: 'ready',
+      botWid: '351222333444@s.whatsapp.net',
+      displayName: 'Magnelson'
+    });
+    await flushPromises();
+
+    expect(db.accounts.get('account-a')).toMatchObject({
+      wid: '351222333444@c.us',
+      phoneNumber: '351222333444',
+      displayName: 'Magnelson'
+    });
+    expect(db.providerLinks.get('account-a:whatsmeow')).toMatchObject({
+      status: WhatsAppProviderLinkStatus.LINKED,
+      linkedWid: '351222333444@c.us'
+    });
+  });
+
+  it('does not mark a targeted secondary provider linked from a different provider ready event', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({
+      wid: '351222333444@c.us',
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351222333444',
+      accountWid: '351222333444@c.us',
+      accountDisplayName: '+351222333444'
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      createBotForLinkedSession: vi.fn(async () => ({ runtimeBindingId: 'binding-a' }))
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' });
+    child.emit('message', {
+      type: 'ready',
+      providerId: 'whatsmeow',
+      botWid: '351222333444@s.whatsapp.net',
+      displayName: 'Magnelson'
+    });
+    await flushPromises();
+
+    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+      status: WhatsAppProviderLinkStatus.LINKING
+    });
+    expect(db.accounts.get('account-a')).toMatchObject({
+      displayName: '+351222333444'
+    });
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.STARTING,
+      wid: '351222333444@c.us'
+    });
+    expect(db.rows.get('session-a')?.logs).toContain('Ignored whatsmeow ready event while linking web.');
+    expect(profiles.createBotForLinkedSession).not.toHaveBeenCalled();
+
+    child.emit('message', {
+      type: 'ready',
+      providerId: 'web',
+      botWid: '351222333444@s.whatsapp.net',
+      displayName: 'Magnelson'
+    });
+    await flushPromises();
+
+    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+      status: WhatsAppProviderLinkStatus.LINKED,
+      linkedWid: '351222333444@c.us'
+    });
+    expect(db.accounts.get('account-a')).toMatchObject({
+      displayName: 'Magnelson'
+    });
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.READY,
+      wid: '351222333444@c.us'
+    });
+    await expect(service.sessionState('session-a')).resolves.toMatchObject({
+      session: {
+        active: true,
+        activeProviderId: 'web',
+        providers: expect.arrayContaining([
+          expect.objectContaining({
+            providerId: 'web',
+            status: 'linked',
+            linked: true,
+            active: true
+          })
+        ])
+      }
+    });
   });
 
   it('uses the configured socket primary for external pairing code requests', async () => {
@@ -1054,7 +1179,20 @@ function linkDbFixture(options: {
       [...rows.values()]
         .filter((row) => !where?.state?.in || where.state.in.includes(row.state))
         .map((row) => ({ id: row.id }))),
-    findUnique: vi.fn(async ({ where }: { where: { id: string } }) => rows.get(where.id) ?? null),
+    findUnique: vi.fn(async ({ where, include }: { where: { id: string }; include?: { providerLinks?: unknown } }) => {
+      const row = rows.get(where.id);
+      if (!row) {
+        return null;
+      }
+      if (!include?.providerLinks) {
+        return row;
+      }
+      return {
+        ...row,
+        providerLinks: [...providerLinks.values()]
+          .filter((link) => link.whatsAppSessionId === row.id)
+      };
+    }),
     update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<ReturnType<typeof sessionRow>> }) => {
       const row = rows.get(where.id);
       if (!row) throw new Error(`Missing session ${where.id}`);

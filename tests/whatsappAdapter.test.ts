@@ -659,6 +659,38 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('reports the current push name from client info when ready', async () => {
+    fake.client = new FakeWhatsappClient();
+    (fake.client.info as { pushname?: string }).pushname = 'Magnelson';
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onReady = vi.fn();
+
+    try {
+      await adapter.start({ onReady });
+      await fake.client.emit('ready');
+
+      expect(onReady).toHaveBeenCalledWith('owner@c.us', { displayName: 'Magnelson' });
+    } finally {
+      await adapter.stop();
+    }
+  });
+
+  it('falls back to the self contact push name when client info has no push name', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getContactByIdResult = { isMe: true, pushname: 'Magnelson Contact', name: 'Saved Bot' };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onReady = vi.fn();
+
+    try {
+      await adapter.start({ onReady });
+      await fake.client.emit('ready');
+
+      expect(onReady).toHaveBeenCalledWith('owner@c.us', { displayName: 'Magnelson Contact' });
+    } finally {
+      await adapter.stop();
+    }
+  });
+
   it('treats failed contact lookups as not known contacts', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.getContactByIdResult = new Error('lookup failed');

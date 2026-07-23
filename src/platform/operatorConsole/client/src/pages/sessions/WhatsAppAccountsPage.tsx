@@ -577,29 +577,38 @@ function SecondaryProvidersPanel(props: {
     <Card title="Secondary Providers" size="small">
       <Space direction="vertical" size="middle" className="full-width">
         <Table
+          className="secondary-providers-table"
           size="small"
           rowKey="providerId"
           pagination={false}
+          tableLayout="fixed"
           dataSource={props.providers}
           columns={[
             {
               title: 'Type',
               key: 'type',
+              width: 92,
+              className: 'provider-type-cell',
               render: (_value, provider) => providerTypeLabel(provider.providerId, props.transportProviders)
             },
             {
               title: 'Provider',
               key: 'provider',
+              width: 150,
+              className: 'provider-name-cell',
               render: (_value, provider) => transportProviderLabel(provider.providerId, props.transportProviders)
             },
             {
               title: 'Features',
               key: 'features',
+              className: 'provider-features-cell',
               render: (_value, provider) => featureListLabel(provider.effectiveFeatures ?? [])
             },
             {
               title: 'State',
               key: 'state',
+              width: 94,
+              className: 'provider-state-cell',
               render: (_value, provider) => (
                 <StatusTag
                   value={providerStatusLabel(provider.status)}
@@ -611,6 +620,8 @@ function SecondaryProvidersPanel(props: {
             {
               title: '',
               key: 'actions',
+              width: 150,
+              className: 'provider-actions-cell',
               render: (_value, provider) => (
                 <Space size={4} wrap>
                   {provider.linked && !provider.active ? (

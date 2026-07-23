@@ -31,7 +31,7 @@ export async function ensureWhatsAppAccountForWid(
     return null;
   }
   const phoneNumber = phoneNumberFromWid(cleanWid);
-  const cleanDisplayName = cleanAccountDisplayName(displayName, phoneNumber, cleanWid);
+  const cleanDisplayName = cleanWhatsAppAccountDisplayName(displayName, phoneNumber, cleanWid);
   if (!accounts.findFirst || !accounts.update || !accounts.create) {
     return accounts.upsert({
       where: { wid: cleanWid },
@@ -90,7 +90,7 @@ export async function ensureWhatsAppAccountForPhone(
   if (!phoneNumber) {
     throw new Error('WhatsApp account phone number is required.');
   }
-  const cleanDisplayName = cleanAccountDisplayName(displayName, phoneNumber);
+  const cleanDisplayName = cleanWhatsAppAccountDisplayName(displayName, phoneNumber);
   const accounts = (db as PrismaClient & { whatsAppAccount?: WhatsAppAccountModel }).whatsAppAccount;
   if (!accounts?.upsert) {
     throw new Error('WhatsApp account storage is unavailable.');
@@ -106,7 +106,7 @@ export async function ensureWhatsAppAccountForPhone(
   });
 }
 
-function cleanAccountDisplayName(
+export function cleanWhatsAppAccountDisplayName(
   displayName: string | null | undefined,
   phoneNumber?: string | null | undefined,
   wid?: string | null | undefined

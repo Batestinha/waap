@@ -9,6 +9,7 @@ import type {
   TransportProviderRuntimeId,
   TransportProviderStatus,
   TransportQrCode,
+  TransportReadyInfo,
   TransportRuntimeMode,
   TransportStatusSnapshot
 } from './transportTypes';
@@ -87,6 +88,18 @@ export function createTransportRouter(providers: readonly TransportProviderBindi
       return (...args: unknown[]) => Promise.resolve().then(() => target.invoke(methodName, args));
     }
   }) as unknown as TransportAdapter;
+}
+
+function readyInfoForProvider(providerId: TransportProviderRuntimeId, info?: TransportReadyInfo | undefined): TransportReadyInfo | undefined {
+  const displayName = info?.displayName?.trim();
+  const routedProviderId = info?.providerId ?? (displayName ? providerId : undefined);
+  if (!displayName && !routedProviderId) {
+    return undefined;
+  }
+  return {
+    ...(displayName ? { displayName } : {}),
+    ...(routedProviderId ? { providerId: routedProviderId } : {})
+  };
 }
 
 class TransportRouterCore {
@@ -773,6 +786,15 @@ class TransportRouterCore {
       if (handlers.onPairingCodeError) {
         routedLinkHandlers.onPairingCodeError = (message: string) => handlers.onPairingCodeError?.(message);
       }
+      if (handlers.onReady) {
+        routedLinkHandlers.onReady = (botWid, info) => {
+          const readyInfo = readyInfoForProvider(providerId, info);
+          return readyInfo ? handlers.onReady?.(botWid, readyInfo) : handlers.onReady?.(botWid);
+        };
+      }
+      if (handlers.onDisconnected) {
+        routedLinkHandlers.onDisconnected = (reason) => handlers.onDisconnected?.(reason);
+      }
       return routedLinkHandlers;
     }
     if (!forceFullEvents && (provider.eventMode === 'silent' || (this.providerRole(provider, index) !== 'primary' && provider.eventMode !== 'full'))) {
@@ -784,6 +806,12 @@ class TransportRouterCore {
     }
     if (handlers.onPairingCode) {
       routedHandlers.onPairingCode = (code: string) => handlers.onPairingCode?.(code, providerId);
+    }
+    if (handlers.onReady) {
+      routedHandlers.onReady = (botWid, info) => {
+        const readyInfo = readyInfoForProvider(providerId, info);
+        return readyInfo ? handlers.onReady?.(botWid, readyInfo) : handlers.onReady?.(botWid);
+      };
     }
     return routedHandlers;
   }

@@ -132,6 +132,40 @@ describe('WhatsmeowRpcAdapter', () => {
     });
   });
 
+  it('reports the stored whatsmeow display name from the start health response', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      providerId: 'whatsmeow',
+      ready: true,
+      connected: true,
+      userJid: '351920121402:25@s.whatsapp.net',
+      displayName: 'Magnelson'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onReady = vi.fn();
+
+    await adapter.start({ onReady });
+
+    expect(onReady).toHaveBeenCalledWith('351920121402@c.us', { displayName: 'Magnelson' });
+  });
+
+  it('reports the stored whatsmeow display name from ready events', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onReady = vi.fn();
+
+    (adapter as unknown as { handlers: { onReady: typeof onReady } }).handlers = { onReady };
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'ready',
+      at: '2026-07-15T12:00:00.000Z',
+      botWid: '351920121402:25@s.whatsapp.net',
+      displayName: 'Magnelson'
+    });
+
+    expect(onReady).toHaveBeenCalledWith('351920121402@c.us', { displayName: 'Magnelson' });
+  });
+
   it('returns pairing codes from the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ code: 'ABCD1234' }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

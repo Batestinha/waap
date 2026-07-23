@@ -763,7 +763,12 @@ export class BaileysAdapter implements TransportAdapter {
       this.currentWid = platformWid(this.socket?.user?.id ?? this.currentWid ?? '');
       this.lastStatusMessage = undefined;
       if (this.currentWid) {
-        await this.handlers.onReady?.(this.currentWid);
+        const displayName = this.currentSocketDisplayName();
+        if (displayName) {
+          await this.handlers.onReady?.(this.currentWid, { displayName });
+        } else {
+          await this.handlers.onReady?.(this.currentWid);
+        }
       }
     } else if (update.connection === 'connecting') {
       this.connected = true;
@@ -845,6 +850,15 @@ export class BaileysAdapter implements TransportAdapter {
     for (const waiter of [...this.pairingQrWaiters]) {
       waiter.resolve();
     }
+  }
+
+  private currentSocketDisplayName(): string | undefined {
+    const user = this.socket?.user;
+    const me = this.socket?.authState.creds.me;
+    return cleanDisplayName(user?.notify)
+      ?? cleanDisplayName(user?.name)
+      ?? cleanDisplayName(me?.notify)
+      ?? cleanDisplayName(me?.name);
   }
 
   private rejectPairingQrWaiters(error: Error): void {

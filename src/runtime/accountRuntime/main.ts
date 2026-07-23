@@ -14,6 +14,7 @@ import {
   requiredQuotePolicy,
   type TransportAdapter,
   type TransportFile,
+  type TransportReadyInfo,
   type TransportStatusSnapshot,
   type TransportPrivateProbeHealthReport
 } from '../../platform/transport/transportTypes';
@@ -128,7 +129,7 @@ import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '
 import type { PluginCancellationRegistration, PluginCommandContext, PluginServiceRegistrationContext } from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 import { replayTargetChats } from './chatArchiveReplayTargets';
-import { accountIdentityMatchesWid, formattedPhoneNumber, normalizedPlatformWid } from '../../platform/whatsapp/accountService';
+import { accountIdentityMatchesWid, cleanWhatsAppAccountDisplayName, formattedPhoneNumber, normalizedPlatformWid } from '../../platform/whatsapp/accountService';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
@@ -661,8 +662,8 @@ async function main(): Promise<void> {
     }
   };
 
-  const handleTransportReady = async (botWid: string, source: string): Promise<void> => {
-    const normalizedBotWid = await verifyRuntimeAccountIdentity(botWid, source);
+  const handleTransportReady = async (botWid: string, source: string, info?: TransportReadyInfo | undefined): Promise<void> => {
+    const normalizedBotWid = await verifyRuntimeAccountIdentity(botWid, source, info);
     if (!normalizedBotWid) {
       return;
     }
@@ -682,7 +683,7 @@ async function main(): Promise<void> {
     logger.info({ botWid: normalizedBotWid, source, readyHooks: runReadyHooks }, 'WhatsApp runtime ready');
   };
 
-  const verifyRuntimeAccountIdentity = async (botWid: string, source: string): Promise<string> => {
+  const verifyRuntimeAccountIdentity = async (botWid: string, source: string, info?: TransportReadyInfo | undefined): Promise<string> => {
     const normalizedBotWid = normalizedPlatformWid(botWid) ?? botWid.trim();
     if (!normalizedBotWid || isMockWid(normalizedBotWid)) {
       return normalizedBotWid;
@@ -751,12 +752,14 @@ async function main(): Promise<void> {
       throw new Error(message);
     }
     const now = new Date();
+    const readyDisplayName = cleanWhatsAppAccountDisplayName(info?.displayName, match.phoneNumber, match.normalizedWid);
     await Promise.all([
       prisma.whatsAppAccount.update({
         where: { id: account.id },
         data: {
           wid: match.normalizedWid,
           ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {}),
+          ...(!cleanWhatsAppAccountDisplayName(account.displayName, match.phoneNumber, match.normalizedWid) && readyDisplayName ? { displayName: readyDisplayName } : {}),
           lastReadyAt: now
         }
       }).catch(() => undefined),
@@ -1826,8 +1829,8 @@ async function main(): Promise<void> {
         delete runtimeStatus.pairingCode;
         await updateRuntimeWhatsAppSession({ lastError: message });
       },
-      onReady: async (botWid) => {
-        await handleTransportReady(botWid, "ready-event");
+      onReady: async (botWid, info) => {
+        await handleTransportReady(botWid, "ready-event", info);
       },
       onDisconnected: async (reason) => {
         currentBotWid = undefined;

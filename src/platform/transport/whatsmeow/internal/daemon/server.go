@@ -204,6 +204,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		if !s.client.Store.LID.IsEmpty() {
 			response.LID = s.client.Store.LID.String()
 		}
+		response.DisplayName = currentClientDisplayName(r.Context(), s.client)
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -265,12 +266,12 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.health())
+	writeJSON(w, http.StatusOK, s.health(r.Context()))
 }
 
 func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	s.Stop()
-	writeJSON(w, http.StatusOK, s.health())
+	writeJSON(w, http.StatusOK, s.health(r.Context()))
 }
 
 func (s *Server) handlePairingCode(w http.ResponseWriter, r *http.Request) {
@@ -293,7 +294,7 @@ func (s *Server) handleUnpair(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.health())
+	writeJSON(w, http.StatusOK, s.health(r.Context()))
 }
 
 func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
@@ -1110,7 +1111,7 @@ func (s *Server) Unpair(ctx context.Context) error {
 	return nil
 }
 
-func (s *Server) health() rpc.HealthResponse {
+func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	response := rpc.HealthResponse{
@@ -1125,6 +1126,7 @@ func (s *Server) health() rpc.HealthResponse {
 		if !s.client.Store.LID.IsEmpty() {
 			response.LID = s.client.Store.LID.String()
 		}
+		response.DisplayName = currentClientDisplayName(ctx, s.client)
 	}
 	return response
 }
@@ -1138,7 +1140,7 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.PairSuccess:
 		s.publish(rpc.Event{Type: "pair_success", BotWid: event.ID.String()})
 	case *events.Connected:
-		s.publish(rpc.Event{Type: "ready", BotWid: s.currentBotWid()})
+		s.publish(rpc.Event{Type: "ready", BotWid: s.currentBotWid(), DisplayName: s.currentDisplayName(context.Background())})
 	case *events.Disconnected:
 		s.publish(rpc.Event{Type: "disconnected", Reason: "websocket disconnected"})
 	case *events.LoggedOut:
@@ -1189,6 +1191,36 @@ func (s *Server) currentBotWid() string {
 		return ""
 	}
 	return platformUserWid(*s.client.Store.ID)
+}
+
+func (s *Server) currentDisplayName(ctx context.Context) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return currentClientDisplayName(ctx, s.client)
+}
+
+func currentClientDisplayName(ctx context.Context, client *whatsmeow.Client) string {
+	if client == nil || client.Store == nil {
+		return ""
+	}
+	displayName := firstNonEmptyString(client.Store.PushName, client.Store.BusinessName)
+	if displayName != "" || client.Store.ID == nil || client.Store.Contacts == nil {
+		return displayName
+	}
+	contact, err := client.Store.Contacts.GetContact(ctx, *client.Store.ID)
+	if err != nil {
+		return ""
+	}
+	return firstNonEmptyString(contact.PushName, contact.FullName, contact.BusinessName)
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 func (s *Server) currentBotAliasJIDs() []types.JID {

@@ -73,6 +73,7 @@ interface HealthResponse {
   connected: boolean;
   userJid?: string | undefined;
   lid?: string | undefined;
+  displayName?: string | undefined;
 }
 
 interface PairingCodeResponse {
@@ -102,6 +103,7 @@ interface RpcEvent {
   qr?: string | undefined;
   code?: string | undefined;
   botWid?: string | undefined;
+  displayName?: string | undefined;
   reason?: string | undefined;
   message?: string | undefined;
   normalizedMessage?: RpcNormalizedMessage | undefined;
@@ -195,7 +197,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     const botWid = platformBotWidFromUserJid(health.userJid);
     this.ready = health.ready && Boolean(botWid);
     if (health.ready && botWid) {
-      await this.emitReady(botWid);
+      await this.emitReady(botWid, health.displayName);
     }
   }
 
@@ -970,7 +972,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       }
       this.readinessKnown = true;
       this.ready = true;
-      await this.emitReady(botWid);
+      await this.emitReady(botWid, event.displayName);
       return;
     }
     if (event.type === 'message' && event.normalizedMessage) {
@@ -995,12 +997,17 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
   }
 
-  private async emitReady(botWid: string): Promise<void> {
+  private async emitReady(botWid: string, displayName?: string | undefined): Promise<void> {
     if (!botWid || this.emittedReadyWid === botWid) {
       return;
     }
     this.emittedReadyWid = botWid;
-    await this.handlers.onReady?.(botWid);
+    const cleanDisplayName = displayName?.trim();
+    if (cleanDisplayName) {
+      await this.handlers.onReady?.(botWid, { displayName: cleanDisplayName });
+    } else {
+      await this.handlers.onReady?.(botWid);
+    }
   }
 
   private rememberPollVote(vote: PollVoteUpdate): void {

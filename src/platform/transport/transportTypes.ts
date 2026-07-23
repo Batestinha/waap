@@ -461,11 +461,16 @@ export interface NormalizedParticipantChangeEvent {
   raw?: unknown | undefined;
 }
 
+export interface TransportReadyInfo {
+  displayName?: string | undefined;
+  providerId?: TransportProviderRuntimeId | undefined;
+}
+
 export interface TransportEventHandlers {
   onQrCode?(qr: TransportQrCode): Promise<void> | void;
   onPairingCode?(code: string, providerId?: TransportProviderRuntimeId): Promise<void> | void;
   onPairingCodeError?(message: string): Promise<void> | void;
-  onReady?(botWid: string): Promise<void> | void;
+  onReady?(botWid: string, info?: TransportReadyInfo): Promise<void> | void;
   onDisconnected?(reason: string): Promise<void> | void;
   onMessage?(message: NormalizedMessage): Promise<void> | void;
   onPollVote?(vote: PollVoteUpdate): Promise<void> | void;

@@ -6,11 +6,12 @@ type CapabilityResponse struct {
 }
 
 type HealthResponse struct {
-	ProviderID string `json:"providerId"`
-	Ready      bool   `json:"ready"`
-	Connected  bool   `json:"connected"`
-	UserJID    string `json:"userJid,omitempty"`
-	LID        string `json:"lid,omitempty"`
+	ProviderID  string `json:"providerId"`
+	Ready       bool   `json:"ready"`
+	Connected   bool   `json:"connected"`
+	UserJID     string `json:"userJid,omitempty"`
+	LID         string `json:"lid,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
 }
 
 type Event struct {
@@ -19,6 +20,7 @@ type Event struct {
 	QR                string                            `json:"qr,omitempty"`
 	Code              string                            `json:"code,omitempty"`
 	BotWid            string                            `json:"botWid,omitempty"`
+	DisplayName       string                            `json:"displayName,omitempty"`
 	Reason            string                            `json:"reason,omitempty"`
 	Message           string                            `json:"message,omitempty"`
 	RawType           string                            `json:"rawType,omitempty"`

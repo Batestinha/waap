@@ -108,6 +108,7 @@ type WhatsappClientLike = {
       _serialized?: string;
       user?: string;
     };
+    pushname?: string;
   };
 };
 
@@ -2172,12 +2173,36 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       }
       this.readyDelivered = true;
       this.stopReadyFallbackPoll();
-      logger.info({ botWid, source }, 'WhatsApp client ready');
-      await this.handlers.onReady?.(botWid);
+      const displayName = await this.currentClientDisplayName(botWid);
+      logger.info({ botWid, source, ...(displayName ? { displayName } : {}) }, 'WhatsApp client ready');
+      if (displayName) {
+        await this.handlers.onReady?.(botWid, { displayName });
+      } else {
+        await this.handlers.onReady?.(botWid);
+      }
     }).finally(() => {
       this.readyDeliveryInFlight = undefined;
     });
     return this.readyDeliveryInFlight;
+  }
+
+  private async currentClientDisplayName(botWid: string): Promise<string | undefined> {
+    const client = this.requireClient();
+    const fromInfo = cleanDisplayName(client.info?.pushname);
+    if (fromInfo) {
+      return fromInfo;
+    }
+    if (!client.getContactById) {
+      return undefined;
+    }
+    try {
+      const contact = await client.getContactById(botWid);
+      return cleanDisplayName(contact?.pushname) ?? cleanDisplayName(contact?.name);
+    } catch (error) {
+      this.recordRawError('account.displayName.resolve', error, { wid: botWid }, 'debug');
+      logger.debug({ error, wid: botWid }, 'Unable to resolve WhatsApp account display name');
+      return undefined;
+    }
   }
 
   private async attachFallbackEventListeners(source: 'ready-event' | 'client-info-fallback'): Promise<void> {
