@@ -252,7 +252,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(result.response).toMatchObject({ kind: 'text', text: 'Ligacao scope-pt: Diogo Batista' });
   });
 
-  it('keeps gallery setup private-only while upload finalization remains group-only', () => {
+  it('allows gallery setup from private or group chat while upload finalization remains group-only', () => {
     const router = new CommandRouter(
       { authorize: vi.fn() } as never,
       undefined,
@@ -282,7 +282,7 @@ describe('Piwigo gallery scoped contract', () => {
     const loginGallery = commands.find((command) => command.namespace === 'login' && command.subcommand === 'gallery');
 
     expect(sendGallery?.metadata).toMatchObject({
-      invocation: 'private_only',
+      invocation: 'either',
       conversation: 'same_chat',
       privateManagedTarget: {
         mode: 'infer_group_or_community',
@@ -372,6 +372,98 @@ describe('Piwigo gallery scoped contract', () => {
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
       conversationChatId: '118000720031768@lid',
       conversationContext: 'private'
+    }));
+    expect(startFlow).toHaveBeenCalledOnce();
+    expect(registerPromptHandler).toHaveBeenCalledOnce();
+  });
+
+  it('starts group-invoked uploads in the actor private chat', async () => {
+    const store = new MemoryPluginDataStore();
+    const startFlow = vi.fn(async () => ({ flowSessionId: 'flow-1' }));
+    const registerPromptHandler = vi.fn();
+    const router = new CommandRouter(
+      {
+        authorize: vi.fn(async () => ({
+          allowed: true,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'group@g.us',
+          managementMode: 'MANAGE'
+        }))
+      } as never,
+      undefined,
+      false,
+      new I18nService()
+    );
+    piwigoGalleryPlugin.registerCommands?.({
+      router,
+      permissions: {} as never,
+      config: {
+        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
+        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+      } as never,
+      flowEngine: {
+        startFlow,
+        registerPromptHandler
+      } as never,
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: piwigoTestI18n(),
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      manifest: piwigoGalleryPlugin.manifest,
+      dataStore: store,
+      ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
+      configFor: async () => ({ enabled: true }),
+      enabledFor: async () => true,
+      setConfig: vi.fn(async () => undefined),
+      enqueuePluginJob: vi.fn(async () => undefined)
+    });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = new URL(url).searchParams.get('method');
+      if (method === 'wabp.piwigo.media.people') {
+        expect(requestBodyParam(init, 'whatsapp_jid')).toBe('351928338869@c.us');
+        expect(requestBodyParam(init, 'scope_id')).toBe('scope-1');
+        return piwigoOk({ people: [{ id: 4, label: 'Diogo Batista' }] });
+      }
+      if (method === 'wabp.piwigo.media.acceptedTypes') {
+        return piwigoOk({ extensions: ['jpg'], max_file_size: 1000 });
+      }
+      throw new Error(`Unexpected Piwigo method: ${method}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await routePiwigoCommand(router, '/send gallery', {
+      chatId: 'group@g.us',
+      senderWid: '118000720031768@lid',
+      authorWid: '118000720031768@lid',
+      senderDisplayName: 'Diogo Batista',
+      context: 'group'
+    }, ['118000720031768@lid', '351928338869@c.us']);
+
+    expect(result.response).toMatchObject({
+      kind: 'text',
+      text: piwigoGalleryMessages['official.piwigo-gallery.uploadStartedPrivate']
+    });
+    await expect(store.get('upload-draft:flow-1', 'scope-1')).resolves.toMatchObject({
+      chatId: 'group@g.us',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      actorWid: '118000720031768@lid',
+      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      piwigoLinkedWid: '351928338869@c.us'
+    });
+    expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
+      conversationChatId: '118000720031768@lid',
+      conversationContext: 'private',
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['351928338869@c.us'],
+        quotedMessageId: 'msg-1'
+      },
+      message: expect.objectContaining({
+        chatId: 'group@g.us',
+        senderWid: '118000720031768@lid',
+        authorWid: '118000720031768@lid'
+      })
     }));
     expect(startFlow).toHaveBeenCalledOnce();
     expect(registerPromptHandler).toHaveBeenCalledOnce();
