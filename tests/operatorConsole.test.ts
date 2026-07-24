@@ -933,6 +933,34 @@ describe('operator console', () => {
     expect(rows.get('operatorConsole.startOnBoot')?.valueJson).toBe(true);
   });
 
+  it('reconciles the stored operator-console boot preference when the console starts', async () => {
+    const repoRoot = makeTempDir();
+    vi.stubEnv('BOT_ENV_FILE', '.env');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const db = remoteAccessDb();
+    db.rows.set('operatorConsole.startOnBoot', { valueJson: true, updatedAt: new Date('2026-07-01T00:00:00.000Z') });
+    const setBootServiceEnabled = vi.fn(() => ({
+      serviceName: 'wa-bot-operator-console-default.service',
+      unitPath: path.join(repoRoot, 'user.service'),
+      warnings: []
+    }));
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
+      setBootServiceEnabled,
+      db: db as never
+    });
+
+    await accountRuntimes.reconcileOperatorConsoleBootService();
+
+    expect(setBootServiceEnabled).toHaveBeenCalledWith({
+      repoRoot,
+      envFile: '.env',
+      enabled: true
+    });
+  });
+
   it('reads operator-console start-on-boot from the host systemd service instead of the optimistic default', async () => {
     const repoRoot = makeTempDir();
     vi.stubEnv('BOT_ENV_FILE', '.env');

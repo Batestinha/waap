@@ -720,6 +720,24 @@ export class OperatorConsoleAccountRuntimeService {
     }
   }
 
+  async reconcileOperatorConsoleBootService(): Promise<void> {
+    const envFile = selectedBotEnvFile(process.env);
+    try {
+      const enabled = await this.operatorConsoleStartOnBoot();
+      const result = this.setBootServiceEnabled({
+        repoRoot: this.config.repoRoot,
+        envFile,
+        enabled
+      });
+      this.appendLauncherLog(`[operator-console] Reconciled machine boot service ${result.serviceName} to ${enabled ? 'enabled' : 'disabled'}.`);
+      for (const warning of result.warnings) {
+        this.appendLauncherLog(`[operator-console] ${warning}`);
+      }
+    } catch (error) {
+      this.appendLauncherLog(`[operator-console] Machine boot service reconciliation failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   async remoteAccessSettings(): Promise<RemoteAccessSettingsState> {
     const envFile = selectedBotEnvFile(process.env);
     const envMap = this.readEnvMap(envFile);

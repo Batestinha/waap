@@ -20,6 +20,7 @@ async function main(): Promise<void> {
   const auth = new OperatorConsoleAuth(config);
   const accountRuntimes = new OperatorConsoleAccountRuntimeService(config);
   const restoredRuntimeEnvFiles = await accountRuntimes.restoreMissingRuntimeBindingEnvFiles();
+  await accountRuntimes.reconcileOperatorConsoleBootService();
   const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, accountRuntimes);
   const whatsappWeb = new OperatorConsoleWhatsAppWebSessionService(config);
   const recoveredLinks = await whatsappLinks.recoverOrphanedSessions();
