@@ -1938,6 +1938,78 @@ describe('operator console', () => {
     });
   });
 
+  it('applies Docker restart policies for operator console boot start inside the container runtime', () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'COMPOSE_INFRA_MODE=local\n', 'utf8');
+    const calls: Array<{ command: string; args: string[] }> = [];
+    const idsByService = new Map([
+      ['postgres', 'postgres-id'],
+      ['redis', 'redis-id'],
+      ['operator-console', 'operator-console-id']
+    ]);
+
+    setOperatorConsoleBootServiceEnabled({
+      repoRoot,
+      envFile: '.env',
+      enabled: true,
+      deps: {
+        env: { WA_BOT_CONTAINER_RUNTIME: 'docker' } as NodeJS.ProcessEnv,
+        runCommand: (command, args) => {
+          calls.push({ command, args });
+          const service = String(args.at(-1) ?? '');
+          if (command === 'docker' && args.slice(0, 3).join(' ') === 'compose ps -q' && idsByService.has(service)) {
+            return { status: 0, stdout: `${idsByService.get(service)}\n`, stderr: '' };
+          }
+          return { status: 0, stdout: '', stderr: '' };
+        }
+      }
+    });
+
+    expect(calls).toEqual([
+      { command: 'docker', args: ['compose', 'ps', '-q', 'postgres'] },
+      { command: 'docker', args: ['update', '--restart', 'unless-stopped', 'postgres-id'] },
+      { command: 'docker', args: ['compose', 'ps', '-q', 'redis'] },
+      { command: 'docker', args: ['update', '--restart', 'unless-stopped', 'redis-id'] },
+      { command: 'docker', args: ['compose', 'ps', '-q', 'operator-console'] },
+      { command: 'docker', args: ['update', '--restart', 'unless-stopped', 'operator-console-id'] }
+    ]);
+  });
+
+  it('reads operator console boot start from Docker restart policies inside the container runtime', () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'COMPOSE_INFRA_MODE=local\n', 'utf8');
+    const idsByService = new Map([
+      ['postgres', 'postgres-id'],
+      ['redis', 'redis-id'],
+      ['operator-console', 'operator-console-id']
+    ]);
+
+    const state = getOperatorConsoleBootServiceState({
+      repoRoot,
+      envFile: '.env',
+      deps: {
+        env: { WA_BOT_CONTAINER_RUNTIME: 'docker' } as NodeJS.ProcessEnv,
+        runCommand: (command, args) => {
+          const service = String(args.at(-1) ?? '');
+          if (command === 'docker' && args.slice(0, 3).join(' ') === 'compose ps -q' && idsByService.has(service)) {
+            return { status: 0, stdout: `${idsByService.get(service)}\n`, stderr: '' };
+          }
+          if (command === 'docker' && args[0] === 'inspect') {
+            return { status: 0, stdout: 'unless-stopped\n', stderr: '' };
+          }
+          return { status: 1, stdout: '', stderr: 'unexpected command' };
+        }
+      }
+    });
+
+    expect(state).toMatchObject({
+      serviceName: 'wa-bot-operator-console-default.service',
+      supported: true,
+      enabled: true,
+      warnings: []
+    });
+  });
+
   it('reports missing migration tables without calling table-specific models', async () => {
     const db = {
       $queryRaw: vi.fn(async () => [{ table_name: 'GroupRegistry' }])

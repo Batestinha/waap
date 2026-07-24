@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { resolveOperatorConsoleRunCommand, type CommandSpec } from './processUtils';
+import { composeEnvFileArgs, dockerComposeCommand, resolveOperatorConsoleRunCommand, type CommandSpec } from './processUtils';
 import { normalizeComposeInfraMode, readEnvMap } from './envFile';
 
 export interface OperatorConsoleBootServiceResult {
@@ -45,6 +45,10 @@ export function setOperatorConsoleBootServiceEnabled(input: {
     envFile: input.envFile,
     deps
   });
+
+  if (useDockerRestartPolicy(deps)) {
+    return setDockerBootRestartPolicy(input, descriptor, deps);
+  }
 
   if (platform !== 'linux') {
     if (input.enabled) {
@@ -93,6 +97,10 @@ export function getOperatorConsoleBootServiceState(input: {
     envFile: input.envFile,
     deps
   });
+
+  if (useDockerRestartPolicy(deps)) {
+    return getDockerBootRestartPolicyState(input, descriptor, deps);
+  }
 
   if (platform !== 'linux') {
     return {
@@ -229,6 +237,112 @@ function commandDetail(result: CommandResult): string {
 
 function isExpectedDisabledState(detail: string): boolean {
   return /^(disabled|not-found)\b/i.test(detail.trim());
+}
+
+function useDockerRestartPolicy(deps: BootServiceDeps): boolean {
+  const marker = (deps.env ?? process.env).WA_BOT_CONTAINER_RUNTIME?.trim().toLowerCase();
+  return marker === 'docker' || marker === 'container' || marker === 'true' || marker === '1';
+}
+
+function setDockerBootRestartPolicy(
+  input: { repoRoot: string; envFile: string; enabled: boolean },
+  descriptor: { serviceName: string; unitPath: string },
+  deps: BootServiceDeps
+): OperatorConsoleBootServiceResult {
+  const warnings: string[] = [];
+  const restartPolicy = input.enabled ? 'unless-stopped' : 'no';
+  for (const service of dockerBootServices(input.repoRoot, input.envFile)) {
+    const ids = dockerComposeServiceContainerIds(input.repoRoot, input.envFile, service, deps);
+    if (!ids.length) {
+      warnings.push(`Docker Compose service ${service} has no container to update.`);
+      continue;
+    }
+    for (const id of ids) {
+      runRequiredCommand('docker', ['update', '--restart', restartPolicy, id], deps);
+    }
+  }
+  return { ...descriptor, warnings };
+}
+
+function getDockerBootRestartPolicyState(
+  input: { repoRoot: string; envFile: string },
+  descriptor: { serviceName: string; unitPath: string },
+  deps: BootServiceDeps
+): OperatorConsoleBootServiceState {
+  const warnings: string[] = [];
+  const enabledStates: boolean[] = [];
+  for (const service of dockerBootServices(input.repoRoot, input.envFile)) {
+    const ids = dockerComposeServiceContainerIds(input.repoRoot, input.envFile, service, deps, { allowFailure: true });
+    if (!ids.length) {
+      enabledStates.push(false);
+      warnings.push(`Docker Compose service ${service} has no container to inspect.`);
+      continue;
+    }
+    for (const id of ids) {
+      const result = runRequiredCommand(
+        'docker',
+        ['inspect', '--format', '{{.HostConfig.RestartPolicy.Name}}', id],
+        deps,
+        { allowFailure: true }
+      );
+      if (result.status !== 0) {
+        enabledStates.push(false);
+        warnings.push(`Docker restart policy inspect failed for ${service}: ${commandDetail(result)}`);
+        continue;
+      }
+      enabledStates.push(dockerRestartPolicyStartsOnBoot(result.stdout.trim()));
+    }
+  }
+  return {
+    ...descriptor,
+    supported: true,
+    enabled: enabledStates.length > 0 && enabledStates.every(Boolean),
+    warnings
+  };
+}
+
+function dockerBootServices(repoRoot: string, envFile: string): string[] {
+  return composeInfraModeForEnv(repoRoot, envFile) === 'external'
+    ? ['operator-console']
+    : ['postgres', 'redis', 'operator-console'];
+}
+
+function dockerComposeServiceContainerIds(
+  repoRoot: string,
+  envFile: string,
+  service: string,
+  deps: BootServiceDeps,
+  options: { allowFailure?: boolean | undefined } = {}
+): string[] {
+  const command = dockerComposeCommand([
+    ...composeEnvFileArgs(envFile, undefined, composeInfraModeForEnv(repoRoot, envFile)),
+    'ps',
+    '-q',
+    service
+  ], deps.platform ?? process.platform);
+  const result = runRequiredCommand(command.command, command.args, deps, options);
+  if (result.status !== 0) {
+    return [];
+  }
+  return result.stdout.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean);
+}
+
+function dockerRestartPolicyStartsOnBoot(policy: string): boolean {
+  return policy === 'always' || policy === 'unless-stopped';
+}
+
+function runRequiredCommand(
+  command: string,
+  args: string[],
+  deps: BootServiceDeps,
+  options: { allowFailure?: boolean | undefined } = {}
+): CommandResult {
+  const runCommand = deps.runCommand ?? defaultRunCommand;
+  const result = runCommand(command, args);
+  if (!options.allowFailure && result.status !== 0) {
+    throw new Error(`${command} ${args.join(' ')} failed: ${commandDetail(result)}`);
+  }
+  return result;
 }
 
 function defaultRunCommand(command: string, args: string[]): CommandResult {
