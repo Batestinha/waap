@@ -88,6 +88,7 @@ interface EventsQuestionDraft {
 }
 
 interface EventsResponseClassDraft {
+  draftId: string;
   id: string;
   label: string;
   includeInEventGroup: boolean;
@@ -95,6 +96,7 @@ interface EventsResponseClassDraft {
 }
 
 interface EventsOptionDraft {
+  draftId: string;
   id: string;
   label: string;
   responseClassId: string;
@@ -2414,6 +2416,7 @@ function EventsResponseClassBuilder(props: {
         <Button
           icon={<Plus size={15} />}
           onClick={() => props.onChange([...props.responseClasses, {
+            draftId: uniqueDraftId(props.responseClasses, 'response-card', 'draftId'),
             id: uniqueDraftId(props.responseClasses, 'response', 'id'),
             label: 'Response',
             includeInEventGroup: false,
@@ -2426,7 +2429,7 @@ function EventsResponseClassBuilder(props: {
     >
       <BuilderItemList>
         {props.responseClasses.map((responseClass, index) => (
-          <BuilderItemCard key={`${index}-${responseClass.id}`}>
+          <BuilderItemCard key={responseClass.draftId}>
             <div className="guided-builder-grid events-row-grid">
               <label className="events-field">
                 <span>ID</span>
@@ -2467,6 +2470,7 @@ function EventsOptionBuilder(props: {
           <Button
             icon={<Plus size={15} />}
             onClick={() => props.onChange([...props.options, {
+              draftId: uniqueDraftId(props.options, 'option-card', 'draftId'),
               id: uniqueDraftId(props.options, 'option', 'id'),
               label: 'Option',
               responseClassId: defaultResponseClassId
@@ -2478,7 +2482,7 @@ function EventsOptionBuilder(props: {
       >
         <BuilderItemList>
           {props.options.map((option, index) => (
-            <BuilderItemCard key={`${index}-${option.id}`}>
+            <BuilderItemCard key={option.draftId}>
               <div className="guided-builder-grid events-row-grid">
                 <label className="events-field">
                   <span>ID</span>
@@ -2787,7 +2791,8 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     .filter((question) => question.key || question.prompt);
   const responseClasses = asArray(poll.responseClasses)
     .map(asRecord)
-    .map((responseClass) => ({
+    .map((responseClass, index) => ({
+      draftId: `response-card-${index + 1}`,
       id: stringValue(responseClass.id),
       label: stringValue(responseClass.label),
       includeInEventGroup: responseClass.includeInEventGroup === true,
@@ -2797,7 +2802,8 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   const defaultResponseClassId = stringValue(responseClasses[0]?.id, fallback.poll.responseClasses[0]?.id);
   const options = asArray(poll.options)
     .map(asRecord)
-    .map((option) => ({
+    .map((option, index) => ({
+      draftId: `option-card-${index + 1}`,
       id: stringValue(option.id),
       label: stringValue(option.label),
       responseClassId: stringValue(option.responseClassId, defaultResponseClassId)
@@ -2889,17 +2895,27 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     return question.type === 'choice' ? { ...baseQuestion, choices } : baseQuestion;
   });
   const responseClasses = draft.poll.responseClasses.map((responseClass) => ({
+    draftId: responseClass.draftId,
     id: responseClass.id.trim(),
     label: responseClass.label.trim(),
     includeInEventGroup: responseClass.includeInEventGroup,
     includeInAttendanceCount: responseClass.includeInAttendanceCount
   })).filter((responseClass) => responseClass.id || responseClass.label);
+  const storedResponseClasses = responseClasses.map((responseClass) => {
+    const { draftId: _draftId, ...storedResponseClass } = responseClass;
+    return storedResponseClass;
+  });
   const responseClassIds = new Set(responseClasses.map((responseClass) => responseClass.id));
   const options = draft.poll.options.map((option) => ({
+    draftId: option.draftId,
     id: option.id.trim(),
     label: option.label.trim(),
     responseClassId: option.responseClassId.trim()
   })).filter((option) => option.id || option.label);
+  const storedOptions = options.map((option) => {
+    const { draftId: _draftId, ...storedOption } = option;
+    return storedOption;
+  });
   validateEventProfileDraft({
     id,
     label,
@@ -2987,8 +3003,8 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     questions: storedQuestions,
     poll: {
       titleTemplate: pollTitleTemplate,
-      responseClasses,
-      options,
+      responseClasses: storedResponseClasses,
+      options: storedOptions,
       allowMultipleAnswers: draft.poll.allowMultipleAnswers,
       closeOffsetHoursBeforeStart: Number(draft.poll.closeOffsetHoursBeforeStart)
     },
@@ -3039,8 +3055,8 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     ],
     poll: {
       titleTemplate: '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
-      responseClasses: [{ id: 'going', label: 'Going', includeInEventGroup: true, includeInAttendanceCount: true }],
-      options: [{ id: 'going', label: 'Going', responseClassId: 'going' }],
+      responseClasses: [{ draftId: 'response-card-1', id: 'going', label: 'Going', includeInEventGroup: true, includeInAttendanceCount: true }],
+      options: [{ draftId: 'option-card-1', id: 'going', label: 'Going', responseClassId: 'going' }],
       allowMultipleAnswers: false,
       closeOffsetHoursBeforeStart: 8
     },
@@ -3537,6 +3553,7 @@ function ensureEventCountingResponseClasses(responseClasses: EventsResponseClass
   ) ?? next.find((responseClass) => responseClass.id.trim() && responseClass.includeInEventGroup === true);
   if (!goingClass) {
     goingClass = {
+      draftId: uniqueDraftId(next, 'response-card', 'draftId'),
       id: uniqueResponseClassId(next, 'event_group_member'),
       label: 'Event group member',
       includeInEventGroup: true,
@@ -3549,6 +3566,7 @@ function ensureEventCountingResponseClasses(responseClasses: EventsResponseClass
   );
   if (!notGoingClass) {
     notGoingClass = {
+      draftId: uniqueDraftId(next, 'response-card', 'draftId'),
       id: uniqueResponseClassId(next, 'non_event_group_member'),
       label: 'Non event group member',
       includeInEventGroup: false,

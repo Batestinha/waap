@@ -2722,6 +2722,11 @@ describe('operator console', () => {
     expect(builderHost).toContain('Announcement group override');
     expect(builderHost).toContain('key={index}');
     expect(builderHost).not.toContain('key={`${index}-${choice.id}`}');
+    expect(builderHost).toContain('key={responseClass.draftId}');
+    expect(builderHost).not.toContain('key={`${index}-${responseClass.id}`}');
+    expect(builderHost).toContain('key={option.draftId}');
+    expect(builderHost).not.toContain('key={`${index}-${option.id}`}');
+    expect(builderHost).toContain("draftId: uniqueDraftId(props.options, 'option-card', 'draftId')");
     expect(builderHost).toContain('Calendar export');
     expect(builderHost).toContain('Generate calendar');
     expect(builderHost).toContain('calendarId');
