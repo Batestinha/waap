@@ -18,29 +18,21 @@ import {
 } from '../../../../src/plugins/official/languageCatalog';
 
 const officialPluginIds = [
-  'official.moderation-basic',
-  'official.onboarding-rules',
   'official.address-book-sync',
   'official.send-group-history',
-  'official.scheduler-announcements',
   'official.community-permanent-member-tag',
   'official.community-subgroups',
   'official.doas',
   'official.community-events',
   'official.piwigo-gallery',
   'official.climbing-guide',
-  'official.insights',
   'official.nl-assistant',
   'official.weather'
 ];
 
 const bundledOfficialPluginIds = [
-  'official.moderation-basic',
-  'official.onboarding-rules',
-  'official.scheduler-announcements',
   'official.community-permanent-member-tag',
   'official.doas',
-  'official.insights',
   'official.nl-assistant',
   'official.weather'
 ];
@@ -74,8 +66,8 @@ describe('official plugin registry', () => {
         expect(dangerous.has(action), `${manifest.pluginId} declares ${action}`).toBe(true);
       }
     }
-    expect(getPluginManifest('official.insights')?.dangerousActions).toEqual([]);
     expect(getPluginManifest('official.nl-assistant')?.dangerousActions).toEqual([]);
+    expect(getPluginManifest('official.weather')?.dangerousActions).toEqual([]);
   });
 
   it('rejects official plugins with incomplete language catalogs', () => {

@@ -971,53 +971,6 @@ describe('operator console', () => {
     });
   });
 
-  it('populates newcomer guide command dynamic options from command inventory', async () => {
-    const repoRoot = makeTempDir();
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: consoleEnv()
-    });
-    const db = {
-      pluginInstallation: {
-        findMany: vi.fn(async () => [])
-      },
-      runtimeBinding: {
-        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({
-          id: where.id,
-          whatsAppSessionId: 'session-1',
-          whatsAppAccountId: 'bot-1',
-          envFile: '.env.bot-1',
-          appPort: 3000,
-          appBaseUrl: 'http://localhost:3000'
-        }))
-      },
-      scope: {
-        findFirst: vi.fn(async () => ({ id: 'scope-1' }))
-      },
-      pluginInstance: {
-        findUnique: vi.fn(async () => ({
-          configJson: {},
-          enabled: true,
-          updatedAt: new Date('2026-07-01T00:00:00.000Z')
-        }))
-      }
-    };
-    const service = new ControlCatalogService(config, db as never);
-
-    const control = await service.controlValue('plugin.official.onboarding-rules.newcomerGuide.includeCommands', {
-      runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1'
-    });
-
-    expect(control.dynamicOptions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ value: '/welcome status', label: '/welcome status' }),
-      expect.objectContaining({ value: '/whoami', label: '/whoami' })
-    ]));
-    expect(control.dynamicOptions).not.toEqual(expect.arrayContaining([
-      expect.objectContaining({ value: '/om accept' })
-    ]));
-  });
-
   it('registers official events profile permissions when event profile config is patched', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -3047,7 +3000,7 @@ describe('operator console', () => {
         id: 'scope-1',
         name: 'Ops',
         kind: 'SINGLE_GROUP',
-        pluginInstances: [{ pluginId: 'official.moderation-basic', enabled: true }]
+        pluginInstances: [{ pluginId: 'official.doas', enabled: true }]
       }])
     };
     const server = createOperatorConsoleServer({
@@ -3064,7 +3017,7 @@ describe('operator console', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual([expect.objectContaining({
       id: 'scope-1',
-      pluginInstances: [expect.objectContaining({ pluginId: 'official.moderation-basic' })]
+      pluginInstances: [expect.objectContaining({ pluginId: 'official.doas' })]
     })]);
     expect(operations.scopesDump).toHaveBeenCalledOnce();
   });

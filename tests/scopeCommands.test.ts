@@ -85,7 +85,7 @@ describe('scope inspection commands', () => {
           group('group-1', '120363000000000001@g.us', 'Ops Group')
         ],
         pluginInstances: [{
-          pluginId: 'official.moderation-basic',
+          pluginId: 'official.doas',
           enabled: true,
           configJson: { enabled: true, apiKey: 'secret-value' },
           createdAt: new Date('2026-06-10T10:01:00.000Z'),
@@ -118,7 +118,7 @@ describe('scope inspection commands', () => {
           'createdAt=2026-06-10T10:00:00.000Z',
           'children=Child (scope-child, SINGLE_GROUP)',
           'groups=Ops Group (id=group-1, chatId=120363000000000001@g.us) status=ENROLLED mode=OBSERVE community=unknown botLastKnown=unknown',
-          'pluginInstances=official.moderation-basic enabled=true config={"enabled":true,"apiKey":"[redacted]"} created=2026-06-10T10:01:00.000Z updated=2026-06-10T10:02:00.000Z',
+          'pluginInstances=official.doas enabled=true config={"enabled":true,"apiKey":"[redacted]"} created=2026-06-10T10:01:00.000Z updated=2026-06-10T10:02:00.000Z',
           'pluginIdentityConfigs=none',
           'pluginQuotaUsage=none',
           'pluginDataRecords=none',

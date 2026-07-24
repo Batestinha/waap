@@ -70,17 +70,17 @@ describe('operator console container runtime catalog', () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstances: [{
-        pluginId: 'official.moderation-basic',
+        pluginId: 'official.doas',
         scopeId: 'scope-1',
         enabled: true,
-        configJson: { enabled: true, flood: { maxMessages: 8 } },
+        configJson: { enabled: true, fanout: { maxTargets: 8 } },
         updatedAt: new Date('2026-06-16T11:00:00Z')
       }]
     });
     const { service } = fixture({ db });
 
-    const current = await service.controlValue('plugin.official.moderation-basic.enabled', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
-    const updated = await service.patchControl('plugin.official.moderation-basic.flood.maxMessages', {
+    const current = await service.controlValue('plugin.official.doas.enabled', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const updated = await service.patchControl('plugin.official.doas.fanout.maxTargets', {
       ...SELECTED_RUNTIME,
       scopeId: 'scope-1',
       value: 25
@@ -91,11 +91,11 @@ describe('operator console container runtime catalog', () => {
     expect(db.state.pluginInstances[0]?.enabled).toBe(true);
     expect(db.state.pluginInstances[0]?.configJson).toMatchObject({
       enabled: true,
-      flood: {
+      fanout: {
         enabled: false,
-        maxMessages: 25,
-        windowSeconds: 20,
-        policy: 'warn'
+        requireExplicitFlag: true,
+        maxTargets: 25,
+        includeParentByDefault: false
       }
     });
   });
@@ -290,7 +290,7 @@ describe('operator console container runtime catalog', () => {
   it('requires a scopeId when patching plugin scope config controls', async () => {
     const { service } = fixture();
 
-    await expect(service.patchControl('plugin.official.moderation-basic.enabled', { ...SELECTED_RUNTIME, value: true })).rejects.toThrow('requires scopeId');
+    await expect(service.patchControl('plugin.official.doas.enabled', { ...SELECTED_RUNTIME, value: true })).rejects.toThrow('requires scopeId');
   });
 
   it('patches chatArchive.policy fields in RuntimeSetting', async () => {

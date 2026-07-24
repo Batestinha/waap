@@ -539,8 +539,13 @@ function platformOperationsAnswer(context: AssistantContext): AssistantModelTurn
 }
 
 function inviteLinksAnswer(context: AssistantContext): AssistantModelTurn {
-  const moderation = plugin(context, 'official.moderation-basic');
-  const unavailable = pluginUnavailableReasons(context, moderation, 'moderation');
+  const inviteFlowPlugins = enabledPluginsWithDangerousAction(context, ['group.revokeInvite', 'message.delete']);
+  const unavailable: string[] = [];
+  if (inviteFlowPlugins.length === 0) {
+    unavailable.push(context.plane === 'managed_group'
+      ? 'no invite-link admin flow is configured here'
+      : 'no enabled plugin declares invite revocation or invite-link message deletion');
+  }
   if (context.scope.managementMode !== 'MANAGE') {
     unavailable.push(context.plane === 'managed_group'
       ? 'the bot is not set up to directly change invite links or delete invite-link messages in this group'
@@ -564,8 +569,8 @@ function inviteLinksAnswer(context: AssistantContext): AssistantModelTurn {
         'I cannot fully stop invite links in this group right now.',
         ...unavailable.map((reason) => `- ${reason}`),
         context.plane === 'managed_group'
-          ? 'What is available: admins can set up moderation to watch for invite links, warn people, or remove link messages when the bot has the needed group permissions.'
-          : 'What is available: moderation can audit, warn, or delete link messages after official.moderation-basic is enabled and configured. Raid handling can revoke the invite link only when that plugin is enabled, configured, in MANAGE mode, and the bot has canManageInvite.'
+          ? 'What is available: admins can use configured admin flows or operator controls when the bot has the needed group permissions.'
+          : 'What is available: configured admin flows or operator controls can revoke the invite link or delete invite-link messages only in MANAGE mode with the required bot capabilities.'
       ].join('\n')
     };
   }
@@ -580,18 +585,16 @@ function inviteLinksAnswer(context: AssistantContext): AssistantModelTurn {
 }
 
 function inactiveMembersAnswer(context: AssistantContext): AssistantModelTurn {
-  const insights = plugin(context, 'official.insights');
-  const removalPlugins = context.plugins.filter((candidate) =>
-    candidate.dangerousActions.includes('group.removeParticipant')
-  );
+  const activityReportingAvailable = hasActivityReporting(context);
+  const removalPlugins = enabledPluginsWithDangerousAction(context, ['group.removeParticipant']);
   if (context.plane === 'managed_group') {
     return {
       kind: 'final',
       text: [
         'I do not currently have a built-in way to automatically find and remove inactive members.',
-        insights?.enabled
+        activityReportingAvailable
           ? 'Activity reports are available, so admins can review participation before making decisions.'
-          : 'Activity reports are not enabled here, so I cannot summarize participation right now.',
+          : 'No activity reporting flow is available here, so I cannot summarize participation right now.',
         removalPlugins.length > 0
           ? 'Some configured admin flows can remove members, but none is specifically for automatic inactive-member cleanup.'
           : 'No member-removal flow is available for this request.',
@@ -603,9 +606,9 @@ function inactiveMembersAnswer(context: AssistantContext): AssistantModelTurn {
     kind: 'final',
     text: [
       'I do not have a bundled capability that automatically identifies and removes inactive members.',
-      insights?.enabled
-        ? 'official.insights is enabled, so activity reports may help admins review participation.'
-        : 'official.insights is not enabled here, so activity reporting is unavailable.',
+      activityReportingAvailable
+        ? 'Activity reporting is available, so admins can review participation.'
+        : 'Activity reporting is unavailable in this runtime.',
       removalPlugins.length > 0
         ? `Some plugins can remove members for specific configured flows (${removalPlugins.map((candidate) => candidate.pluginId).join(', ')}), but none declares inactive-member removal.`
         : 'No enabled plugin declares member-removal behavior for this request.',
@@ -615,8 +618,13 @@ function inactiveMembersAnswer(context: AssistantContext): AssistantModelTurn {
 }
 
 function deleteMessagesAnswer(context: AssistantContext): AssistantModelTurn {
-  const moderation = plugin(context, 'official.moderation-basic');
-  const unavailable = pluginUnavailableReasons(context, moderation, 'moderation');
+  const deleteFlowPlugins = enabledPluginsWithDangerousAction(context, ['message.delete']);
+  const unavailable: string[] = [];
+  if (deleteFlowPlugins.length === 0) {
+    unavailable.push(context.plane === 'managed_group'
+      ? 'no message-deletion admin flow is configured here'
+      : 'no enabled plugin declares message deletion');
+  }
   if (context.scope.managementMode !== 'MANAGE') {
     unavailable.push(context.plane === 'managed_group'
       ? 'the bot is not set up to directly delete messages in this group'
@@ -645,7 +653,7 @@ function deleteMessagesAnswer(context: AssistantContext): AssistantModelTurn {
           'The bot will not bypass those checks.'
         ].join('\n')
       : [
-          'Message deletion is available only through configured moderation flows.',
+          'Message deletion is available only through configured admin flows.',
           context.plane === 'managed_group'
             ? 'It still requires the right group permissions and admin safeguards before anything is removed.'
             : 'It still goes through policy, management-mode, capability, dangerous-action declaration, rate-limit, and audit checks.'
@@ -654,15 +662,15 @@ function deleteMessagesAnswer(context: AssistantContext): AssistantModelTurn {
 }
 
 function safeModerationAnswer(context: AssistantContext): AssistantModelTurn {
-  const moderation = plugin(context, 'official.moderation-basic');
-  const insights = plugin(context, 'official.insights');
+  const activityReportingAvailable = hasActivityReporting(context);
+  const moderationFlowAvailable = hasModerationFlow(context);
   if (context.plane === 'managed_group') {
     return {
       kind: 'final',
       text: [
         'Safe staged moderation plan:',
-        insights?.enabled ? '1. Have admins review current activity reports.' : '1. Turn on reporting first if admins need activity visibility.',
-        moderation?.enabled ? '2. Keep new moderation rules in watch-only mode until admins review false positives.' : '2. Ask admins to enable moderation before applying rules.',
+        activityReportingAvailable ? '1. Have admins review current activity reports.' : '1. Review recent messages manually and collect examples before making rules.',
+        moderationFlowAvailable ? '2. Keep new admin flows in watch-only or confirmation mode until admins review false positives.' : '2. Configure an admin flow before applying rules.',
         '3. Start with warnings before deleting messages or removing members.',
         '4. Keep invite-link changes, group locks, and member removal behind explicit admin confirmation.'
       ].join('\n')
@@ -672,36 +680,38 @@ function safeModerationAnswer(context: AssistantContext): AssistantModelTurn {
     kind: 'final',
     text: [
       'Safe staged moderation plan:',
-      insights?.enabled ? '1. Review current activity with insights reports.' : '1. Enable reporting before acting if you need activity visibility.',
-      moderation?.enabled ? '2. Keep moderation in audit/dry-run mode until admins review false positives.' : '2. Enable the moderation plugin before applying rules.',
+      activityReportingAvailable ? '1. Review current activity reports.' : '1. Enable or configure reporting before acting if you need activity visibility.',
+      moderationFlowAvailable ? '2. Keep admin actions in audit, dry-run, or confirmation mode until admins review false positives.' : '2. Configure an admin flow before applying rules.',
       '3. Move low-risk rules to warnings before delete/remove behavior.',
       '4. Keep invite revocation, locking, and member removal behind explicit confirmation.'
     ].join('\n')
   };
 }
 
-function pluginUnavailableReasons(context: AssistantContext, pluginSummary: AssistantPluginSummary | undefined, label: string): string[] {
-  if (!pluginSummary) {
-    return [context.plane === 'managed_group'
-      ? `the ${label} feature is not available here`
-      : `the ${label} plugin is not installed in this runtime`];
-  }
-  const reasons: string[] = [];
-  if (!pluginSummary.enabled) {
-    reasons.push(context.plane === 'managed_group'
-      ? `the ${label} feature is not enabled here`
-      : `${pluginSummary.pluginId} is disabled for this scope`);
-  }
-  if (pluginSummary.config.flags.enabled === false) {
-    reasons.push(context.plane === 'managed_group'
-      ? `the ${label} feature is switched off here`
-      : `${pluginSummary.pluginId} config has enabled=false`);
-  }
-  return reasons;
+function enabledPluginsWithDangerousAction(context: AssistantContext, actionTypes: string[]): AssistantPluginSummary[] {
+  const actions = new Set(actionTypes);
+  return context.plugins.filter((candidate) =>
+    candidate.enabled &&
+    candidate.config.flags.enabled !== false &&
+    candidate.dangerousActions.some((action) => actions.has(action))
+  );
 }
 
-function plugin(context: AssistantContext, pluginId: string): AssistantPluginSummary | undefined {
-  return context.plugins.find((candidate) => candidate.pluginId === pluginId);
+function hasActivityReporting(context: AssistantContext): boolean {
+  return context.plugins.some((candidate) =>
+    candidate.enabled &&
+    candidate.config.flags.enabled !== false &&
+    /\b(activity|report|reports|analytics|statistics)\b/i.test(`${candidate.pluginId} ${candidate.description}`)
+  ) || context.commands.some((command) => /\b(activity|report|reports|stats|statistics)\b/i.test(command.usage));
+}
+
+function hasModerationFlow(context: AssistantContext): boolean {
+  return enabledPluginsWithDangerousAction(context, [
+    'message.delete',
+    'group.removeParticipant',
+    'group.lockMessages',
+    'group.revokeInvite'
+  ]).length > 0;
 }
 
 function capabilityLine(context: AssistantContext): string {
@@ -740,16 +750,8 @@ function memberFeatureName(pluginSummary: AssistantPluginSummary): string {
   switch (pluginSummary.pluginId) {
     case 'official.nl-assistant':
       return 'assistant';
-    case 'official.moderation-basic':
-      return 'moderation';
-    case 'official.insights':
-      return 'activity reports';
     case 'official.doas':
       return 'delegated admin actions';
-    case 'official.onboarding-rules':
-      return 'new-member checks';
-    case 'official.scheduler-announcements':
-      return 'scheduled announcements';
     case 'official.address-book-sync':
       return 'address book sync';
     case 'official.piwigo-gallery':

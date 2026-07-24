@@ -17,34 +17,22 @@ import { doasControls } from './doas/controls';
 import { doasPlugin } from './doas';
 import { eventsControls } from './community-events/controls';
 import { eventsPlugin } from './community-events';
-import { insightsControls } from './insights/controls';
-import { insightsPlugin } from './insights';
-import { moderationBasicControls } from './moderation-basic/controls';
-import { moderationBasicPlugin } from './moderation-basic';
 import { nlAssistantControls } from './nl-assistant/controls';
 import { nlAssistantPlugin } from './nl-assistant';
-import { onboardingRulesControls } from './onboarding-rules/controls';
-import { onboardingRulesPlugin } from './onboarding-rules';
 import { piwigoGalleryControls } from './piwigo-gallery/controls';
 import { piwigoGalleryPlugin } from './piwigo-gallery';
-import { schedulerAnnouncementsControls } from './scheduler-announcements/controls';
-import { schedulerAnnouncementsPlugin } from './scheduler-announcements';
 import { weatherControls } from './weather/controls';
 import { weatherPlugin } from './weather';
 
 const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
-  officialPluginSource(moderationBasicPlugin, 'moderation-basic'),
-  officialPluginSource(onboardingRulesPlugin, 'onboarding-rules'),
   officialPluginSource(addressBookSyncPlugin, 'address-book-sync'),
   officialPluginSource(sendGroupHistoryPlugin, 'send-group-history'),
-  officialPluginSource(schedulerAnnouncementsPlugin, 'scheduler-announcements'),
   officialPluginSource(communityPermanentMemberTagPlugin, 'community-permanent-member-tag'),
   officialPluginSource(communitySubgroupsPlugin, 'community-subgroups'),
   officialPluginSource(doasPlugin, 'doas'),
   officialPluginSource(eventsPlugin, 'community-events'),
   officialPluginSource(piwigoGalleryPlugin, 'piwigo-gallery'),
   officialPluginSource(climbingGuidePlugin, 'climbing-guide'),
-  officialPluginSource(insightsPlugin, 'insights'),
   officialPluginSource(nlAssistantPlugin, 'nl-assistant'),
   officialPluginSource(weatherPlugin, 'weather')
 ];
@@ -68,18 +56,14 @@ export const BUNDLED_OFFICIAL_PLUGINS: BotPlugin[] = OFFICIAL_PLUGINS.filter((pl
 export const BUNDLED_OFFICIAL_PLUGIN_SOURCES: PluginRuntimeSource[] = officialPluginSourcesFor(BUNDLED_OFFICIAL_PLUGINS);
 
 export const OFFICIAL_PLUGIN_CONTROLS = [
-  ...moderationBasicControls,
-  ...onboardingRulesControls,
   ...addressBookSyncControls,
   ...sendGroupHistoryControls,
-  ...schedulerAnnouncementsControls,
   ...communityPermanentMemberTagControls,
   ...communitySubgroupsControls,
   ...doasControls,
   ...eventsControls,
   ...piwigoGalleryControls,
   ...climbingGuideControls,
-  ...insightsControls,
   ...nlAssistantControls,
   ...weatherControls
 ];
@@ -130,18 +114,10 @@ export {
   doasPlugin,
   eventsControls,
   eventsPlugin,
-  insightsControls,
-  insightsPlugin,
-  moderationBasicControls,
-  moderationBasicPlugin,
   nlAssistantControls,
   nlAssistantPlugin,
-  onboardingRulesControls,
-  onboardingRulesPlugin,
   piwigoGalleryControls,
   piwigoGalleryPlugin,
-  schedulerAnnouncementsControls,
-  schedulerAnnouncementsPlugin,
   weatherControls,
   weatherPlugin
 };

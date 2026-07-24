@@ -42,8 +42,6 @@ import {
   type AssistantQuotaStore,
   type AssistantQuotaUsageRecord
 } from '../../../../src/platform/nlAssistant';
-import { moderationManifest } from '../../../../src/plugins/official/moderation-basic/manifest';
-import { insightsManifest } from '../../../../src/plugins/official/insights/manifest';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
 import { summarizeOfficialPluginConfig } from '../../../../src/plugins/official/nl-assistant/contextSummaries';
 import { cancelPendingAssistantToolApprovals } from '../../../../src/plugins/official/nl-assistant/execution';
@@ -265,7 +263,7 @@ describe('official.nl-assistant', () => {
     }));
     ambientStore.remember(normalizedMessage({
       id: 'command-1',
-      body: '/mod set links audit',
+      body: '/doas lock',
       timestamp: new Date('2026-06-12T11:57:00Z')
     }));
     ambientStore.remember(normalizedMessage({
@@ -976,20 +974,18 @@ describe('official.nl-assistant', () => {
     const harness = assistantHarness({
       catalogEnabled: {
         'official.nl-assistant': true,
-        'official.moderation-basic': false,
-        'official.insights': true
+        'official.doas': false
       },
       catalogConfigs: {
-        'official.moderation-basic': { enabled: false },
-        'official.insights': { enabled: true }
+        'official.doas': { enabled: false }
       },
       config: { enabled: true }
     });
 
     const result = await harness.ask('can you stop invite links?');
 
-    expect(result.text).toContain('the moderation feature is not enabled here');
-    expect(result.text).toContain('admins can set up moderation');
+    expect(result.text).toContain('no invite-link admin flow is configured here');
+    expect(result.text).toContain('admins can use configured admin flows');
     expectNoMemberInternals(result.text);
   });
 
@@ -1675,15 +1671,15 @@ describe('official.nl-assistant', () => {
 
   it('filters command inventory by assistant plane and actor permission', async () => {
     const commands = [{
-      namespace: 'mod',
-      subcommand: 'set',
+      namespace: 'doas',
+      subcommand: 'lock',
       registrationOrder: 0,
       metadata: {
         plane: 'group_operation' as const,
         invocation: 'group_only' as const,
         conversation: 'same_chat' as const,
-        pluginId: 'official.moderation-basic',
-        permission: 'plugin.configure',
+        pluginId: 'official.doas',
+        permission: 'doas.moderate',
         mutation: 'durable' as const,
         requiredBotCapabilities: []
       }
@@ -1727,7 +1723,7 @@ describe('official.nl-assistant', () => {
       catalog,
       explainPermission: async () => ({ allowed: true, reasons: [] })
     })).resolves.toEqual([
-      expect.objectContaining({ usage: '/mod set' }),
+      expect.objectContaining({ usage: '/doas lock' }),
       expect.objectContaining({ usage: '/help' })
     ]);
 
@@ -1851,7 +1847,7 @@ describe('official.nl-assistant', () => {
             calls: [{
               id: 'call-1',
               name: 'command.execute',
-              inputJson: JSON.stringify({ body: '/mod set linkPolicy audit' })
+              inputJson: JSON.stringify({ body: '/doas lock' })
             }]
           })
         }), { status: 200 });
@@ -1879,7 +1875,7 @@ describe('official.nl-assistant', () => {
       calls: [{
         id: 'call-1',
         name: 'command.execute',
-        input: { body: '/mod set linkPolicy audit' }
+        input: { body: '/doas lock' }
       }]
     });
     expect(request?.url).toBe('https://api.openai.com/v1/responses');
@@ -2048,14 +2044,12 @@ function assistantHarness(input: {
   let config = { ...(input.config ?? {}) };
   const catalogEnabled: Record<string, boolean> = {
     'official.nl-assistant': true,
-    'official.moderation-basic': true,
-    'official.insights': true,
+    'official.doas': true,
     ...(input.catalogEnabled ?? {})
   };
   const catalogConfigs: Record<string, Record<string, unknown>> = {
     'official.nl-assistant': config,
-    'official.moderation-basic': { enabled: true, dryRun: true },
-    'official.insights': { enabled: true },
+    'official.doas': { enabled: true },
     ...(input.catalogConfigs ?? {})
   };
 
@@ -2094,7 +2088,7 @@ function assistantHarness(input: {
       removedKey: 'quota'
     }),
     catalog: {
-      listManifests: () => [assistantManifest, moderationManifest, insightsManifest],
+      listManifests: () => [assistantManifest, doasManifest],
       enabledFor: async (pluginId) => catalogEnabled[pluginId] ?? false,
       configFor: async (pluginId) => catalogConfigs[pluginId] ?? {}
     },
@@ -2187,7 +2181,7 @@ function assistantHarness(input: {
           executeCommand: input.executeCommand,
           commandInventory: () => router.listCommands(),
           catalog: {
-            listManifests: () => [assistantManifest, moderationManifest, insightsManifest],
+            listManifests: () => [assistantManifest, doasManifest],
             enabledFor: async (pluginId) => catalogEnabled[pluginId] ?? false,
             configFor: async (pluginId) => catalogConfigs[pluginId] ?? {}
           },
@@ -2234,7 +2228,7 @@ function assistantRuntime(config: Record<string, unknown>, input: {
       config
     }),
     catalog: {
-      listManifests: () => [assistantManifest, moderationManifest, insightsManifest],
+      listManifests: () => [assistantManifest, doasManifest],
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockImplementation(async (pluginId: string) => {
         if (pluginId === assistantManifest.pluginId) {
@@ -2416,9 +2410,9 @@ function assistantContextForModel() {
     tools: [],
     plugins: [],
     commands: [{
-      usage: '/mod set',
-      pluginId: 'official.moderation-basic',
-      permission: 'plugin.configure',
+      usage: '/doas lock',
+      pluginId: 'official.doas',
+      permission: 'doas.moderate',
       dangerous: false,
       mutation: 'durable' as const,
       requiredBotCapabilities: []

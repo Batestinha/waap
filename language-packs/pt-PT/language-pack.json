@@ -6,18 +6,14 @@
   "fallbackLocale": "pt",
   "namespaces": [
     "core",
-    "official.moderation-basic",
-    "official.onboarding-rules",
     "official.address-book-sync",
     "official.send-group-history",
-    "official.scheduler-announcements",
     "official.community-permanent-member-tag",
     "official.community-subgroups",
     "official.doas",
     "official.community-events",
     "official.piwigo-gallery",
     "official.climbing-guide",
-    "official.insights",
     "official.nl-assistant",
     "official.weather"
   ]

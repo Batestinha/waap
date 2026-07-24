@@ -15,14 +15,14 @@ describe('command target resolution', () => {
           { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', required: true }
         ]
       }),
-      command: command('/plugin config official.insights --scope scope-1 enabled=true'),
+      command: command('/plugin config official.weather --scope scope-1 enabled=true'),
       message: privateMessage()
     });
 
     expect(resolution).toMatchObject({
       ok: true,
       targets: {
-        plugin: { kind: 'plugin', id: 'official.insights', source: 'position' },
+        plugin: { kind: 'plugin', id: 'official.weather', source: 'position' },
         scope: { kind: 'scope', id: 'scope-1', source: 'flag' }
       },
       remainingArgs: ['enabled=true']

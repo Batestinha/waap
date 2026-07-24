@@ -43,7 +43,7 @@ describe('PluginStoreService', () => {
     const response = await service.getStore();
 
     expect(response.plugins.map((plugin) => plugin.pluginId)).toEqual(expect.arrayContaining([
-      'official.moderation-basic',
+      'official.doas',
       'official.address-book-sync',
       'official.climbing-guide',
       'official.piwigo-gallery',
@@ -103,9 +103,9 @@ describe('PluginStoreService', () => {
     addPluginStoreDbModels(store);
     const service = new PluginStoreService(store.db, config());
 
-    await expect(service.install('official.moderation-basic', '0.1.0')).resolves.toMatchObject({
-      pluginId: 'official.moderation-basic',
-      version: '0.1.0',
+    await expect(service.install('official.doas', '0.2.0')).resolves.toMatchObject({
+      pluginId: 'official.doas',
+      version: '0.2.0',
       status: 'INSTALLED',
       trustLevel: 'OFFICIAL',
       sourceKind: 'BUNDLED'

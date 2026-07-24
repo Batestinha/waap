@@ -333,16 +333,8 @@ function featureName(pluginId: string, description: string): string {
   switch (pluginId) {
     case 'official.nl-assistant':
       return 'Assistant';
-    case 'official.moderation-basic':
-      return 'Moderation';
-    case 'official.insights':
-      return 'Activity reports';
     case 'official.doas':
       return 'Delegated admin actions';
-    case 'official.onboarding-rules':
-      return 'New-member checks';
-    case 'official.scheduler-announcements':
-      return 'Scheduled announcements';
     case 'official.address-book-sync':
       return 'Address book sync';
     case 'official.piwigo-gallery':
