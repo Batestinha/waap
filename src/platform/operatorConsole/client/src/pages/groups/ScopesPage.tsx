@@ -587,6 +587,7 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
       }
     } catch (error) {
       message.error(errorMessage(error));
+      throw error;
     }
   };
   return (

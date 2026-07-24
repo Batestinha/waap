@@ -1009,6 +1009,8 @@ function SendGroupHistoryPreparePanel(props: {
     setSavingSettings(true);
     try {
       await props.onConfigSaved({ ...props.config, ...patch }, successMessage);
+    } catch {
+      // The parent save path already reports the API error; keep this local optimistic draft from becoming an unhandled rejection.
     } finally {
       setSavingSettings(false);
     }
@@ -1271,37 +1273,77 @@ function OfficialEventsProfileBuilder(props: {
   onSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }): ReactElement {
   const { message, modal } = App.useApp();
+  const builderRootRef = useRef<HTMLDivElement | null>(null);
   const [profiles, setProfiles] = useState<JsonRecord[]>(() => eventProfiles(props.config));
   const [calendars, setCalendars] = useState<EventCalendarDraft[]>(() => eventCalendarDrafts(props.config));
   const [savingCalendar, setSavingCalendar] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSaveError, setProfileSaveError] = useState('');
+  const [calendarSaveError, setCalendarSaveError] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const selected = profiles.find((profile) => stringValue(profile.id) === selectedId) ?? profiles[0] ?? defaultEventProfile('event');
   const selectedProfileId = stringValue(selected.id, 'event');
   const [draft, setDraft] = useState<EventsProfileDraft>(() => eventProfileDraftFromRecord(selected));
   const draftRef = useRef(draft);
+  const calendarsRef = useRef(calendars);
   const profileBaselineJson = useRef('');
   const profileBaselineId = useRef(selectedProfileId);
   const profileSaveSequence = useRef(0);
+  const calendarBaselineJson = useRef('');
+  const calendarSaveSequence = useRef(0);
   const selectedProfileJson = useMemo(() => JSON.stringify(selected), [selected]);
   const calendarIdSet = useMemo(() => new Set(calendars.map((calendar) => calendar.id)), [calendars]);
   const serializeProfileDraft = useCallback(
     (candidate: EventsProfileDraft) => JSON.stringify(eventProfileRecordFromDraft(candidate, calendarIdSet)),
     [calendarIdSet]
   );
+  const serializeCalendarDrafts = useCallback(
+    (candidate: EventCalendarDraft[]) => JSON.stringify(candidate.map(eventCalendarRecordFromDraft)),
+    []
+  );
   const optionsPath = props.control.descriptor.ui.builderEndpoints?.options
     ? withQueryParams(builderEndpoint(props.control, 'options', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
   const profileOptions = useOptionalPageData<JsonRecord>(optionsPath, props.refreshKey, props.onAuthLost);
+  const builderHasFocus = useCallback(() => {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && Boolean(builderRootRef.current?.contains(active));
+  }, []);
+  const profileDraftHasLocalChanges = useCallback(() => {
+    if (!profileBaselineJson.current) {
+      return false;
+    }
+    try {
+      return serializeProfileDraft(draftRef.current) !== profileBaselineJson.current;
+    } catch {
+      return true;
+    }
+  }, [serializeProfileDraft]);
+  const calendarDraftHasLocalChanges = useCallback(() => {
+    if (!calendarBaselineJson.current) {
+      return false;
+    }
+    try {
+      return serializeCalendarDrafts(calendarsRef.current) !== calendarBaselineJson.current;
+    } catch {
+      return true;
+    }
+  }, [serializeCalendarDrafts]);
 
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);
 
   useEffect(() => {
+    calendarsRef.current = calendars;
+  }, [calendars]);
+
+  useEffect(() => {
+    if (builderHasFocus() || profileDraftHasLocalChanges()) {
+      return;
+    }
     setProfiles(eventProfiles(props.config));
-  }, [props.config]);
+  }, [builderHasFocus, profileDraftHasLocalChanges, props.config]);
 
   useEffect(() => {
     if (!profiles.some((profile) => stringValue(profile.id) === selectedId)) {
@@ -1313,6 +1355,9 @@ function OfficialEventsProfileBuilder(props: {
     const nextDraft = eventProfileDraftFromRecord(selected);
     const selectedChanged = profileBaselineId.current !== selectedProfileId;
     if (!selectedChanged && profileBaselineJson.current) {
+      if (builderHasFocus()) {
+        return;
+      }
       try {
         if (serializeProfileDraft(draftRef.current) !== profileBaselineJson.current) {
           return;
@@ -1329,11 +1374,21 @@ function OfficialEventsProfileBuilder(props: {
     } catch {
       profileBaselineJson.current = selectedProfileJson;
     }
-  }, [props.config, selectedProfileId, selectedProfileJson, serializeProfileDraft]);
+  }, [builderHasFocus, props.config, selectedProfileId, selectedProfileJson, serializeProfileDraft]);
 
   useEffect(() => {
-    setCalendars(eventCalendarDrafts(props.config));
-  }, [props.config]);
+    const nextCalendars = eventCalendarDrafts(props.config);
+    if (calendarBaselineJson.current && (builderHasFocus() || calendarDraftHasLocalChanges())) {
+      return;
+    }
+    setCalendars(nextCalendars);
+    try {
+      calendarBaselineJson.current = serializeCalendarDrafts(nextCalendars);
+      setCalendarSaveError('');
+    } catch {
+      calendarBaselineJson.current = JSON.stringify(nextCalendars);
+    }
+  }, [builderHasFocus, calendarDraftHasLocalChanges, props.config, serializeCalendarDrafts]);
 
   const questionOptions = draft.questions.map((question) => ({
     value: question.key,
@@ -1398,18 +1453,40 @@ function OfficialEventsProfileBuilder(props: {
   const saveCalendarResource = async (patch: Partial<EventCalendarDraft>, successMessage = 'Calendar settings saved.'): Promise<void> => {
     if (!selectedCalendar) return;
     const nextCalendars = calendars.map((calendar) => calendar.id === selectedCalendar.id ? { ...calendar, ...patch } : calendar);
+    const sequence = calendarSaveSequence.current + 1;
+    calendarSaveSequence.current = sequence;
     setCalendars(nextCalendars);
     setSavingCalendar(true);
     try {
-      await props.onSaved({ ...props.config, calendars: nextCalendars.map(eventCalendarRecordFromDraft), eventProfiles: profiles }, successMessage);
+      const serialized = serializeCalendarDrafts(nextCalendars);
+      await props.onSaved(
+        { ...props.config, calendars: nextCalendars.map(eventCalendarRecordFromDraft), eventProfiles: profiles },
+        successMessage,
+        { reloadControls: false }
+      );
+      if (sequence === calendarSaveSequence.current) {
+        calendarBaselineJson.current = serialized;
+        setCalendarSaveError('');
+      }
     } catch (error) {
-      message.error(errorMessage(error));
-      setCalendars(eventCalendarDrafts(props.config));
+      setCalendarSaveError(errorMessage(error));
     } finally {
-      setSavingCalendar(false);
+      if (sequence === calendarSaveSequence.current) {
+        setSavingCalendar(false);
+      }
     }
   };
-  const updateCalendarToken = (subscriptionToken: string) => updateCalendarResource({ subscriptionToken });
+  const updateCalendarToken = (subscriptionToken: string) => {
+    if (!selectedCalendar) return;
+    const nextCalendars = calendarsRef.current.map((calendar) => calendar.id === selectedCalendar.id ? { ...calendar, subscriptionToken } : calendar);
+    setCalendars(nextCalendars);
+    try {
+      calendarBaselineJson.current = serializeCalendarDrafts(nextCalendars);
+      setCalendarSaveError('');
+    } catch {
+      calendarBaselineJson.current = JSON.stringify(nextCalendars);
+    }
+  };
 
   const saveProfileDraft = useCallback(async (
     nextDraft: EventsProfileDraft = draft,
@@ -1474,12 +1551,21 @@ function OfficialEventsProfileBuilder(props: {
     return () => window.clearTimeout(timer);
   }, [draft, saveProfileDraft]);
 
-  const addProfile = () => {
+  const addProfile = async () => {
     const profile = defaultEventProfile(uniqueProfileId(profiles, 'event'));
     const nextProfiles = [...profiles, profile];
     setProfiles(nextProfiles);
-    props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
     setSelectedId(stringValue(profile.id));
+    try {
+      await props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
+      profileBaselineId.current = stringValue(profile.id);
+      profileBaselineJson.current = serializeProfileDraft(eventProfileDraftFromRecord(profile));
+      setProfileSaveError('');
+    } catch (error) {
+      const text = errorMessage(error);
+      setProfileSaveError(text);
+      message.error(text);
+    }
   };
 
   const generateCalendar = async () => {
@@ -1500,6 +1586,8 @@ function OfficialEventsProfileBuilder(props: {
       setCalendars(nextCalendars);
       setDraft(nextDraft);
       setSelectedId(stringValue(profile.id));
+      calendarBaselineJson.current = serializeCalendarDrafts(nextCalendars);
+      setCalendarSaveError('');
       message.success('Calendar generated.');
     } catch (error) {
       message.error(errorMessage(error));
@@ -1515,17 +1603,24 @@ function OfficialEventsProfileBuilder(props: {
       title: 'Delete event profile',
       content: `Delete ${stringValue(selected.label ?? selected.id)} from ${props.scopeId}?`,
       okButtonProps: { danger: true },
-      onOk: () => {
+      onOk: async () => {
         const nextProfiles = profiles.filter((profile) => stringValue(profile.id) !== stringValue(selected.id));
         setProfiles(nextProfiles);
-        props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
         setSelectedId(stringValue(nextProfiles[0]?.id));
+        try {
+          await props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
+          setProfileSaveError('');
+        } catch (error) {
+          const text = errorMessage(error);
+          setProfileSaveError(text);
+          message.error(text);
+        }
       }
     });
   };
 
   return (
-    <>
+    <div ref={builderRootRef}>
       <Card title="Event Profiles">
         <Space direction="vertical" size="large" className="full-width">
           <Space wrap>
@@ -1535,7 +1630,7 @@ function OfficialEventsProfileBuilder(props: {
               options={profiles.map((profile) => ({ value: stringValue(profile.id), label: eventProfileLabel(profile) }))}
               onChange={setSelectedId}
             />
-            <Button icon={<Plus size={15} />} onClick={addProfile}>Add profile</Button>
+            <Button icon={<Plus size={15} />} onClick={() => void addProfile()}>Add profile</Button>
             <Button danger icon={<Trash2 size={15} />} onClick={deleteProfile}>Delete profile</Button>
           </Space>
           <GuidedBuilder className="events-profile-builder">
@@ -1702,18 +1797,26 @@ function OfficialEventsProfileBuilder(props: {
                 <Space align="end" wrap>
                   <Button icon={<Plus size={15} />} onClick={() => void generateCalendar()}>Generate calendar</Button>
                   {selectedCalendar ? (
-                    <Checkbox checked={selectedCalendar.enabled} onChange={(event) => updateCalendarResource({ enabled: event.target.checked })}>Enabled</Checkbox>
+                    <Checkbox checked={selectedCalendar.enabled} disabled={savingCalendar} onChange={(event) => void saveCalendarResource({ enabled: event.target.checked })}>Enabled</Checkbox>
                   ) : null}
                 </Space>
                 {selectedCalendar ? (
                   <>
                     <label className="events-field">
                       <span>Calendar label</span>
-                      <Input value={selectedCalendar.label} onChange={(event) => updateCalendarResource({ label: event.target.value })} />
+                      <Input
+                        value={selectedCalendar.label}
+                        onChange={(event) => updateCalendarResource({ label: event.target.value })}
+                        onBlur={(event) => void saveCalendarResource({ label: event.target.value })}
+                      />
                     </label>
                     <label className="events-field">
                       <span>Calendar directory</span>
-                      <Input value={selectedCalendar.directory} onChange={(event) => updateCalendarResource({ directory: event.target.value })} />
+                      <Input
+                        value={selectedCalendar.directory}
+                        onChange={(event) => updateCalendarResource({ directory: event.target.value })}
+                        onBlur={(event) => void saveCalendarResource({ directory: event.target.value })}
+                      />
                     </label>
                   </>
                 ) : null}
@@ -1765,6 +1868,11 @@ function OfficialEventsProfileBuilder(props: {
               ) : (
                 <Alert type="info" showIcon message="Select or generate a calendar export for this profile." />
               )}
+              {calendarSaveError ? (
+                <Alert type="warning" showIcon message="Calendar changes have not been saved" description={calendarSaveError} />
+              ) : savingCalendar ? (
+                <Typography.Text type="secondary">Saving calendar changes...</Typography.Text>
+              ) : null}
             </BuilderSection>
 
             <BuilderSection
@@ -1866,7 +1974,7 @@ function OfficialEventsProfileBuilder(props: {
           </GuidedBuilder>
         </Space>
       </Card>
-    </>
+    </div>
   );
 }
 

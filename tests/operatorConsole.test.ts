@@ -2618,6 +2618,7 @@ describe('operator console', () => {
     const schemaForm = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/SchemaForm.tsx'), 'utf8');
     const guidedBuilder = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/GuidedBuilder.tsx'), 'utf8');
     const pluginsPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/plugins/PluginsPage.tsx'), 'utf8');
+    const scopesPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/groups/ScopesPage.tsx'), 'utf8');
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
     const builderRegistry = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/operatorControlBuilderRegistry.tsx'), 'utf8');
     const operationsService = readFileSync(path.resolve('src/platform/operatorConsole/operationsService.ts'), 'utf8');
@@ -2741,6 +2742,13 @@ describe('operator console', () => {
     expect(builderHost).toContain('Last successful push');
     expect(builderHost).toContain('Last push error time');
     expect(builderHost).toContain('saveCalendarResource');
+    expect(builderHost).toContain('builderHasFocus() || profileDraftHasLocalChanges()');
+    expect(builderHost).toContain('calendarDraftHasLocalChanges()');
+    expect(builderHost).toContain('{ reloadControls: false }');
+    expect(builderHost).toContain('Calendar changes have not been saved');
+    expect(builderHost).toContain('onBlur={(event) => void saveCalendarResource({ label: event.target.value })}');
+    expect(builderHost).toContain('disabled={savingCalendar} onChange={(event) => void saveCalendarResource({ enabled: event.target.checked })}');
+    expect(scopesPage).toContain('throw error;');
     expect(builderHost).toContain('onBlur={(event) => void props.onCalendarSaved');
     expect(builderHost).toContain('adoptionSelectOptions');
     expect(builderHost).not.toContain('Poll message ID');
