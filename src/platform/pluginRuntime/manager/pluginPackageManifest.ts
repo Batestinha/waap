@@ -337,10 +337,14 @@ function normalizeServiceDeclarations(
   services: NonNullable<PluginManifest['services']> | PluginPackageManifest['services']
 ) {
   return services.map((service) => ({
-    ...service,
+    serviceId: service.serviceId,
+    description: service.description,
     methods: service.methods.map((method) => ({
-      ...method,
-      requiredPermissions: method.requiredPermissions ?? []
+      name: method.name,
+      access: method.access,
+      description: method.description,
+      requiredPermissions: method.requiredPermissions ?? [],
+      timeoutMs: method.timeoutMs
     }))
   }));
 }

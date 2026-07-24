@@ -12,10 +12,18 @@ import { defaultCommunitySubgroupCreationPolicy } from '../../../../src/plugins/
 import { PIN_DURATION_OPTIONS, parseParticipantWids } from '../../../../src/plugins/official/community-subgroups/flow';
 import {
   COMMUNITY_SUBGROUPS_CREATE_METHOD,
+  COMMUNITY_SUBGROUPS_CREATE_TIMEOUT_MS,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 
 describe('official.community-subgroups', () => {
+  it('declares a long timeout for managed subgroup creation', () => {
+    expect(communitySubgroupsPlugin.manifest.services?.[0]?.methods).toContainEqual(expect.objectContaining({
+      name: COMMUNITY_SUBGROUPS_CREATE_METHOD,
+      timeoutMs: COMMUNITY_SUBGROUPS_CREATE_TIMEOUT_MS
+    }));
+  });
+
   it('parses mentioned members, WIDs, and phone-like tokens', () => {
     expect(parseParticipantWids('@15551234567 alice@c.us +351 912 345 678', ['mentioned@c.us'])).toEqual([
       'mentioned@c.us',

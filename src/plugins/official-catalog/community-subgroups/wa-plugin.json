@@ -23,7 +23,8 @@
       "methods": [
         {
           "name": "createManagedSubgroup",
-          "access": "mutation"
+          "access": "mutation",
+          "timeoutMs": 120000
         }
       ]
     }
