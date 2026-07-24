@@ -886,7 +886,7 @@ function operatorConsoleStartOnBootDriftWarnings(
   if (configured === undefined || configured === hostEnabled) {
     return [];
   }
-  return [`Stored/default boot setting is ${configured ? 'enabled' : 'disabled'} but the host systemd service is ${hostEnabled ? 'enabled' : 'disabled'}.`];
+  return [`Stored/default boot setting is ${configured ? 'enabled' : 'disabled'} but host boot startup is ${hostEnabled ? 'enabled' : 'disabled'}.`];
 }
 
 function commandMatchesDynamicOptionFilter(

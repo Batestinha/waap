@@ -963,7 +963,7 @@ describe('operator console', () => {
     expect(control.defaultValue).toBe(true);
     expect(control.source).toBe('internal');
     expect(control.validationWarnings).toEqual(expect.arrayContaining([
-      'Stored/default boot setting is enabled but the host systemd service is disabled.'
+      'Stored/default boot setting is enabled but host boot startup is disabled.'
     ]));
     expect(getBootServiceState).toHaveBeenCalledWith({
       repoRoot,
