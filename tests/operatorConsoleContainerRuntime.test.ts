@@ -342,8 +342,8 @@ describe('operator console container runtime catalog', () => {
       actionId: 'compose.bot.restart',
       command: {
         command: 'docker',
-        args: ['compose', 'restart', 'bot'],
-        display: 'docker compose restart bot'
+        args: ['compose', 'up', '-d', '--build', '--force-recreate', 'bot'],
+        display: 'docker compose up -d --build --force-recreate bot'
       }
     });
     expect(service.executeDockerLifecycleAction('compose.bot.restart', { confirm: true, envFile: '.env.bot-a' })).toMatchObject({
@@ -359,10 +359,13 @@ describe('operator console container runtime catalog', () => {
           '.env.bot-a',
           '-p',
           'wa-bot-bot-a',
-          'restart',
+          'up',
+          '-d',
+          '--build',
+          '--force-recreate',
           'bot'
         ],
-        display: 'docker compose -f docker-compose.yml -f docker-compose.external-infra.yml --env-file .env.bot-a -p wa-bot-bot-a restart bot'
+        display: 'docker compose -f docker-compose.yml -f docker-compose.external-infra.yml --env-file .env.bot-a -p wa-bot-bot-a up -d --build --force-recreate bot'
       }
     });
   });
@@ -523,7 +526,7 @@ describe('operator console container runtime catalog', () => {
 
     expect(commands.map((command) => command.args)).toEqual([
       ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', '--profile', 'tools', 'run', '--rm', 'migrate'],
-      ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', 'up', '-d', 'bot']
+      ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', 'up', '-d', '--build', '--force-recreate', 'bot']
     ]);
   });
 
@@ -581,6 +584,8 @@ describe('operator console container runtime catalog', () => {
       'wa-bot-binding-a',
       'up',
       '-d',
+      '--build',
+      '--force-recreate',
       'bot'
     ]);
     expect(commands[0]?.env).toMatchObject({
@@ -628,6 +633,7 @@ describe('operator console container runtime catalog', () => {
         'wa-bot-binding-a',
         'up',
         '-d',
+        '--build',
         '--force-recreate',
         'bot'
       ],
@@ -666,7 +672,7 @@ describe('operator console container runtime catalog', () => {
     expect(state.composeInfraMode).toBe('external');
     expect(commands.map((command) => command.args)).toEqual([
       ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', '--profile', 'tools', 'run', '--rm', 'migrate'],
-      ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', 'up', '-d', 'bot']
+      ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', 'up', '-d', '--build', '--force-recreate', 'bot']
     ]);
     expect(state.logs).toContain('Skipping local Docker infrastructure services');
   });

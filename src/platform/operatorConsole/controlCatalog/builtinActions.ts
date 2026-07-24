@@ -71,9 +71,9 @@ export const dockerLifecycleActions: ActionDescriptor[] = [
   dockerAction({
     id: 'compose.bot.start',
     label: 'Start bot',
-    description: 'Start postgres, redis, run migrations, then start bot.',
+    description: 'Start postgres, redis, run migrations, then rebuild and start bot.',
     order: 40,
-    composeCommand: ['up', '-d', 'bot']
+    composeCommand: ['up', '-d', '--build', '--force-recreate', 'bot']
   }),
   dockerAction({
     id: 'compose.bot.stop',
@@ -85,9 +85,9 @@ export const dockerLifecycleActions: ActionDescriptor[] = [
   dockerAction({
     id: 'compose.bot.restart',
     label: 'Restart bot',
-    description: 'Restart the bot service so DB-backed account config changes take effect.',
+    description: 'Rebuild and recreate the bot service so code and DB-backed account config changes take effect.',
     order: 60,
-    composeCommand: ['restart', 'bot'],
+    composeCommand: ['up', '-d', '--build', '--force-recreate', 'bot'],
     dangerous: true,
     phrase: 'restart bot'
   }),

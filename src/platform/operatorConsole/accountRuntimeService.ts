@@ -964,7 +964,7 @@ export class OperatorConsoleAccountRuntimeService {
     this.runManagedProcess(
       envFile,
       'docker recreate bot',
-      this.composeCommand(envFile, ['up', '-d', '--force-recreate', 'bot']),
+      this.composeCommand(envFile, ['up', '-d', '--build', '--force-recreate', 'bot']),
       this.composeProcessEnv(envFile),
       generation
     );
@@ -1329,7 +1329,7 @@ export class OperatorConsoleAccountRuntimeService {
           this.appendRuntimeLog(envFile, duplicateAfterMigration.message);
           return;
         }
-        this.runManagedProcess(envFile, 'docker up bot', this.composeCommand(envFile, ['up', '-d', 'bot']), childEnv, generation);
+        this.runManagedProcess(envFile, 'docker up bot', this.composeCommand(envFile, ['up', '-d', '--build', '--force-recreate', 'bot']), childEnv, generation);
       }
     );
   }
