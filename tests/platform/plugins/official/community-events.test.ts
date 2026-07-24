@@ -113,7 +113,7 @@ describe('official.community-events', () => {
         calendarDisplayName: 'Events',
         calendarSubscriptionUrl: 'https://operator.example/events.ics?token=token'
       }
-    })).toBe("Event created by Alice. Subscribe to Events's calendar by tapping this link: https://operator.example/events.ics?token=token");
+    })).toBe('Event created by Alice. Subscribe to Events by tapping this link: https://operator.example/events.ics?token=token');
     expect(createEventFlowDefinition({
       t: (key) => key,
       profiles: [profile],

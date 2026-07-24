@@ -70,7 +70,7 @@ const EVENTS_WEATHER_TEMPLATE_TOKENS = [
   { token: 'windDirection', label: 'Wind direction' },
   { token: 'weatherCode', label: 'Weather code' }
 ];
-const DEFAULT_EVENTS_CALENDAR_HINT_TEMPLATE = "Event created by {creatorDisplayName}. Subscribe to {calendarDisplayName}'s calendar by tapping this link: {calendarSubscriptionUrl}";
+const DEFAULT_EVENTS_CALENDAR_HINT_TEMPLATE = 'Event created by {creatorDisplayName}. Subscribe to {calendarDisplayName} by tapping this link: {calendarSubscriptionUrl}';
 const DEFAULT_EVENTS_WEATHER_TEMPLATE = 'Weather for {groupDisplayName} on {weatherDate}: {weatherSummary}';
 
 type EventQuestionType = 'text' | 'date' | 'time' | 'choice';
