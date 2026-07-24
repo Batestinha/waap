@@ -17,7 +17,7 @@ import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../.
 import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
 import { PluginRuntimeLoader } from '../../pluginRuntime/manager/pluginRuntimeLoader';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
-import { setOperatorConsoleBootServiceEnabled } from '../bootService';
+import { getOperatorConsoleBootServiceState, setOperatorConsoleBootServiceEnabled } from '../bootService';
 import { defaultPiwigoAnnouncementGroupWidForScope } from '../../../plugins/official/piwigo-gallery/announcementDefaults';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../../plugins/official/piwigo-gallery/manifest';
 import { OperatorConsoleOperationsService } from '../operationsService';
@@ -55,6 +55,7 @@ interface RuntimeControlContext {
 
 interface ControlCatalogServiceDeps {
   setBootServiceEnabled?: typeof setOperatorConsoleBootServiceEnabled | undefined;
+  getBootServiceState?: typeof getOperatorConsoleBootServiceState | undefined;
 }
 
 const PLATFORMS = [
@@ -75,6 +76,7 @@ export class ControlCatalogService {
   private readonly staticControls: ControlDescriptor[];
   private readonly actions: ActionDescriptor[];
   private readonly setBootServiceEnabled: typeof setOperatorConsoleBootServiceEnabled;
+  private readonly getBootServiceState: typeof getOperatorConsoleBootServiceState;
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -84,6 +86,7 @@ export class ControlCatalogService {
   ) {
     this.appConfig = appConfig;
     this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
+    this.getBootServiceState = deps.getBootServiceState ?? getOperatorConsoleBootServiceState;
     this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS].sort(byOrder);
     this.actions = [...builtinActions].sort(byOrder);
   }
@@ -284,10 +287,35 @@ export class ControlCatalogService {
   private async readBotSetting(descriptor: ControlDescriptor): Promise<ControlValueResponse> {
     const key = descriptor.storage.kind === 'bot-setting' ? descriptor.storage.key : descriptor.id;
     const row = await this.db.botSetting.findUnique({ where: { key } });
+    if (key === OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY) {
+      return this.readOperatorConsoleStartOnBoot(descriptor, row);
+    }
     return this.valueResponse(descriptor, row?.valueJson ?? descriptor.defaultValue, row ? 'db' : 'default', {
       dbOverride: row?.valueJson,
       lastChanged: row ? { updatedAt: row.updatedAt.toISOString() } : undefined
     });
+  }
+
+  private readOperatorConsoleStartOnBoot(
+    descriptor: ControlDescriptor,
+    row: { valueJson: unknown; updatedAt: Date } | null
+  ): ControlValueResponse {
+    const hostState = this.getBootServiceState({
+      repoRoot: this.config.repoRoot,
+      envFile: selectedBotEnvFile(process.env)
+    });
+    const response = this.valueResponse(descriptor, hostState.enabled, 'internal', {
+      dbOverride: row?.valueJson,
+      lastChanged: row ? { updatedAt: row.updatedAt.toISOString() } : undefined
+    });
+    return {
+      ...response,
+      validationWarnings: [
+        ...response.validationWarnings,
+        ...hostState.warnings,
+        ...operatorConsoleStartOnBootDriftWarnings(descriptor, row?.valueJson, hostState.enabled)
+      ]
+    };
   }
 
   private async readPluginScopeConfig(descriptor: ControlDescriptor, context: ControlReadContext): Promise<ControlValueResponse> {
@@ -845,6 +873,20 @@ function operatorConsoleStartOnBootValue(descriptor: ControlDescriptor, value: u
     throw httpError(400, 'Operator console start-on-boot must be a boolean value.');
   }
   return effective;
+}
+
+function operatorConsoleStartOnBootDriftWarnings(
+  descriptor: ControlDescriptor,
+  dbValue: unknown,
+  hostEnabled: boolean
+): string[] {
+  const configured = typeof dbValue === 'boolean'
+    ? dbValue
+    : typeof descriptor.defaultValue === 'boolean' ? descriptor.defaultValue : undefined;
+  if (configured === undefined || configured === hostEnabled) {
+    return [];
+  }
+  return [`Stored/default boot setting is ${configured ? 'enabled' : 'disabled'} but the host systemd service is ${hostEnabled ? 'enabled' : 'disabled'}.`];
 }
 
 function commandMatchesDynamicOptionFilter(

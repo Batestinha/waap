@@ -11,6 +11,11 @@ export interface OperatorConsoleBootServiceResult {
   warnings: string[];
 }
 
+export interface OperatorConsoleBootServiceState extends OperatorConsoleBootServiceResult {
+  supported: boolean;
+  enabled: boolean;
+}
+
 interface CommandResult {
   status: number | null;
   stdout: string;
@@ -74,6 +79,49 @@ export function setOperatorConsoleBootServiceEnabled(input: {
   }
 
   return { ...descriptor, warnings: [] };
+}
+
+export function getOperatorConsoleBootServiceState(input: {
+  repoRoot: string;
+  envFile: string;
+  deps?: BootServiceDeps | undefined;
+}): OperatorConsoleBootServiceState {
+  const deps = input.deps ?? {};
+  const platform = deps.platform ?? process.platform;
+  const descriptor = resolveOperatorConsoleBootService({
+    repoRoot: input.repoRoot,
+    envFile: input.envFile,
+    deps
+  });
+
+  if (platform !== 'linux') {
+    return {
+      ...descriptor,
+      supported: false,
+      enabled: false,
+      warnings: ['Starting the operator console on machine boot is supported on Linux systemd hosts.']
+    };
+  }
+
+  const commandExists = deps.commandExists ?? defaultCommandExists;
+  if (!commandExists('systemctl')) {
+    return {
+      ...descriptor,
+      supported: false,
+      enabled: false,
+      warnings: ['systemctl is required to start the operator console on machine boot.']
+    };
+  }
+
+  const result = runSystemctl(['--user', 'is-enabled', descriptor.serviceName], deps, { allowFailure: true });
+  const detail = commandDetail(result);
+  const enabled = result.status === 0;
+  return {
+    ...descriptor,
+    supported: true,
+    enabled,
+    warnings: enabled || isExpectedDisabledState(detail) ? [] : [`systemctl is-enabled reported: ${detail}`]
+  };
 }
 
 export function resolveOperatorConsoleBootService(input: {
@@ -177,6 +225,10 @@ function enableLingerBestEffort(deps: BootServiceDeps): string[] {
 
 function commandDetail(result: CommandResult): string {
   return result.stderr.trim() || result.stdout.trim() || result.error?.message || `exit ${result.status ?? 'unknown'}`;
+}
+
+function isExpectedDisabledState(detail: string): boolean {
+  return /^(disabled|not-found)\b/i.test(detail.trim());
 }
 
 function defaultRunCommand(command: string, args: string[]): CommandResult {

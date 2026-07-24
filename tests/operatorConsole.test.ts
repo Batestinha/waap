@@ -9,7 +9,7 @@ import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/m
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 import { OperatorConsoleOperationsService, runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/operationsService';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
-import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
+import { getOperatorConsoleBootServiceState, setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
 import { buildOperatorConsoleOverview } from '../src/platform/operatorConsole/overviewService';
@@ -896,12 +896,23 @@ describe('operator console', () => {
         })
       }
     };
-    const setBootServiceEnabled = vi.fn(() => ({
+    let hostEnabled = false;
+    const setBootServiceEnabled = vi.fn((input: { repoRoot: string; envFile: string; enabled: boolean }) => {
+      hostEnabled = input.enabled;
+      return {
+        serviceName: 'wa-bot-operator-console-default.service',
+        unitPath: path.join(repoRoot, 'user.service'),
+        warnings: []
+      };
+    });
+    const getBootServiceState = vi.fn(() => ({
       serviceName: 'wa-bot-operator-console-default.service',
       unitPath: path.join(repoRoot, 'user.service'),
+      supported: true,
+      enabled: hostEnabled,
       warnings: []
     }));
-    const service = new ControlCatalogService(config, db as never, undefined, { setBootServiceEnabled });
+    const service = new ControlCatalogService(config, db as never, undefined, { setBootServiceEnabled, getBootServiceState });
 
     const disabled = await service.patchControl('botSetting.operatorConsole.startOnBoot', { value: false });
     const enabled = await service.patchControl('botSetting.operatorConsole.startOnBoot', { value: true });
@@ -920,6 +931,44 @@ describe('operator console', () => {
       enabled: true
     });
     expect(rows.get('operatorConsole.startOnBoot')?.valueJson).toBe(true);
+  });
+
+  it('reads operator-console start-on-boot from the host systemd service instead of the optimistic default', async () => {
+    const repoRoot = makeTempDir();
+    vi.stubEnv('BOT_ENV_FILE', '.env');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const db = {
+      pluginInstallation: {
+        findMany: vi.fn(async () => [])
+      },
+      botSetting: {
+        findUnique: vi.fn(async () => null)
+      }
+    };
+    const getBootServiceState = vi.fn(() => ({
+      serviceName: 'wa-bot-operator-console-default.service',
+      unitPath: path.join(repoRoot, 'user.service'),
+      supported: true,
+      enabled: false,
+      warnings: []
+    }));
+    const service = new ControlCatalogService(config, db as never, undefined, { getBootServiceState });
+
+    const control = await service.controlValue('botSetting.operatorConsole.startOnBoot');
+
+    expect(control.effectiveValue).toBe(false);
+    expect(control.defaultValue).toBe(true);
+    expect(control.source).toBe('internal');
+    expect(control.validationWarnings).toEqual(expect.arrayContaining([
+      'Stored/default boot setting is enabled but the host systemd service is disabled.'
+    ]));
+    expect(getBootServiceState).toHaveBeenCalledWith({
+      repoRoot,
+      envFile: '.env'
+    });
   });
 
   it('populates newcomer guide command dynamic options from command inventory', async () => {
@@ -1848,6 +1897,45 @@ describe('operator console', () => {
       { command: 'systemctl', args: ['--user', 'enable', result.serviceName] },
       { command: 'loginctl', args: ['show-user', 'sidecar', '--property=Linger', '--value'] }
     ]);
+  });
+
+  it('reads operator console boot start from systemd user enablement state', () => {
+    const repoRoot = makeTempDir();
+    const homeDir = makeTempDir();
+
+    const enabled = getOperatorConsoleBootServiceState({
+      repoRoot,
+      envFile: '.env',
+      deps: {
+        platform: 'linux',
+        homeDir,
+        commandExists: (command) => command === 'systemctl',
+        runCommand: () => ({ status: 0, stdout: 'enabled\n', stderr: '' })
+      }
+    });
+    const disabled = getOperatorConsoleBootServiceState({
+      repoRoot,
+      envFile: '.env',
+      deps: {
+        platform: 'linux',
+        homeDir,
+        commandExists: (command) => command === 'systemctl',
+        runCommand: () => ({ status: 1, stdout: 'disabled\n', stderr: '' })
+      }
+    });
+
+    expect(enabled).toMatchObject({
+      serviceName: 'wa-bot-operator-console-default.service',
+      supported: true,
+      enabled: true,
+      warnings: []
+    });
+    expect(disabled).toMatchObject({
+      serviceName: 'wa-bot-operator-console-default.service',
+      supported: true,
+      enabled: false,
+      warnings: []
+    });
   });
 
   it('reports missing migration tables without calling table-specific models', async () => {
