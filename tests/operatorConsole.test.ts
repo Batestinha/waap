@@ -1118,6 +1118,8 @@ describe('operator console', () => {
       },
       weather: {
         enabled: false,
+        sendOnPollClose: true,
+        sendDaily: false,
         sendAtLocalTime: '07:00',
         locationSource: 'weather-scope',
         location: {

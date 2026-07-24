@@ -142,6 +142,8 @@ interface EventsProfileDraft {
   };
   weather: {
     enabled: boolean;
+    sendOnPollClose: boolean;
+    sendDaily: boolean;
     sendAtLocalTime: string;
     locationSource: 'weather-scope' | 'profile-override';
     location: {
@@ -579,6 +581,7 @@ function NlAssistantAccessPanel(props: {
             const changed = pendingChanges.grants.length > 0 || pendingChanges.clears.length > 0;
             return (
               <>
+                {/* StringListInput exception: account access selection uses a synthetic all-accounts option with custom option rendering. */}
                 <Select
                   mode="multiple"
                   allowClear
@@ -2131,7 +2134,7 @@ function OfficialEventsProfileBuilder(props: {
 
             <BuilderSection
               title="Weather"
-              description="Queues an event-day forecast message into the event subgroup when official.weather is installed and enabled for the scope."
+              description="Sends event-day forecast messages into the event subgroup when official.weather is installed and enabled for the scope."
             >
               <Space direction="vertical" size="middle" className="full-width">
                 <Space wrap>
@@ -2141,10 +2144,25 @@ function OfficialEventsProfileBuilder(props: {
                   >
                     Send event-day forecast
                   </Checkbox>
+                  <Checkbox
+                    disabled={!draft.weather.enabled}
+                    checked={draft.weather.sendOnPollClose}
+                    onChange={(event) => updateWeather({ sendOnPollClose: event.target.checked })}
+                  >
+                    Send when poll closes
+                  </Checkbox>
+                  <Checkbox
+                    disabled={!draft.weather.enabled}
+                    checked={draft.weather.sendDaily}
+                    onChange={(event) => updateWeather({ sendDaily: event.target.checked })}
+                  >
+                    Also send every day at
+                  </Checkbox>
                   <label className="events-field">
-                    <span>Send time</span>
+                    <span>Daily send time</span>
                     <Input
                       type="time"
+                      disabled={!draft.weather.enabled || !draft.weather.sendDaily}
                       value={draft.weather.sendAtLocalTime}
                       onChange={(event) => updateWeather({ sendAtLocalTime: event.target.value })}
                     />
@@ -3099,6 +3117,8 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     },
     weather: {
       enabled: weather.enabled === true,
+      sendOnPollClose: weather.sendOnPollClose !== false,
+      sendDaily: weather.sendDaily === true,
       sendAtLocalTime: stringValue(weather.sendAtLocalTime, fallback.weather.sendAtLocalTime),
       locationSource: weather.locationSource === 'profile-override' ? 'profile-override' : 'weather-scope',
       location: {
@@ -3206,6 +3226,8 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     },
     weather: {
       enabled: draft.weather.enabled,
+      sendOnPollClose: draft.weather.sendOnPollClose,
+      sendDaily: draft.weather.sendDaily,
       sendAtLocalTime: draft.weather.sendAtLocalTime.trim(),
       locationSource: draft.weather.locationSource,
       location: {
@@ -3272,6 +3294,8 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   };
   record.weather = {
     enabled: draft.weather.enabled,
+    sendOnPollClose: draft.weather.sendOnPollClose,
+    sendDaily: draft.weather.sendDaily,
     sendAtLocalTime: draft.weather.sendAtLocalTime.trim(),
     locationSource: draft.weather.locationSource,
     location: weatherLocation,
@@ -3333,6 +3357,8 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     },
     weather: {
       enabled: false,
+      sendOnPollClose: true,
+      sendDaily: false,
       sendAtLocalTime: '07:00',
       locationSource: 'weather-scope',
       location: {
@@ -3979,7 +4005,10 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     throw new Error('Calendar location question must reference an existing question.');
   }
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.weather.sendAtLocalTime)) {
-    throw new Error('Weather send time must use HH:mm in 24-hour time.');
+    throw new Error('Weather daily send time must use HH:mm in 24-hour time.');
+  }
+  if (draft.weather.enabled && !draft.weather.sendOnPollClose && !draft.weather.sendDaily) {
+    throw new Error('Weather requires at least one send trigger.');
   }
   if (!draft.weather.template.trim()) {
     throw new Error('Weather forecast template is required.');

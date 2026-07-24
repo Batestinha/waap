@@ -27,6 +27,7 @@ import { parseEventDateTime } from '../../../../src/plugins/official/community-e
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { renderIcs } from '../../../../src/plugins/official/community-events/ics';
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
+import { EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND } from '../../../../src/plugins/official/community-events/weather';
 import {
   eventsDatabase,
   getEvent,
@@ -145,6 +146,8 @@ describe('official.community-events', () => {
         ...baseProfile,
         weather: {
           enabled: true,
+          sendOnPollClose: false,
+          sendDaily: true,
           sendAtLocalTime: '07:15',
           locationSource: 'profile-override',
           location: {
@@ -166,9 +169,31 @@ describe('official.community-events', () => {
 
     expect(configured.eventProfiles[0]?.weather).toMatchObject({
       enabled: true,
+      sendOnPollClose: false,
+      sendDaily: true,
       sendAtLocalTime: '07:15',
       locationSource: 'profile-override'
     });
+    expect(parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        weather: { enabled: true }
+      }]
+    }).eventProfiles[0]?.weather).toMatchObject({
+      enabled: true,
+      sendOnPollClose: true,
+      sendDaily: false
+    });
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        weather: {
+          enabled: true,
+          sendOnPollClose: false,
+          sendDaily: false
+        }
+      }]
+    })).toThrow(/at least one send trigger/);
     expect(() => parseEventsConfig({
       eventProfiles: [{
         ...baseProfile,
@@ -1409,6 +1434,12 @@ describe('official.community-events', () => {
         };
         const hooks = createEventsHooks(context, { recoverJobs: false });
 
+        const pollClosePayload = {
+          eventId,
+          deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          scheduleKind: 'poll-close' as const,
+          scheduledAt: '2026-07-11T00:30:00.000Z'
+        };
         const actions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
           scopeId: 'scope-1',
@@ -1416,7 +1447,7 @@ describe('official.community-events', () => {
           groupWid: 'source@g.us',
           receivedAt: new Date(),
           jobName: EVENTS_JOBS.weatherForecast,
-          payload: { eventId },
+          payload: pollClosePayload,
           runAt: new Date()
         });
         const duplicateActions = await hooks.onPluginJob?.({
@@ -1426,7 +1457,7 @@ describe('official.community-events', () => {
           groupWid: 'source@g.us',
           receivedAt: new Date(),
           jobName: EVENTS_JOBS.weatherForecast,
-          payload: { eventId },
+          payload: pollClosePayload,
           runAt: new Date()
         });
 
@@ -1441,7 +1472,7 @@ describe('official.community-events', () => {
           chatId: 'event-group@g.us',
           text: expect.stringContaining(`Forecast ${localDate} Lisbon`)
         }));
-        expect(getEventWeatherDelivery(db, eventId, 'forecast')).toMatchObject({
+        expect(getEventWeatherDelivery(db, eventId, EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND)).toMatchObject({
           status: 'queued'
         });
         expect(duplicateActions).not.toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
@@ -1449,6 +1480,135 @@ describe('official.community-events', () => {
         registry.closeAll();
       }
     } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('schedules optional daily weather forecasts after the poll-close forecast', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-10T09:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-weather-daily';
+        insertEvent(db, eventFixture({
+          id: eventId,
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          startsAt: '2026-07-11T08:30:00.000Z',
+          startsAtUtc: '2026-07-11T08:30:00.000Z',
+          localDate: '2026-07-11',
+          localTime: '09:30',
+          closeAt: '2026-07-10T08:30:00.000Z',
+          cleanupAt: '2026-07-13T08:30:00.000Z',
+          closedAt: '2026-07-10T08:30:00.000Z',
+          updatedAt: '2026-07-10T08:30:00.000Z'
+        }));
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const profile = baseConfig.eventProfiles[0]!;
+        const config = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...profile,
+            weather: {
+              ...profile.weather,
+              enabled: true,
+              sendDaily: true,
+              sendAtLocalTime: '12:00',
+              template: 'Forecast {weatherDate} {weatherLocation}: {weatherSummary}'
+            }
+          }]
+        });
+        const forecast: WeatherForecastOutput = {
+          provider: 'open-meteo',
+          fetchedAt: new Date().toISOString(),
+          location: { label: 'Lisbon', latitude: 38.7223, longitude: -9.1393, timezone: 'Europe/Lisbon' },
+          units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
+          days: [{
+            date: '2026-07-11',
+            temperatureMax: { value: 28, unit: '°C' }
+          }]
+        };
+        const weatherServiceCall = vi.fn(async (_request: PluginServiceCallInput) => forecast);
+        const i18n = new I18nService();
+        i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          services: {
+            call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+              weatherServiceCall(request) as Promise<Output>
+          },
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n,
+          configFor: vi.fn().mockResolvedValue(config),
+          enabledFor: vi.fn().mockResolvedValue(true)
+        };
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+
+        const actions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.weatherForecast,
+          payload: {
+            eventId,
+            deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+            scheduleKind: 'poll-close',
+            scheduledAt: '2026-07-10T08:30:00.000Z'
+          },
+          runAt: new Date()
+        });
+
+        expect(weatherServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          input: expect.objectContaining({ days: 2 })
+        }));
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'message.sendText',
+          chatId: 'event-group@g.us'
+        }));
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.weatherForecast,
+          runAt: new Date('2026-07-10T11:00:00.000Z'),
+          payload: expect.objectContaining({
+            eventId,
+            deliveryKind: 'forecast.daily.2026-07-10',
+            scheduleKind: 'daily',
+            scheduledAt: '2026-07-10T11:00:00.000Z'
+          })
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
