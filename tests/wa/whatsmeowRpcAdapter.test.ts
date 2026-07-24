@@ -472,6 +472,47 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('passes archived oldest message seed to the daemon sync endpoint', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      requested: true,
+      started: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.prepareChatHistoryForArchive('53901889921234@lid', {
+      syncWaitMs: 0,
+      syncMessageCount: 25,
+      oldestMessage: {
+        chatId: '53901889921234@lid',
+        messageId: 'false_53901889921234@lid_stanza-1',
+        fromMe: false,
+        timestamp: new Date('2026-06-10T09:00:00.000Z'),
+        senderWid: '53901889921234@lid'
+      }
+    })).resolves.toEqual({
+      chatId: '53901889921234@lid',
+      historySync: {
+        requested: true,
+        started: true
+      }
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/chats/history-sync', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: '53901889921234@lid',
+        count: 25,
+        oldestMessage: {
+          chatId: '53901889921234@lid',
+          messageId: 'false_53901889921234@lid_stanza-1',
+          fromMe: false,
+          timestamp: '2026-06-10T09:00:00.000Z',
+          senderWid: '53901889921234@lid'
+        }
+      })
+    }));
+  });
+
   it('emits normalized daemon message events to handlers', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

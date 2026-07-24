@@ -478,6 +478,13 @@ func (s *Server) handleSyncChatHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !ok && request.OldestMessage != nil {
+		lastKnown, ok, err = historySyncSeedMessageInfo(request.ChatID, request.OldestMessage)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if !ok {
 		writeJSON(w, http.StatusOK, rpc.SyncChatHistoryResponse{Requested: false, Started: false})
 		return
@@ -1788,6 +1795,63 @@ func (s *Server) oldestMessageInfo(chatID string) (types.MessageInfo, bool, erro
 		}
 	}
 	return oldest, true, nil
+}
+
+func historySyncSeedMessageInfo(chatID string, seed *rpc.ChatHistorySyncMessage) (types.MessageInfo, bool, error) {
+	if seed == nil {
+		return types.MessageInfo{}, false, nil
+	}
+	messageID := strings.TrimSpace(seed.MessageID)
+	if messageID == "" {
+		return types.MessageInfo{}, false, errors.New("oldestMessage.messageId is required")
+	}
+	chat, err := parseJID(firstNonEmpty(seed.ChatID, chatID))
+	if err != nil {
+		return types.MessageInfo{}, false, err
+	}
+	fromMe := seed.FromMe
+	senderWid := strings.TrimSpace(seed.SenderWid)
+	if strings.HasPrefix(messageID, "true_") || strings.HasPrefix(messageID, "false_") {
+		parsed, err := parseSerializedMessageID(messageID)
+		if err != nil {
+			return types.MessageInfo{}, false, err
+		}
+		messageID = parsed.stanzaID
+		fromMe = parsed.fromMe
+		if strings.TrimSpace(seed.ChatID) == "" {
+			chat = parsed.chat
+		}
+		if senderWid == "" && !parsed.sender.IsEmpty() {
+			senderWid = parsed.sender.String()
+		}
+	}
+	timestampRaw := strings.TrimSpace(seed.Timestamp)
+	if timestampRaw == "" {
+		return types.MessageInfo{}, false, errors.New("oldestMessage.timestamp is required")
+	}
+	timestamp, err := time.Parse(time.RFC3339Nano, timestampRaw)
+	if err != nil {
+		return types.MessageInfo{}, false, fmt.Errorf("invalid oldestMessage.timestamp %q: %w", seed.Timestamp, err)
+	}
+	sender := types.EmptyJID
+	if senderWid != "" {
+		sender, err = parseJID(senderWid)
+		if err != nil {
+			return types.MessageInfo{}, false, err
+		}
+	} else if !fromMe && chat.Server != types.GroupServer {
+		sender = chat
+	}
+	return types.MessageInfo{
+		MessageSource: types.MessageSource{
+			Chat:     chat,
+			Sender:   sender,
+			IsFromMe: fromMe,
+			IsGroup:  chat.Server == types.GroupServer,
+		},
+		ID:        types.MessageID(messageID),
+		Timestamp: timestamp.UTC(),
+	}, true, nil
 }
 
 func (s *Server) normalizeMessage(event *events.Message, history bool) rpc.NormalizedMessage {

@@ -298,8 +298,17 @@ type ChatMessagesResponse struct {
 }
 
 type SyncChatHistoryRequest struct {
-	ChatID string `json:"chatId"`
-	Count  int    `json:"count,omitempty"`
+	ChatID        string                  `json:"chatId"`
+	Count         int                     `json:"count,omitempty"`
+	OldestMessage *ChatHistorySyncMessage `json:"oldestMessage,omitempty"`
+}
+
+type ChatHistorySyncMessage struct {
+	ChatID    string `json:"chatId,omitempty"`
+	MessageID string `json:"messageId"`
+	FromMe    bool   `json:"fromMe"`
+	Timestamp string `json:"timestamp"`
+	SenderWid string `json:"senderWid,omitempty"`
 }
 
 type SyncChatHistoryResponse struct {

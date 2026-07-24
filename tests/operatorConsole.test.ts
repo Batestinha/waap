@@ -2960,18 +2960,20 @@ describe('operator console', () => {
     expect(css).toContain('width: min(420px, calc(100vw - 64px));');
     expect(app).toContain('Ensure archive policy');
     expect(app).toContain('Fetch history');
-    expect(app).toContain('Fetch all known');
-    expect(app).toContain('onReplayAllKnown');
+    expect(app).toContain('Fetch private messages');
+    expect(app).toContain('onReplayKnownPrivate');
     expect(app).toContain('await runHistoryReplay(');
-    expect(app).toContain('Scoped conversations');
-    expect(app).toContain('Unscoped conversations');
+    expect(app).toContain('Scoped groups');
+    expect(app).toContain('Private messages');
+    expect(app).not.toContain('Unscoped conversations');
     expect(app).toContain('function ArchiveChatCard');
     expect(app).toContain('Groups & Communities');
     expect(app).toContain('draftFilters');
     expect(app).toContain('appliedFilters');
     expect(app).toContain('sameArchiveFilters');
     expect(app).toContain("actionId: 'chatArchive.replayNow'");
-    expect(app).toContain("mode: 'allKnownNonEmptyChats'");
+    expect(app).toContain("type HistoryReplayMode = 'allKnownNonEmptyChats' | 'knownPrivateChats'");
+    expect(app).toContain("'knownPrivateChats'");
     expect(app).toContain("builderEndpoint(props.control, 'replay')");
     expect(app).toContain('selectedHistoryChatIds');
     expect(app).toContain('archiveHistoryCandidates(archive.data?.historyCandidates');
@@ -3808,6 +3810,12 @@ describe('operator console', () => {
             _count: { _all: 1 },
             _min: { timestamp: new Date('2026-06-07T09:00:00.000Z') },
             _max: { timestamp: new Date('2026-06-08T09:00:00.000Z') }
+          },
+          {
+            chatId: 'unknown@c.us',
+            _count: { _all: 1 },
+            _min: { timestamp: new Date('2026-06-07T09:00:00.000Z') },
+            _max: { timestamp: new Date('2026-06-08T09:00:00.000Z') }
           }
         ])
       },
@@ -3872,8 +3880,10 @@ describe('operator console', () => {
       { chatId: 'unscoped@g.us', category: 'unscoped-managed', scoped: false, chatDisplayName: 'Unscoped Group', ledgerMessageCount: 5 },
       { chatId: 'archived-only@g.us', category: 'unmanaged-group', scoped: false, chatDisplayName: 'Archived Only', archivedMessageCount: 3 },
       { chatId: 'unmanaged@g.us', category: 'unmanaged-group', scoped: false, chatDisplayName: 'unmanaged@g.us', ledgerMessageCount: 2 },
-      { chatId: 'alice@c.us', category: 'private', scoped: false, chatDisplayName: 'Alice Example', ledgerMessageCount: 1 }
+      { chatId: 'alice@c.us', category: 'private', knownType: 'bot_contact', scoped: false, chatDisplayName: 'Alice Example', ledgerMessageCount: 1 }
     ]);
+    const rows = await operations.archiveHistoryCandidatesForRuntime({ runtimeBindingId: 'docker-local' });
+    expect(rows.map((row) => row.chatId)).not.toContain('unknown@c.us');
   });
 
   it('routes runtime actions to the selected account bridge', async () => {

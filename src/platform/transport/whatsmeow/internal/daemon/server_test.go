@@ -242,6 +242,36 @@ func TestQuotedMessageIDRecognizesBareLIDBotAlias(t *testing.T) {
 	}
 }
 
+func TestHistorySyncSeedMessageInfoExtractsSerializedMessageID(t *testing.T) {
+	got, ok, err := historySyncSeedMessageInfo("53901889921234@lid", &rpc.ChatHistorySyncMessage{
+		ChatID:    "53901889921234@lid",
+		MessageID: "false_53901889921234@lid_stanza-1",
+		FromMe:    false,
+		Timestamp: "2026-06-10T09:00:00.000Z",
+	})
+	if err != nil {
+		t.Fatalf("historySyncSeedMessageInfo() error = %v", err)
+	}
+	if !ok {
+		t.Fatalf("historySyncSeedMessageInfo() ok = false, want true")
+	}
+	if got.Chat.String() != "53901889921234@lid" {
+		t.Fatalf("Chat = %q, want 53901889921234@lid", got.Chat.String())
+	}
+	if got.ID != "stanza-1" {
+		t.Fatalf("ID = %q, want stanza-1", got.ID)
+	}
+	if got.IsFromMe {
+		t.Fatalf("IsFromMe = true, want false")
+	}
+	if got.Sender.String() != "53901889921234@lid" {
+		t.Fatalf("Sender = %q, want 53901889921234@lid", got.Sender.String())
+	}
+	if got.Timestamp.Format(time.RFC3339Nano) != "2026-06-10T09:00:00Z" {
+		t.Fatalf("Timestamp = %q, want 2026-06-10T09:00:00Z", got.Timestamp.Format(time.RFC3339Nano))
+	}
+}
+
 func TestPollOptionNamesMatchPollUpdateIDWithoutGroupParticipant(t *testing.T) {
 	server := NewServer(Config{})
 	options := []string{"1) Alpha", "2) Beta"}

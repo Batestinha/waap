@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import type { ChatContext, ChatHistoryPreparationResult, ChatHistorySyncResult, DownloadedMedia, JsonValue, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
+import type { ChatContext, ChatHistoryPreparationResult, ChatHistorySyncResult, ChatHistorySyncSeedMessage, DownloadedMedia, JsonValue, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
 import { isTransportUndecodedPlaceholder } from '../transport/messageSemantics';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
@@ -211,6 +211,8 @@ const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 100;
 const DEFAULT_REPLAY_LIMIT = 500;
 const MAX_REPLAY_LIMIT = 5_000;
+const HISTORY_SYNC_PAGE_SIZE = 50;
+const DEFAULT_REPLAY_SYNC_WAIT_MS = 3_000;
 const MAX_MESSAGE_LIST_LIMIT = 25_000;
 const MEDIA_BULKY_THRESHOLD_BYTES = 5 * 1024 * 1024;
 const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -298,11 +300,41 @@ export class ChatArchiveService {
     policy: ChatArchivePolicy = {},
     options: ChatArchiveReplayOptions = {}
   ): Promise<ChatArchiveReplayResult> {
-    const historyPreparation = await this.prepareChatHistoryBeforeReplay(transport, chatId, options);
-    const messages = await transport.getChatMessages(chatId, {
-      limit: normalizeReplayLimit(options.limit),
+    const replayLimit = normalizeReplayLimit(options.limit);
+    const fetchOptions = {
+      limit: replayLimit,
       ...(options.fromMe !== undefined ? { fromMe: options.fromMe } : {})
+    };
+    const oldestMessage = options.syncHistory === false
+      ? undefined
+      : await this.oldestArchivedMessageForHistorySync(chatId);
+    let historyPreparation = await this.prepareChatHistoryBeforeReplay(transport, chatId, {
+      ...options,
+      oldestMessage,
+      syncMessageCount: replayHistorySyncPageSize(replayLimit),
+      syncWaitMs: options.syncWaitMs ?? DEFAULT_REPLAY_SYNC_WAIT_MS
     });
+    let messages = await transport.getChatMessages(chatId, fetchOptions);
+    let progress = replayHistoryProgress(messages);
+    const syncRounds = options.syncHistory === false ? 1 : replayHistorySyncRoundLimit(replayLimit);
+    for (let round = 1; round < syncRounds; round += 1) {
+      if (messages.length >= replayLimit || historyPreparation.historySync?.started !== true) {
+        break;
+      }
+      historyPreparation = await this.prepareChatHistoryBeforeReplay(transport, chatId, {
+        ...options,
+        oldestMessage,
+        syncMessageCount: replayHistorySyncPageSize(replayLimit - messages.length),
+        syncWaitMs: options.syncWaitMs ?? DEFAULT_REPLAY_SYNC_WAIT_MS
+      });
+      const nextMessages = await transport.getChatMessages(chatId, fetchOptions);
+      const nextProgress = replayHistoryProgress(nextMessages);
+      messages = nextMessages;
+      if (!replayHistoryProgressed(progress, nextProgress)) {
+        break;
+      }
+      progress = nextProgress;
+    }
     let considered = 0;
     let archived = 0;
     const skippedReasons: Partial<Record<ChatArchiveSkipReason, number>> = {};
@@ -347,12 +379,59 @@ export class ChatArchiveService {
   private async prepareChatHistoryBeforeReplay(
     transport: TransportAdapter,
     chatId: string,
-    options: ChatArchiveReplayOptions
+    options: ChatArchiveReplayOptions & { syncMessageCount?: number | undefined; oldestMessage?: ChatHistorySyncSeedMessage | undefined }
   ): Promise<ChatHistoryPreparationResult> {
     return transport.prepareChatHistoryForArchive(chatId, {
       syncHistory: options.syncHistory,
-      syncWaitMs: options.syncWaitMs
+      syncWaitMs: options.syncWaitMs,
+      syncMessageCount: options.syncMessageCount,
+      ...(options.oldestMessage ? { oldestMessage: options.oldestMessage } : {})
     });
+  }
+
+  private async oldestArchivedMessageForHistorySync(chatId: string): Promise<ChatHistorySyncSeedMessage | undefined> {
+    const waMessage = (this.db as unknown as {
+      waMessage?: {
+        findFirst?: (args: {
+          where: { runtimeBindingId: string; chatId: string };
+          orderBy: { timestamp: 'asc' };
+          select: { chatId: true; waMsgId: true; authorWid: true; fromMe: true; timestamp: true };
+        }) => Promise<{
+          chatId: string;
+          waMsgId: string;
+          authorWid: string | null;
+          fromMe: boolean;
+          timestamp: Date;
+        } | null>;
+      };
+    }).waMessage;
+    if (typeof waMessage?.findFirst !== 'function') {
+      return undefined;
+    }
+    const row = await waMessage.findFirst({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId
+      },
+      orderBy: { timestamp: 'asc' },
+      select: {
+        chatId: true,
+        waMsgId: true,
+        authorWid: true,
+        fromMe: true,
+        timestamp: true
+      }
+    });
+    if (!row) {
+      return undefined;
+    }
+    return {
+      chatId: row.chatId,
+      messageId: row.waMsgId,
+      fromMe: row.fromMe,
+      timestamp: row.timestamp,
+      ...(row.authorWid ? { senderWid: row.authorWid } : {})
+    };
   }
 
   async archiveMessage(
@@ -1862,6 +1941,44 @@ function clampMessageListLimit(limit: number | undefined): number {
 
 function normalizeReplayLimit(limit: number | undefined): number {
   return clampPositiveInt(limit, DEFAULT_REPLAY_LIMIT, MAX_REPLAY_LIMIT);
+}
+
+function replayHistorySyncPageSize(remaining: number): number {
+  return Math.max(1, Math.min(HISTORY_SYNC_PAGE_SIZE, Math.floor(remaining)));
+}
+
+function replayHistorySyncRoundLimit(limit: number): number {
+  return Math.max(1, Math.min(MAX_REPLAY_LIMIT / HISTORY_SYNC_PAGE_SIZE, Math.ceil(limit / HISTORY_SYNC_PAGE_SIZE) + 1));
+}
+
+function replayHistoryProgress(messages: NormalizedMessage[]): { count: number; oldestMs?: number | undefined; oldestId?: string | undefined } {
+  let oldest: NormalizedMessage | undefined;
+  for (const message of messages) {
+    if (!oldest || message.timestamp.getTime() < oldest.timestamp.getTime()) {
+      oldest = message;
+    }
+  }
+  return {
+    count: messages.length,
+    ...(oldest ? { oldestMs: oldest.timestamp.getTime(), oldestId: oldest.id } : {})
+  };
+}
+
+function replayHistoryProgressed(
+  previous: ReturnType<typeof replayHistoryProgress>,
+  next: ReturnType<typeof replayHistoryProgress>
+): boolean {
+  if (next.count > previous.count) {
+    return true;
+  }
+  if (previous.oldestMs === undefined) {
+    return next.oldestMs !== undefined;
+  }
+  if (next.oldestMs === undefined) {
+    return false;
+  }
+  return next.oldestMs < previous.oldestMs ||
+    (next.oldestMs === previous.oldestMs && next.oldestId !== previous.oldestId);
 }
 
 function clampPositiveInt(value: number | undefined, fallback: number, max: number): number {

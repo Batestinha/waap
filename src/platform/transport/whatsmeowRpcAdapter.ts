@@ -17,6 +17,7 @@ import type {
   ChatMessageFetchOptions,
   ChatHistoryPreparationOptions,
   ChatHistoryPreparationResult,
+  ChatHistorySyncSeedMessage,
   CommunityLinkedGroup,
   CreateCommunityOptions,
   CreatedCommunity,
@@ -361,7 +362,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     let historySync: ChatHistoryPreparationResult['historySync'];
     if (options.syncHistory !== false) {
       try {
-        const response = await this.requestChatHistorySync(chatId);
+        const response = await this.requestChatHistorySync(chatId, options.syncMessageCount, options.oldestMessage);
         historySync = {
           requested: response.requested,
           started: response.started,
@@ -1079,11 +1080,35 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.request<Record<string, unknown>>('POST', path, body);
   }
 
-  private requestChatHistorySync(chatId: string): Promise<SyncChatHistoryResponse> {
-    return this.request<SyncChatHistoryResponse>('POST', '/v1/chats/history-sync', {
+  private requestChatHistorySync(
+    chatId: string,
+    count: number = 50,
+    oldestMessage?: ChatHistorySyncSeedMessage | undefined
+  ): Promise<SyncChatHistoryResponse> {
+    const body: {
+      chatId: string;
+      count: number;
+      oldestMessage?: {
+        chatId: string;
+        messageId: string;
+        fromMe: boolean;
+        timestamp: string;
+        senderWid?: string | undefined;
+      } | undefined;
+    } = {
       chatId,
-      count: 50
-    });
+      count: normalizeHistorySyncMessageCount(count)
+    };
+    if (oldestMessage) {
+      body.oldestMessage = {
+        chatId: oldestMessage.chatId,
+        messageId: oldestMessage.messageId,
+        fromMe: oldestMessage.fromMe,
+        timestamp: oldestMessage.timestamp.toISOString(),
+        ...(oldestMessage.senderWid ? { senderWid: oldestMessage.senderWid } : {})
+      };
+    }
+    return this.request<SyncChatHistoryResponse>('POST', '/v1/chats/history-sync', body);
   }
 }
 
@@ -1241,6 +1266,13 @@ function normalizeHistoryPreparationWaitMs(value: number | undefined): number {
     return 1500;
   }
   return Math.max(0, Math.floor(value));
+}
+
+function normalizeHistorySyncMessageCount(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 50;
+  }
+  return Math.max(1, Math.floor(value));
 }
 
 function rpcSendContext(options?: SendTextOptions | undefined): RpcSendContext {

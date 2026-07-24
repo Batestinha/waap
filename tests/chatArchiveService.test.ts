@@ -471,7 +471,8 @@ describe('ChatArchiveService', () => {
     });
     expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
       syncHistory: undefined,
-      syncWaitMs: undefined
+      syncWaitMs: 3000,
+      syncMessageCount: 25
     });
     expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
@@ -516,6 +517,68 @@ describe('ChatArchiveService', () => {
         displayName: 'Readable Contact'
       })
     }));
+  });
+
+  it('seeds WhatsApp history sync from the oldest archived message for the chat', async () => {
+    const tx = transactionHarness();
+    const oldestTimestamp = new Date('2026-06-10T09:00:00.000Z');
+    const waMessageFindFirst = vi.fn(async () => ({
+      chatId: '53901889921234@lid',
+      waMsgId: 'false_53901889921234@lid_stanza-1',
+      authorWid: '53901889921234@lid',
+      fromMe: false,
+      timestamp: oldestTimestamp
+    }));
+    const service = new ChatArchiveService({
+      waMessage: {
+        findFirst: waMessageFindFirst
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const prepareChatHistoryForArchive = vi.fn(async () => ({
+      chatId: '53901889921234@lid',
+      historySync: { requested: true, started: false }
+    }));
+    const getChatMessages = vi.fn(async () => []);
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      '53901889921234@lid',
+      { archivePrivateChats: true },
+      { limit: 25 }
+    )).resolves.toMatchObject({
+      chatId: '53901889921234@lid',
+      fetched: 0,
+      considered: 0,
+      archived: 0
+    });
+
+    expect(waMessageFindFirst).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: '53901889921234@lid'
+      },
+      orderBy: { timestamp: 'asc' },
+      select: {
+        chatId: true,
+        waMsgId: true,
+        authorWid: true,
+        fromMe: true,
+        timestamp: true
+      }
+    });
+    expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('53901889921234@lid', {
+      syncHistory: undefined,
+      syncWaitMs: 3000,
+      syncMessageCount: 25,
+      oldestMessage: {
+        chatId: '53901889921234@lid',
+        messageId: 'false_53901889921234@lid_stanza-1',
+        fromMe: false,
+        timestamp: oldestTimestamp,
+        senderWid: '53901889921234@lid'
+      }
+    });
   });
 
   it('archives unmanaged group chat history when manual replay allows all known chats', async () => {
@@ -604,12 +667,67 @@ describe('ChatArchiveService', () => {
       considered: 1,
       archived: 1
     });
-    expect(calls).toEqual(['prepare', 'fetch']);
+    expect(calls).toEqual(['prepare', 'fetch', 'prepare', 'fetch']);
     expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
       syncHistory: undefined,
-      syncWaitMs: 1
+      syncWaitMs: 1,
+      syncMessageCount: 25
     });
     expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
+  });
+
+  it('continues requesting older history pages until the replay limit is filled', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const prepareChatHistoryForArchive = vi.fn(async () => ({
+      chatId: 'group@g.us',
+      historySync: { requested: true, started: true }
+    }));
+    const getChatMessages = vi.fn(async () => {
+      const fetchCount = getChatMessages.mock.calls.length;
+      const messageCount = fetchCount === 1 ? 1 : fetchCount === 2 ? 51 : 60;
+      return Array.from({ length: messageCount }, (_unused, index) => message({
+        id: `history-msg-${index}`,
+        body: `history ${index}`,
+        timestamp: new Date(Date.UTC(2026, 5, 12, 9, 0, index))
+      }));
+    });
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      { limit: 60, syncWaitMs: 1 }
+    )).resolves.toMatchObject({
+      chatId: 'group@g.us',
+      fetched: 60,
+      considered: 60,
+      archived: 60,
+      skipped: 0
+    });
+    expect(prepareChatHistoryForArchive).toHaveBeenCalledTimes(3);
+    expect(prepareChatHistoryForArchive).toHaveBeenNthCalledWith(1, 'group@g.us', {
+      syncHistory: undefined,
+      syncWaitMs: 1,
+      syncMessageCount: 50
+    });
+    expect(prepareChatHistoryForArchive).toHaveBeenNthCalledWith(3, 'group@g.us', {
+      syncHistory: undefined,
+      syncWaitMs: 1,
+      syncMessageCount: 9
+    });
+    expect(getChatMessages).toHaveBeenCalledTimes(3);
   });
 
   it('still replays available fetched messages when WhatsApp preparation reports sync failure', async () => {

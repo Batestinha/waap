@@ -2,7 +2,7 @@ import type { GroupManager } from '../../platform/governance/groups/groupManager
 import { logger } from '../../platform/logging/logger';
 import type { TransportAdapter } from '../../platform/transport/transportTypes';
 
-export type ChatArchiveReplayMode = 'policy' | 'allKnownNonEmptyChats';
+export type ChatArchiveReplayMode = 'policy' | 'allKnownNonEmptyChats' | 'knownPrivateChats';
 
 export interface ChatArchiveReplayTarget {
   chatId: string;
@@ -49,6 +49,10 @@ export async function replayTargetChats(
       })),
       ...(hasPrivateKnownChats ? [] : knownContacts)
     ]);
+  }
+
+  if (mode === 'knownPrivateChats') {
+    return uniqueRuntimeChatTargets(await knownContactChatIds(transport));
   }
 
   const listed = await groups.listGroups('ENROLLED');

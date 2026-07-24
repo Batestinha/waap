@@ -149,12 +149,22 @@ export interface ChatHistoryBundleProcessResult extends ChatHistoryBundleInspect
 export interface ChatHistoryPreparationOptions {
   syncHistory?: boolean | undefined;
   syncWaitMs?: number | undefined;
+  syncMessageCount?: number | undefined;
+  oldestMessage?: ChatHistorySyncSeedMessage | undefined;
 }
 
 export interface ChatHistoryPreparationResult {
   chatId: string;
   historySync?: ChatHistorySyncResult | undefined;
   historyBundles?: ChatHistoryBundleProcessResult | undefined;
+}
+
+export interface ChatHistorySyncSeedMessage {
+  chatId: string;
+  messageId: string;
+  fromMe: boolean;
+  timestamp: Date;
+  senderWid?: string | undefined;
 }
 
 export interface SendPollConfig {

@@ -24,6 +24,7 @@ import {
 } from './archiveHierarchy';
 
 const DEFAULT_ARCHIVE_FILTERS: ArchiveFilters = { query: '', chatId: '', authorWid: '', since: '', until: '', limit: '50' };
+type HistoryReplayMode = 'allKnownNonEmptyChats' | 'knownPrivateChats';
 
 export function ArchivePage(props: RoutedPageProps): ReactElement {
   const [draftFilters, setDraftFilters] = useState<ArchiveFilters>(DEFAULT_ARCHIVE_FILTERS);
@@ -74,14 +75,20 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     setSelectedHistoryChatIds((current) => current.filter((chatId) => available.has(chatId)));
   }, [historyConversations]);
 
-  const runHistoryReplay = async (chatIds: string[], confirmContent: string, successMessage: string): Promise<void> => {
+  const runHistoryReplay = async (
+    chatIds: string[],
+    confirmTitle: string,
+    confirmContent: string,
+    successMessage: string,
+    mode: HistoryReplayMode = 'allKnownNonEmptyChats'
+  ): Promise<void> => {
     setHistoryReplayRunning(true);
     try {
       await archiveActions.runAction<ArchiveReplayResult>({
         actionId: 'chatArchive.replayNow',
-        body: replayRequestBody(chatIds, historyReplayOptions),
+        body: replayRequestBody(chatIds, historyReplayOptions, mode),
         confirm: true,
-        confirmTitle: 'Fetch history',
+        confirmTitle,
         confirmContent,
         successMessage
       });
@@ -95,15 +102,21 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     }
     await runHistoryReplay(
       selectedHistoryChatIds,
+      'Fetch selected history',
       `Fetch existing WhatsApp messages for ${selectedHistoryChatIds.length} selected conversation${selectedHistoryChatIds.length === 1 ? '' : 's'}?`,
       'History fetch completed.'
     );
   };
-  const replayAllKnownHistory = async (): Promise<void> => {
+  const replayKnownPrivateHistory = async (chatIds: string[]): Promise<void> => {
+    if (!chatIds.length) {
+      return;
+    }
     await runHistoryReplay(
-      [],
-      'Discover WhatsApp groups for this bot and fetch existing messages for every known group conversation?',
-      'All known history fetch completed.'
+      chatIds,
+      'Fetch private messages',
+      `Fetch existing WhatsApp messages for ${chatIds.length} known private conversation${chatIds.length === 1 ? '' : 's'} with this bot?`,
+      'Private message fetch completed.',
+      'knownPrivateChats'
     );
   };
 
@@ -141,7 +154,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                         onOptionsChange={setHistoryReplayOptions}
                         onReloadGroups={groupTree.reload}
                         onReplay={() => void replaySelectedHistory()}
-                        onReplayAllKnown={() => void replayAllKnownHistory()}
+                        onReplayKnownPrivate={(chatIds) => void replayKnownPrivateHistory(chatIds)}
                       />
                       <ArchiveSearchCard chatOptions={chatOptions} filters={draftFilters} setFilters={setDraftFilters} onSearch={() => applyFilters()} onClear={clearFilters} />
                       <Card title="Archived Chats">
@@ -219,11 +232,14 @@ function ArchiveHistoryBackfillCard(props: {
   onOptionsChange: (options: HistoryReplayOptions) => void;
   onReloadGroups: () => void;
   onReplay: () => void;
-  onReplayAllKnown: () => void;
+  onReplayKnownPrivate: (chatIds: string[]) => void;
 }): ReactElement {
   const allChatIds = props.groups.map((group) => group.chatId);
-  const scopedGroups = props.groups.filter((group) => group.scoped);
-  const unscopedGroups = props.groups.filter((group) => !group.scoped);
+  const privateChats = props.groups.filter(isPrivateHistoryCandidate);
+  const groupChats = props.groups.filter((group) => !isPrivateHistoryCandidate(group));
+  const scopedGroups = groupChats.filter((group) => group.scoped);
+  const unscopedManagedGroups = groupChats.filter((group) => !group.scoped && group.category === 'unscoped-managed');
+  const unmanagedGroups = groupChats.filter((group) => !group.scoped && group.category !== 'unscoped-managed');
   const updateOptions = (patch: Partial<HistoryReplayOptions>) => props.onOptionsChange({ ...props.options, ...patch });
   const updateSectionSelection = (sectionChatIds: string[], nextSelectedChatIds: string[]) => {
     const sectionChatIdSet = new Set(sectionChatIds);
@@ -274,16 +290,36 @@ function ArchiveHistoryBackfillCard(props: {
           />
         </Space>
         <ArchiveHistorySelectionSection
-          title="Scoped conversations"
+          title="Scoped groups"
           groups={scopedGroups}
+          placeholder="Select groups"
           selectedChatIds={props.selectedChatIds}
           onSelectionChange={(chatIds) => updateSectionSelection(scopedGroups.map((group) => group.chatId), chatIds)}
         />
+        {unscopedManagedGroups.length > 0 ? (
+          <ArchiveHistorySelectionSection
+            title="Unscoped managed groups"
+            groups={unscopedManagedGroups}
+            placeholder="Select groups"
+            selectedChatIds={props.selectedChatIds}
+            onSelectionChange={(chatIds) => updateSectionSelection(unscopedManagedGroups.map((group) => group.chatId), chatIds)}
+          />
+        ) : null}
+        {unmanagedGroups.length > 0 ? (
+          <ArchiveHistorySelectionSection
+            title="Unmanaged group chats"
+            groups={unmanagedGroups}
+            placeholder="Select groups"
+            selectedChatIds={props.selectedChatIds}
+            onSelectionChange={(chatIds) => updateSectionSelection(unmanagedGroups.map((group) => group.chatId), chatIds)}
+          />
+        ) : null}
         <ArchiveHistorySelectionSection
-          title="Unscoped conversations"
-          groups={unscopedGroups}
+          title="Private messages"
+          groups={privateChats}
+          placeholder="Select private messages"
           selectedChatIds={props.selectedChatIds}
-          onSelectionChange={(chatIds) => updateSectionSelection(unscopedGroups.map((group) => group.chatId), chatIds)}
+          onSelectionChange={(chatIds) => updateSectionSelection(privateChats.map((group) => group.chatId), chatIds)}
         />
         <Space wrap className="operator-toolbar">
           <Button
@@ -298,9 +334,10 @@ function ArchiveHistoryBackfillCard(props: {
           <Button
             icon={<History size={15} />}
             loading={props.running}
-            onClick={props.onReplayAllKnown}
+            disabled={!privateChats.length}
+            onClick={() => props.onReplayKnownPrivate(privateChats.map((chat) => chat.chatId))}
           >
-            Fetch all known
+            Fetch private messages
           </Button>
         </Space>
 
@@ -319,6 +356,7 @@ function ArchiveHistoryBackfillCard(props: {
 function ArchiveHistorySelectionSection(props: {
   title: string;
   groups: ManagedArchiveGroup[];
+  placeholder: string;
   selectedChatIds: string[];
   onSelectionChange: (chatIds: string[]) => void;
 }): ReactElement {
@@ -353,7 +391,7 @@ function ArchiveHistorySelectionSection(props: {
           allowClear
           className="archive-history-backfill-select"
           disabled={!options.length}
-          placeholder="Select conversations"
+          placeholder={props.placeholder}
           value={selected}
           options={options}
           optionFilterProp="searchText"
@@ -364,6 +402,10 @@ function ArchiveHistorySelectionSection(props: {
       </Space>
     </section>
   );
+}
+
+function isPrivateHistoryCandidate(group: ManagedArchiveGroup): boolean {
+  return group.category === 'private' || group.kind === 'Private chat';
 }
 
 function ArchiveReplaySummary(props: { result: unknown }): ReactElement | null {
@@ -444,9 +486,9 @@ interface ArchiveReplayResult {
   };
 }
 
-function replayRequestBody(chatIds: string[], options: HistoryReplayOptions): Record<string, unknown> {
+function replayRequestBody(chatIds: string[], options: HistoryReplayOptions, mode: HistoryReplayMode): Record<string, unknown> {
   return {
-    mode: 'allKnownNonEmptyChats',
+    mode,
     limit: options.limit,
     ...(chatIds.length > 0 ? { chatIds } : {}),
     ...(options.since ? { since: options.since } : {}),

@@ -2151,7 +2151,7 @@ const runtimeActionSchemas = {
   chatArchiveReplay: z.object({
     chatId: runtimeArchiveChatIdSchema.optional(),
     chatIds: z.array(runtimeArchiveChatIdSchema).optional(),
-    mode: z.enum(['policy', 'allKnownNonEmptyChats']).optional(),
+    mode: z.enum(['policy', 'allKnownNonEmptyChats', 'knownPrivateChats']).optional(),
     limit: z.number().int().positive().max(5_000).optional(),
     since: z.string().trim().datetime().optional(),
     until: z.string().trim().datetime().optional(),
@@ -2490,7 +2490,8 @@ function createRuntimeAdminActions(input: {
           const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
           const replayTargets = await replayTargetChats(input.groups, input.transport, parsed.mode, parsed.chatId, parsed.chatIds);
           const policy = await input.runtimeConfig.chatArchivePolicy(input.config);
-          const replayPolicy = parsed.mode === 'allKnownNonEmptyChats'
+          const permissiveReplay = parsed.mode === 'allKnownNonEmptyChats' || parsed.mode === 'knownPrivateChats';
+          const replayPolicy = permissiveReplay
             ? { ...policy, archiveAllManagedGroups: true }
             : policy;
           const options = {
@@ -2498,7 +2499,7 @@ function createRuntimeAdminActions(input: {
             ...(parsed.since ? { since: new Date(parsed.since) } : {}),
             ...(parsed.until ? { until: new Date(parsed.until) } : {}),
             ...(parsed.fromMe !== undefined ? { fromMe: parsed.fromMe } : {}),
-            ...(parsed.mode === 'allKnownNonEmptyChats' ? { allowUnmanagedGroupChats: true } : {})
+            ...(permissiveReplay ? { allowUnmanagedGroupChats: true } : {})
           };
           const results: ChatArchiveReplayResult[] = [];
           for (const target of replayTargets) {

@@ -118,6 +118,36 @@ describe('chat archive replay targets', () => {
     ]);
   });
 
+  it('uses contact-backed private aliases for private-only replay', async () => {
+    const groups = {
+      discover: vi.fn(),
+      listGroups: vi.fn()
+    };
+    const transport = {
+      getKnownChats: vi.fn(async () => [
+        { chatId: 'unknown@s.whatsapp.net', context: 'private' },
+        { chatId: 'group@g.us', context: 'group' }
+      ]),
+      getKnownContacts: vi.fn(async () => [
+        { wid: 'alice@s.whatsapp.net', displayName: 'Alice' },
+        { wid: 'group@g.us', displayName: 'Group' }
+      ])
+    };
+
+    await expect(replayTargetChats(
+      groups as never,
+      transport as never,
+      'knownPrivateChats'
+    )).resolves.toEqual([
+      { chatId: 'alice@s.whatsapp.net', displayName: 'Alice' },
+      { chatId: 'alice@c.us', displayName: 'Alice' }
+    ]);
+    expect(groups.discover).not.toHaveBeenCalled();
+    expect(groups.listGroups).not.toHaveBeenCalled();
+    expect(transport.getKnownChats).not.toHaveBeenCalled();
+    expect(transport.getKnownContacts).toHaveBeenCalled();
+  });
+
   it('continues broad replay with discovered groups when known chat discovery fails', async () => {
     const groups = {
       discover: vi.fn(async () => [{ chatId: 'group-a@g.us' }]),

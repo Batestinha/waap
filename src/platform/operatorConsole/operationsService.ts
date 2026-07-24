@@ -9,6 +9,8 @@ import path from 'node:path';
 import {
   ChatContext as PrismaChatContext,
   EnrollmentStatus,
+  KnownAccessPlane,
+  KnownAccessSourceKind,
   ManagementMode,
   OutboxStatus,
   PermissionEffect,
@@ -500,6 +502,7 @@ interface ArchiveHistoryCandidate {
   chatDisplayName: string;
   context: 'group' | 'private';
   category: ArchiveHistoryCandidateCategory;
+  knownType?: KnownTypeFilter | undefined;
   scoped: boolean;
   scopes: ArchiveHistoryCandidateScope[];
   archivedMessageCount: number;
@@ -3379,6 +3382,11 @@ export class OperatorConsoleOperationsService {
       const displayName = contact.displayName?.trim();
       return displayName ? [[contact.wid, displayName] as const] : [];
     }));
+    const privateKnownTypes = await this.privateHistoryCandidateKnownTypes(
+      context,
+      privateChatIds,
+      new Set(contacts.map((contact) => contact.wid))
+    );
     const ledgerByChatId = new Map(ledgerRows.map((row) => [row.chatId, row]));
     const archivedByChatId = new Map(archivedRows.map((row) => [row.chatId, row]));
 
@@ -3392,6 +3400,10 @@ export class OperatorConsoleOperationsService {
         const ledger = ledgerByChatId.get(chatId);
         const archived = archivedByChatId.get(chatId);
         const contextKind = isGroupChatId(chatId) || chat?.context === PrismaChatContext.GROUP ? 'group' : 'private';
+        const knownType = contextKind === 'private' ? privateKnownTypes.get(chatId) : undefined;
+        if (contextKind === 'private' && !knownType) {
+          return [];
+        }
         const scopes = group?.scopes.map((row) => ({
           id: row.scope.id,
           name: row.scope.name,
@@ -3415,6 +3427,7 @@ export class OperatorConsoleOperationsService {
           }),
           context: contextKind,
           category,
+          ...(knownType ? { knownType } : {}),
           scoped,
           scopes,
           archivedMessageCount: archived?._count._all ?? 0,
@@ -3432,6 +3445,92 @@ export class OperatorConsoleOperationsService {
         left.chatDisplayName.localeCompare(right.chatDisplayName) ||
         left.chatId.localeCompare(right.chatId)
       );
+  }
+
+  private async privateHistoryCandidateKnownTypes(
+    context: SelectedRuntimeContext,
+    privateChatIds: string[],
+    activeContactWids: Set<string>
+  ): Promise<Map<string, KnownTypeFilter>> {
+    const requestedChatIds = uniqueStrings(privateChatIds);
+    const knownTypes = new Map<string, KnownTypeFilter>();
+    for (const chatId of requestedChatIds) {
+      if (activeContactWids.has(chatId)) {
+        knownTypes.set(chatId, 'bot_contact');
+      }
+    }
+
+    const db = this.db as PrismaClient & {
+      waIdentity?: {
+        findMany(args: PrismaClient['waIdentity']['findMany'] extends (args: infer Args) => unknown ? Args : never): Promise<Array<{
+          wid: string;
+          aliases: Array<{ wid: string }>;
+          accessRecords: Array<{ plane: KnownAccessPlane; sourceKind: KnownAccessSourceKind }>;
+        }>>;
+      };
+      whatsAppSession?: {
+        findMany(args: PrismaClient['whatsAppSession']['findMany'] extends (args: infer Args) => unknown ? Args : never): Promise<Array<{ wid: string | null }>>;
+      };
+    };
+
+    const ownerSessions = db.whatsAppSession?.findMany
+      ? await db.whatsAppSession.findMany({
+        where: {
+          runtimeBindings: { some: { id: context.runtimeBindingId } },
+          wid: { in: requestedChatIds }
+        },
+        select: { wid: true }
+      }).catch(() => [])
+      : [];
+    for (const session of ownerSessions) {
+      if (session.wid) {
+        knownTypes.set(session.wid, 'bot_admin');
+      }
+    }
+
+    const identities = db.waIdentity?.findMany
+      ? await db.waIdentity.findMany({
+        where: {
+          OR: [
+            { wid: { in: requestedChatIds } },
+            { aliases: { some: { wid: { in: requestedChatIds } } } }
+          ]
+        },
+        select: {
+          wid: true,
+          aliases: {
+            select: { wid: true }
+          },
+          accessRecords: {
+            where: {
+              runtimeBindingId: context.runtimeBindingId,
+              active: true
+            },
+            select: {
+              plane: true,
+              sourceKind: true
+            }
+          }
+        }
+      }).catch(() => [])
+      : [];
+
+    const requestedSet = new Set(requestedChatIds);
+    for (const identity of identities) {
+      const aliases = [identity.wid, ...identity.aliases.map((alias) => alias.wid)].filter((wid) => requestedSet.has(wid));
+      if (aliases.length === 0) {
+        continue;
+      }
+      const accessType = knownTypeFromAccessRecords(identity.accessRecords);
+      if (!accessType) {
+        continue;
+      }
+      for (const wid of aliases) {
+        knownTypes.set(wid, strongerKnownType(knownTypes.get(wid), accessType));
+      }
+    }
+
+    return knownTypes;
   }
 }
 
@@ -3713,6 +3812,40 @@ export function runtimeBridgeErrorMessage(payload: unknown): string | undefined 
 
 function parseKnownType(value: string | undefined): KnownTypeFilter | undefined {
   return value === 'bot_admin' || value === 'bot_group' || value === 'bot_contact' ? value : undefined;
+}
+
+function knownTypeFromAccessRecords(
+  records: Array<{ plane: KnownAccessPlane; sourceKind: KnownAccessSourceKind }>
+): KnownTypeFilter | undefined {
+  if (records.some((record) => record.plane === KnownAccessPlane.BOT_ADMIN)) {
+    return 'bot_admin';
+  }
+  if (records.some((record) =>
+    record.plane === KnownAccessPlane.GROUP_ADMIN ||
+    record.plane === KnownAccessPlane.GROUP_MEMBER ||
+    record.sourceKind === KnownAccessSourceKind.MANAGED_GROUP_ADMIN ||
+    record.sourceKind === KnownAccessSourceKind.MANAGED_GROUP_MEMBER
+  )) {
+    return 'bot_group';
+  }
+  return undefined;
+}
+
+function strongerKnownType(current: KnownTypeFilter | undefined, next: KnownTypeFilter): KnownTypeFilter {
+  return knownTypeRank(next) > knownTypeRank(current) ? next : current ?? next;
+}
+
+function knownTypeRank(value: KnownTypeFilter | undefined): number {
+  switch (value) {
+    case 'bot_admin':
+      return 3;
+    case 'bot_group':
+      return 2;
+    case 'bot_contact':
+      return 1;
+    default:
+      return 0;
+  }
 }
 
 function parseAccessPlane(value: string | undefined): AccessPlaneFilter | undefined {
