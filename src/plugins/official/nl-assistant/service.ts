@@ -170,13 +170,16 @@ async function askAssistantWithSignal(
       provider: effectiveProvider
     }
   };
-  const permissionAction = input.plane === 'platform_admin' ? 'ops.read' : 'plugin.configure';
+  const permissionAction = input.plane === 'platform_admin' ? 'ops.read' : 'assistant.allowed';
   const permission = await input.runtime.explainPermission?.({
     actorWid: input.actor.wid,
     action: permissionAction,
     scopeId: input.scopeId,
     ...(input.plane === 'managed_group' ? { pluginId } : {}),
-    ...(input.groupId ? { groupId: input.groupId } : {})
+    ...(input.groupId ? { groupId: input.groupId } : {}),
+    ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+    ...(input.plane === 'managed_group' ? { requiresCurrentManagedGroupMembership: true } : {}),
+    ...(input.plane === 'managed_group' && input.config.access.allowScopeMemberMentions ? { allowCurrentManagedGroupMember: true } : {})
   }) ?? {
     allowed: true,
     reasons: [`Command authorization succeeded for ${permissionAction}.`]

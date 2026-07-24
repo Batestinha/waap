@@ -19,6 +19,9 @@ export const assistantConfigSchema = z.object({
   respondToMentions: z.boolean().default(true),
   requireConfirmation: z.boolean().default(true),
   allowCommandExecution: z.boolean().default(true),
+  access: z.object({
+    allowScopeMemberMentions: z.boolean().default(false)
+  }).default({}),
   acknowledgement: z.object({
     enabled: z.boolean().default(false),
     text: z.string().max(500).default('')

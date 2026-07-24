@@ -3,6 +3,7 @@ export const DEFAULT_PERMISSION_ACTIONS = [
   'group.scope.manage',
   'ops.read',
   'ops.retry',
+  'assistant.allowed',
   'plugin.enable',
   'plugin.configure',
   'plugin.install',
@@ -37,6 +38,7 @@ export const ROLE_DESCRIPTIONS: Record<DefaultRole, string> = {
 export const ROLE_PERMISSION_GRANTS: Record<DefaultRole, PermissionAction[]> = {
   subowner: [...DEFAULT_PERMISSION_ACTIONS],
   scope_admin: [
+    'assistant.allowed',
     'group.scope.manage',
     'plugin.enable',
     'plugin.configure',

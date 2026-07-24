@@ -633,7 +633,7 @@ function deleteMessagesAnswer(context: AssistantContext): AssistantModelTurn {
   if (!context.caller.permission.allowed) {
     unavailable.push(context.plane === 'managed_group'
       ? 'you do not have access to request that assistant action here'
-      : `caller lacks plugin.configure: ${context.caller.permission.reasons.join('; ')}`);
+      : `caller permission denied: ${context.caller.permission.reasons.join('; ')}`);
   }
 
   return {

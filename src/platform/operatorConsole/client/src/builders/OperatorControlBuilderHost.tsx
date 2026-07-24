@@ -23,6 +23,8 @@ import {
 
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
+const ASSISTANT_ALLOWED_PERMISSION = 'assistant.allowed';
+const ASSISTANT_PERMISSION_ALL_VALUE = '__assistant_permission_all__';
 const SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES = [
   { token: 'groupDisplayName', label: 'Group display name' }
 ];
@@ -222,6 +224,18 @@ registerOperatorControlBuilder('official.nl-assistant.model-provider-test.v1', (
   />
 ));
 
+registerOperatorControlBuilder('official.nl-assistant.access.v1', (props) => (
+  <NlAssistantAccessPanel
+    config={props.config}
+    scopeId={builderContextValue(props.context, 'scopeId')}
+    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+    refreshKey={props.refreshKey}
+    onAuthLost={props.onAuthLost}
+    onChanged={props.onChanged}
+    onConfigSaved={props.onConfigSaved}
+  />
+));
+
 export function OperatorControlBuilderHost(props: {
   context: JsonRecord;
   config: JsonRecord;
@@ -386,6 +400,244 @@ function NlAssistantProviderPanel(props: {
           onMessage={(type, content) => void message[type](content)}
         />
       </Drawer>
+    </Card>
+  );
+}
+
+function NlAssistantAccessPanel(props: {
+  config: JsonRecord;
+  scopeId: string;
+  runtimeBindingId: string;
+  refreshKey: number;
+  onAuthLost: () => void;
+  onChanged: () => void;
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
+}): ReactElement {
+  const { message, modal } = App.useApp();
+  const [inventory, setInventory] = useState<JsonRecord>({});
+  const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [inventoryError, setInventoryError] = useState('');
+  const [localRefresh, setLocalRefresh] = useState(0);
+  const [draftSelection, setDraftSelection] = useState<string[]>([]);
+  const [allowScopeMemberMentions, setAllowScopeMemberMentions] = useState(() =>
+    asRecord(props.config.access).allowScopeMemberMentions === true
+  );
+  const permissions = useOptionalPageData<JsonRecord>(
+    props.runtimeBindingId && props.scopeId
+      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId })
+      : null,
+    props.refreshKey + localRefresh,
+    props.onAuthLost
+  );
+
+  useEffect(() => {
+    setAllowScopeMemberMentions(asRecord(props.config.access).allowScopeMemberMentions === true);
+  }, [props.config]);
+
+  useEffect(() => {
+    if (!props.runtimeBindingId) {
+      setInventory({});
+      setInventoryLoading(false);
+      setInventoryError('');
+      return;
+    }
+    let cancelled = false;
+    setInventoryLoading(true);
+    setInventoryError('');
+    void runOperatorAction<JsonRecord>('account.list', { runtimeBindingId: props.runtimeBindingId })
+      .then((nextInventory) => {
+        if (!cancelled) {
+          setInventory(nextInventory);
+        }
+      })
+      .catch((error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          props.onAuthLost();
+          return;
+        }
+        if (!cancelled) {
+          setInventoryError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setInventoryLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.runtimeBindingId, props.refreshKey, localRefresh, props.onAuthLost]);
+
+  const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
+    .filter((override) =>
+      stringValue(override.scopeId) === props.scopeId &&
+      stringValue(override.permissionAction) === ASSISTANT_ALLOWED_PERMISSION
+    );
+  const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
+  const accountValues = accounts.map(eventAccountOptionValue).filter(Boolean).sort();
+  const allSelected = accountValues.length > 0 && accountValues.every((value) => draftSelection.includes(value));
+  const accountOptions = [
+    ...(accountValues.length ? [
+      {
+        value: ASSISTANT_PERMISSION_ALL_VALUE,
+        label: 'All listed users',
+        reference: allSelected ? 'Deselect all listed users' : 'Select all listed users',
+        searchText: 'all listed users select all deselect all',
+        key: ASSISTANT_PERMISSION_ALL_VALUE,
+        isAll: true
+      }
+    ] : []),
+    ...accounts.map((account, index) => ({
+      value: eventAccountOptionValue(account),
+      label: eventAccountLabel(account),
+      reference: eventAccountAliasWids(account).join(' / '),
+      searchText: eventAccountSearchText(account),
+      key: eventAccountOptionValue(account) || rowKey(account, index),
+      isAll: false
+    })).filter((option) => option.value)
+  ];
+  const currentSelection = eventPermissionSelection(ASSISTANT_ALLOWED_PERMISSION, accounts, overrideRows);
+  const currentSelectionKey = JSON.stringify(currentSelection);
+  const pendingChanges = eventPermissionChanges({
+    selectedValues: draftSelection,
+    accounts,
+    overrides: overrideRows,
+    profileAction: ASSISTANT_ALLOWED_PERMISSION,
+    draftAction: ASSISTANT_ALLOWED_PERMISSION
+  });
+
+  useEffect(() => {
+    setDraftSelection(currentSelection);
+  }, [currentSelectionKey]);
+
+  const applyPermissionSelection = () => {
+    const { grants, clears } = pendingChanges;
+    if (grants.length === 0 && clears.length === 0) {
+      message.info('No assistant access changes to apply.');
+      return;
+    }
+    modal.confirm({
+      title: 'Apply assistant access',
+      content: `Apply assistant access changes? Grants: ${grants.length}. Clears: ${clears.length}.`,
+      okButtonProps: { danger: clears.length > 0 },
+      onOk: async () => {
+        try {
+          for (const account of grants) {
+            await runOperatorAction('permission.allow', {
+              targetWid: eventAccountOptionValue(account),
+              action: ASSISTANT_ALLOWED_PERMISSION,
+              scopeId: props.scopeId,
+              runtimeBindingId: props.runtimeBindingId,
+              confirm: true,
+              reason: 'Natural-language assistant access'
+            });
+          }
+          for (const clear of clears) {
+            await runOperatorAction('permission.clearOverride', {
+              targetWid: clear.wid,
+              action: clear.action,
+              scopeId: props.scopeId,
+              runtimeBindingId: props.runtimeBindingId,
+              confirm: true
+            });
+          }
+          message.success('Assistant access saved.');
+          permissions.reload();
+          props.onChanged();
+          setLocalRefresh((value) => value + 1);
+        } catch (error) {
+          message.error(errorMessage(error));
+        }
+      }
+    });
+  };
+
+  const saveScopeMemberAccess = async (nextValue: boolean) => {
+    const previous = allowScopeMemberMentions;
+    setAllowScopeMemberMentions(nextValue);
+    try {
+      await props.onConfigSaved({
+        ...props.config,
+        access: {
+          ...asRecord(props.config.access),
+          allowScopeMemberMentions: nextValue
+        }
+      }, nextValue ? 'Scope member assistant access enabled.' : 'Scope member assistant access disabled.');
+    } catch {
+      setAllowScopeMemberMentions(previous);
+    }
+  };
+
+  return (
+    <Card title="Assistant Access">
+      <Space direction="vertical" size="middle" className="full-width">
+        <Typography.Text type="secondary">{ASSISTANT_ALLOWED_PERMISSION}</Typography.Text>
+        {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
+        <AsyncBoundary state={permissions}>
+          {() => {
+            const changed = pendingChanges.grants.length > 0 || pendingChanges.clears.length > 0;
+            return (
+              <>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  showSearch
+                  className="event-permission-select full-width"
+                  loading={inventoryLoading}
+                  disabled={!accountOptions.length}
+                  placeholder="Add users"
+                  value={draftSelection}
+                  options={accountOptions}
+                  optionLabelProp="label"
+                  optionFilterProp="searchText"
+                  popupMatchSelectWidth={360}
+                  maxTagCount="responsive"
+                  onChange={(values) => {
+                    if (values.includes(ASSISTANT_PERMISSION_ALL_VALUE)) {
+                      setDraftSelection(allSelected ? [] : accountValues);
+                      return;
+                    }
+                    setDraftSelection(values.filter((value) => value !== ASSISTANT_PERMISSION_ALL_VALUE));
+                  }}
+                  optionRender={(option) => {
+                    const data = option.data as typeof accountOptions[number];
+                    return (
+                      <Space direction="vertical" size={0} className={data.isAll ? 'event-permission-option event-permission-option-all' : 'event-permission-option'}>
+                        <Typography.Text>{data.label}</Typography.Text>
+                        {data.reference && data.reference !== data.label ? (
+                          <Typography.Text type="secondary">{data.reference}</Typography.Text>
+                        ) : null}
+                      </Space>
+                    );
+                  }}
+                />
+                <Space wrap>
+                  <Button
+                    icon={<Play size={15} />}
+                    disabled={!changed || inventoryLoading}
+                    onClick={applyPermissionSelection}
+                  >
+                    Apply
+                  </Button>
+                  <Checkbox checked={allowScopeMemberMentions} onChange={(event) => void saveScopeMemberAccess(event.target.checked)}>
+                    Allow current and future scope members
+                  </Checkbox>
+                  <Typography.Text type="secondary">
+                    {draftSelection.length} selected
+                  </Typography.Text>
+                </Space>
+                {!accountOptions.length ? (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={inventoryLoading ? 'Loading accounts' : 'No scoped accounts found'}
+                  />
+                ) : null}
+              </>
+            );
+          }}
+        </AsyncBoundary>
+      </Space>
     </Card>
   );
 }

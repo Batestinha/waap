@@ -174,13 +174,16 @@ async function toolContextFromPending(
   pending: PendingAssistantToolExecution
 ): Promise<AssistantToolContext> {
   const config = parseAssistantConfig(await runtime.configFor(pending.scopeId, pending.actorWid));
-  const permissionAction = pending.plane === 'platform_admin' ? 'ops.read' : 'plugin.configure';
+  const permissionAction = pending.plane === 'platform_admin' ? 'ops.read' : 'assistant.allowed';
   const permission = await context.explainPermission?.({
     actorWid: pending.actorWid,
     action: permissionAction,
     scopeId: pending.scopeId,
     ...(pending.plane === 'managed_group' ? { pluginId } : {}),
-    ...(pending.groupId ? { groupId: pending.groupId } : {})
+    ...(pending.groupId ? { groupId: pending.groupId } : {}),
+    ...(pending.groupWid ? { groupWid: pending.groupWid } : {}),
+    ...(pending.plane === 'managed_group' ? { requiresCurrentManagedGroupMembership: true } : {}),
+    ...(pending.plane === 'managed_group' && config.access.allowScopeMemberMentions ? { allowCurrentManagedGroupMember: true } : {})
   }) ?? {
     allowed: true,
     reasons: [`Command authorization succeeded for ${permissionAction}.`]
@@ -274,6 +277,7 @@ function formatAssistantConfig(config: AssistantConfig): string {
     `respondToMentions=${config.respondToMentions}`,
     `requireConfirmation=${config.requireConfirmation}`,
     `allowCommandExecution=${config.allowCommandExecution}`,
+    `access.allowScopeMemberMentions=${config.access.allowScopeMemberMentions}`,
     `model.provider=${config.model.provider}`,
     `model.reasoningEffort=${config.model.reasoningEffort}`,
     `model.endpoint=${config.model.endpoint || 'provider default'}`,
@@ -295,6 +299,7 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
   let modelPatch: Record<string, unknown> | undefined;
   let acknowledgementPatch: Record<string, unknown> | undefined;
   let failurePatch: Record<string, unknown> | undefined;
+  let accessPatch: Record<string, unknown> | undefined;
   let auditPatch: Record<string, unknown> | undefined;
   let quotaConfigPatch: Record<string, unknown> | undefined;
 
@@ -346,6 +351,14 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
       case 'failure.text':
         failurePatch = { ...(failurePatch ?? {}), text: value };
         break;
+      case 'access.allowScopeMemberMentions': {
+        const parsed = parseBoolean(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        accessPatch = { ...(accessPatch ?? {}), allowScopeMemberMentions: parsed };
+        break;
+      }
       case 'maxQuestionLength': {
         const parsed = Number(value);
         if (!Number.isSafeInteger(parsed) || parsed <= 0) {
@@ -415,6 +428,9 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
   }
   if (failurePatch) {
     patch.failure = { ...current.failure, ...failurePatch };
+  }
+  if (accessPatch) {
+    patch.access = { ...current.access, ...accessPatch };
   }
   if (auditPatch) {
     patch.audit = { ...current.audit, ...auditPatch };

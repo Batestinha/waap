@@ -10,6 +10,7 @@ import {
 import { askAssistant } from './service';
 
 const pluginId = 'official.nl-assistant';
+const assistantAllowedPermission = 'assistant.allowed';
 
 export interface AssistantHookOptions {
   model?: AssistantModel | undefined;
@@ -31,10 +32,13 @@ export function createAssistantHooks(
 
       const permission = await context.explainPermission?.({
         actorWid: event.actorWid,
-        action: 'plugin.configure',
+        action: assistantAllowedPermission,
         scopeId: event.scopeId,
         pluginId,
-        ...(event.groupId ? { groupId: event.groupId } : {})
+        ...(event.groupId ? { groupId: event.groupId } : {}),
+        ...(event.groupWid ? { groupWid: event.groupWid } : {}),
+        requiresCurrentManagedGroupMembership: true,
+        ...(config.access.allowScopeMemberMentions ? { allowCurrentManagedGroupMember: true } : {})
       }) ?? {
         allowed: false,
         reasons: ['Permission explanation is unavailable.']

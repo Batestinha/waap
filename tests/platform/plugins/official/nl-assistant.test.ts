@@ -64,6 +64,9 @@ describe('official.nl-assistant', () => {
         enabled: false,
         text: ''
       },
+      access: {
+        allowScopeMemberMentions: false
+      },
       failure: {
         text: ''
       },
@@ -123,7 +126,11 @@ describe('official.nl-assistant', () => {
       mentionedWids: ['bot@mock']
     }))).resolves.toBeUndefined();
 
-    const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
+    const explainPermission = vi.fn().mockResolvedValue({
+      allowed: true,
+      reasons: ['Allowed to perform assistant.allowed.']
+    });
+    const enabled = createAssistantHooks(assistantRuntime({ enabled: true }, { explainPermission }), { model });
     await expect(enabled.onMessage?.(messageEvent({
       body: 'what can you do?',
       mentionedWids: []
@@ -154,6 +161,70 @@ describe('official.nl-assistant', () => {
           mentionedBot: true
         })
       })
+    }));
+    expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
+      actorWid: 'admin@c.us',
+      action: 'assistant.allowed',
+      scopeId: 'scope-1',
+      pluginId: assistantManifest.pluginId,
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      requiresCurrentManagedGroupMembership: true
+    }));
+    expect(explainPermission).not.toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.configure'
+    }));
+  });
+
+  it('denies mention invocations without assistant.allowed', async () => {
+    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
+    const explainPermission = vi.fn().mockResolvedValue({
+      allowed: false,
+      reasons: ['No role or override grants assistant.allowed.']
+    });
+    const hooks = createAssistantHooks(assistantRuntime({ enabled: true }, { explainPermission }), { model });
+
+    const actions = await hooks.onMessage?.(messageEvent({
+      body: '@bot what can you do?',
+      mentionedWids: ['bot@mock']
+    }));
+
+    expect(actions).toEqual([expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.mention.denied',
+      metadataJson: {
+        reasons: ['No role or override grants assistant.allowed.']
+      }
+    })]);
+    expect(model.decide).not.toHaveBeenCalled();
+  });
+
+  it('allows current managed scope members when the scoped assistant setting enables it', async () => {
+    const model = fakeModel({ kind: 'final', text: 'member answer' });
+    const explainPermission = vi.fn().mockResolvedValue({
+      allowed: true,
+      reasons: ['Allowed through current managed group membership.']
+    });
+    const hooks = createAssistantHooks(assistantRuntime({
+      enabled: true,
+      access: {
+        allowScopeMemberMentions: true
+      }
+    }, { explainPermission }), { model });
+
+    const actions = await hooks.onMessage?.(messageEvent({
+      body: '@bot what can you do?',
+      mentionedWids: ['bot@mock']
+    }));
+
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: 'member answer'
+    }));
+    expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'assistant.allowed',
+      requiresCurrentManagedGroupMembership: true,
+      allowCurrentManagedGroupMember: true
     }));
   });
 
@@ -2030,7 +2101,7 @@ function assistantHarness(input: {
     botCapabilitiesFor: async () => capabilities(),
     explainPermission: async () => ({
       allowed: true,
-      reasons: ['Allowed to perform plugin.configure.']
+      reasons: ['Allowed to perform assistant.allowed.']
     }),
     ...(input.executeCommand ? { executeCommand: input.executeCommand } : {}),
     ...(input.assistantTools ? { assistantTools: input.assistantTools } : {}),
@@ -2123,7 +2194,7 @@ function assistantHarness(input: {
           botCapabilitiesFor: async () => capabilities(),
           explainPermission: async () => ({
             allowed: true,
-            reasons: ['Allowed to perform plugin.configure.']
+            reasons: ['Allowed to perform assistant.allowed.']
           }),
           assistantPlatformContext: input.assistantPlatformContext ?? (async () => ({ summaries: [] })),
           ...(input.assistantTools ? { assistantTools: input.assistantTools } : {}),
@@ -2153,7 +2224,9 @@ function assistantHarness(input: {
   };
 }
 
-function assistantRuntime(config: Record<string, unknown>) {
+function assistantRuntime(config: Record<string, unknown>, input: {
+  explainPermission?: ReturnType<typeof vi.fn> | undefined;
+} = {}) {
   return {
     ...runtimeContext({
       pluginId: assistantManifest.pluginId,
@@ -2171,9 +2244,9 @@ function assistantRuntime(config: Record<string, unknown>) {
       })
     },
     botCapabilitiesFor: vi.fn().mockResolvedValue(capabilities()),
-    explainPermission: vi.fn().mockResolvedValue({
+    explainPermission: input.explainPermission ?? vi.fn().mockResolvedValue({
       allowed: true,
-      reasons: ['Allowed to perform plugin.configure.']
+      reasons: ['Allowed to perform assistant.allowed.']
     })
   };
 }
@@ -2327,7 +2400,7 @@ function assistantContextForModel() {
       actorWid: 'admin@c.us',
       permission: {
         allowed: true,
-        reasons: ['Allowed to perform plugin.configure.']
+        reasons: ['Allowed to perform assistant.allowed.']
       }
     },
     assistant: {
