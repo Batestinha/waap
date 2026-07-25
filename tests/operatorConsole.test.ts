@@ -2645,6 +2645,7 @@ describe('operator console', () => {
     expect(app).toContain('inlineBuilderControlsFor');
     expect(app).toContain("stringValue(storage.path) !== 'enabled' || control.descriptor.ui.widget === 'builder'");
     expect(app).toContain('No UI controls are registered for this plugin scope.');
+    expect(scopesPage).toContain('props.scopeName} · {props.scopeId');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
     expect(pluginsPage).not.toContain('builderControlsFor');
     expect(pluginsPage).not.toContain('OPERATOR_CONTROL_BUILDERS');
@@ -2701,6 +2702,16 @@ describe('operator console', () => {
     expect(builderHost).toContain('builderEndpoint(props.control');
     expect(builderHost).toContain("type EventAdoptionMode = 'poll' | 'group'");
     expect(builderHost).toContain('Allow current and future scope members');
+    expect(builderHost).toContain('key={operatorControlBuilderKey(builderId, props.context)}');
+    expect(builderHost).toContain('const saved = await saveProfileDraft(nextDraft);');
+    expect(builderHost).toContain("message.error('Scope-member access was not saved.')");
+    expect(builderHost).toContain('Current and future members of this managed scope will be allowed');
+    expect(builderHost).toContain('Permission changes are not applied');
+    expect(builderHost).toContain('selected in an unapplied draft');
+    expect(builderHost).toContain('Apply permission changes');
+    expect(builderHost).toContain('onBlur={() => applyPermissionSelection(false)}');
+    expect(builderHost).toContain('permissionConfirmOpen.current = true');
+    expect(builderHost).toContain('Leave the selector to review and confirm these changes');
     expect(builderHost).toContain('optionFilterProp="label"');
     expect(builderHost).toContain('Announcement group override');
     expect(builderHost).toContain('key={index}');

@@ -400,6 +400,7 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; a
                     pluginId={pluginId}
                     pluginName={pluginName}
                     scopeId={scopeId}
+                    scopeName={stringValue(props.scope.name, scopeId)}
                     actions={props.actions}
                     runAction={props.runAction}
                     runtimeBindingId={props.runtimeBindingId}
@@ -497,6 +498,7 @@ function PluginConfigDrawer(props: {
   pluginId: string;
   pluginName: string;
   scopeId: string;
+  scopeName: string;
   actions: OperatorConsoleActionDescriptor[];
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
   runtimeBindingId: string;
@@ -516,7 +518,18 @@ function PluginConfigDrawer(props: {
       >
         Configure
       </Button>
-      <Drawer title={`${props.pluginName} config`} open={open} onClose={() => setOpen(false)} width={980} destroyOnClose>
+      <Drawer
+        title={(
+          <Space direction="vertical" size={0}>
+            <Typography.Text strong>{props.pluginName} config</Typography.Text>
+            <Typography.Text type="secondary">{props.scopeName} · {props.scopeId}</Typography.Text>
+          </Space>
+        )}
+        open={open}
+        onClose={() => setOpen(false)}
+        width={980}
+        destroyOnClose
+      >
         {props.controls
           ? (
             <PluginConfigEditor

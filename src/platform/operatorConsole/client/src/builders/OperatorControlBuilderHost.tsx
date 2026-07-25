@@ -274,7 +274,7 @@ export function OperatorControlBuilderHost(props: {
       }
       return (
         <Builder
-          key={builderId}
+          key={operatorControlBuilderKey(builderId, props.context)}
           context={props.context}
           config={props.config}
           controls={props.controls}
@@ -318,6 +318,15 @@ function uniqueBuilderControls(controls: ControlValueResponse[]): ControlValueRe
 
 function builderContextValue(context: JsonRecord, key: string): string {
   return stringValue(context[key]);
+}
+
+function operatorControlBuilderKey(builderId: string, context: JsonRecord): string {
+  return [
+    builderId,
+    builderContextValue(context, 'runtimeBindingId'),
+    builderContextValue(context, 'scopeId'),
+    builderContextValue(context, 'pluginId')
+  ].join(':');
 }
 
 function NlAssistantProviderPanel(props: {
@@ -438,6 +447,8 @@ function NlAssistantAccessPanel(props: {
   const [inventoryError, setInventoryError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
   const [draftSelection, setDraftSelection] = useState<string[]>([]);
+  const [permissionSaveError, setPermissionSaveError] = useState('');
+  const permissionConfirmOpen = useRef(false);
   const [allowScopeMemberMentions, setAllowScopeMemberMentions] = useState(() =>
     asRecord(props.config.access).allowScopeMemberMentions === true
   );
@@ -530,16 +541,26 @@ function NlAssistantAccessPanel(props: {
     setDraftSelection(currentSelection);
   }, [currentSelectionKey]);
 
-  const applyPermissionSelection = () => {
-    const { grants, clears } = pendingChanges;
-    if (grants.length === 0 && clears.length === 0) {
-      message.info('No assistant access changes to apply.');
+  const applyPermissionSelection = (notifyWhenUnchanged = true) => {
+    if (permissionConfirmOpen.current) {
       return;
     }
+    const { grants, clears } = pendingChanges;
+    if (grants.length === 0 && clears.length === 0) {
+      if (notifyWhenUnchanged) {
+        message.info('No assistant access changes to apply.');
+      }
+      return;
+    }
+    permissionConfirmOpen.current = true;
     modal.confirm({
       title: 'Apply assistant access',
       content: `Apply assistant access changes? Grants: ${grants.length}. Clears: ${clears.length}.`,
-      okButtonProps: { danger: clears.length > 0 },
+      okButtonProps: { danger: true },
+      onCancel: () => {
+        setDraftSelection(currentSelection);
+        setPermissionSaveError('');
+      },
       onOk: async () => {
         try {
           for (const account of grants) {
@@ -562,12 +583,18 @@ function NlAssistantAccessPanel(props: {
             });
           }
           message.success('Assistant access saved.');
+          setPermissionSaveError('');
           permissions.reload();
           props.onChanged();
           setLocalRefresh((value) => value + 1);
         } catch (error) {
-          message.error(errorMessage(error));
+          const text = errorMessage(error);
+          setPermissionSaveError(text);
+          message.error(text);
         }
+      },
+      afterClose: () => {
+        permissionConfirmOpen.current = false;
       }
     });
   };
@@ -613,6 +640,12 @@ function NlAssistantAccessPanel(props: {
                   optionFilterProp="searchText"
                   popupMatchSelectWidth={360}
                   maxTagCount="responsive"
+                  onOpenChange={(open) => {
+                    if (!open) {
+                      applyPermissionSelection(false);
+                    }
+                  }}
+                  onBlur={() => applyPermissionSelection(false)}
                   onChange={(values) => {
                     if (values.includes(ASSISTANT_PERMISSION_ALL_VALUE)) {
                       setDraftSelection(allSelected ? [] : accountValues);
@@ -636,17 +669,33 @@ function NlAssistantAccessPanel(props: {
                   <Button
                     icon={<Play size={15} />}
                     disabled={!changed || inventoryLoading}
-                    onClick={applyPermissionSelection}
+                    onClick={() => applyPermissionSelection()}
                   >
-                    Apply
+                    Apply permission changes
                   </Button>
                   <Checkbox checked={allowScopeMemberMentions} onChange={(event) => void saveScopeMemberAccess(event.target.checked)}>
                     Allow current and future scope members
                   </Checkbox>
-                  <Typography.Text type="secondary">
-                    {draftSelection.length} selected
+                  <Typography.Text type={changed ? 'warning' : 'secondary'}>
+                    {draftSelection.length} {changed ? 'selected in an unapplied draft' : 'applied'}
                   </Typography.Text>
                 </Space>
+                {changed ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    message="Permission changes are not applied"
+                    description="Leave the selector to review and confirm these changes, or choose Apply permission changes as a fallback."
+                  />
+                ) : null}
+                {permissionSaveError ? (
+                  <Alert
+                    type="error"
+                    showIcon
+                    message="Permission changes were not saved"
+                    description={permissionSaveError}
+                  />
+                ) : null}
                 {!accountOptions.length ? (
                   <Empty
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -1978,6 +2027,33 @@ function OfficialEventsProfileBuilder(props: {
     successMessage = ''
   ): Promise<boolean> => profileSaveQueue.current.enqueue({ draft: nextDraft, successMessage }, performProfileSave), [draft, performProfileSave]);
 
+  const saveScopeMemberAccess = useCallback((allowScopeMemberCreation: boolean) => {
+    const previousValue = draftRef.current.allowScopeMemberCreation;
+    const nextDraft = {
+      ...draftRef.current,
+      allowScopeMemberCreation
+    };
+    modal.confirm({
+      title: allowScopeMemberCreation ? 'Allow scope-member event creation?' : 'Restrict event creation?',
+      content: allowScopeMemberCreation
+        ? 'Current and future members of this managed scope will be allowed to create this event type.'
+        : 'Scope membership alone will no longer allow creation of this event type.',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        setDraft(nextDraft);
+        const saved = await saveProfileDraft(nextDraft);
+        if (saved) {
+          message.success('Scope-member access saved.');
+          return;
+        }
+        setDraft((current) => current.allowScopeMemberCreation === allowScopeMemberCreation
+          ? { ...current, allowScopeMemberCreation: previousValue }
+          : current);
+        message.error('Scope-member access was not saved.');
+      }
+    });
+  }, [message, modal, saveProfileDraft]);
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void saveProfileDraft(draft);
@@ -2105,7 +2181,8 @@ function OfficialEventsProfileBuilder(props: {
                   runtimeBindingId={props.runtimeBindingId}
                   refreshKey={props.refreshKey}
                   onAuthLost={props.onAuthLost}
-                  onScopeMemberAccessChange={(allowScopeMemberCreation) => setDraft((current) => ({ ...current, allowScopeMemberCreation }))}
+                  scopeMemberAccessSaving={savingProfile}
+                  onScopeMemberAccessChange={saveScopeMemberAccess}
                   onBeforeApply={() => saveProfileDraft(draft)}
                 />
               </div>
@@ -2447,6 +2524,7 @@ function EventsProfilePermissionAssignment(props: {
   runtimeBindingId: string;
   refreshKey: number;
   onAuthLost: () => void;
+  scopeMemberAccessSaving: boolean;
   onScopeMemberAccessChange: (enabled: boolean) => void;
   onBeforeApply: () => Promise<boolean>;
 }): ReactElement {
@@ -2456,6 +2534,8 @@ function EventsProfilePermissionAssignment(props: {
   const [inventoryError, setInventoryError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
   const [draftSelection, setDraftSelection] = useState<string[]>([]);
+  const [permissionSaveError, setPermissionSaveError] = useState('');
+  const permissionConfirmOpen = useRef(false);
   const [appliedProfileAction, setAppliedProfileAction] = useState<string | undefined>();
   const permission = {
     profileAction: props.profilePermissionAction,
@@ -2561,16 +2641,26 @@ function EventsProfilePermissionAssignment(props: {
     setDraftSelection(currentSelection);
   }, [currentSelectionKey]);
 
-  const applyPermissionSelection = () => {
-    const { grants, clears } = pendingChanges;
-    if (grants.length === 0 && clears.length === 0) {
-      message.info('No event permission changes to apply.');
+  const applyPermissionSelection = (notifyWhenUnchanged = true) => {
+    if (permissionConfirmOpen.current) {
       return;
     }
+    const { grants, clears } = pendingChanges;
+    if (grants.length === 0 && clears.length === 0) {
+      if (notifyWhenUnchanged) {
+        message.info('No event permission changes to apply.');
+      }
+      return;
+    }
+    permissionConfirmOpen.current = true;
     modal.confirm({
       title: 'Apply event permissions',
       content: `Apply ${permission.label} permission changes? Grants: ${grants.length}. Clears: ${clears.length}.`,
-      okButtonProps: { danger: clears.length > 0 },
+      okButtonProps: { danger: true },
+      onCancel: () => {
+        setDraftSelection(currentSelection);
+        setPermissionSaveError('');
+      },
       onOk: async () => {
         try {
           const saved = await props.onBeforeApply();
@@ -2597,12 +2687,18 @@ function EventsProfilePermissionAssignment(props: {
             });
           }
           message.success('Event permissions saved.');
+          setPermissionSaveError('');
           setAppliedProfileAction(permission.draftAction);
           permissions.reload();
           setLocalRefresh((value) => value + 1);
         } catch (error) {
-          message.error(errorMessage(error));
+          const text = errorMessage(error);
+          setPermissionSaveError(text);
+          message.error(text);
         }
+      },
+      afterClose: () => {
+        permissionConfirmOpen.current = false;
       }
     });
   };
@@ -2631,6 +2727,12 @@ function EventsProfilePermissionAssignment(props: {
                 optionFilterProp="searchText"
                 popupMatchSelectWidth={360}
                 maxTagCount="responsive"
+                onOpenChange={(open) => {
+                  if (!open) {
+                    applyPermissionSelection(false);
+                  }
+                }}
+                onBlur={() => applyPermissionSelection(false)}
                 onChange={(values) => {
                   if (values.includes(EVENT_PERMISSION_ALL_VALUE)) {
                     setDraftSelection(allSelected ? [] : accountValues);
@@ -2654,17 +2756,37 @@ function EventsProfilePermissionAssignment(props: {
                 <Button
                   icon={<Play size={15} />}
                   disabled={!changed || inventoryLoading}
-                  onClick={applyPermissionSelection}
+                  onClick={() => applyPermissionSelection()}
                 >
-                  Apply
+                  Apply permission changes
                 </Button>
-                <Checkbox checked={props.scopeMemberAccess} onChange={(event) => props.onScopeMemberAccessChange(event.target.checked)}>
-                  Allow current and future scope members
+                <Checkbox
+                  checked={props.scopeMemberAccess}
+                  disabled={props.scopeMemberAccessSaving}
+                  onChange={(event) => props.onScopeMemberAccessChange(event.target.checked)}
+                >
+                  {props.scopeMemberAccessSaving ? 'Saving scope-member access…' : 'Allow current and future scope members'}
                 </Checkbox>
-                <Typography.Text type="secondary">
-                  {draftSelection.length} selected
+                <Typography.Text type={changed ? 'warning' : 'secondary'}>
+                  {draftSelection.length} {changed ? 'selected in an unapplied draft' : 'applied'}
                 </Typography.Text>
               </Space>
+              {changed ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message="Permission changes are not applied"
+                  description="Leave the selector to review and confirm these changes, or choose Apply permission changes as a fallback."
+                />
+              ) : null}
+              {permissionSaveError ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  message="Permission changes were not saved"
+                  description={permissionSaveError}
+                />
+              ) : null}
               {!accountOptions.length ? (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
