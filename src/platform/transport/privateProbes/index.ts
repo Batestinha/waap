@@ -176,6 +176,9 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
       'WAWebMsgKey',
       'WAWebPollsVotesSchema',
       'WAWebAddonPollVoteTableMode',
+      'WAWebPollsPollVoteCollection',
+      'WAWebAddonHydrationUtils',
+      'WAWebMsgType',
       'WAWebDBProcessOrphansForNewMsg',
       'WAWebBackendApi'
     ],
@@ -2073,7 +2076,6 @@ export async function runPrivateProbeInPage(
     const collections = requireModule('WAWebCollections');
     const msgKeyModule = requireModule('WAWebMsgKey');
     const voteSchema = requireModule('WAWebPollsVotesSchema');
-    const pollVoteTableMode = requireOptional('WAWebAddonPollVoteTableMode')?.pollVoteTableMode;
     if (
       !collections?.Msg ||
       typeof msgKeyModule?.fromString !== 'function' ||
@@ -2094,15 +2096,14 @@ export async function runPrivateProbeInPage(
         continue;
       }
       await materializePollVoteRows(message, parentMsgKey, pollChatId);
-      const rows = typeof pollVoteTableMode?.bulkGetByParentMsgKey === 'function'
-        ? await pollVoteTableMode.bulkGetByParentMsgKey([parentMsgKey]).catch(() => [])
-        : await voteSchema.getTable().equals(['parentMsgKey'], parentMsgKey.toString()).catch(() => []);
+      await forcePollVoteHydration(message, parentMsgKey);
+      const rows = await readHydratedPollVoteRows(voteSchema, parentMsgKey);
       for (const row of Array.isArray(rows) ? rows : []) {
-        const voterWid = normalizeWid(row?.sender ?? row?.author ?? row?.from);
+        const voterWid = normalizeWid(rowField(row, 'sender') ?? row?.author ?? row?.from);
         if (!voterWid) {
           continue;
         }
-        const selectedOptionLocalIds = optionLocalIds(row?.selectedOptionLocalIds);
+        const selectedOptionLocalIds = optionLocalIds(rowField(row, 'selectedOptionLocalIds'));
         const selectedOptions = selectedOptionLocalIds.map((localId) => {
           const name = pollOptions.find((option) => option.localId === localId)?.name;
           return {
@@ -2126,6 +2127,55 @@ export async function runPrivateProbeInPage(
     return [...votesByVoter.values()];
   }
 
+  async function readHydratedPollVoteRows(voteSchema: any, parentMsgKey: any): Promise<any[]> {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const rows = await readPollVoteRows(voteSchema, parentMsgKey);
+      if (rows.length > 0 || attempt === 3) {
+        return rows;
+      }
+      await sleep(250);
+    }
+    return [];
+  }
+
+  async function readPollVoteRows(voteSchema: any, parentMsgKey: any): Promise<any[]> {
+    const collectionRows = await pollVoteRowsFromCollection(parentMsgKey);
+    if (collectionRows.length > 0) {
+      return collectionRows;
+    }
+    const pollVoteTableMode = requireOptional('WAWebAddonPollVoteTableMode')?.pollVoteTableMode;
+    if (typeof pollVoteTableMode?.bulkGetByParentMsgKey === 'function') {
+      const rows = await pollVoteTableMode.bulkGetByParentMsgKey([parentMsgKey]).catch(() => []);
+      return Array.isArray(rows) ? rows : [];
+    }
+    const rows = await voteSchema.getTable().equals(['parentMsgKey'], parentMsgKey.toString()).catch(() => []);
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  async function pollVoteRowsFromCollection(parentMsgKey: any): Promise<any[]> {
+    const pollVoteCollection = requireOptional('WAWebPollsPollVoteCollection')?.PollVoteCollection;
+    if (typeof pollVoteCollection?.getForParentAddressingModeInsensitive !== 'function') {
+      return [];
+    }
+    let groups: any;
+    try {
+      groups = await pollVoteCollection.getForParentAddressingModeInsensitive([parentMsgKey]);
+    } catch {
+      return [];
+    }
+    const groupArray = Array.isArray(groups) ? groups : groups ? [groups] : [];
+    return groupArray.flatMap((group) => {
+      if (Array.isArray(group)) {
+        return group;
+      }
+      if (typeof group?.toArray === 'function') {
+        const rows = group.toArray();
+        return Array.isArray(rows) ? rows : [];
+      }
+      return [];
+    });
+  }
+
   async function materializePollVoteRows(message: any, parentMsgKey: any, pollChatId: string | undefined): Promise<void> {
     if (!message) {
       return;
@@ -2146,6 +2196,55 @@ export async function runPrivateProbeInPage(
         }).catch(() => undefined);
       }
     }
+  }
+
+  async function forcePollVoteHydration(message: any, parentMsgKey: any): Promise<void> {
+    if (!message && !parentMsgKey) {
+      return;
+    }
+    const hydrationUtils = requireOptional('WAWebAddonHydrationUtils');
+    if (typeof hydrationUtils?.hydrateAddons !== 'function') {
+      return;
+    }
+    const ids = uniquePollHydrationIds(message, parentMsgKey);
+    if (ids.length === 0) {
+      return;
+    }
+    if (typeof hydrationUtils.clearHydrationCache === 'function') {
+      for (const id of ids) {
+        await hydrationUtils.clearHydrationCache({ ids: [id] }).catch(() => undefined);
+      }
+    }
+    for (const hydrationType of pollHydrationTypes()) {
+      for (const id of ids) {
+        await hydrationUtils.hydrateAddons({ ids: [id], hydrationType }).catch(() => undefined);
+      }
+    }
+  }
+
+  function uniquePollHydrationIds(message: any, parentMsgKey: any): any[] {
+    const ids: any[] = [];
+    for (const candidate of [message?.id, parentMsgKey, parentMsgKey?.toString?.()]) {
+      if (candidate === undefined || candidate === null) {
+        continue;
+      }
+      if (!ids.some((existing) => existing === candidate || existing?.toString?.() === candidate?.toString?.())) {
+        ids.push(candidate);
+      }
+    }
+    return ids;
+  }
+
+  function pollHydrationTypes(): unknown[] {
+    const msgTypes = requireOptional('WAWebMsgType')?.MSG_TYPE ?? {};
+    return uniqueValues([
+      msgTypes.POLL_UPDATE,
+      msgTypes.POLL_CREATION,
+      msgTypes.POLL,
+      'poll_update',
+      'poll_creation',
+      'poll'
+    ]);
   }
 
   async function findMessageById(collections: any, messageId: string): Promise<any | undefined> {
@@ -2191,15 +2290,19 @@ export async function runPrivateProbeInPage(
   }
 
   function pollVoteInteractedAt(row: any): { interactedAt?: string | undefined } {
-    const timestampMs = Number(row?.senderTimestampMs);
+    const timestampMs = Number(rowField(row, 'senderTimestampMs'));
     if (Number.isFinite(timestampMs) && timestampMs > 0) {
       return { interactedAt: new Date(timestampMs).toISOString() };
     }
-    const timestampSeconds = Number(row?.t);
+    const timestampSeconds = Number(rowField(row, 't'));
     if (Number.isFinite(timestampSeconds) && timestampSeconds > 0) {
       return { interactedAt: new Date(timestampSeconds * 1000).toISOString() };
     }
     return {};
+  }
+
+  function rowField(row: any, key: string): unknown {
+    return row?.[key] ?? row?.[`__x_${key}`];
   }
 
   function pollChatIdForMessageId(messageId: string): string | undefined {
@@ -2866,6 +2969,26 @@ export async function runPrivateProbeInPage(
       }
     }
     return result;
+  }
+
+  function uniqueValues(values: unknown[]): unknown[] {
+    const seen = new Set<string>();
+    const result: unknown[] = [];
+    for (const value of values) {
+      if (value === undefined || value === null) {
+        continue;
+      }
+      const key = typeof value === 'object' ? String((value as { toString?: () => string }).toString?.() ?? value) : String(value);
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(value);
+      }
+    }
+    return result;
+  }
+
+  async function sleep(milliseconds: number): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, milliseconds));
   }
 
   function isPrivateUserWidString(value: string): boolean {

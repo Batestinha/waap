@@ -215,6 +215,92 @@ describe('WhatsApp private probes', () => {
     })]);
   });
 
+  it('forces poll addon hydration and reads the poll vote collection before table fallback', async () => {
+    const pollId = 'true_group@g.us_3EB0POLL_sender@lid';
+    const pollMessage = {
+      id: {
+        _serialized: pollId,
+        remote: { _serialized: 'group@g.us' }
+      },
+      pollOptions: [{ localId: 0, name: '1) Going' }]
+    };
+    const collectionRows: unknown[] = [];
+    const hydrateAddons = vi.fn(async () => {
+      collectionRows.push({
+        __x_sender: { user: 'voter', server: 'lid' },
+        __x_senderTimestampMs: 1784233166156,
+        __x_selectedOptionLocalIds: [0]
+      });
+    });
+    const clearHydrationCache = vi.fn(async () => undefined);
+    const bulkGetByParentMsgKey = vi.fn(async () => {
+      throw new Error('table fallback should not be used when collection is hydrated');
+    });
+
+    await withPageGlobals({
+      WWebJS: {
+        getMessageModel: (message: typeof pollMessage) => message
+      },
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebCollections':
+            return {
+              Msg: {
+                get: (messageId: string) => messageId === pollId ? pollMessage : undefined,
+                getMessagesById: async () => ({ messages: [] })
+              }
+            };
+          case 'WAWebMsgKey':
+            return { fromString: (messageId: string) => ({ toString: () => messageId }) };
+          case 'WAWebPollsVotesSchema':
+            return {
+              getTable: () => ({
+                equals: async () => []
+              })
+            };
+          case 'WAWebPollsPollVoteCollection':
+            return {
+              PollVoteCollection: {
+                getForParentAddressingModeInsensitive: () => [{
+                  toArray: () => collectionRows
+                }]
+              }
+            };
+          case 'WAWebAddonPollVoteTableMode':
+            return { pollVoteTableMode: { bulkGetByParentMsgKey } };
+          case 'WAWebAddonHydrationUtils':
+            return { hydrateAddons, clearHydrationCache };
+          case 'WAWebMsgType':
+            return { MSG_TYPE: { POLL_UPDATE: 'poll-update' } };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'poll.votes.read', {
+        pollWaMsgId: pollId
+      })).resolves.toEqual([
+        {
+          pollWaMsgId: pollId,
+          pollChatId: 'group@g.us',
+          voterWid: 'voter@lid',
+          selectedOptions: [{ id: '0', name: '1) Going', number: 1 }],
+          selectedOptionIds: ['0'],
+          selectedOptionNames: ['1) Going'],
+          selectedOptionNumbers: [1],
+          interactedAt: '2026-07-16T20:19:26.156Z'
+        }
+      ]);
+    });
+
+    expect(clearHydrationCache).toHaveBeenCalled();
+    expect(hydrateAddons).toHaveBeenCalledWith(expect.objectContaining({
+      ids: [pollMessage.id],
+      hydrationType: 'poll-update'
+    }));
+    expect(bulkGetByParentMsgKey).not.toHaveBeenCalled();
+  });
+
   it('continues reading poll vote rows when WhatsApp Web cannot hydrate the poll message', async () => {
     const pollId = 'true_group@g.us_3EB0POLL_sender:25@lid';
     const rowsByParent = new Map<string, unknown[]>([
