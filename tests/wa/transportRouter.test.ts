@@ -87,6 +87,39 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
   });
 
+  it('can read poll vote snapshots from one named provider for diagnostics', async () => {
+    const primary = new RecordingTransport('primary@mock', { pollVotes: [] });
+    const webVote = pollVote('poll-1', 'voter@c.us', '1) Going', 1);
+    const webFeatures = new RecordingTransport('web@mock', {
+      pollVotes: [webVote]
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+
+    await expect(transport.getPollVotesFromProvider?.('web', 'poll-1')).resolves.toEqual({
+      providerId: 'web',
+      voteCount: 1,
+      votes: [webVote]
+    });
+    expect(primary.calls).toEqual(['start']);
+    expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
+  });
+
   it('falls back to WhatsApp Web chat messages for empty private primary history', async () => {
     const primary = new RecordingTransport('primary@mock');
     const webFeatures = new RecordingTransport('web@mock');

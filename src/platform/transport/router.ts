@@ -5,6 +5,7 @@ import type {
   PollVoteUpdate,
   TransportAdapter,
   TransportEventHandlers,
+  TransportProviderPollVoteReadback,
   TransportProviderRole,
   TransportProviderRuntimeId,
   TransportProviderStatus,
@@ -298,6 +299,24 @@ class TransportRouterCore {
     }
     const index = this.providers.indexOf(provider);
     await this.invokeProviderMethod(provider, index, 'unpair', []);
+  }
+
+  async getPollVotesFromProvider(
+    providerId: TransportProviderRuntimeId,
+    pollWaMsgId: string
+  ): Promise<TransportProviderPollVoteReadback> {
+    const provider = this.providers.find((entry) => entry.id === providerId);
+    if (!provider || !provider.capabilities.has('getPollVotes') || typeof provider.adapter.getPollVotes !== 'function') {
+      throw new TransportCapabilityError('getPollVotes', this.providers.map((entry) => entry.id));
+    }
+    const index = this.providers.indexOf(provider);
+    const votes = await this.invokeProviderMethod<PollVoteUpdate[]>(provider, index, 'getPollVotes', [pollWaMsgId]);
+    const normalizedVotes = Array.isArray(votes) ? votes : [];
+    return {
+      providerId,
+      voteCount: normalizedVotes.length,
+      votes: normalizedVotes
+    };
   }
 
   async invoke(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {

@@ -421,6 +421,12 @@ export interface PollVoteUpdate {
   [POLL_VOTE_READBACK_SOURCE]?: PollVoteReadbackSource | undefined;
 }
 
+export interface TransportProviderPollVoteReadback {
+  providerId: TransportProviderRuntimeId;
+  voteCount: number;
+  votes: PollVoteUpdate[];
+}
+
 export function markPollVoteReadbackSource<T extends PollVoteUpdate>(
   vote: T,
   source: PollVoteReadbackSource
@@ -546,6 +552,7 @@ export interface TransportAdapter {
   validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
   getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
   getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
+  getPollVotesFromProvider?(providerId: TransportProviderRuntimeId, pollWaMsgId: string): Promise<TransportProviderPollVoteReadback>;
   syncChatHistory?(chatId: string): Promise<boolean>;
   prepareChatHistoryForArchive(chatId: string, options?: ChatHistoryPreparationOptions): Promise<ChatHistoryPreparationResult>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;
