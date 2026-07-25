@@ -133,6 +133,60 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('continues reading poll vote rows when WhatsApp Web cannot hydrate the poll message', async () => {
+    const pollId = 'true_group@g.us_3EB0POLL_sender:25@lid';
+    const rowsByParent = new Map<string, unknown[]>([
+      [pollId, [
+        {
+          sender: { user: 'voter', server: 'lid' },
+          senderTimestampMs: 1784233166156,
+          selectedOptionLocalIds: Uint8Array.from([0]).buffer
+        }
+      ]]
+    ]);
+
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebCollections':
+            return {
+              Msg: {
+                get: () => undefined,
+                getMessagesById: async () => {
+                  throw new Error('unexpected null chat');
+                }
+              }
+            };
+          case 'WAWebMsgKey':
+            return { fromString: (messageId: string) => ({ toString: () => messageId }) };
+          case 'WAWebPollsVotesSchema':
+            return {
+              getTable: () => ({
+                equals: async (_fields: string[], parentKey: string) => rowsByParent.get(parentKey) ?? []
+              })
+            };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'poll.votes.read', {
+        pollWaMsgId: pollId
+      })).resolves.toEqual([
+        {
+          pollWaMsgId: pollId,
+          pollChatId: 'group@g.us',
+          voterWid: 'voter@lid',
+          selectedOptions: [{ id: '0', number: 1 }],
+          selectedOptionIds: ['0'],
+          selectedOptionNames: [],
+          selectedOptionNumbers: [1],
+          interactedAt: '2026-07-16T20:19:26.156Z'
+        }
+      ]);
+    });
+  });
+
   it('links a group to a community through a WhatsApp community iq stanza', async () => {
     const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
     const wap = {

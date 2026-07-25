@@ -5,6 +5,7 @@ import { createTransportRouter, TransportCapabilityError } from '../../src/platf
 import { TransportPairingCodeNotAcknowledgedError, TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
 import {
   MockTransportAdapter,
+  markPollVoteReadbackSource,
   type ChatMessageFetchOptions,
   type NormalizedMessage,
   type PollVoteUpdate,
@@ -182,6 +183,44 @@ describe('createTransportRouter', () => {
     await expect(transport.getPollVotes('poll-1')).resolves.toEqual([
       currentWebVote,
       otherWebVote
+    ]);
+  });
+
+  it('does not let private probe poll votes overwrite native poll vote readback', async () => {
+    const nativeVote = pollVote('poll-1', 'voter@c.us', '1) Going', 1);
+    const privateProbeVote = markPollVoteReadbackSource(
+      pollVote('poll-1', 'voter@c.us', '2) Maybe', 2),
+      'private-probe'
+    );
+    const privateOnlyVote = markPollVoteReadbackSource(
+      pollVote('poll-1', 'other@c.us', '2) Maybe', 2),
+      'private-probe'
+    );
+    const primary = new RecordingTransport('primary@mock', { pollVotes: [nativeVote] });
+    const webFeatures = new RecordingTransport('web@mock', {
+      pollVotes: [privateProbeVote, privateOnlyVote]
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+
+    await expect(transport.getPollVotes('poll-1')).resolves.toEqual([
+      nativeVote,
+      privateOnlyVote
     ]);
   });
 

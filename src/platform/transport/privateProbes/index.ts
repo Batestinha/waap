@@ -172,7 +172,7 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     id: 'poll.votes.read',
     risk: 'read-only',
     modules: ['WAWebCollections', 'WAWebMsgKey', 'WAWebPollsVotesSchema'],
-    fallback: 'whatsapp-web.js Client.getPollVotes when direct vote-table readback is unavailable.'
+    fallback: 'Used after first-class poll vote readback surfaces are unavailable or return no voters.'
   },
   {
     id: 'message.quote.inspect',
@@ -2076,10 +2076,16 @@ export async function runPrivateProbeInPage(
 
     const votesByVoter = new Map<string, PrivateProbePollVote>();
     for (const pollWaMsgId of candidatePollWaMsgIds) {
-      const message = await findMessageById(collections, pollWaMsgId);
+      const message = await findMessageById(collections, pollWaMsgId).catch(() => undefined);
       const pollOptions = pollOptionsForMessage(message);
       const pollChatId = pollChatIdForMessageId(pollWaMsgId);
-      const rows = await voteSchema.getTable().equals(['parentMsgKey'], msgKeyModule.fromString(pollWaMsgId).toString());
+      let parentMsgKey: string;
+      try {
+        parentMsgKey = msgKeyModule.fromString(pollWaMsgId).toString();
+      } catch {
+        continue;
+      }
+      const rows = await voteSchema.getTable().equals(['parentMsgKey'], parentMsgKey).catch(() => []);
       for (const row of Array.isArray(rows) ? rows : []) {
         const voterWid = normalizeWid(row?.sender);
         if (!voterWid) {

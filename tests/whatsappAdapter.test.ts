@@ -539,6 +539,10 @@ describe('WhatsappWebJsAdapter', () => {
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
+    const evaluate = vi.fn(async () => {
+      throw new Error('private probe should not be used when Client.getPollVotes returns voters');
+    });
+    fake.client.pupPage = { evaluate };
 
     await expect(adapter.getPollVotes(storedPollId)).resolves.toEqual([
       expect.objectContaining({
@@ -554,6 +558,7 @@ describe('WhatsappWebJsAdapter', () => {
       webPollId,
       'true_group@g.us_3EB0POLL'
     ]);
+    expect(evaluate).not.toHaveBeenCalled();
   });
 
   it('falls back to peer data history sync when the client wrapper does not start sync', async () => {

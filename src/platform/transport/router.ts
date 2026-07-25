@@ -13,6 +13,7 @@ import type {
   TransportRuntimeMode,
   TransportStatusSnapshot
 } from './transportTypes';
+import { POLL_VOTE_READBACK_SOURCE } from './transportTypes';
 import {
   OPTIONAL_TRANSPORT_METHOD_NAME_SET,
   TRANSPORT_METHOD_NAME_SET,
@@ -357,6 +358,14 @@ class TransportRouterCore {
         }
         sawProviderResult = true;
         for (const vote of votes) {
+          const existing = votesByVoter.get(vote.voterWid);
+          if (
+            existing &&
+            vote[POLL_VOTE_READBACK_SOURCE] === 'private-probe' &&
+            existing[POLL_VOTE_READBACK_SOURCE] !== 'private-probe'
+          ) {
+            continue;
+          }
           votesByVoter.set(vote.voterWid, vote);
         }
       } catch (error) {
