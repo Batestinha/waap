@@ -99,7 +99,6 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'help.description.groupIgnored': 'List groups currently marked ignored.',
   'help.description.groupCommunityPolicy': 'Show community inheritance policy.',
   'help.description.groupCommunityInherit': 'Toggle community inheritance for a community.',
-  'help.description.groupCommunityMap': 'Map a community to a COMMUNITY_LIKE scope.',
   'help.description.scopeList': 'List scopes and attached group counts.',
   'help.description.scopeDump': 'Dump all scope state, or one scope when scopeId is provided.',
   'help.description.scopeTree': 'Show the scope hierarchy.',
@@ -227,9 +226,6 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'group.markedLeft': 'Group marked LEFT. Adapter leave is intentionally not automatic in the MVP.',
   'group.usageCommunityPolicy': 'Usage: /gm community-policy chatId',
   'group.usageCommunityInherit': 'Usage: /gm community-inherit chatId on|off',
-  'group.usageCommunityMap': 'Usage: /gm community-map chatId scopeId',
-  'group.communityScopeNotFound': 'Community inheritance scope not found: {scopeId}',
-  'group.communityScopeInvalidKind': 'Community inheritance scope {scopeId} must be COMMUNITY_LIKE, not {kind}.',
   'group.communityPolicyUpdated': 'Updated community inheritance policy: {policy}',
 
   'scope.empty': 'No scopes found.',

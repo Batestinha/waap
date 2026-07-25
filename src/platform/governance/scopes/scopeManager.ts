@@ -61,17 +61,7 @@ const scopeDumpInclude = Prisma.validator<Prisma.ScopeInclude>()({
       group: {
         include: {
           communityMetadata: true,
-          communityPolicy: {
-            include: {
-              communityScope: {
-                select: {
-                  id: true,
-                  kind: true,
-                  name: true
-                }
-              }
-            }
-          },
+          communityPolicy: true,
           capabilitySnapshots: {
             orderBy: { checkedAt: 'desc' },
             take: 1
@@ -202,19 +192,6 @@ const scopeDumpInclude = Prisma.validator<Prisma.ScopeInclude>()({
       { lastSeenAt: 'desc' }
     ]
   },
-  communityPolicies: {
-    include: {
-      communityGroup: {
-        select: {
-          chatId: true,
-          displayName: true
-        }
-      }
-    },
-    orderBy: [
-      { updatedAt: 'desc' }
-    ]
-  },
   _count: {
     select: {
       groups: true
@@ -235,6 +212,8 @@ export interface ScopeGroupSummary {
   displayName: string;
   enrollmentStatus: EnrollmentStatus;
   managementMode: ManagementMode;
+  directlyAttached: boolean;
+  inheritedFromCommunityGroupId?: string | null | undefined;
 }
 
 export interface ScopeChildSummary {
@@ -275,8 +254,6 @@ export interface ScopeDumpGroupSummary extends ScopeGroupSummary {
   } | null | undefined;
   communityPolicy?: {
     enabled: boolean;
-    communityScopeId?: string | null | undefined;
-    communityScopeName?: string | null | undefined;
     createdAt: Date;
     updatedAt: Date;
   } | null | undefined;
@@ -509,7 +486,9 @@ export class ScopeManager {
           chatId: link.group.chatId,
           displayName: link.group.displayName,
           enrollmentStatus: link.group.enrollmentStatus,
-          managementMode: link.group.managementMode
+          managementMode: link.group.managementMode,
+          directlyAttached: link.directlyAttached,
+          inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId
         }))
         .sort(compareGroups)
     };
@@ -840,7 +819,7 @@ function toDump(
       name: child.name
     })),
     groups: asArray(scope.groups)
-      .map((link) => toDumpGroup(link.group))
+      .map(toDumpGroup)
       .sort(compareGroups),
     pluginInstances: asArray(scope.pluginInstances).map((instance) => ({
       pluginId: instance.pluginId,
@@ -936,14 +915,16 @@ function toDump(
       createdAt: rateLimit.createdAt,
       updatedAt: rateLimit.updatedAt
     })),
-    communityPolicies: asArray(scope.communityPolicies).map((policy) => ({
+    communityPolicies: asArray(scope.groups)
+      .filter((link) => link.directlyAttached && link.group.communityPolicy)
+      .map((link) => ({
       communityGroup: {
-        chatId: policy.communityGroup.chatId,
-        displayName: policy.communityGroup.displayName
+        chatId: link.group.chatId,
+        displayName: link.group.displayName
       },
-      enabled: policy.enabled,
-      createdAt: policy.createdAt,
-      updatedAt: policy.updatedAt
+      enabled: link.group.communityPolicy!.enabled,
+      createdAt: link.group.communityPolicy!.createdAt,
+      updatedAt: link.group.communityPolicy!.updatedAt
     })),
     auditLogs: asArray(scope.auditLogs).map((log) => ({
       id: log.id,
@@ -960,7 +941,8 @@ function toDump(
   };
 }
 
-function toDumpGroup(group: ScopeDumpRecord['groups'][number]['group']): ScopeDumpGroupSummary {
+function toDumpGroup(link: ScopeDumpRecord['groups'][number]): ScopeDumpGroupSummary {
+  const group = link.group;
   const latestCapability = group.capabilitySnapshots?.[0];
   return {
     id: group.id,
@@ -968,6 +950,8 @@ function toDumpGroup(group: ScopeDumpRecord['groups'][number]['group']): ScopeDu
     displayName: group.displayName,
     enrollmentStatus: group.enrollmentStatus,
     managementMode: group.managementMode,
+    directlyAttached: link.directlyAttached,
+    inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId,
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
     communityMetadata: group.communityMetadata ? {
@@ -979,8 +963,6 @@ function toDumpGroup(group: ScopeDumpRecord['groups'][number]['group']): ScopeDu
     } : null,
     communityPolicy: group.communityPolicy ? {
       enabled: group.communityPolicy.enabled,
-      communityScopeId: group.communityPolicy.communityScopeId,
-      communityScopeName: group.communityPolicy.communityScope?.name,
       createdAt: group.communityPolicy.createdAt,
       updatedAt: group.communityPolicy.updatedAt
     } : null,

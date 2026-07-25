@@ -249,12 +249,13 @@ describe('operator console container runtime catalog', () => {
           displayName: 'Topomare Community',
           scopeIds: ['scope-1'],
           communityMetadata: { isCommunity: true },
-          communityPolicy: { enabled: true, communityScopeId: 'scope-1' }
+          communityPolicy: { enabled: true }
         },
         {
           id: 'announcements',
           chatId: 'announcements@g.us',
           displayName: 'Announcements',
+          scopeIds: ['scope-1'],
           communityMetadata: {
             linkedParentChatId: 'community@g.us',
             isCommunityAnnounce: true
@@ -1317,7 +1318,6 @@ function fakeDb(seed: {
     } | null | undefined;
     communityPolicy?: {
       enabled: boolean;
-      communityScopeId?: string | null | undefined;
     } | null | undefined;
   }> | undefined;
   pluginInstallations?: Array<{
@@ -1383,7 +1383,6 @@ function fakeDb(seed: {
       } | null | undefined;
       communityPolicy?: {
         enabled: boolean;
-        communityScopeId?: string | null | undefined;
       } | null | undefined;
     }>;
     pluginInstallations: Array<{
@@ -1766,16 +1765,32 @@ function fakeDb(seed: {
         state.scopes.find((scope) => scope.id === input.where.id) ?? null
     },
     scopeGroup: {
-      findMany: async (input: { where: { scopeId?: string; group?: { runtimeBindingId?: string } }; take?: number; orderBy?: unknown; include?: unknown }) => {
+      findMany: async (input: {
+        where: {
+          scopeId?: string;
+          groupId?: string;
+          directlyAttached?: boolean;
+          inheritedFromCommunityGroupId?: { not?: null };
+          group?: { runtimeBindingId?: string };
+        };
+        take?: number;
+        orderBy?: unknown;
+        include?: unknown;
+      }) => {
         const rows = state.groups
           .filter((group) => !input.where.group?.runtimeBindingId || group.runtimeBindingId === input.where.group.runtimeBindingId)
           .flatMap((group) => group.scopeIds.map((scopeId) => ({
             id: `${scopeId}:${group.id}`,
             scopeId,
             groupId: group.id,
+            directlyAttached: true,
+            inheritedFromCommunityGroupId: null,
             group: groupRecord(group, { includeScopes: false, includeCommunityPolicy: true })
           })))
-          .filter((row) => !input.where.scopeId || row.scopeId === input.where.scopeId);
+          .filter((row) => !input.where.scopeId || row.scopeId === input.where.scopeId)
+          .filter((row) => !input.where.groupId || row.groupId === input.where.groupId)
+          .filter((row) => input.where.directlyAttached === undefined || row.directlyAttached === input.where.directlyAttached)
+          .filter((row) => !input.where.inheritedFromCommunityGroupId?.not || row.inheritedFromCommunityGroupId !== null);
         return input.take ? rows.slice(0, input.take) : rows;
       }
     },
@@ -1859,11 +1874,10 @@ function matchesGroupWhere(group: ReturnType<typeof fakeDb>['state']['groups'][n
   if (typeof where.enrollmentStatus === 'string' && group.enrollmentStatus !== where.enrollmentStatus) {
     return false;
   }
-  const communityPolicy = where.communityPolicy as { is?: { enabled?: boolean; communityScopeId?: string } } | undefined;
+  const communityPolicy = where.communityPolicy as { is?: { enabled?: boolean } } | undefined;
   if (communityPolicy?.is) {
     if (!group.communityPolicy) return false;
     if (communityPolicy.is.enabled !== undefined && group.communityPolicy.enabled !== communityPolicy.is.enabled) return false;
-    if (communityPolicy.is.communityScopeId !== undefined && group.communityPolicy.communityScopeId !== communityPolicy.is.communityScopeId) return false;
   }
   const communityMetadata = where.communityMetadata as {
     is?: { linkedParentChatId?: string; isCommunity?: boolean; isCommunityAnnounce?: boolean };
@@ -1874,9 +1888,14 @@ function matchesGroupWhere(group: ReturnType<typeof fakeDb>['state']['groups'][n
     if (communityMetadata.is.isCommunity !== undefined && group.communityMetadata.isCommunity !== communityMetadata.is.isCommunity) return false;
     if (communityMetadata.is.isCommunityAnnounce !== undefined && group.communityMetadata.isCommunityAnnounce !== communityMetadata.is.isCommunityAnnounce) return false;
   }
-  const scopes = where.scopes as { some?: { scopeId?: string } } | undefined;
-  if (scopes?.some?.scopeId && !group.scopeIds.includes(scopes.some.scopeId)) {
-    return false;
+  const scopes = where.scopes as {
+    some?: { scopeId?: string | { in: string[] }; directlyAttached?: boolean };
+  } | undefined;
+  if (scopes?.some?.scopeId) {
+    const matchesScope = typeof scopes.some.scopeId === 'string'
+      ? group.scopeIds.includes(scopes.some.scopeId)
+      : scopes.some.scopeId.in.some((scopeId) => group.scopeIds.includes(scopeId));
+    if (!matchesScope) return false;
   }
   return true;
 }
@@ -1897,15 +1916,13 @@ function groupRecord(
     enrollmentStatus: group.enrollmentStatus,
     managementMode: group.managementMode,
     communityMetadata: group.communityMetadata ?? null,
-    communityPolicy: group.communityPolicy
-      ? {
-          ...group.communityPolicy,
-          communityScope: group.communityPolicy.communityScopeId
-            ? { id: group.communityPolicy.communityScopeId, whatsAppAccountId: 'docker-local' }
-            : null
-        }
-      : null,
-    scopes: group.scopeIds.map((scopeId) => ({ id: `${scopeId}:${group.id}`, scopeId }))
+    communityPolicy: group.communityPolicy ?? null,
+    scopes: group.scopeIds.map((scopeId) => ({
+      id: `${scopeId}:${group.id}`,
+      scopeId,
+      directlyAttached: true,
+      inheritedFromCommunityGroupId: null
+    }))
   };
   if (!options.includeScopes) {
     record.scopes = [];

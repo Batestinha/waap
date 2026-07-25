@@ -2158,10 +2158,6 @@ const runtimeActionSchemas = {
     chatId: runtimeGroupChatIdSchema,
     enabled: z.boolean()
   }),
-  groupCommunityMap: z.object({
-    chatId: runtimeGroupChatIdSchema,
-    scopeId: z.string().trim().min(1)
-  }),
   chatArchiveReplay: z.object({
     chatId: runtimeArchiveChatIdSchema.optional(),
     chatIds: z.array(runtimeArchiveChatIdSchema).optional(),
@@ -2364,10 +2360,6 @@ function createRuntimeAdminActions(input: {
         case 'group.communityInherit': {
           const parsed = runtimeActionSchemas.groupCommunityInherit.parse(body);
           return input.groups.setCommunityInheritanceEnabled(parsed.chatId, parsed.enabled, OPERATOR_CONSOLE_ACTOR_WID, input.transport);
-        }
-        case 'group.communityMap': {
-          const parsed = runtimeActionSchemas.groupCommunityMap.parse(body);
-          return input.groups.mapCommunityInheritanceScope(parsed.chatId, parsed.scopeId, OPERATOR_CONSOLE_ACTOR_WID, input.transport);
         }
         case 'group.settings.update': {
           const parsed = runtimeActionSchemas.groupSettings.parse(body);

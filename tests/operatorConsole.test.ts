@@ -268,8 +268,7 @@ describe('operator console', () => {
     expect(scopesModule).toBeTruthy();
     const groupsModule = manifest.modules.find((module) => module.id === 'groups');
     expect(groupsModule?.actions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'group.communityInherit', runtime: 'bot', dangerous: true }),
-      expect.objectContaining({ id: 'group.communityMap', runtime: 'bot', dangerous: true })
+      expect.objectContaining({ id: 'group.communityInherit', runtime: 'bot', dangerous: true })
     ]));
     expect(scopesModule?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'official.community-permanent-member-tag.applyScope' })
@@ -2863,9 +2862,10 @@ describe('operator console', () => {
     expect(app).toContain('Remove from management');
     expect(app).toContain('Enroll in management');
     expect(app).toContain('/management-mode');
-    expect(app).toContain('Inherit child modes');
-    expect(app).toContain("api(`/api/v1/operator-console/actions/${actionId}`");
-    expect(app).toContain("actionId: 'group.communityMap' | 'group.communityInherit'");
+    expect(app).toContain('Inherit attached community scopes');
+    expect(app).toContain("api('/api/v1/operator-console/actions/group.communityInherit'");
+    expect(app).toContain('Inherited from');
+    expect(app).not.toContain('group.communityMap');
     expect(app).toContain('bulkMemberLiveDetails');
     expect(app).toContain('Loading member options...');
     expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(descriptor, props.live, draft)}');

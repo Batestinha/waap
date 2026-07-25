@@ -194,18 +194,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
   action({
-    id: 'group.communityMap',
-    title: 'Map community scope',
-    description: 'Map a community group to a community-like scope.',
-    domain: 'groups',
-    commands: ['/gm community-map'],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'bot',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
     id: 'subowner.list',
     title: 'List subowners',
     description: 'Read active subowners.',

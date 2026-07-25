@@ -358,7 +358,6 @@ function formatGroupCommunity(group: ScopeDumpGroupSummary): string {
     ].filter(Boolean).join(',') : undefined,
     policy ? [
       `inheritance=${policy.enabled ? 'on' : 'off'}`,
-      `mappedScope=${policy.communityScopeName ?? policy.communityScopeId ?? 'none'}`,
       `policyUpdated=${policy.updatedAt.toISOString()}`
     ].join(',') : undefined
   ].filter(Boolean).join(',');

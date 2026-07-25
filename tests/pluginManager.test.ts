@@ -780,7 +780,7 @@ describe('PluginManager', () => {
     );
   });
 
-  it('includes mapped community scope config only when community inheritance is enabled', async () => {
+  it('includes inherited community scope config only while inherited coverage exists', async () => {
     const db = createDb({
       scopes: {
         global: null,
@@ -789,17 +789,10 @@ describe('PluginManager', () => {
       },
       groups: [
         {
-          id: 'community-group',
-          chatId: 'community@g.us',
-          communityPolicy: {
-            enabled: true,
-            communityScopeId: 'community'
-          }
-        },
-        {
           id: 'child-group',
           chatId: 'child@g.us',
           scopeIds: ['group'],
+          inheritedScopeIds: ['community'],
           communityMetadata: {
             linkedParentChatId: 'community@g.us'
           }
@@ -840,11 +833,11 @@ describe('PluginManager', () => {
       ]
     });
 
-    const community = db.__groups.find((group) => group.chatId === 'community@g.us');
-    if (!community?.communityPolicy) {
-      throw new Error('expected community policy');
+    const child = db.__groups.find((group) => group.chatId === 'child@g.us');
+    if (!child) {
+      throw new Error('expected child group');
     }
-    community.communityPolicy.enabled = false;
+    child.inheritedScopeIds = [];
 
     await expect(manager.isEnabled('example.plugin', 'group')).resolves.toBe(false);
     await expect(manager.resolveConfig('example.plugin', 'group')).resolves.toEqual({
@@ -883,8 +876,9 @@ function createDb(input: {
     id: string;
     chatId: string;
     scopeIds?: string[] | undefined;
+    inheritedScopeIds?: string[] | undefined;
     communityMetadata?: { linkedParentChatId: string | null } | undefined;
-    communityPolicy?: { enabled: boolean; communityScopeId: string | null } | undefined;
+    communityPolicy?: { enabled: boolean } | undefined;
   }> | undefined;
 }): PrismaClient & {
   __groups: NonNullable<Parameters<typeof createDb>[0]['groups']>;
@@ -1054,16 +1048,24 @@ function createDb(input: {
       upsert: vi.fn(async () => ({}))
     },
     scopeGroup: {
-      findMany: vi.fn(async ({ where }: { where: { scopeId: string } }) =>
-        groups
-          .filter((group) => group.scopeIds?.includes(where.scopeId))
-          .map((group, index) => ({
-            id: `scope-group-${index}`,
-            group: {
-              communityMetadata: group.communityMetadata ?? null
-            }
-          }))
-      )
+      findMany: vi.fn(async ({ where }: { where: { scopeId?: string; groupId?: string } }) => {
+        if (where.scopeId) {
+          return groups
+            .filter((group) =>
+              group.scopeIds?.includes(where.scopeId!) ||
+              group.inheritedScopeIds?.includes(where.scopeId!)
+            )
+            .map((group, index) => ({
+              id: `scope-group-${index}`,
+              groupId: group.id
+            }));
+        }
+        const group = groups.find((candidate) => candidate.id === where.groupId);
+        return (group?.inheritedScopeIds ?? []).map((scopeId, index) => ({
+          id: `inherited-scope-group-${index}`,
+          scopeId
+        }));
+      })
     },
     groupRegistry: {
       findUnique: vi.fn(async ({ where }: { where: { chatId?: string; runtimeBindingId_chatId?: { chatId: string } } }) => {

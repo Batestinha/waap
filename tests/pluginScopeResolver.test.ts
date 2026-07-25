@@ -20,24 +20,9 @@ describe('PluginScopeResolver', () => {
                 linkedParentChatId: 'community@g.us'
               },
               scopes: [
-                { scopeId: 'child-scope' }
+                { scopeId: 'community-scope', inheritedFromCommunityGroupId: 'community-group' },
+                { scopeId: 'child-scope', inheritedFromCommunityGroupId: null }
               ]
-            };
-          }
-          if (chatId === 'community@g.us') {
-            return {
-              id: 'community-group',
-              chatId,
-              enrollmentStatus: EnrollmentStatus.ENROLLED,
-              managementMode: ManagementMode.MANAGE,
-              communityPolicy: {
-                enabled: true,
-                communityScopeId: 'community-scope',
-                communityScope: {
-                  id: 'community-scope',
-                  whatsAppAccountId: 'test-bot'
-                }
-              }
             };
           }
           return null;
@@ -61,17 +46,16 @@ describe('PluginScopeResolver', () => {
         })
       },
       scopeGroup: {
-        findMany: vi.fn(async ({ where }: { where: { scopeId: string } }) =>
+        findMany: vi.fn(async ({ where }: {
+          where: { scopeId?: string; groupId?: string };
+        }) =>
           where.scopeId === 'child-scope'
             ? [{
                 id: 'scope-group-child',
-                group: {
-                  chatId: 'child@g.us',
-                  communityMetadata: {
-                    linkedParentChatId: 'community@g.us'
-                  }
-                }
+                groupId: 'child-group'
               }]
+            : where.groupId === 'child-group'
+              ? [{ id: 'scope-group-community', scopeId: 'community-scope' }]
             : []
         )
       }

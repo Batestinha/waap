@@ -1807,8 +1807,13 @@ export class OperatorConsoleOperationsService {
         runtimeBindingId: context.runtimeBindingId,
         communityPolicy: {
           is: {
-            enabled: true,
-            communityScopeId: scopeId
+            enabled: true
+          }
+        },
+        scopes: {
+          some: {
+            scopeId,
+            directlyAttached: true
           }
         }
       },
@@ -2046,8 +2051,13 @@ export class OperatorConsoleOperationsService {
         enrollmentStatus: EnrollmentStatus.ENROLLED,
         communityPolicy: {
           is: {
-            enabled: true,
-            communityScopeId: { in: scopeIds }
+            enabled: true
+          }
+        },
+        scopes: {
+          some: {
+            scopeId: { in: scopeIds },
+            directlyAttached: true
           }
         }
       },

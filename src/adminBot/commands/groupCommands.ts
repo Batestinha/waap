@@ -435,35 +435,6 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     };
   });
 
-  router.register('gm', 'community-map', {
-    ...mutationAdmin,
-    interaction: 'private_same_chat',
-    auditAction: 'group.community.inheritance.mapped',
-    help: {
-      familyKey: 'core.help.family.groupManagement',
-      familyOrder: 50,
-      order: 96,
-      usage: '/gm community-map chatId scopeId',
-      descriptionKey: 'core.help.description.groupCommunityMap'
-    }
-  }, async ({ command, message, transport, t }) => {
-    const chatId = command.args[0];
-    const scopeId = command.args[1];
-    if (!chatId || !scopeId) {
-      return { handled: true, text: t('core.group.usageCommunityMap') };
-    }
-    const target = parseExplicitGroupChatId(chatId);
-    if (!target.ok) {
-      return { handled: true, text: t('core.group.invalidGroupChatId') };
-    }
-    return {
-      handled: true,
-      text: formatCommunityPolicyMutation(
-        await groups.mapCommunityInheritanceScope(target.chatId, scopeId, message.senderWid, transport),
-        t
-      )
-    };
-  });
 }
 
 type TargetGroupChatId =
@@ -641,13 +612,6 @@ function formatCommunityPolicyMutation(
   switch (result.kind) {
     case 'not-found':
       return t('core.group.notFound', { chatId: result.chatId });
-    case 'scope-not-found':
-      return t('core.group.communityScopeNotFound', { scopeId: result.scopeId });
-    case 'invalid-scope-kind':
-      return t('core.group.communityScopeInvalidKind', {
-        scopeId: result.scopeId,
-        kind: result.scopeKind
-      });
     case 'updated':
       return t('core.group.communityPolicyUpdated', {
         policy: formatCommunityPolicy(result.policy)
@@ -656,10 +620,13 @@ function formatCommunityPolicyMutation(
 }
 
 function formatCommunityPolicy(policy: CommunityInheritancePolicySummary): string {
+  const scopes = policy.inheritedScopes.length
+    ? policy.inheritedScopes.map((scope) => `${scope.name}(${scope.id})`).join(',')
+    : 'none';
   return [
     `community=${policy.communityName}(${policy.communityChatId})`,
     `inheritance=${policy.enabled ? 'on' : 'off'}`,
-    `scope=${policy.communityScopeId ? `${policy.communityScopeName ?? policy.communityScopeId}(${policy.communityScopeId})` : 'none'}`,
+    `scopes=${scopes}`,
     policy.updatedAt ? `updated=${policy.updatedAt.toISOString()}` : undefined
   ].filter(Boolean).join(' ');
 }

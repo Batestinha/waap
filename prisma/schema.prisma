@@ -549,7 +549,6 @@ model Scope {
   flowSessions            FlowSession[]
   auditLogs               AuditLog[]
   accessRecords           IdentityAccessRecord[]
-  communityPolicies       CommunityInheritancePolicy[]
 
   @@index([whatsAppAccountId])
   @@index([whatsAppAccountId, parentScopeId])
@@ -571,7 +570,8 @@ model GroupRegistry {
   createdAt             DateTime                    @default(now())
   updatedAt             DateTime                    @updatedAt
   binding               RuntimeBinding              @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scopes                ScopeGroup[]
+  scopes                ScopeGroup[]                @relation("ScopeGroupTarget")
+  inheritedScopeLinks   ScopeGroup[]                @relation("ScopeGroupInheritanceSource")
   communityMetadata     GroupCommunityMetadata?
   communityPolicy       CommunityInheritancePolicy?
   capabilitySnapshots   GroupCapabilitySnapshot[]
@@ -624,14 +624,11 @@ model CommunityInheritancePolicy {
   id               String        @id @default(cuid())
   communityGroupId String        @unique
   enabled          Boolean       @default(false)
-  communityScopeId String?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
   communityGroup   GroupRegistry @relation(fields: [communityGroupId], references: [id], onDelete: Cascade)
-  communityScope   Scope?        @relation(fields: [communityScopeId], references: [id], onDelete: SetNull)
 
   @@index([enabled])
-  @@index([communityScopeId])
 }
 
 model IdentityAccessRecord {
@@ -663,14 +660,18 @@ model IdentityAccessRecord {
 }
 
 model ScopeGroup {
-  id      String        @id @default(cuid())
-  scopeId String
-  groupId String
-  scope   Scope         @relation(fields: [scopeId], references: [id], onDelete: Cascade)
-  group   GroupRegistry @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  id                            String         @id @default(cuid())
+  scopeId                       String
+  groupId                       String
+  directlyAttached              Boolean        @default(true)
+  inheritedFromCommunityGroupId String?
+  scope                         Scope          @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  group                         GroupRegistry  @relation("ScopeGroupTarget", fields: [groupId], references: [id], onDelete: Cascade)
+  inheritedFromCommunityGroup   GroupRegistry? @relation("ScopeGroupInheritanceSource", fields: [inheritedFromCommunityGroupId], references: [id], onDelete: Cascade)
 
   @@unique([scopeId, groupId])
   @@index([groupId])
+  @@index([inheritedFromCommunityGroupId])
 }
 
 model GroupCapabilitySnapshot {

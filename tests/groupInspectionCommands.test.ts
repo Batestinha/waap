@@ -118,7 +118,7 @@ describe('group inspection commands', () => {
           displayName: 'Ops Group',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           managementMode: ManagementMode.MANAGE,
-          scopes: [{ id: 'scope-1', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE }]
+          scopes: [{ id: 'scope-1', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE, directlyAttached: true }]
         })
       ]
     }));
@@ -176,7 +176,7 @@ describe('group inspection commands', () => {
             enrollmentStatus: EnrollmentStatus.ENROLLED,
             managementMode: ManagementMode.ASSIST,
             scopes: [
-              { id: 'scope-child', name: 'Team', kind: ScopeKind.SINGLE_GROUP, parentScopeId: 'scope-parent', parentName: 'Ops' }
+              { id: 'scope-child', name: 'Team', kind: ScopeKind.SINGLE_GROUP, parentScopeId: 'scope-parent', parentName: 'Ops', directlyAttached: true }
             ],
             latestCapability: {
               botIsMember: true,
@@ -259,8 +259,7 @@ describe('group inspection commands', () => {
         communityChatId: GROUP_CHAT_ID,
         communityName: 'Ops Community',
         enabled: true,
-        communityScopeId: 'scope-community',
-        communityScopeName: 'Ops',
+        inheritedScopes: [{ id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }],
         updatedAt: new Date('2026-06-10T04:00:00.000Z')
       }
     }));
@@ -270,61 +269,36 @@ describe('group inspection commands', () => {
         communityChatId: GROUP_CHAT_ID,
         communityName: 'Ops Community',
         enabled: false,
-        communityScopeId: 'scope-community',
-        communityScopeName: 'Ops',
+        inheritedScopes: [{ id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }],
         updatedAt: new Date('2026-06-10T05:00:00.000Z')
-      }
-    }));
-    const mapCommunityInheritanceScope = vi.fn(async () => ({
-      kind: 'updated' as const,
-      policy: {
-        communityChatId: GROUP_CHAT_ID,
-        communityName: 'Ops Community',
-        enabled: false,
-        communityScopeId: 'scope-community',
-        communityScopeName: 'Ops',
-        updatedAt: new Date('2026-06-10T06:00:00.000Z')
       }
     }));
     const router = groupRouter({
       getCommunityInheritancePolicy,
-      setCommunityInheritanceEnabled,
-      mapCommunityInheritanceScope
+      setCommunityInheritanceEnabled
     });
 
     await expect(route(router, `/gm community-policy ${GROUP_CHAT_ID}`, privateMessage())).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'community=Ops Community(120363427548927966@g.us) inheritance=on scope=Ops(scope-community) updated=2026-06-10T04:00:00.000Z'
+        text: 'community=Ops Community(120363427548927966@g.us) inheritance=on scopes=Ops(scope-community) updated=2026-06-10T04:00:00.000Z'
       }
     });
 
     await expect(route(router, `/gm community-inherit ${GROUP_CHAT_ID} off`, privateMessage())).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'Updated community inheritance policy: community=Ops Community(120363427548927966@g.us) inheritance=off scope=Ops(scope-community) updated=2026-06-10T05:00:00.000Z'
+        text: 'Updated community inheritance policy: community=Ops Community(120363427548927966@g.us) inheritance=off scopes=Ops(scope-community) updated=2026-06-10T05:00:00.000Z'
       }
     });
     expect(setCommunityInheritanceEnabled).toHaveBeenLastCalledWith(GROUP_CHAT_ID, false, 'admin@c.us', expect.any(MockTransportAdapter));
 
-    await expect(route(router, `/gm community-map ${GROUP_CHAT_ID} scope-community`, privateMessage())).resolves.toMatchObject({
-      response: {
-        kind: 'text',
-        text: 'Updated community inheritance policy: community=Ops Community(120363427548927966@g.us) inheritance=off scope=Ops(scope-community) updated=2026-06-10T06:00:00.000Z'
-      }
-    });
-    expect(mapCommunityInheritanceScope).toHaveBeenLastCalledWith(GROUP_CHAT_ID, 'scope-community', 'admin@c.us', expect.any(MockTransportAdapter));
   });
 
   it('validates community inheritance command inputs and mutation failures', async () => {
     const router = groupRouter({
       getCommunityInheritancePolicy: vi.fn(async () => ({ kind: 'not-found' as const, chatId: GROUP_CHAT_ID })),
-      setCommunityInheritanceEnabled: vi.fn(),
-      mapCommunityInheritanceScope: vi.fn(async () => ({
-        kind: 'invalid-scope-kind' as const,
-        scopeId: 'scope-group',
-        scopeKind: ScopeKind.SINGLE_GROUP
-      }))
+      setCommunityInheritanceEnabled: vi.fn()
     });
 
     await expect(route(router, '/gm community-policy', privateMessage())).resolves.toMatchObject({
@@ -333,12 +307,197 @@ describe('group inspection commands', () => {
     await expect(route(router, `/gm community-inherit ${GROUP_CHAT_ID} maybe`, privateMessage())).resolves.toMatchObject({
       response: { kind: 'text', text: 'Usage: /gm community-inherit chatId on|off' }
     });
-    await expect(route(router, '/gm community-map admin@c.us scope-group', privateMessage())).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Usage: pass a WhatsApp group chat id like 120363000000000000@g.us.' }
+  });
+
+  it('disables community inheritance by removing inherited-only links and preserving direct links', async () => {
+    const observedAt = new Date('2026-06-10T04:00:00.000Z');
+    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const deleteMany = vi.fn(async () => ({ count: 2 }));
+    const db = {
+      waIdentity: {
+        findFirst: vi.fn(async () => null),
+        create: vi.fn(async () => ({
+          id: 'actor-1',
+          wid: 'admin@c.us',
+          displayName: null,
+          firstSeenAt: observedAt,
+          lastSeenAt: observedAt
+        })),
+        update: vi.fn()
+      },
+      waIdentityAlias: {
+        findFirst: vi.fn(async () => null),
+        upsert: vi.fn(async () => ({}))
+      },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'community-group',
+          chatId: GROUP_CHAT_ID,
+          displayName: 'Ops Community'
+        }))
+      },
+      communityInheritancePolicy: {
+        upsert: vi.fn(async () => ({
+          communityGroupId: 'community-group',
+          enabled: false,
+          createdAt: observedAt,
+          updatedAt: observedAt,
+          communityGroup: {
+            id: 'community-group',
+            chatId: GROUP_CHAT_ID,
+            displayName: 'Ops Community'
+          }
+        }))
+      },
+      scopeGroup: {
+        updateMany,
+        deleteMany,
+        findMany: vi.fn(async () => [])
+      }
+    };
+    const manager = new GroupManager(db as never, { record: vi.fn(async () => undefined) } as never, 'test-bot', 'test-bot');
+
+    await expect(manager.setCommunityInheritanceEnabled(GROUP_CHAT_ID, false, 'admin@c.us')).resolves.toMatchObject({
+      kind: 'updated',
+      policy: {
+        enabled: false,
+        inheritedScopes: []
+      }
     });
-    await expect(route(router, `/gm community-map ${GROUP_CHAT_ID} scope-group`, privateMessage())).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Community inheritance scope scope-group must be COMMUNITY_LIKE, not SINGLE_GROUP.' }
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        inheritedFromCommunityGroupId: 'community-group',
+        directlyAttached: true
+      },
+      data: {
+        inheritedFromCommunityGroupId: null
+      }
     });
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: {
+        inheritedFromCommunityGroupId: 'community-group',
+        directlyAttached: false
+      }
+    });
+  });
+
+  it('promotes inherited coverage to direct and removes only the direct source when detached', async () => {
+    const upsert = vi.fn(async () => ({}));
+    const update = vi.fn(async () => ({}));
+    const remove = vi.fn(async () => ({}));
+    const db = {
+      scope: {
+        findFirst: vi.fn(async () => ({ id: 'scope-community' }))
+      },
+      groupRegistry: {
+        upsert: vi.fn(async () => ({
+          id: 'child-group',
+          chatId: GROUP_CHAT_ID,
+          communityPolicy: null
+        })),
+        findUnique: vi.fn(async () => ({
+          id: 'child-group',
+          chatId: GROUP_CHAT_ID,
+          communityPolicy: null
+        }))
+      },
+      scopeGroup: {
+        upsert,
+        findFirst: vi.fn(async () => ({
+          id: 'scope-link',
+          directlyAttached: true,
+          inheritedFromCommunityGroupId: 'community-group'
+        })),
+        update,
+        delete: remove
+      }
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    await manager.attach('scope-community', GROUP_CHAT_ID);
+    await expect(manager.detach('scope-community', GROUP_CHAT_ID)).resolves.toBe(1);
+
+    expect(upsert).toHaveBeenCalledWith({
+      where: { scopeId_groupId: { scopeId: 'scope-community', groupId: 'child-group' } },
+      create: { scopeId: 'scope-community', groupId: 'child-group', directlyAttached: true },
+      update: { directlyAttached: true }
+    });
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 'scope-link' },
+      data: { directlyAttached: false }
+    });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('removes inherited-only child coverage when a scope is detached from its community', async () => {
+    const communityChatId = '120363111111111111@g.us';
+    const observedAt = new Date('2026-06-10T04:00:00.000Z');
+    const remove = vi.fn(async () => ({}));
+    const db = {
+      groupRegistry: {
+        findUnique: vi.fn(async ({ where }: {
+          where: {
+            id?: string;
+            runtimeBindingId_chatId?: { chatId: string };
+          };
+        }) => {
+          if (where.id === 'child-group') {
+            return {
+              id: 'child-group',
+              chatId: GROUP_CHAT_ID,
+              displayName: 'Child Group',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.MANAGE
+            };
+          }
+          if (where.runtimeBindingId_chatId?.chatId === communityChatId) {
+            return {
+              id: 'community-group',
+              chatId: communityChatId,
+              displayName: 'Ops Community',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.MANAGE,
+              communityPolicy: { enabled: true },
+              scopes: []
+            };
+          }
+          return null;
+        }),
+        findMany: vi.fn(async () => [{
+          id: 'child-group',
+          chatId: GROUP_CHAT_ID,
+          communityMetadata: {
+            linkedParentChatId: communityChatId,
+            isCommunity: false,
+            isCommunityAnnounce: false,
+            metadataSource: 'chat.groupMetadata',
+            observedAt
+          }
+        }])
+      },
+      scopeGroup: {
+        findFirst: vi.fn(async () => ({
+          id: 'community-scope-link',
+          directlyAttached: true,
+          inheritedFromCommunityGroupId: null
+        })),
+        findMany: vi.fn(async () => [{
+          id: 'child-scope-link',
+          scopeId: 'scope-community',
+          directlyAttached: false,
+          inheritedFromCommunityGroupId: 'community-group'
+        }]),
+        delete: remove,
+        update: vi.fn(async () => ({}))
+      }
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    await expect(manager.detach('scope-community', communityChatId)).resolves.toBe(1);
+
+    expect(remove).toHaveBeenNthCalledWith(1, { where: { id: 'community-scope-link' } });
+    expect(remove).toHaveBeenNthCalledWith(2, { where: { id: 'child-scope-link' } });
   });
 
   it('resolves persisted list filters and sorts groups deterministically', async () => {
@@ -961,13 +1120,11 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               communityPolicy: {
-                enabled: true,
-                communityScopeId: 'scope-community',
-                communityScope: {
-                  id: 'scope-community',
-                  whatsAppAccountId: 'test-bot'
-                }
-              }
+                enabled: true
+              },
+              scopes: [{
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
+              }]
             };
           }
           return null;
@@ -984,7 +1141,7 @@ describe('group inspection commands', () => {
         }))
       },
       scopeGroup: {
-        findUnique: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
         upsert: vi.fn(async () => ({}))
       }
     };
@@ -1019,8 +1176,13 @@ describe('group inspection commands', () => {
     });
     expect(db.scopeGroup.upsert).toHaveBeenCalledWith({
       where: { scopeId_groupId: { scopeId: 'scope-community', groupId: 'child-group' } },
-      create: { scopeId: 'scope-community', groupId: 'child-group' },
-      update: {}
+      create: {
+        scopeId: 'scope-community',
+        groupId: 'child-group',
+        directlyAttached: false,
+        inheritedFromCommunityGroupId: 'community-group'
+      },
+      update: { inheritedFromCommunityGroupId: 'community-group' }
     });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
       scopeId: 'scope-community',
@@ -1105,13 +1267,11 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               communityPolicy: {
-                enabled: true,
-                communityScopeId: 'scope-community',
-                communityScope: {
-                  id: 'scope-community',
-                  whatsAppAccountId: 'test-bot'
-                }
-              }
+                enabled: true
+              },
+              scopes: [{
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
+              }]
             };
           }
           return null;
@@ -1122,7 +1282,6 @@ describe('group inspection commands', () => {
         upsert: vi.fn(async () => ({
           communityGroupId: 'community-group',
           enabled: true,
-          communityScopeId: 'scope-community',
           createdAt: observedAt,
           updatedAt: observedAt,
           communityGroup: {
@@ -1130,15 +1289,15 @@ describe('group inspection commands', () => {
             chatId: communityChatId,
             displayName: 'Ops Community',
             managementMode: ManagementMode.MANAGE
-          },
-          communityScope: {
-            id: 'scope-community',
-            name: 'Ops'
           }
         }))
       },
       scopeGroup: {
-        findUnique: vi.fn(async () => ({ scopeId: 'scope-community', groupId: 'child-group' })),
+        findMany: vi.fn(async ({ where }: { where: { groupId?: string } }) =>
+          where.groupId === 'community-group'
+            ? [{ scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE } }]
+            : [{ id: 'link-1', scopeId: 'scope-community', directlyAttached: false, inheritedFromCommunityGroupId: 'community-group' }]
+        ),
         upsert: vi.fn(async () => ({}))
       }
     };
@@ -1177,8 +1336,7 @@ describe('group inspection commands', () => {
           id: 'community-group',
           chatId: communityChatId,
           communityPolicy: {
-            enabled: true,
-            communityScopeId: 'scope-community'
+            enabled: true
           }
         })),
         findMany: vi.fn(async () => [{
@@ -1214,13 +1372,11 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               communityPolicy: {
-                enabled: true,
-                communityScopeId: 'scope-community',
-                communityScope: {
-                  id: 'scope-community',
-                  whatsAppAccountId: 'test-bot'
-                }
-              }
+                enabled: true
+              },
+              scopes: [{
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
+              }]
             };
           }
           return null;
@@ -1228,7 +1384,12 @@ describe('group inspection commands', () => {
         update: vi.fn(async () => ({}))
       },
       scopeGroup: {
-        findUnique: vi.fn(async () => ({ scopeId: 'scope-community', groupId: 'child-group' })),
+        findMany: vi.fn(async () => [{
+          id: 'link-1',
+          scopeId: 'scope-community',
+          directlyAttached: false,
+          inheritedFromCommunityGroupId: 'community-group'
+        }]),
         upsert: vi.fn(async () => ({}))
       }
     };
@@ -1449,13 +1610,11 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               communityPolicy: {
-                enabled: true,
-                communityScopeId: 'scope-community',
-                communityScope: {
-                  id: 'scope-community',
-                  whatsAppAccountId: 'test-bot'
-                }
-              }
+                enabled: true
+              },
+              scopes: [{
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
+              }]
             };
           }
           return null;
@@ -1472,7 +1631,7 @@ describe('group inspection commands', () => {
         }))
       },
       scopeGroup: {
-        findUnique: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
         upsert: vi.fn(async () => ({}))
       }
     };

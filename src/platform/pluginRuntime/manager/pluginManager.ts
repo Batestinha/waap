@@ -1602,12 +1602,15 @@ export class PluginManager {
 
   private async scopeLineage(scopeId: string): Promise<string[]> {
     const physicalLineage = await this.physicalScopeLineage(scopeId);
-    const communityScopeId = await this.resolveCommunityInheritanceScope(scopeId);
-    if (!communityScopeId || physicalLineage.includes(communityScopeId)) {
-      return physicalLineage;
+    const inheritedScopeIds = await this.resolveCommunityInheritanceScopes(scopeId);
+    const inheritedLineages: string[] = [];
+    for (const inheritedScopeId of inheritedScopeIds) {
+      if (!physicalLineage.includes(inheritedScopeId)) {
+        inheritedLineages.push(...(await this.physicalScopeLineage(inheritedScopeId)));
+      }
     }
     return unique([
-      ...(await this.physicalScopeLineage(communityScopeId)),
+      ...inheritedLineages,
       ...physicalLineage
     ]);
   }
@@ -1633,47 +1636,33 @@ export class PluginManager {
     return lineage;
   }
 
-  private async resolveCommunityInheritanceScope(scopeId: string): Promise<string | undefined> {
+  private async resolveCommunityInheritanceScopes(scopeId: string): Promise<string[]> {
     const scopeGroups = this.db.scopeGroup as PrismaClient['scopeGroup'] | undefined;
-    const groupRegistry = this.db.groupRegistry as PrismaClient['groupRegistry'] | undefined;
-    if (!scopeGroups || !groupRegistry) {
-      return undefined;
+    if (!scopeGroups) {
+      return [];
     }
 
     const links = await scopeGroups.findMany({
       where: { scopeId, scope: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId } },
       take: 2,
       orderBy: { id: 'asc' },
-      include: {
-        group: {
-          include: {
-            communityMetadata: true
-          }
-        }
-      }
+      select: { groupId: true }
     });
     if (links.length !== 1) {
-      return undefined;
+      return [];
     }
-    const linkedParentChatId = links[0]?.group.communityMetadata?.linkedParentChatId;
-    if (!linkedParentChatId) {
-      return undefined;
-    }
-    const communityGroup = await groupRegistry.findUnique({
+    const inheritedLinks = await scopeGroups.findMany({
       where: {
-        runtimeBindingId_chatId: {
-          runtimeBindingId: this.runtimeBindingId,
-          chatId: linkedParentChatId
+        groupId: links[0]!.groupId,
+        inheritedFromCommunityGroupId: { not: null },
+        scope: {
+          whatsAppAccountId: this.whatsAppAccountId
         }
       },
-      include: {
-        communityPolicy: true
-      }
+      select: { scopeId: true },
+      orderBy: { id: 'asc' }
     });
-    if (!communityGroup?.communityPolicy?.enabled || !communityGroup.communityPolicy.communityScopeId) {
-      return undefined;
-    }
-    return communityGroup.communityPolicy.communityScopeId;
+    return unique(inheritedLinks.map((link) => link.scopeId));
   }
 
   private async validateEffectiveConfig(

@@ -1139,14 +1139,7 @@ export class ChatArchiveService {
     if (await this.isCommunityRootGroup(group.chatId, group.communityMetadata)) {
       return { eligible: false, reason: 'community-root-group' };
     }
-    const inheritedCommunityScopeId = await this.resolveCommunityInheritanceScopeForGroup(
-      group.chatId,
-      group.communityMetadata?.linkedParentChatId ?? undefined
-    );
-    const groupScopeIds = uniqueStrings([
-      ...(inheritedCommunityScopeId ? [inheritedCommunityScopeId] : []),
-      ...group.scopes.map((scope) => scope.scopeId)
-    ]);
+    const groupScopeIds = uniqueStrings(group.scopes.map((scope) => scope.scopeId));
     if (options.requireScope && groupScopeIds.length === 0) {
       return { eligible: false, reason: 'unmanaged-group' };
     }
@@ -1196,36 +1189,6 @@ export class ChatArchiveService {
       select: { id: true }
     });
     return orderedIntersection(globalScopes.map((scope) => scope.id), boundScopeIds);
-  }
-
-  private async resolveCommunityInheritanceScopeForGroup(
-    childChatId: string,
-    linkedParentChatId: string | undefined
-  ): Promise<string | undefined> {
-    if (!linkedParentChatId || linkedParentChatId === childChatId) {
-      return undefined;
-    }
-    const communityGroup = await this.db.groupRegistry.findUnique({
-      where: this.groupChatWhere(linkedParentChatId),
-      include: {
-        communityPolicy: {
-          include: {
-            communityScope: {
-              select: {
-                id: true,
-                whatsAppAccountId: true
-              }
-            }
-          }
-        }
-      }
-    });
-    const policy = communityGroup?.communityPolicy;
-    const communityScope = policy?.communityScope;
-    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.whatsAppAccountId !== this.whatsAppAccountId) {
-      return undefined;
-    }
-    return communityScope.id;
   }
 
   private async resolveEffectiveScopeIds(scopeIds: string[]): Promise<string[]> {
@@ -1531,14 +1494,7 @@ export class ChatArchiveService {
   }
 
   private async groupContextFromRecord(group: GroupContextRecord): Promise<ChatArchiveGroupContext> {
-    const inheritedCommunityScopeId = await this.resolveCommunityInheritanceScopeForGroup(
-      group.chatId,
-      group.communityMetadata?.linkedParentChatId ?? undefined
-    );
-    const groupScopeIds = uniqueStrings([
-      ...(inheritedCommunityScopeId ? [inheritedCommunityScopeId] : []),
-      ...group.scopes.map((scope) => scope.scopeId)
-    ]);
+    const groupScopeIds = uniqueStrings(group.scopes.map((scope) => scope.scopeId));
     const scopeIds = groupScopeIds.length > 0 ? await this.resolveEffectiveScopeIds(groupScopeIds) : [];
     const displayName = archiveChatDisplayName(group.displayName, group.chatId);
     return {

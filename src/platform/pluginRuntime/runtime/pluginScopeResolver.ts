@@ -35,18 +35,8 @@ export class PluginScopeResolver {
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
       return [];
     }
-    const inheritedScopeId = await this.resolveCommunityInheritanceScopeForGroup(group);
     return uniqueBy([
-      ...(inheritedScopeId
-        ? [{
-            scopeId: inheritedScopeId,
-            groupId: group.id,
-            groupWid: group.chatId,
-            ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
-            managementMode: group.managementMode
-          }]
-        : []),
-      ...group.scopes.map((scopeGroup) => ({
+      ...orderedScopeGroupLinks(group.scopes).map((scopeGroup) => ({
         scopeId: scopeGroup.scopeId,
         groupId: group.id,
         groupWid: group.chatId,
@@ -74,18 +64,8 @@ export class PluginScopeResolver {
     if (!group) {
       return [];
     }
-    const inheritedScopeId = await this.resolveCommunityInheritanceScopeForGroup(group);
     return uniqueBy([
-      ...(inheritedScopeId
-        ? [{
-            scopeId: inheritedScopeId,
-            groupId: group.id,
-            groupWid: group.chatId,
-            ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
-            managementMode: group.managementMode
-          }]
-        : []),
-      ...group.scopes.map((scopeGroup) => ({
+      ...orderedScopeGroupLinks(group.scopes).map((scopeGroup) => ({
         scopeId: scopeGroup.scopeId,
         groupId: group.id,
         groupWid: group.chatId,
@@ -97,12 +77,15 @@ export class PluginScopeResolver {
 
   async resolveEffectiveScopeIds(scopeId: string): Promise<string[]> {
     const physicalLineage = await this.physicalScopeLineage(scopeId);
-    const communityScopeId = await this.resolveCommunityInheritanceScopeForScope(scopeId);
-    if (!communityScopeId || physicalLineage.includes(communityScopeId)) {
-      return physicalLineage;
+    const inheritedScopeIds = await this.resolveCommunityInheritanceScopesForScope(scopeId);
+    const inheritedLineages: string[] = [];
+    for (const inheritedScopeId of inheritedScopeIds) {
+      if (!physicalLineage.includes(inheritedScopeId)) {
+        inheritedLineages.push(...(await this.physicalScopeLineage(inheritedScopeId)));
+      }
     }
     return unique([
-      ...(await this.physicalScopeLineage(communityScopeId)),
+      ...inheritedLineages,
       ...physicalLineage
     ]);
   }
@@ -137,71 +120,28 @@ export class PluginScopeResolver {
     return matches;
   }
 
-  async resolveCommunityInheritanceScopeForScope(scopeId: string): Promise<string | undefined> {
+  async resolveCommunityInheritanceScopesForScope(scopeId: string): Promise<string[]> {
     const links = await this.db.scopeGroup.findMany({
       where: { scopeId, scope: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId } },
       take: 2,
       orderBy: { id: 'asc' },
-      include: {
-        group: {
-          include: {
-            communityMetadata: true
-          }
-        }
-      }
+      select: { groupId: true }
     });
     if (links.length !== 1) {
-      return undefined;
+      return [];
     }
-    return this.resolveCommunityInheritanceScopeForLinkedParent(
-      links[0]?.group.chatId,
-      links[0]?.group.communityMetadata?.linkedParentChatId ?? undefined
-    );
-  }
-
-  private async resolveCommunityInheritanceScopeForGroup(group: {
-    chatId: string;
-    communityMetadata?: { linkedParentChatId: string | null } | null | undefined;
-  }): Promise<string | undefined> {
-    return this.resolveCommunityInheritanceScopeForLinkedParent(
-      group.chatId,
-      group.communityMetadata?.linkedParentChatId ?? undefined
-    );
-  }
-
-  private async resolveCommunityInheritanceScopeForLinkedParent(
-    childChatId: string | undefined,
-    linkedParentChatId: string | undefined
-  ): Promise<string | undefined> {
-    if (!linkedParentChatId || linkedParentChatId === childChatId) {
-      return undefined;
-    }
-    const communityGroup = await this.db.groupRegistry.findUnique({
+    const inheritedLinks = await this.db.scopeGroup.findMany({
       where: {
-        runtimeBindingId_chatId: {
-          runtimeBindingId: this.runtimeBindingId,
-          chatId: linkedParentChatId
+        groupId: links[0]!.groupId,
+        inheritedFromCommunityGroupId: { not: null },
+        scope: {
+          whatsAppAccountId: this.whatsAppAccountId
         }
       },
-      include: {
-        communityPolicy: {
-          include: {
-            communityScope: {
-              select: {
-                id: true,
-                whatsAppAccountId: true
-              }
-            }
-          }
-        }
-      }
+      select: { scopeId: true },
+      orderBy: { id: 'asc' }
     });
-    const policy = communityGroup?.communityPolicy;
-    const communityScope = policy?.communityScope;
-    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.whatsAppAccountId !== this.whatsAppAccountId) {
-      return undefined;
-    }
-    return communityScope.id;
+    return unique(inheritedLinks.map((link) => link.scopeId));
   }
 
   private async physicalScopeLineage(scopeId: string): Promise<string[]> {
@@ -273,6 +213,14 @@ export class PluginScopeResolver {
       managementMode: link.group.managementMode
     };
   }
+}
+
+function orderedScopeGroupLinks<T extends {
+  inheritedFromCommunityGroupId: string | null;
+}>(links: T[]): T[] {
+  return [...links].sort((left, right) =>
+    Number(Boolean(right.inheritedFromCommunityGroupId)) - Number(Boolean(left.inheritedFromCommunityGroupId))
+  );
 }
 
 function uniqueBy<T>(values: T[], keyOf: (value: T) => string): T[] {

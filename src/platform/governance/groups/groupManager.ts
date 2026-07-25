@@ -13,6 +13,12 @@ export const GROUP_ENROLLMENT_STATUSES = Object.values(EnrollmentStatus);
 const groupInspectionInclude = Prisma.validator<Prisma.GroupRegistryInclude>()({
   scopes: {
     include: {
+      inheritedFromCommunityGroup: {
+        select: {
+          chatId: true,
+          displayName: true
+        }
+      },
       scope: {
         include: {
           parent: {
@@ -30,16 +36,7 @@ const groupInspectionInclude = Prisma.validator<Prisma.GroupRegistryInclude>()({
     orderBy: { checkedAt: 'desc' }
   },
   communityMetadata: true,
-  communityPolicy: {
-    include: {
-      communityScope: {
-        select: {
-          id: true,
-          name: true
-        }
-      }
-    }
-  }
+  communityPolicy: true
 });
 
 const groupCommunityMetadataSelect = Prisma.validator<Prisma.GroupCommunityMetadataSelect>()({
@@ -73,6 +70,9 @@ export interface GroupScopeSummary {
   kind: ScopeKind;
   parentScopeId?: string | undefined;
   parentName?: string | undefined;
+  directlyAttached: boolean;
+  inheritedFromCommunityChatId?: string | undefined;
+  inheritedFromCommunityName?: string | undefined;
 }
 
 export interface GroupCapabilitySummary {
@@ -94,8 +94,7 @@ export interface CommunityInheritancePolicySummary {
   communityChatId: string;
   communityName: string;
   enabled: boolean;
-  communityScopeId?: string | undefined;
-  communityScopeName?: string | undefined;
+  inheritedScopes: Array<Pick<GroupScopeSummary, 'id' | 'name' | 'kind'>>;
   createdAt?: Date | undefined;
   updatedAt?: Date | undefined;
 }
@@ -115,8 +114,6 @@ export interface GroupInspectionSummary {
   communityMetadata?: GroupCommunityMetadataSummary | undefined;
   communityPolicy?: {
     enabled: boolean;
-    communityScopeId?: string | undefined;
-    communityScopeName?: string | undefined;
     createdAt?: Date | undefined;
     updatedAt?: Date | undefined;
   } | undefined;
@@ -185,8 +182,6 @@ export type CommunityInheritancePolicyResult =
 
 export type CommunityInheritancePolicyMutationResult =
   | { kind: 'not-found'; chatId: string }
-  | { kind: 'scope-not-found'; scopeId: string }
-  | { kind: 'invalid-scope-kind'; scopeId: string; scopeKind: ScopeKind }
   | { kind: 'updated'; policy: CommunityInheritancePolicySummary };
 
 export interface GroupScopeCoveredEvent {
@@ -446,12 +441,21 @@ export class GroupManager {
     const group = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(chatId),
       include: {
-        communityPolicy: {
+        communityPolicy: true,
+        scopes: {
+          where: {
+            directlyAttached: true,
+            scope: {
+              whatsAppAccountId: this.whatsAppAccountId,
+              kind: ScopeKind.COMMUNITY_LIKE
+            }
+          },
           include: {
-            communityScope: {
+            scope: {
               select: {
                 id: true,
-                name: true
+                name: true,
+                kind: true
               }
             }
           }
@@ -482,76 +486,22 @@ export class GroupManager {
         enabled
       },
       update: { enabled },
-      include: {
-        communityGroup: true,
-        communityScope: {
-          select: {
-            id: true,
-            name: true
-          }
-        }
-      }
+      include: { communityGroup: true }
     });
     await this.auditCommunityPolicyMutation(actorWid, policy.communityGroupId, 'group.community.inheritance.set', {
       chatId,
       enabled
     });
-    if (policy.enabled && policy.communityScopeId) {
+    if (policy.enabled) {
       await this.autoEnrollKnownCommunityChildren(policy.communityGroup, transport);
+    } else {
+      await this.removeInheritedCommunityScopes(policy.communityGroupId);
     }
-    return { kind: 'updated', policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy) };
-  }
-
-  async mapCommunityInheritanceScope(
-    chatId: string,
-    scopeId: string,
-    actorWid: string,
-    transport?: TransportAdapter | undefined
-  ): Promise<CommunityInheritancePolicyMutationResult> {
-    const [group, scope] = await Promise.all([
-      this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) }),
-      this.db.scope.findFirst({
-        where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
-        select: { id: true, name: true, kind: true }
-      })
-    ]);
-    if (!group) {
-      return { kind: 'not-found', chatId };
-    }
-    if (!scope) {
-      return { kind: 'scope-not-found', scopeId };
-    }
-    if (scope.kind !== ScopeKind.COMMUNITY_LIKE) {
-      return { kind: 'invalid-scope-kind', scopeId, scopeKind: scope.kind };
-    }
-
-    const policy = await this.db.communityInheritancePolicy.upsert({
-      where: { communityGroupId: group.id },
-      create: {
-        communityGroupId: group.id,
-        communityScopeId: scope.id
-      },
-      update: {
-        communityScopeId: scope.id
-      },
-      include: {
-        communityGroup: true,
-        communityScope: {
-          select: {
-            id: true,
-            name: true
-          }
-        }
-      }
-    });
-    await this.auditCommunityPolicyMutation(actorWid, policy.communityGroupId, 'group.community.inheritance.mapped', {
-      chatId,
-      scopeId
-    });
-    if (policy.enabled && policy.communityScopeId) {
-      await this.autoEnrollKnownCommunityChildren(policy.communityGroup, transport);
-    }
-    return { kind: 'updated', policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy) };
+    const inheritedScopes = await this.directCommunityScopes(policy.communityGroupId);
+    return {
+      kind: 'updated',
+      policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy, inheritedScopes)
+    };
   }
 
   async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
@@ -729,6 +679,9 @@ export class GroupManager {
     await this.db.scopeGroup.deleteMany({
       where: { groupId: group.id }
     });
+    if (group.communityPolicy?.enabled) {
+      await this.removeInheritedCommunityScopes(group.id);
+    }
     const updated = await this.db.groupRegistry.update({
       where: { id: group.id },
       data: {
@@ -877,24 +830,70 @@ export class GroupManager {
       update: {
         enrollmentStatus: EnrollmentStatus.ENROLLED,
         ...(displayName?.trim() ? { displayName: effectiveDisplayName } : {})
+      },
+      select: {
+        id: true,
+        chatId: true,
+        communityPolicy: {
+          select: {
+            enabled: true
+          }
+        }
       }
     });
     await this.db.scopeGroup.upsert({
       where: { scopeId_groupId: { scopeId, groupId: group.id } },
-      create: { scopeId, groupId: group.id },
-      update: {}
+      create: { scopeId, groupId: group.id, directlyAttached: true },
+      update: { directlyAttached: true }
     });
+    if (group.communityPolicy?.enabled) {
+      await this.autoEnrollKnownCommunityChildren(group);
+    }
   }
 
   async detach(scopeId: string, chatId: string): Promise<number> {
-    const group = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      select: {
+        id: true,
+        chatId: true,
+        communityPolicy: {
+          select: {
+            enabled: true
+          }
+        }
+      }
+    });
     if (!group) {
       return 0;
     }
-    const deleted = await this.db.scopeGroup.deleteMany({
-      where: { scopeId, groupId: group.id, scope: { whatsAppAccountId: this.whatsAppAccountId } }
+    const link = await this.db.scopeGroup.findFirst({
+      where: {
+        scopeId,
+        groupId: group.id,
+        scope: { whatsAppAccountId: this.whatsAppAccountId }
+      },
+      select: {
+        id: true,
+        directlyAttached: true,
+        inheritedFromCommunityGroupId: true
+      }
     });
-    return deleted.count;
+    if (!link?.directlyAttached) {
+      return 0;
+    }
+    if (link.inheritedFromCommunityGroupId) {
+      await this.db.scopeGroup.update({
+        where: { id: link.id },
+        data: { directlyAttached: false }
+      });
+    } else {
+      await this.db.scopeGroup.delete({ where: { id: link.id } });
+    }
+    if (group.communityPolicy?.enabled) {
+      await this.autoEnrollKnownCommunityChildren(group);
+    }
+    return 1;
   }
 
   async setMode(chatId: string, mode: ManagementMode): Promise<void> {
@@ -914,13 +913,12 @@ export class GroupManager {
         chatId: true,
         communityPolicy: {
           select: {
-            enabled: true,
-            communityScopeId: true
+            enabled: true
           }
         }
       }
     });
-    if (group.communityPolicy?.enabled && group.communityPolicy.communityScopeId) {
+    if (group.communityPolicy?.enabled) {
       await this.autoEnrollKnownCommunityChildren(group);
     }
   }
@@ -1459,12 +1457,21 @@ export class GroupManager {
       this.db.groupRegistry.findUnique({
         where: this.groupChatWhere(linkedParentChatId),
         include: {
-          communityPolicy: {
+          communityPolicy: true,
+          scopes: {
+            where: {
+              directlyAttached: true,
+              scope: {
+                whatsAppAccountId: this.whatsAppAccountId,
+                kind: ScopeKind.COMMUNITY_LIKE
+              }
+            },
             include: {
-              communityScope: {
+              scope: {
                 select: {
                   id: true,
-                  whatsAppAccountId: true
+                  name: true,
+                  kind: true
                 }
               }
             }
@@ -1473,29 +1480,32 @@ export class GroupManager {
       })
     ]);
     const policy = communityGroup?.communityPolicy;
-    const communityScope = policy?.communityScope;
-    if (
-      !group ||
-      !communityGroup ||
-      !policy?.enabled ||
-      !policy.communityScopeId ||
-      !communityScope ||
-      communityScope.whatsAppAccountId !== this.whatsAppAccountId
-    ) {
+    if (!group || !communityGroup) {
       return;
     }
-    if (group.enrollmentStatus === EnrollmentStatus.IGNORED || group.enrollmentStatus === EnrollmentStatus.LEFT) {
+    if (!policy) {
+      return;
+    }
+    const inheritedScopes = policy.enabled ? (communityGroup.scopes ?? []).map((link) => link.scope) : [];
+    const blocked = group.enrollmentStatus === EnrollmentStatus.IGNORED || group.enrollmentStatus === EnrollmentStatus.LEFT;
+    if (blocked || inheritedScopes.length === 0) {
+      await this.reconcileInheritedScopeLinks(group.id, communityGroup.id, []);
       return;
     }
 
-    const existingLink = await this.db.scopeGroup.findUnique({
+    const existingLinks = await this.db.scopeGroup.findMany({
       where: {
-        scopeId_groupId: {
-          scopeId: communityScope.id,
-          groupId: group.id
-        }
+        groupId: group.id,
+        scopeId: { in: inheritedScopes.map((scope) => scope.id) }
+      },
+      select: {
+        scopeId: true,
+        inheritedFromCommunityGroupId: true
       }
     });
+    const inheritedBefore = new Set(existingLinks
+      .filter((link) => link.inheritedFromCommunityGroupId === communityGroup.id)
+      .map((link) => link.scopeId));
     const shouldEnroll = group.enrollmentStatus !== EnrollmentStatus.ENROLLED;
     const shouldInheritMode = group.managementMode !== communityGroup.managementMode;
     const nextEnrollmentStatus = shouldEnroll ? EnrollmentStatus.ENROLLED : group.enrollmentStatus;
@@ -1509,54 +1519,148 @@ export class GroupManager {
         }
       });
     }
-    await this.db.scopeGroup.upsert({
-      where: {
-        scopeId_groupId: {
-          scopeId: communityScope.id,
-          groupId: group.id
-        }
-      },
-      create: {
-        scopeId: communityScope.id,
-        groupId: group.id
-      },
-      update: {}
-    });
+    await this.reconcileInheritedScopeLinks(
+      group.id,
+      communityGroup.id,
+      inheritedScopes.map((scope) => scope.id)
+    );
 
-    if (shouldEnroll || !existingLink || shouldInheritMode) {
-      await this.audit.record({
-        scopeId: communityScope.id,
-        groupId: group.id,
-        action: shouldEnroll || !existingLink ? 'group.community.auto_enrolled' : 'group.community.mode_inherited',
-        targetJson: {
-          chatId,
-          communityChatId: communityGroup.chatId,
-          communityScopeId: communityScope.id,
-          previousStatus: group.enrollmentStatus,
-          newStatus: nextEnrollmentStatus,
+    for (const communityScope of inheritedScopes) {
+      const newlyInherited = !inheritedBefore.has(communityScope.id);
+      if (shouldEnroll || newlyInherited || shouldInheritMode) {
+        await this.audit.record({
+          scopeId: communityScope.id,
+          groupId: group.id,
+          action: shouldEnroll || newlyInherited ? 'group.community.auto_enrolled' : 'group.community.mode_inherited',
+          targetJson: {
+            chatId,
+            communityChatId: communityGroup.chatId,
+            communityScopeId: communityScope.id,
+            previousStatus: group.enrollmentStatus,
+            newStatus: nextEnrollmentStatus,
+            previousManagementMode: group.managementMode,
+            newManagementMode: nextManagementMode,
+            mode: nextManagementMode,
+            linkedParentChatId
+          }
+        });
+      }
+      if (shouldEnroll || newlyInherited) {
+        await this.options.onGroupScopeCovered?.({
+          scopeId: communityScope.id,
+          groupId: group.id,
+          groupWid: group.chatId,
+          ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
+          managementMode: nextManagementMode,
+          source: 'community-inheritance',
+          communityGroupWid: communityGroup.chatId,
+          linkedParentChatId,
+          previousEnrollmentStatus: group.enrollmentStatus,
+          newEnrollmentStatus: nextEnrollmentStatus,
           previousManagementMode: group.managementMode,
-          newManagementMode: nextManagementMode,
-          mode: nextManagementMode,
-          linkedParentChatId
+          newManagementMode: nextManagementMode
+        });
+      }
+    }
+  }
+
+  private async directCommunityScopes(communityGroupId: string): Promise<
+    Array<Pick<GroupScopeSummary, 'id' | 'name' | 'kind'>>
+  > {
+    const links = await this.db.scopeGroup.findMany({
+      where: {
+        groupId: communityGroupId,
+        directlyAttached: true,
+        scope: {
+          whatsAppAccountId: this.whatsAppAccountId,
+          kind: ScopeKind.COMMUNITY_LIKE
+        }
+      },
+      include: {
+        scope: {
+          select: {
+            id: true,
+            name: true,
+            kind: true
+          }
+        }
+      },
+      orderBy: { id: 'asc' }
+    });
+    return links.map((link) => link.scope);
+  }
+
+  private async reconcileInheritedScopeLinks(
+    childGroupId: string,
+    communityGroupId: string,
+    inheritedScopeIds: string[]
+  ): Promise<void> {
+    const desiredScopeIds = new Set(inheritedScopeIds);
+    const existing = await this.db.scopeGroup.findMany({
+      where: {
+        groupId: childGroupId,
+        inheritedFromCommunityGroupId: { not: null }
+      },
+      select: {
+        id: true,
+        scopeId: true,
+        directlyAttached: true,
+        inheritedFromCommunityGroupId: true
+      }
+    });
+    for (const link of existing) {
+      if (
+        link.inheritedFromCommunityGroupId === communityGroupId &&
+        desiredScopeIds.has(link.scopeId)
+      ) {
+        continue;
+      }
+      if (link.directlyAttached) {
+        await this.db.scopeGroup.update({
+          where: { id: link.id },
+          data: { inheritedFromCommunityGroupId: null }
+        });
+      } else {
+        await this.db.scopeGroup.delete({ where: { id: link.id } });
+      }
+    }
+    for (const scopeId of desiredScopeIds) {
+      await this.db.scopeGroup.upsert({
+        where: {
+          scopeId_groupId: {
+            scopeId,
+            groupId: childGroupId
+          }
+        },
+        create: {
+          scopeId,
+          groupId: childGroupId,
+          directlyAttached: false,
+          inheritedFromCommunityGroupId: communityGroupId
+        },
+        update: {
+          inheritedFromCommunityGroupId: communityGroupId
         }
       });
     }
-    if (shouldEnroll || !existingLink) {
-      await this.options.onGroupScopeCovered?.({
-        scopeId: communityScope.id,
-        groupId: group.id,
-        groupWid: group.chatId,
-        ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
-        managementMode: nextManagementMode,
-        source: 'community-inheritance',
-        communityGroupWid: communityGroup.chatId,
-        linkedParentChatId,
-        previousEnrollmentStatus: group.enrollmentStatus,
-        newEnrollmentStatus: nextEnrollmentStatus,
-        previousManagementMode: group.managementMode,
-        newManagementMode: nextManagementMode
-      });
-    }
+  }
+
+  private async removeInheritedCommunityScopes(communityGroupId: string): Promise<void> {
+    await this.db.scopeGroup.updateMany({
+      where: {
+        inheritedFromCommunityGroupId: communityGroupId,
+        directlyAttached: true
+      },
+      data: {
+        inheritedFromCommunityGroupId: null
+      }
+    });
+    await this.db.scopeGroup.deleteMany({
+      where: {
+        inheritedFromCommunityGroupId: communityGroupId,
+        directlyAttached: false
+      }
+    });
   }
 
   private async resolveListFilter(filterInput?: string | undefined): Promise<
@@ -1662,7 +1766,10 @@ function toGroupInspectionSummary(group: GroupInspectionRecord): GroupInspection
       name: link.scope.name,
       kind: link.scope.kind,
       parentScopeId: link.scope.parentScopeId ?? undefined,
-      parentName: link.scope.parent?.name
+      parentName: link.scope.parent?.name,
+      directlyAttached: link.directlyAttached,
+      inheritedFromCommunityChatId: link.inheritedFromCommunityGroup?.chatId,
+      inheritedFromCommunityName: link.inheritedFromCommunityGroup?.displayName
     })).sort(compareScopes),
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
@@ -1673,8 +1780,6 @@ function toGroupInspectionSummary(group: GroupInspectionRecord): GroupInspection
       ? {
           communityPolicy: {
             enabled: group.communityPolicy.enabled,
-            communityScopeId: group.communityPolicy.communityScopeId ?? undefined,
-            communityScopeName: group.communityPolicy.communityScope?.name,
             createdAt: group.communityPolicy.createdAt,
             updatedAt: group.communityPolicy.updatedAt
           }
@@ -1810,22 +1915,23 @@ function toCommunityInheritancePolicySummary(
   communityGroup: {
     chatId: string;
     displayName: string;
+    scopes?: Array<{
+      scope: Pick<GroupScopeSummary, 'id' | 'name' | 'kind'>;
+    }>;
     communityPolicy?: {
       enabled: boolean;
-      communityScopeId: string | null;
       createdAt: Date;
       updatedAt: Date;
-      communityScope?: { id: string; name: string } | null;
     } | null;
   },
-  policy = communityGroup.communityPolicy
+  policy = communityGroup.communityPolicy,
+  inheritedScopes = communityGroup.scopes?.map((link) => link.scope) ?? []
 ): CommunityInheritancePolicySummary {
   return {
     communityChatId: communityGroup.chatId,
     communityName: communityGroup.displayName,
     enabled: policy?.enabled ?? false,
-    communityScopeId: policy?.communityScopeId ?? undefined,
-    communityScopeName: policy?.communityScope?.name,
+    inheritedScopes,
     createdAt: policy?.createdAt,
     updatedAt: policy?.updatedAt
   };

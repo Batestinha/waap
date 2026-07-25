@@ -143,7 +143,7 @@ Legacy host-process control is no longer supported. Host scripts are Compose wra
 - `/am me`, `/am inspect`, `/am sources`, `/am explain`, `/am list`, `/am refresh`, `/am refresh-contacts`
 - `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om unblock`, `/om list`, `/om revoke`
 - `/so list`, `/so revoke`, `/so audit`
-- `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`, `/gm community-policy`, `/gm community-inherit`, `/gm community-map`
+- `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`, `/gm community-policy`, `/gm community-inherit`
 - `/scope list`, `/scope dump`, `/scope tree`, `/scope delete`
 - `/audit recent`, `/audit search`, `/audit show`
 - `/ops outbox`, `/ops outbox-show`, `/ops outbox-retry`
@@ -273,7 +273,7 @@ Use `/gm discover` to cache adapter-known groups, `/gm add-group [chatId]` from 
 
 When the transport exposes WhatsApp Community metadata, discovery and enrollment persist the observed linked parent, community, and announce flags for inspection. Community metadata also drives automatic management when inheritance is enabled for a mapped community.
 
-Community inheritance is controlled per community. Use `/gm community-map chatId scopeId` to map a WhatsApp community or announce group to a `COMMUNITY_LIKE` scope, `/gm community-inherit chatId on|off` to toggle inheritance for that community, and `/gm community-policy chatId` to inspect the current policy. When enabled, discovered or newly observed child groups linked to that community are automatically enrolled, attached to the mapped community scope, and initialized with the community group's management mode unless they were explicitly ignored or marked left. Group command authorization resolves the mapped community scope first, and plugin config and enablement inherit through the effective scope lineage while child-specific config can still override inherited config values.
+Community inheritance is controlled per community. Attach one or more `COMMUNITY_LIKE` scopes to the community with `/gm attach`, use `/gm community-inherit chatId on|off` to toggle inheritance, and use `/gm community-policy chatId` to inspect the current policy. When enabled, discovered or newly observed child groups linked to that community are automatically enrolled, inherit the community's directly attached community-like scopes, and are initialized with the community group's management mode unless they were explicitly ignored or marked left. Inherited links retain their provenance: disabling inheritance or detaching a scope from the community removes inherited-only child links while preserving scopes attached directly to a child. Group command authorization prioritizes inherited community scopes, and plugin config and enablement inherit through the effective scope lineage while child-specific config can still override inherited config values.
 
 Bot-wide runtime policy flags that are not scope- or community-specific can live in the durable `BotSetting` table as JSON values.
 

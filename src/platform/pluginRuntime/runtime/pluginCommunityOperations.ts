@@ -100,8 +100,13 @@ export function createPluginCommunityOperations(
         runtimeBindingId,
         communityPolicy: {
           is: {
-            enabled: true,
-            communityScopeId: scopeId
+            enabled: true
+          }
+        },
+        scopes: {
+          some: {
+            scopeId,
+            directlyAttached: true
           }
         }
       },

@@ -30,11 +30,16 @@ interface GroupSummary {
   displayName: string;
   enrollmentStatus: string;
   managementMode: string;
-  scopes?: Array<{ id: string; name: string; kind: string }> | undefined;
+  scopes?: Array<{
+    id: string;
+    name: string;
+    kind: string;
+    directlyAttached: boolean;
+    inheritedFromCommunityChatId?: string | undefined;
+    inheritedFromCommunityName?: string | undefined;
+  }> | undefined;
   communityPolicy?: {
     enabled: boolean;
-    communityScopeId?: string | undefined;
-    communityScopeName?: string | undefined;
     createdAt?: string | undefined;
     updatedAt?: string | undefined;
   } | undefined;
@@ -1139,7 +1144,7 @@ function GroupDetailWorkspace(props: {
             {
               key: 'management',
               label: 'Management',
-              children: <ManagementTab group={group} kind={props.selected?.kind ?? 'standalone'} scopes={props.scopes} runtimeBindingId={props.runtimeBindingId} run={run} />
+              children: <ManagementTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} run={run} />
             },
             {
               key: 'members',
@@ -1207,23 +1212,21 @@ function OverviewTab(props: {
 function ManagementTab(props: {
   group: GroupSummary;
   kind: GroupKind;
-  scopes: ScopeOption[];
   runtimeBindingId?: string | undefined;
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const { modal } = App.useApp();
   const [savingInheritance, setSavingInheritance] = useState(false);
   const isCommunity = props.kind === 'community' || props.group.communityMetadata?.isCommunity === true;
-  const communityScopeOptions = props.scopes
-    .filter((scope) => scope.kind === 'COMMUNITY_LIKE')
-    .map((scope) => ({ value: scope.value, label: scope.label }));
-  const communityScopeId = props.group.communityPolicy?.communityScopeId;
+  const inheritedScopes = (props.group.scopes ?? [])
+    .filter((scope) => scope.kind === 'COMMUNITY_LIKE' && scope.directlyAttached);
+  const inheritanceEnabled = props.group.communityPolicy?.enabled === true;
   const target = groupManagementBody(props.runtimeBindingId);
-  const runCommunityPolicyAction = async (actionId: 'group.communityMap' | 'group.communityInherit', body: Record<string, unknown>, success: string) => {
+  const runCommunityPolicyAction = async (body: Record<string, unknown>, success: string) => {
     setSavingInheritance(true);
     try {
       await props.run(
-        () => api(`/api/v1/operator-console/actions/${actionId}`, {
+        () => api('/api/v1/operator-console/actions/group.communityInherit', {
           method: 'POST',
           bodyJson: {
             ...target,
@@ -1238,24 +1241,15 @@ function ManagementTab(props: {
       setSavingInheritance(false);
     }
   };
-  const confirmCommunityScope = (scopeId: string) => {
-    modal.confirm({
-      title: 'Map community scope',
-      content: 'Use this community-like scope for inherited child groups.',
-      okText: 'Map scope',
-      okButtonProps: { danger: true },
-      onOk: () => runCommunityPolicyAction('group.communityMap', { scopeId }, 'Community scope mapped.')
-    });
-  };
   const confirmCommunityInheritance = (enabled: boolean) => {
     modal.confirm({
       title: enabled ? 'Enable community inheritance' : 'Disable community inheritance',
       content: enabled
-        ? 'Child groups linked to this community will inherit this community management mode.'
-        : 'Child groups will keep their current management mode unless changed directly.',
+        ? 'Child groups linked to this community will inherit its directly attached community-like scopes and management mode.'
+        : 'Inherited scope links will be removed from child groups. Direct child attachments and current management modes will be preserved.',
       okText: enabled ? 'Enable' : 'Disable',
       okButtonProps: { danger: true },
-      onOk: () => runCommunityPolicyAction('group.communityInherit', { enabled }, enabled ? 'Community inheritance enabled.' : 'Community inheritance disabled.')
+      onOk: () => runCommunityPolicyAction({ enabled }, enabled ? 'Community inheritance enabled.' : 'Community inheritance disabled.')
     });
   };
   const patchEnrollment = (action: 'enroll' | 'unenroll' | 'ignore' | 'unignore' | 'restore' | 'markLeft', success: string) =>
@@ -1289,32 +1283,21 @@ function ManagementTab(props: {
           />
         </Descriptions.Item>
         {isCommunity ? (
-          <>
-            <Descriptions.Item label="Inheritance scope">
-              <Select
-                allowClear
-                showSearch
-                optionFilterProp="label"
-                value={communityScopeId}
-                loading={savingInheritance}
-                disabled={savingInheritance || communityScopeOptions.length === 0}
-                placeholder={communityScopeOptions.length ? 'Choose a community scope' : 'No community scopes'}
-                style={{ minWidth: 240 }}
-                options={communityScopeOptions}
-                onChange={(scopeId) => {
-                  if (scopeId) confirmCommunityScope(scopeId);
-                }}
-              />
-            </Descriptions.Item>
-            <Descriptions.Item label="Inherit child modes">
+          <Descriptions.Item label="Inherit attached community scopes">
+            <Space direction="vertical" size="small">
               <Switch
-                checked={props.group.communityPolicy?.enabled === true}
+                checked={inheritanceEnabled}
                 loading={savingInheritance}
-                disabled={savingInheritance || !communityScopeId}
+                disabled={savingInheritance || (!inheritanceEnabled && inheritedScopes.length === 0)}
                 onChange={confirmCommunityInheritance}
               />
-            </Descriptions.Item>
-          </>
+              <Typography.Text type="secondary">
+                {inheritedScopes.length
+                  ? `Child groups inherit: ${inheritedScopes.map((scope) => scope.name).join(', ')}.`
+                  : 'Attach a COMMUNITY_LIKE scope directly to this community before enabling inheritance.'}
+              </Typography.Text>
+            </Space>
+          </Descriptions.Item>
         ) : null}
       </Descriptions>
       <Space wrap>
@@ -1467,8 +1450,8 @@ function ScopesTab(props: {
 }): ReactElement {
   const [form] = Form.useForm<{ scopeId: string }>();
   const attached = props.group.scopes ?? [];
-  const attachedIds = new Set(attached.map((scope) => scope.id));
-  const available = props.scopes.filter((scope) => !attachedIds.has(scope.value));
+  const directlyAttachedIds = new Set(attached.filter((scope) => scope.directlyAttached).map((scope) => scope.id));
+  const available = props.scopes.filter((scope) => !directlyAttachedIds.has(scope.value));
   const target = groupManagementBody(props.runtimeBindingId);
   return (
     <Space direction="vertical" size="middle" className="full-width">
@@ -1486,7 +1469,7 @@ function ScopesTab(props: {
           form.resetFields();
         }, 'Scope attached.')}
       >
-        <Form.Item name="scopeId" label="Attach scope" rules={[{ required: true, message: 'Choose a scope.' }]}>
+        <Form.Item name="scopeId" label="Attach scope directly" rules={[{ required: true, message: 'Choose a scope.' }]}>
           <Select
             showSearch
             options={available}
@@ -1494,25 +1477,35 @@ function ScopesTab(props: {
             placeholder={available.length ? 'Choose a scope' : 'No unattached scopes'}
           />
         </Form.Item>
-        <Button type="primary" htmlType="submit" disabled={!available.length}>Attach scope</Button>
+        <Button type="primary" htmlType="submit" disabled={!available.length}>Attach scope directly</Button>
       </Form>
       {attached.length ? (
         <div className="scope-chip-list">
           {attached.map((scope) => (
             <Space key={scope.id} wrap>
               <Tag>{scope.name} / {scope.kind}</Tag>
-              <Popconfirm
-                title="Detach scope?"
-                description="The group remains known, but this scope will no longer target it."
-                okText="Detach"
-                okButtonProps={{ danger: true }}
-                onConfirm={() => void props.run(
-                  () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(scope.id)}?${runtimeBindingQuery(props.runtimeBindingId)}`, { method: 'DELETE' }),
-                  'Scope detached.'
-                )}
-              >
-                <Button size="small" danger>Detach</Button>
-              </Popconfirm>
+              {scope.directlyAttached ? <Tag color="blue">Direct</Tag> : null}
+              {scope.inheritedFromCommunityChatId ? (
+                <Tag color="purple">
+                  Inherited from {scope.inheritedFromCommunityName || scope.inheritedFromCommunityChatId}
+                </Tag>
+              ) : null}
+              {scope.directlyAttached ? (
+                <Popconfirm
+                  title="Detach direct scope?"
+                  description={scope.inheritedFromCommunityChatId
+                    ? 'The direct attachment will be removed, but the group will remain covered through community inheritance.'
+                    : 'The group remains known, but this scope will no longer target it.'}
+                  okText="Detach"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => void props.run(
+                    () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(scope.id)}?${runtimeBindingQuery(props.runtimeBindingId)}`, { method: 'DELETE' }),
+                    scope.inheritedFromCommunityChatId ? 'Direct attachment removed; inherited coverage remains.' : 'Scope detached.'
+                  )}
+                >
+                  <Button size="small" danger icon={<Trash2 size={14} />}>Detach</Button>
+                </Popconfirm>
+              ) : null}
             </Space>
           ))}
         </div>

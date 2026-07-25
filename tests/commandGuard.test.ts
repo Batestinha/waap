@@ -172,22 +172,15 @@ describe('CommandGuard community scope authorization', () => {
                 linkedParentChatId: 'community@g.us'
               },
               scopes: [
-                { scopeId: 'child-scope' }
-              ]
-            };
-          }
-          if (chatId === 'community@g.us') {
-            return {
-              id: 'community-group',
-              chatId,
-              communityPolicy: {
-                enabled: true,
-                communityScopeId: 'community-scope',
-                communityScope: {
-                  id: 'community-scope',
-                  whatsAppAccountId: 'test-bot'
+                {
+                  scopeId: 'community-scope',
+                  inheritedFromCommunityGroupId: 'community-group'
+                },
+                {
+                  scopeId: 'child-scope',
+                  inheritedFromCommunityGroupId: null
                 }
-              }
+              ]
             };
           }
           return null;
