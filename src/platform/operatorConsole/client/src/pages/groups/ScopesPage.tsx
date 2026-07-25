@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, List, Select, Space, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import { Eye, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
@@ -540,18 +540,35 @@ function PluginConfigDrawer(props: {
 
 function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void }): ReactElement {
   const { message } = App.useApp();
-  const pluginControls = pluginScopeControls(props.controls, props.pluginId);
-  if (!pluginControls.length) {
-    return <Typography.Text type="secondary">No UI controls are registered for this plugin scope.</Typography.Text>;
-  }
+  const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
   const formControls = pluginControls.filter((control) =>
     control.descriptor.ui.widget !== 'builder' &&
     !(control.descriptor.ui.builderId && control.descriptor.ui.hideWhenBuilderMounted)
   );
   const inlineBuilderControlIds = new Set(inlineBuilderControlsFor(pluginControls).map((control) => control.descriptor.id));
   const relatedActions = relatedControlActions(pluginControls, props.actions);
-  const config = pluginConfigFromControls(pluginControls);
+  const serverConfig = useMemo(() => pluginConfigFromControls(pluginControls), [pluginControls]);
+  const [config, setConfig] = useState<JsonRecord>(() => serverConfig);
+  const configRef = useRef(config);
+  const lastServerConfigRef = useRef(serverConfig);
   const builderContext = { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId };
+
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  useEffect(() => {
+    const localHasOptimisticChanges = !sameConfigValue(configRef.current, lastServerConfigRef.current);
+    lastServerConfigRef.current = serverConfig;
+    if (!localHasOptimisticChanges || sameConfigValue(configRef.current, serverConfig)) {
+      configRef.current = serverConfig;
+      setConfig(serverConfig);
+    }
+  }, [serverConfig]);
+
+  if (!pluginControls.length) {
+    return <Typography.Text type="secondary">No UI controls are registered for this plugin scope.</Typography.Text>;
+  }
   const builderChanged = () => {
     props.reloadControls();
     props.onChanged();
@@ -561,7 +578,7 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
     successMessage?: string | undefined,
     options: OperatorControlBuilderSaveOptions = {}
   ) => {
-    const currentConfig = pluginConfigFromControls(pluginControls);
+    const currentConfig = configRef.current;
     const changedControls = pluginControls.filter((control) => {
       const path = pluginConfigPath(control);
       return Boolean(path && control.descriptor.configurable && hasConfigPath(nextConfig, path) && !sameConfigValue(valueAtConfigPath(currentConfig, path), valueAtConfigPath(nextConfig, path)));
@@ -578,6 +595,9 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
           scopeId: props.scopeId
         }
       })));
+      const updatedConfig = configWithControlPaths(currentConfig, nextConfig, changedControls);
+      configRef.current = updatedConfig;
+      setConfig(updatedConfig);
       if (successMessage !== '') {
         message.success(successMessage ?? 'Plugin configuration saved.');
       }
@@ -711,6 +731,21 @@ function setConfigPath(config: JsonRecord, path: string, value: unknown): void {
   if (key) {
     current[key] = value;
   }
+}
+
+function configWithControlPaths(currentConfig: JsonRecord, nextConfig: JsonRecord, controls: ControlValueResponse[]): JsonRecord {
+  const config = cloneJsonRecord(currentConfig);
+  for (const control of controls) {
+    const path = pluginConfigPath(control);
+    if (path && hasConfigPath(nextConfig, path)) {
+      setConfigPath(config, path, valueAtConfigPath(nextConfig, path));
+    }
+  }
+  return config;
+}
+
+function cloneJsonRecord(value: JsonRecord): JsonRecord {
+  return asRecord(JSON.parse(JSON.stringify(value)));
 }
 
 function valueAtConfigPath(config: JsonRecord, path: string): unknown {

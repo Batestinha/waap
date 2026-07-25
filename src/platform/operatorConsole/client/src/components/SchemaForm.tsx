@@ -5,6 +5,7 @@ import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, T
 import { CircleHelp, Plus, Trash2 } from 'lucide-react';
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
+import { useOperatorDraftActivity } from '../app/editActivity';
 
 export function SchemaForm(props: {
   controls: ControlValueResponse[];
@@ -65,6 +66,10 @@ function ControlField(props: {
   const [draft, setDraft] = useState<unknown>(() => controlDraft(props.control));
   const baselineDraft = useRef<unknown>(controlDraft(props.control));
   const [saving, setSaving] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const dirty = !sameDraftValue(draft, baselineDraft.current);
+
+  useOperatorDraftActivity({ focused, dirty, saving });
 
   useEffect(() => {
     const nextBaseline = controlDraft(props.control);
@@ -128,7 +133,18 @@ function ControlField(props: {
       {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
       {...(props.control.validationWarnings.length ? { validateStatus: 'warning' as const } : {})}
     >
-      {renderControlInput({ control: props.control, draft, disabled, setDraft, save })}
+      <div
+        data-operator-editor
+        onFocusCapture={() => setFocused(true)}
+        onBlurCapture={(event) => {
+          const nextTarget = event.relatedTarget;
+          if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+            setFocused(false);
+          }
+        }}
+      >
+        {renderControlInput({ control: props.control, draft, disabled, setDraft, save })}
+      </div>
     </Form.Item>
   );
 }

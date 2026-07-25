@@ -1,8 +1,9 @@
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Button, Input, Tooltip, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { HelpCircle } from 'lucide-react';
+import { useOperatorDraftActivity } from '../app/editActivity';
 
 export interface BuilderTemplateVariable {
   token: string;
@@ -62,6 +63,9 @@ export function BuilderTokenTemplateInput(props: {
 }): ReactElement {
   const inputRef = useRef<TextAreaRef | null>(null);
   const selectionRef = useRef({ start: props.value.length, end: props.value.length });
+  const [focused, setFocused] = useState(false);
+
+  useOperatorDraftActivity({ focused });
 
   const textArea = () => inputRef.current?.resizableTextArea?.textArea;
   const rememberSelection = (target = textArea()) => {
@@ -98,7 +102,18 @@ export function BuilderTokenTemplateInput(props: {
     });
   };
   return (
-    <div className="guided-template-builder" data-template-builder>
+    <div
+      className="guided-template-builder"
+      data-template-builder
+      data-operator-editor
+      onFocusCapture={() => setFocused(true)}
+      onBlurCapture={(event) => {
+        const nextTarget = event.relatedTarget;
+        if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+          setFocused(false);
+        }
+      }}
+    >
       <div className="guided-template-head">
         <Typography.Text strong>{props.label}</Typography.Text>
         {props.preview ? <Typography.Text type="secondary">{props.preview}</Typography.Text> : null}

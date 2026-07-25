@@ -8,6 +8,8 @@ import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, E
 import { Copy, Download, ExternalLink, Eye, GripVertical, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
+import { createLatestAsyncQueue } from '../app/latestAsyncQueue';
+import { useOperatorDraftActivity } from '../app/editActivity';
 import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
 import { SchemaForm, StringListInput, type StringListInputOption } from '../components/SchemaForm';
@@ -178,6 +180,11 @@ interface EventCalendarDraft {
     downloadUrl: string;
     calendarUrl: string;
   };
+}
+
+interface EventsProfileSaveRequest {
+  draft: EventsProfileDraft;
+  successMessage: string;
 }
 
 registerOperatorControlBuilder('official.community-events.event-profiles.v1', (props) => (
@@ -1538,6 +1545,7 @@ function OfficialEventsProfileBuilder(props: {
   const [profileSaveError, setProfileSaveError] = useState('');
   const [calendarSaveError, setCalendarSaveError] = useState('');
   const [selectedId, setSelectedId] = useState('');
+  const [builderFocused, setBuilderFocused] = useState(false);
   const selected = profiles.find((profile) => stringValue(profile.id) === selectedId) ?? profiles[0] ?? defaultEventProfile('event');
   const selectedProfileId = stringValue(selected.id, 'event');
   const [draft, setDraft] = useState<EventsProfileDraft>(() => eventProfileDraftFromRecord(selected));
@@ -1548,6 +1556,7 @@ function OfficialEventsProfileBuilder(props: {
   const profileSaveSequence = useRef(0);
   const calendarBaselineJson = useRef('');
   const calendarSaveSequence = useRef(0);
+  const profileSaveQueue = useRef(createLatestAsyncQueue<EventsProfileSaveRequest, boolean>());
   const selectedProfileJson = useMemo(() => JSON.stringify(selected), [selected]);
   const calendarIdSet = useMemo(() => new Set(calendars.map((calendar) => calendar.id)), [calendars]);
   const serializeProfileDraft = useCallback(
@@ -1586,6 +1595,13 @@ function OfficialEventsProfileBuilder(props: {
       return true;
     }
   }, [serializeCalendarDrafts]);
+  const builderDirty = profileDraftHasLocalChanges() || calendarDraftHasLocalChanges();
+
+  useOperatorDraftActivity({
+    focused: builderFocused,
+    dirty: builderDirty,
+    saving: savingCalendar || savingProfile || profileSaveQueue.current.isRunning()
+  });
 
   useEffect(() => {
     draftRef.current = draft;
@@ -1745,10 +1761,10 @@ function OfficialEventsProfileBuilder(props: {
     }
   };
 
-  const saveProfileDraft = useCallback(async (
-    nextDraft: EventsProfileDraft = draft,
-    successMessage = ''
+  const performProfileSave = useCallback(async (
+    request: EventsProfileSaveRequest
   ): Promise<boolean> => {
+    const { draft: nextDraft, successMessage } = request;
     let sequence = 0;
     try {
       const profile = eventProfileRecordFromDraft(nextDraft, new Set(calendars.map((calendar) => calendar.id)));
@@ -1799,7 +1815,12 @@ function OfficialEventsProfileBuilder(props: {
         setSavingProfile(false);
       }
     }
-  }, [calendars, draft, message, profiles, props.config, props.onSaved, selected.id, serializeProfileDraft]);
+  }, [calendars, message, profiles, props.config, props.onSaved, selected.id, serializeProfileDraft]);
+
+  const saveProfileDraft = useCallback(async (
+    nextDraft: EventsProfileDraft = draft,
+    successMessage = ''
+  ): Promise<boolean> => profileSaveQueue.current.enqueue({ draft: nextDraft, successMessage }, performProfileSave), [draft, performProfileSave]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1877,7 +1898,17 @@ function OfficialEventsProfileBuilder(props: {
   };
 
   return (
-    <div ref={builderRootRef}>
+    <div
+      ref={builderRootRef}
+      data-operator-editor
+      onFocusCapture={() => setBuilderFocused(true)}
+      onBlurCapture={(event) => {
+        const nextTarget = event.relatedTarget;
+        if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+          setBuilderFocused(false);
+        }
+      }}
+    >
       <Card title="Event Profiles">
         <Space direction="vertical" size="large" className="full-width">
           <Space wrap>
@@ -1894,11 +1925,11 @@ function OfficialEventsProfileBuilder(props: {
             <div className="page-grid two-column">
               <label className="events-field">
                 <span>Profile ID</span>
-                <Input value={draft.id} onChange={(event) => setDraft({ ...draft, id: event.target.value })} />
+                <Input value={draft.id} onChange={(event) => setDraft((current) => ({ ...current, id: event.target.value }))} />
               </label>
               <label className="events-field">
                 <span>Label</span>
-                <Input value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })} />
+                <Input value={draft.label} onChange={(event) => setDraft((current) => ({ ...current, label: event.target.value }))} />
               </label>
               <div className="events-field events-permission-field">
                 <span>Permission suffix</span>
@@ -1906,7 +1937,7 @@ function OfficialEventsProfileBuilder(props: {
                   addonBefore={EVENT_CREATE_PERMISSION_PREFIX}
                   value={draft.permissionSuffix}
                   placeholder={draft.id || 'event'}
-                  onChange={(event) => setDraft({ ...draft, permissionSuffix: event.target.value })}
+                  onChange={(event) => setDraft((current) => ({ ...current, permissionSuffix: event.target.value }))}
                 />
                 <EventsProfilePermissionAssignment
                   profileKey={stringValue(selected.id)}
@@ -1928,7 +1959,7 @@ function OfficialEventsProfileBuilder(props: {
                   value={draft.startsAtDateQuestionKey || undefined}
                   options={dateQuestionOptions}
                   notFoundContent="Add a date question"
-                  onChange={(value) => setDraft({ ...draft, startsAtDateQuestionKey: value ?? '' })}
+                  onChange={(value) => setDraft((current) => ({ ...current, startsAtDateQuestionKey: value ?? '' }))}
                 />
               </label>
               <label className="events-field">
@@ -1937,7 +1968,7 @@ function OfficialEventsProfileBuilder(props: {
                   value={draft.startsAtTimeQuestionKey || undefined}
                   options={timeQuestionOptions}
                   notFoundContent="Add a time question"
-                  onChange={(value) => setDraft({ ...draft, startsAtTimeQuestionKey: value ?? '' })}
+                  onChange={(value) => setDraft((current) => ({ ...current, startsAtTimeQuestionKey: value ?? '' }))}
                 />
               </label>
               <label className="events-field">
@@ -1949,7 +1980,7 @@ function OfficialEventsProfileBuilder(props: {
                   options={childGroupOptions.map(({ value, label }) => ({ value, label }))}
                   optionFilterProp="label"
                   placeholder="Default announcement group"
-                  onChange={(value) => setDraft({ ...draft, announcementGroupWid: value ?? '' })}
+                  onChange={(value) => setDraft((current) => ({ ...current, announcementGroupWid: value ?? '' }))}
                 />
               </label>
               <label className="events-field">
@@ -1957,7 +1988,7 @@ function OfficialEventsProfileBuilder(props: {
                 <Input.TextArea
                   autoSize={{ minRows: 2, maxRows: 4 }}
                   value={draft.optionalPromptSuffix}
-                  onChange={(event) => setDraft({ ...draft, optionalPromptSuffix: event.target.value })}
+                  onChange={(event) => setDraft((current) => ({ ...current, optionalPromptSuffix: event.target.value }))}
                 />
               </label>
             </div>

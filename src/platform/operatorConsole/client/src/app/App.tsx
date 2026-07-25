@@ -17,6 +17,7 @@ import { WhatsAppWebOverlayProvider } from '../pages/whatsappWeb/WhatsAppWebOver
 import { resourcesFromManifest } from './resources';
 import { pageIdForPath, routeForPage } from './paths';
 import { PageRouter } from './routes';
+import { OperatorEditActivityProvider, useOperatorEditActivity } from './editActivity';
 
 const RUNTIME_SELECTION_STORAGE_KEY = 'operator-console.selectedRuntimeBindingId';
 const FRONTEND_UPDATE_NOTIFICATION_KEY = 'operator-console.frontend-update';
@@ -45,9 +46,11 @@ export function App(): ReactElement {
       }}
     >
       <AntApp>
-        <BrowserRouter>
-          <OperatorConsoleApp />
-        </BrowserRouter>
+        <OperatorEditActivityProvider>
+          <BrowserRouter>
+            <OperatorConsoleApp />
+          </BrowserRouter>
+        </OperatorEditActivityProvider>
       </AntApp>
     </ConfigProvider>
   );
@@ -65,6 +68,7 @@ function OperatorConsoleApp(): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const { notification } = AntApp.useApp();
+  const { isActive: isOperatorEditingActive } = useOperatorEditActivity();
 
   const applyRuntimeContext = useCallback((nextContext: RuntimeContextState) => {
     setRuntimeContext(nextContext);
@@ -166,9 +170,14 @@ function OperatorConsoleApp(): ReactElement {
     if (!interval || authenticated !== true) {
       return;
     }
-    const handle = window.setInterval(() => setRefreshKey((value) => value + 1), interval);
+    const handle = window.setInterval(() => {
+      if (isOperatorEditingActive()) {
+        return;
+      }
+      setRefreshKey((value) => value + 1);
+    }, interval);
     return () => window.clearInterval(handle);
-  }, [authenticated, activePage]);
+  }, [authenticated, activePage, isOperatorEditingActive]);
 
   if (!manifest || !authStatus || authenticated === null) {
     return bootstrapError
