@@ -153,6 +153,7 @@ describe('WhatsApp private probes', () => {
       ]);
     });
     const frontendSendAndReceive = vi.fn(async () => undefined);
+    const openChatBottom = vi.fn(() => undefined);
     const bulkGetByParentMsgKey = vi.fn(async (parentKeys: Array<{ toString(): string }>) =>
       rowsByParent.get(parentKeys[0]?.toString?.() ?? '') ?? []);
 
@@ -164,6 +165,9 @@ describe('WhatsApp private probes', () => {
         switch (moduleName) {
           case 'WAWebCollections':
             return {
+              Chat: {
+                get: () => ({ id: 'group@g.us' })
+              },
               Msg: {
                 get: (messageId: string) => messageId === pollId ? pollMessage : undefined,
                 getMessagesById: async () => ({ messages: [] })
@@ -183,6 +187,8 @@ describe('WhatsApp private probes', () => {
             return { processOrphansForNewMsg };
           case 'WAWebBackendApi':
             return { frontendSendAndReceive };
+          case 'WAWebCmd':
+            return { Cmd: { openChatBottom } };
           default:
             throw new Error(`missing ${moduleName}`);
         }
@@ -205,6 +211,7 @@ describe('WhatsApp private probes', () => {
     });
 
     expect(processOrphansForNewMsg).toHaveBeenCalledWith(pollMessage);
+    expect(openChatBottom).toHaveBeenCalled();
     expect(frontendSendAndReceive).toHaveBeenCalledWith('checkOrphanMutations', {
       msgIds: [pollId],
       chatIds: ['group@g.us'],

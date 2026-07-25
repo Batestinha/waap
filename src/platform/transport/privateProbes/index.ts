@@ -179,6 +179,7 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
       'WAWebPollsPollVoteCollection',
       'WAWebAddonHydrationUtils',
       'WAWebMsgType',
+      'WAWebCmd',
       'WAWebDBProcessOrphansForNewMsg',
       'WAWebBackendApi'
     ],
@@ -2095,6 +2096,7 @@ export async function runPrivateProbeInPage(
       } catch {
         continue;
       }
+      await openPollChatForHydration(message);
       await materializePollVoteRows(message, parentMsgKey, pollChatId);
       await forcePollVoteHydration(message, parentMsgKey);
       const rows = await readHydratedPollVoteRows(voteSchema, parentMsgKey);
@@ -2125,6 +2127,24 @@ export async function runPrivateProbeInPage(
       }
     }
     return [...votesByVoter.values()];
+  }
+
+  async function openPollChatForHydration(message: any): Promise<void> {
+    const remote = message?.id?.remote;
+    if (!message || !remote) {
+      return;
+    }
+    const cmd = requireOptional('WAWebCmd')?.Cmd;
+    if (typeof cmd?.openChatBottom !== 'function') {
+      return;
+    }
+    const collections = requireOptional('WAWebCollections');
+    const chat = collections?.Chat?.get?.(remote) ?? await ignoreErrors(() => collections?.Chat?.find?.(remote));
+    if (!chat) {
+      return;
+    }
+    await ignoreErrors(() => cmd.openChatBottom({ chat }));
+    await sleep(500);
   }
 
   async function readHydratedPollVoteRows(voteSchema: any, parentMsgKey: any): Promise<any[]> {

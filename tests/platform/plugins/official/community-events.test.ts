@@ -20,7 +20,7 @@ import {
 import { adoptEventLifecycle } from '../../../../src/plugins/official/community-events/adoption';
 import { eventsCalendarSubscriptionUrl } from '../../../../src/plugins/official/community-events/calendarSubscription';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
-import { createEventsHooks, recoverEventCleanupJobs, recoverEventCloseJobs } from '../../../../src/plugins/official/community-events/hooks';
+import { createEventsHooks, recoverEventCleanupJobs, recoverEventCloseJobs, recoverEventPollHydrationJobs } from '../../../../src/plugins/official/community-events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/community-events/flow';
 import { parseEventDateTime } from '../../../../src/plugins/official/community-events/datetime';
@@ -687,6 +687,91 @@ describe('official.community-events', () => {
             selectedOptionNumbers: [1]
           })
         ]);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('hydrates open poll jobs through live readback and schedules the next watch', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: 'evt-poll-hydrate',
+          pollWaMsgId: 'poll-hydrate',
+          startsAt: '2026-08-02T08:30:00.000Z',
+          closeAt: '2026-08-02T00:30:00.000Z'
+        }));
+        const pollVotesFor = vi.fn().mockResolvedValue([
+          pollVote('poll-hydrate', 'bob@c.us', "I'm going", 1, 'going')
+        ]);
+        const hooks = createEventsHooks({
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
+          enabledFor: vi.fn().mockResolvedValue(true),
+          pollVotesFor
+        }, { recoverJobs: false });
+
+        const actions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date('2026-07-25T12:00:00.000Z'),
+          jobName: EVENTS_JOBS.pollHydrate,
+          payload: { eventId: 'evt-poll-hydrate' },
+          runAt: new Date('2026-07-25T12:00:00.000Z')
+        });
+
+        expect(pollVotesFor).toHaveBeenCalledWith('poll-hydrate');
+        expect(listVotes(db, 'evt-poll-hydrate')).toEqual([
+          expect.objectContaining({
+            voterWid: 'bob@c.us',
+            selectedOptionIds: ['going'],
+            selectedOptionNames: ["I'm going"],
+            selectedOptionNumbers: [1]
+          })
+        ]);
+        expect(actions).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            type: 'plugin.enqueueJob',
+            jobName: EVENTS_JOBS.pollHydrate,
+            payload: { eventId: 'evt-poll-hydrate' }
+          }),
+          expect.objectContaining({
+            type: 'audit.record',
+            action: 'events.poll_hydrate.refreshed'
+          })
+        ]));
       } finally {
         registry.closeAll();
       }
@@ -1968,6 +2053,87 @@ describe('official.community-events', () => {
           })
         }, expect.objectContaining({
           jobId: `${EVENTS_JOBS.close}%3Aevt-open-poll%3Astartup%3A2026-07-10T08%3A30%3A00.000Z%3A2026-07-01T00%3A00%3A00.000Z`
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('recovers poll hydration jobs for open polls when live readback is available', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: 'evt-open-poll',
+          pollWaMsgId: 'poll-open',
+          startsAt: '2026-07-11T08:30:00.000Z',
+          startsAtUtc: '2026-07-11T08:30:00.000Z',
+          closeAt: '2026-07-11T00:30:00.000Z',
+          updatedAt: '2026-07-01T00:00:00.000Z'
+        }));
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const baseProfile = baseConfig.eventProfiles[0]!;
+        const currentConfig = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...baseProfile,
+            poll: {
+              ...baseProfile.poll,
+              closeOffsetHoursBeforeStart: 24
+            }
+          }]
+        });
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+
+        const enqueued = await recoverEventPollHydrationJobs({
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: queueAdd } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(currentConfig),
+          enabledFor: vi.fn().mockResolvedValue(true),
+          pollVotesFor: vi.fn().mockResolvedValue([])
+        }, { now: new Date('2026-07-09T00:00:00.000Z') });
+
+        expect(enqueued).toBe(1);
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.pollHydrate,
+            scopeId: 'scope-1',
+            groupId: 'group-1',
+            groupWid: 'source@g.us',
+            payload: { eventId: 'evt-open-poll' }
+          })
+        }, expect.objectContaining({
+          jobId: `${EVENTS_JOBS.pollHydrate}%3Aevt-open-poll%3Astartup%3A2026-07-09T00%3A02%3A00.000Z`
         }));
       } finally {
         registry.closeAll();
