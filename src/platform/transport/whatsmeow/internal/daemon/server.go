@@ -683,7 +683,7 @@ func (s *Server) handleSetAccountDisplayName(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleGroupMetadata(w http.ResponseWriter, r *http.Request) {
-	info, ok := s.groupInfoResponse(w, r)
+	info, _, ok := s.groupInfoResponse(w, r)
 	if !ok {
 		return
 	}
@@ -691,7 +691,7 @@ func (s *Server) handleGroupMetadata(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGroupParticipants(w http.ResponseWriter, r *http.Request) {
-	info, ok := s.groupInfoResponse(w, r)
+	info, client, ok := s.groupInfoResponse(w, r)
 	if !ok {
 		return
 	}
@@ -699,7 +699,7 @@ func (s *Server) handleGroupParticipants(w http.ResponseWriter, r *http.Request)
 	for _, participant := range info.Participants {
 		participants = append(participants, rpc.GroupParticipant{
 			WID:          participant.JID.String(),
-			DisplayName:  participant.DisplayName,
+			DisplayName:  groupParticipantDisplayName(r.Context(), client, participant),
 			IsAdmin:      participant.IsAdmin,
 			IsSuperAdmin: participant.IsSuperAdmin,
 		})
@@ -708,7 +708,7 @@ func (s *Server) handleGroupParticipants(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleGroupCapabilities(w http.ResponseWriter, r *http.Request) {
-	info, ok := s.groupInfoResponse(w, r)
+	info, _, ok := s.groupInfoResponse(w, r)
 	if !ok {
 		return
 	}
@@ -1363,23 +1363,23 @@ func (s *Server) requireClient() (*whatsmeow.Client, error) {
 	return s.client, nil
 }
 
-func (s *Server) groupInfoResponse(w http.ResponseWriter, r *http.Request) (*types.GroupInfo, bool) {
+func (s *Server) groupInfoResponse(w http.ResponseWriter, r *http.Request) (*types.GroupInfo, *whatsmeow.Client, bool) {
 	client, err := s.requireClient()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
-		return nil, false
+		return nil, nil, false
 	}
 	jid, err := parseJID(r.PathValue("jid"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return nil, false
+		return nil, nil, false
 	}
 	info, err := client.GetGroupInfo(r.Context(), jid)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
-		return nil, false
+		return nil, nil, false
 	}
-	return info, true
+	return info, client, true
 }
 
 func (s *Server) clientAndChat(w http.ResponseWriter, chatID string) (*whatsmeow.Client, types.JID, bool) {
@@ -2893,6 +2893,50 @@ func contactDisplayName(contact types.ContactInfo) string {
 
 func isAddressBookContact(contact types.ContactInfo) bool {
 	return strings.TrimSpace(contact.FullName) != "" || strings.TrimSpace(contact.FirstName) != ""
+}
+
+func groupParticipantDisplayName(ctx context.Context, client *whatsmeow.Client, participant types.GroupParticipant) string {
+	if displayName := strings.TrimSpace(participant.DisplayName); displayName != "" {
+		return displayName
+	}
+	if client.Store == nil || client.Store.Contacts == nil {
+		return ""
+	}
+	for _, jid := range groupParticipantDisplayNameCandidates(ctx, client, participant) {
+		contact, err := client.Store.Contacts.GetContact(ctx, jid)
+		if err != nil {
+			continue
+		}
+		if displayName := strings.TrimSpace(contactDisplayName(contact)); displayName != "" {
+			return displayName
+		}
+	}
+	return ""
+}
+
+func groupParticipantDisplayNameCandidates(ctx context.Context, client *whatsmeow.Client, participant types.GroupParticipant) []types.JID {
+	candidates := []types.JID{}
+	candidates = appendUniqueJIDAliases(candidates, participant.JID)
+	candidates = appendUniqueJIDAliases(candidates, participant.PhoneNumber)
+	candidates = appendUniqueJIDAliases(candidates, participant.LID)
+	if client.Store == nil || client.Store.LIDs == nil {
+		return candidates
+	}
+	if participant.PhoneNumber.IsEmpty() && participant.JID.Server == types.HiddenUserServer {
+		if pn, err := client.Store.LIDs.GetPNForLID(ctx, participant.JID.ToNonAD()); err == nil {
+			candidates = appendUniqueJIDAliases(candidates, pn)
+		}
+	}
+	pn := participant.PhoneNumber
+	if pn.IsEmpty() {
+		pn = pnLookupJID(participant.JID)
+	}
+	if !pn.IsEmpty() && participant.LID.IsEmpty() {
+		if lid, err := client.Store.LIDs.GetLIDForPN(ctx, pn.ToNonAD()); err == nil {
+			candidates = appendUniqueJIDAliases(candidates, lid)
+		}
+	}
+	return candidates
 }
 
 func addressMode(jid types.JID) string {

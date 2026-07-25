@@ -13,6 +13,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
@@ -227,6 +228,24 @@ func TestIsAddressBookContactRequiresSavedName(t *testing.T) {
 	}
 }
 
+func TestGroupParticipantDisplayNameUsesContactAlias(t *testing.T) {
+	pn := types.NewJID("351900000001", types.DefaultUserServer)
+	lid := types.NewJID("219606660714619", types.HiddenUserServer)
+	client := &whatsmeow.Client{Store: &store.Device{
+		Contacts: fakeContactStore{
+			pn: types.ContactInfo{Found: true, PushName: "Ana Rocha"},
+		},
+		LIDs: fakeLIDStore{
+			pnByLID: map[types.JID]types.JID{lid: pn},
+		},
+	}}
+	participant := types.GroupParticipant{JID: lid}
+
+	if got := groupParticipantDisplayName(context.Background(), client, participant); got != "Ana Rocha" {
+		t.Fatalf("groupParticipantDisplayName() = %q, want Ana Rocha", got)
+	}
+}
+
 func TestIsSaveableContactJIDRejectsGroupJIDs(t *testing.T) {
 	groupJID, err := types.ParseJID("120363000000000000@g.us")
 	if err != nil {
@@ -243,6 +262,69 @@ func TestIsSaveableContactJIDRejectsGroupJIDs(t *testing.T) {
 	if !isSaveableContactJID(userJID) {
 		t.Fatalf("isSaveableContactJID(user) = false, want true")
 	}
+}
+
+type fakeContactStore map[types.JID]types.ContactInfo
+
+func (f fakeContactStore) PutPushName(context.Context, types.JID, string) (bool, string, error) {
+	return false, "", nil
+}
+
+func (f fakeContactStore) PutBusinessName(context.Context, types.JID, string) (bool, string, error) {
+	return false, "", nil
+}
+
+func (f fakeContactStore) PutContactName(context.Context, types.JID, string, string) error {
+	return nil
+}
+
+func (f fakeContactStore) PutAllContactNames(context.Context, []store.ContactEntry) error {
+	return nil
+}
+
+func (f fakeContactStore) PutManyRedactedPhones(context.Context, []store.RedactedPhoneEntry) error {
+	return nil
+}
+
+func (f fakeContactStore) GetContact(_ context.Context, user types.JID) (types.ContactInfo, error) {
+	return f[user], nil
+}
+
+func (f fakeContactStore) GetAllContacts(context.Context) (map[types.JID]types.ContactInfo, error) {
+	return f, nil
+}
+
+type fakeLIDStore struct {
+	pnByLID  map[types.JID]types.JID
+	lidByPN  map[types.JID]types.JID
+	mappings []store.LIDMapping
+}
+
+func (f fakeLIDStore) PutManyLIDMappings(_ context.Context, mappings []store.LIDMapping) error {
+	f.mappings = mappings
+	return nil
+}
+
+func (f fakeLIDStore) PutLIDMapping(context.Context, types.JID, types.JID) error {
+	return nil
+}
+
+func (f fakeLIDStore) GetPNForLID(_ context.Context, lid types.JID) (types.JID, error) {
+	return f.pnByLID[lid], nil
+}
+
+func (f fakeLIDStore) GetLIDForPN(_ context.Context, pn types.JID) (types.JID, error) {
+	return f.lidByPN[pn], nil
+}
+
+func (f fakeLIDStore) GetManyLIDsForPNs(_ context.Context, pns []types.JID) (map[types.JID]types.JID, error) {
+	result := map[types.JID]types.JID{}
+	for _, pn := range pns {
+		if lid, ok := f.lidByPN[pn]; ok {
+			result[pn] = lid
+		}
+	}
+	return result, nil
 }
 
 func TestGroupParticipantMatchesBotAliasWithBareLID(t *testing.T) {
