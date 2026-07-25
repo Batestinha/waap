@@ -47,8 +47,10 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker', 'deleteChat:chat@g.us']);
   });
 
-  it('reads poll vote snapshots from WhatsApp Web when the primary provider has no cached votes', async () => {
-    const primary = new RecordingTransport('primary@mock', { pollVotes: [] });
+  it('routes poll vote snapshots to the WhatsApp Web private-probe provider', async () => {
+    const primary = new RecordingTransport('primary@mock', {
+      pollVotes: [pollVote('poll-1', 'ignored-primary@c.us', '2) Maybe', 2)]
+    });
     const baileysFeatures = new RecordingTransport('baileys@mock', {
       pollVotes: [pollVote('poll-1', 'ignored@c.us', '1) Going', 1)]
     });
@@ -82,7 +84,7 @@ describe('createTransportRouter', () => {
     await expect(transport.getPollVotes('poll-1')).resolves.toEqual([
       pollVote('poll-1', 'voter@c.us', '1) Going', 1)
     ]);
-    expect(primary.calls).toEqual(['start', 'getPollVotes:poll-1']);
+    expect(primary.calls).toEqual(['start']);
     expect(baileysFeatures.calls).toEqual([]);
     expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
   });
@@ -187,7 +189,7 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('merges poll vote snapshots by voter and lets WhatsApp Web refresh primary cache entries', async () => {
+  it('uses WhatsApp Web poll vote snapshots instead of primary provider cached entries', async () => {
     const stalePrimaryVote = pollVote('poll-1', 'voter@c.us', undefined, undefined);
     const currentWebVote = pollVote('poll-1', 'voter@c.us', '1) Going', 1);
     const otherWebVote = pollVote('poll-1', 'other@c.us', '2) Maybe', 2);
@@ -217,9 +219,11 @@ describe('createTransportRouter', () => {
       currentWebVote,
       otherWebVote
     ]);
+    expect(primary.calls).toEqual(['start']);
+    expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
   });
 
-  it('does not let private probe poll votes overwrite native poll vote readback', async () => {
+  it('lets private-probe poll votes own readback over provider-native snapshots', async () => {
     const nativeVote = pollVote('poll-1', 'voter@c.us', '1) Going', 1);
     const privateProbeVote = markPollVoteReadbackSource(
       pollVote('poll-1', 'voter@c.us', '2) Maybe', 2),
@@ -252,9 +256,11 @@ describe('createTransportRouter', () => {
     await transport.start({});
 
     await expect(transport.getPollVotes('poll-1')).resolves.toEqual([
-      nativeVote,
+      privateProbeVote,
       privateOnlyVote
     ]);
+    expect(primary.calls).toEqual(['start']);
+    expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
   });
 
   it('keeps unsupported optional methods absent', () => {

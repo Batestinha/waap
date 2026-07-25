@@ -630,15 +630,8 @@ class TransportRouterCore {
 
   private pollVoteReadbackProviders(): TransportProviderBinding[] {
     const providers = this.providersFor('getPollVotes');
-    if (this.mode !== 'hybrid') {
-      return providers;
-    }
-    return providers.filter((provider) => {
-      const index = this.providers.indexOf(provider);
-      return this.providerRole(provider, index) === 'primary' ||
-        (provider.kind ?? transportProviderKind(provider.id)) === 'web' ||
-        this.startedProviders.includes(provider);
-    });
+    const webProviders = providers.filter((provider) => (provider.kind ?? transportProviderKind(provider.id)) === 'web');
+    return webProviders.length > 0 ? webProviders : providers;
   }
 
   private providersFor(methodName: TransportMethodName): TransportProviderBinding[] {

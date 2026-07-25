@@ -37,6 +37,7 @@ import {
   listCalendarEvents,
   listVotes,
   newEventId,
+  upsertVote,
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 import {
@@ -1338,6 +1339,87 @@ describe('official.community-events', () => {
         } as never, 'scope-1'), 'utf8');
         expect(jsonLog).toContain('"action":"event.closed"');
         expect(jsonLog).toContain('"action":"event.cleaned"');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails close instead of creating a subgroup from stored votes when live poll readback is empty', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = newEventId();
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-1'
+        }));
+        upsertVote(db, eventId, pollVote('poll-1', 'bob@c.us', "I'm going", 1, 'going'));
+        const createSubgroupServiceCall = vi.fn();
+        const pollVotesFor = vi.fn().mockResolvedValue([]);
+        const hooks = createEventsHooks({
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          services: {
+            call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+              createSubgroupServiceCall(request) as Promise<Output>
+          },
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
+          enabledFor: vi.fn().mockResolvedValue(true),
+          pollVotesFor,
+          communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+        }, { recoverJobs: false });
+
+        const closeActions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId },
+          runAt: new Date('2026-07-11T00:30:00.000Z')
+        });
+
+        expect(pollVotesFor).toHaveBeenCalledWith('poll-1');
+        expect(createSubgroupServiceCall).not.toHaveBeenCalled();
+        expect(closeActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.close.failed'
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: 'Poll vote readback returned no live voters while stored vote rows exist; refusing stale stored-vote fallback.'
+        });
       } finally {
         registry.closeAll();
       }

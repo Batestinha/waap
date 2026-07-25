@@ -171,8 +171,15 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
   {
     id: 'poll.votes.read',
     risk: 'read-only',
-    modules: ['WAWebCollections', 'WAWebMsgKey', 'WAWebPollsVotesSchema'],
-    fallback: 'Used after first-class poll vote readback surfaces are unavailable or return no voters.'
+    modules: [
+      'WAWebCollections',
+      'WAWebMsgKey',
+      'WAWebPollsVotesSchema',
+      'WAWebAddonPollVoteTableMode',
+      'WAWebDBProcessOrphansForNewMsg',
+      'WAWebBackendApi'
+    ],
+    fallback: 'Owns historical poll-voter readback; fails closed when WhatsApp Web cannot materialize poll vote rows.'
   },
   {
     id: 'message.quote.inspect',
@@ -2066,6 +2073,7 @@ export async function runPrivateProbeInPage(
     const collections = requireModule('WAWebCollections');
     const msgKeyModule = requireModule('WAWebMsgKey');
     const voteSchema = requireModule('WAWebPollsVotesSchema');
+    const pollVoteTableMode = requireOptional('WAWebAddonPollVoteTableMode')?.pollVoteTableMode;
     if (
       !collections?.Msg ||
       typeof msgKeyModule?.fromString !== 'function' ||
@@ -2079,15 +2087,18 @@ export async function runPrivateProbeInPage(
       const message = await findMessageById(collections, pollWaMsgId).catch(() => undefined);
       const pollOptions = pollOptionsForMessage(message);
       const pollChatId = pollChatIdForMessageId(pollWaMsgId);
-      let parentMsgKey: string;
+      let parentMsgKey: any;
       try {
-        parentMsgKey = msgKeyModule.fromString(pollWaMsgId).toString();
+        parentMsgKey = msgKeyModule.fromString(pollWaMsgId);
       } catch {
         continue;
       }
-      const rows = await voteSchema.getTable().equals(['parentMsgKey'], parentMsgKey).catch(() => []);
+      await materializePollVoteRows(message, parentMsgKey, pollChatId);
+      const rows = typeof pollVoteTableMode?.bulkGetByParentMsgKey === 'function'
+        ? await pollVoteTableMode.bulkGetByParentMsgKey([parentMsgKey]).catch(() => [])
+        : await voteSchema.getTable().equals(['parentMsgKey'], parentMsgKey.toString()).catch(() => []);
       for (const row of Array.isArray(rows) ? rows : []) {
-        const voterWid = normalizeWid(row?.sender);
+        const voterWid = normalizeWid(row?.sender ?? row?.author ?? row?.from);
         if (!voterWid) {
           continue;
         }
@@ -2108,11 +2119,33 @@ export async function runPrivateProbeInPage(
           selectedOptionIds: selectedOptions.flatMap((option) => option.id ? [option.id] : []),
           selectedOptionNames: selectedOptions.flatMap((option) => option.name ? [option.name] : []),
           selectedOptionNumbers: selectedOptions.flatMap((option) => typeof option.number === 'number' ? [option.number] : []),
-          ...(row?.senderTimestampMs ? { interactedAt: new Date(Number(row.senderTimestampMs)).toISOString() } : {})
+          ...pollVoteInteractedAt(row)
         });
       }
     }
     return [...votesByVoter.values()];
+  }
+
+  async function materializePollVoteRows(message: any, parentMsgKey: any, pollChatId: string | undefined): Promise<void> {
+    if (!message) {
+      return;
+    }
+    const orphanProcessor = requireOptional('WAWebDBProcessOrphansForNewMsg');
+    if (typeof orphanProcessor?.processOrphansForNewMsg === 'function') {
+      await orphanProcessor.processOrphansForNewMsg(message).catch(() => undefined);
+    }
+    const backendApi = requireOptional('WAWebBackendApi');
+    if (typeof backendApi?.frontendSendAndReceive === 'function') {
+      const msgId = parentMsgKey?.toString?.();
+      const chatId = pollChatId ?? normalizeWid(message?.id?.remote);
+      if (msgId && chatId) {
+        await backendApi.frontendSendAndReceive('checkOrphanMutations', {
+          msgIds: [msgId],
+          chatIds: [chatId],
+          threadIds: []
+        }).catch(() => undefined);
+      }
+    }
   }
 
   async function findMessageById(collections: any, messageId: string): Promise<any | undefined> {
@@ -2155,6 +2188,18 @@ export async function runPrivateProbeInPage(
       });
     }
     return [];
+  }
+
+  function pollVoteInteractedAt(row: any): { interactedAt?: string | undefined } {
+    const timestampMs = Number(row?.senderTimestampMs);
+    if (Number.isFinite(timestampMs) && timestampMs > 0) {
+      return { interactedAt: new Date(timestampMs).toISOString() };
+    }
+    const timestampSeconds = Number(row?.t);
+    if (Number.isFinite(timestampSeconds) && timestampSeconds > 0) {
+      return { interactedAt: new Date(timestampSeconds * 1000).toISOString() };
+    }
+    return {};
   }
 
   function pollChatIdForMessageId(messageId: string): string | undefined {
