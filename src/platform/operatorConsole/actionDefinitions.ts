@@ -603,6 +603,31 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
 
   action({
+    id: 'official.address-book-sync.backfill',
+    title: 'Backfill address book',
+    description: 'Scan current group participants and save unknown members through official.address-book-sync.',
+    domain: 'official-plugin-settings',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'plugin.configure',
+    runtime: 'bot',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        scopeId: { type: 'string', required: true },
+        chatId: { type: 'string', required: true },
+        dryRun: { type: 'boolean' },
+        participantWids: { type: 'array', items: { type: 'string' } },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+
+  action({
     id: 'official.send-group-history.ensureArchivePolicy',
     title: 'Ensure archive policy',
     description: 'Include a managed scope in future chat archive capture for send-group-history preparation.',

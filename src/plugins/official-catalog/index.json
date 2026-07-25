@@ -65,7 +65,10 @@
                 "ui": {
                   "widget": "toggle",
                   "helpText": "Save unknown arriving group members to the WhatsApp address book."
-                }
+                },
+                "relatedActionIds": [
+                  "official.address-book-sync.backfill"
+                ]
               },
               {
                 "id": "plugin.official.address-book-sync.saveOnJoin",
@@ -80,7 +83,10 @@
                 "ui": {
                   "widget": "toggle",
                   "helpText": "Save contacts when WhatsApp reports a direct join."
-                }
+                },
+                "relatedActionIds": [
+                  "official.address-book-sync.backfill"
+                ]
               },
               {
                 "id": "plugin.official.address-book-sync.saveOnAdd",
@@ -95,7 +101,10 @@
                 "ui": {
                   "widget": "toggle",
                   "helpText": "Save contacts when a member is added by an admin."
-                }
+                },
+                "relatedActionIds": [
+                  "official.address-book-sync.backfill"
+                ]
               },
               {
                 "id": "plugin.official.address-book-sync.saveOnApproval",
@@ -110,7 +119,10 @@
                 "ui": {
                   "widget": "toggle",
                   "helpText": "Save contacts after an admin approves a membership request."
-                }
+                },
+                "relatedActionIds": [
+                  "official.address-book-sync.backfill"
+                ]
               },
               {
                 "id": "plugin.official.address-book-sync.suffix",
@@ -125,7 +137,10 @@
                 "ui": {
                   "widget": "text",
                   "helpText": "Suffix appended to saved display names."
-                }
+                },
+                "relatedActionIds": [
+                  "official.address-book-sync.backfill"
+                ]
               },
               {
                 "id": "plugin.official.address-book-sync.exemptGroupChatIds",
@@ -143,7 +158,10 @@
                 "ui": {
                   "widget": "tags",
                   "helpText": "Managed groups in this scope that should not save arriving members."
-                }
+                },
+                "relatedActionIds": [
+                  "official.address-book-sync.backfill"
+                ]
               },
               {
                 "id": "plugin.official.address-book-sync.dedupeTtlSeconds",
@@ -161,7 +179,10 @@
                 "ui": {
                   "widget": "duration",
                   "helpText": "Seconds to suppress duplicate address-book saves for the same scope, group, and user."
-                }
+                },
+                "relatedActionIds": [
+                  "official.address-book-sync.backfill"
+                ]
               }
             ],
             "internalConfigPaths": []

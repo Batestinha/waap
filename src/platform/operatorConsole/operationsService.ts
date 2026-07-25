@@ -1180,7 +1180,8 @@ export class OperatorConsoleOperationsService {
       actionId === 'whatsapp.transport.pairing.request' ||
       actionId === 'whatsapp.transport.qr.start' ||
       actionId === 'whatsapp.transport.unpair' ||
-      actionId === 'whatsapp.account.displayName.set'
+      actionId === 'whatsapp.account.displayName.set' ||
+      actionId === 'official.address-book-sync.backfill'
       ? runtimeBridgeActionBody(body)
       : body ?? {};
     const result = action.runtime === 'bot'

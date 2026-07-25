@@ -70,7 +70,7 @@ import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runti
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
 import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
-import { createRedisPluginEphemeralStoreFactory } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { createRedisPluginEphemeralStoreFactory, type PluginEphemeralStore } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { migrateRuntimePluginDatabases } from '../../platform/pluginRuntime/runtime/pluginStartupMigrations';
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
@@ -123,6 +123,9 @@ import {
   DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
   parseSendGroupHistoryConfig
 } from '../../plugins/official/send-group-history/config';
+import { addressBookSyncManifest } from '../../plugins/official/address-book-sync/manifest';
+import { parseAddressBookSyncConfig } from '../../plugins/official/address-book-sync/config';
+import { ADDRESS_BOOK_SYNC_PLUGIN_ID, planAddressBookSync } from '../../plugins/official/address-book-sync/sync';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginCancellationRegistration, PluginCommandContext, PluginServiceRegistrationContext } from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
@@ -133,6 +136,7 @@ const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID = 'official.community-permanent-member-tag';
 const COMMUNITY_MEMBER_TAG_RECONCILE_JOB = 'reconcile-covered-groups';
 const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
+const ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT = 200;
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
 const GROUP_PARTICIPANT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
@@ -585,6 +589,9 @@ async function main(): Promise<void> {
       pluginManager,
       scopeResolver: pluginScopeResolver,
       privateRecipientResolver,
+      pluginActionExecutor,
+      addressBookSyncEphemeralStore: pluginEphemeralStores.create(ADDRESS_BOOK_SYNC_PLUGIN_ID),
+      currentBotWids: () => currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined),
       audit: new PrismaAuditLogger(prisma),
       queue,
       officialEventsAdopt: async (body) => {
@@ -2136,6 +2143,13 @@ const runtimeActionSchemas = {
     chatId: runtimeGroupChatIdSchema,
     recipientWids: z.array(z.string().trim().min(1)).min(1).max(10)
   }).strict(),
+  addressBookSyncBackfill: z.object({
+    scopeId: z.string().trim().min(1),
+    chatId: runtimeGroupChatIdSchema,
+    participantWids: z.array(z.string().trim().min(1)).max(2000).optional(),
+    dryRun: z.boolean().default(true),
+    actorWid: z.string().trim().min(1).optional()
+  }).strict(),
   groupScopeLink: z.object({
     scopeId: z.string().trim().min(1),
     chatId: runtimeGroupChatIdSchema
@@ -2199,6 +2213,9 @@ function createRuntimeAdminActions(input: {
   pluginManager: PluginManager;
   scopeResolver: PluginScopeResolver;
   privateRecipientResolver: PrivateRecipientResolver;
+  pluginActionExecutor: PluginActionExecutor;
+  addressBookSyncEphemeralStore: PluginEphemeralStore;
+  currentBotWids: () => string[] | undefined;
   audit: PrismaAuditLogger;
   queue: ReturnType<typeof createJobQueue>;
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
@@ -2235,6 +2252,8 @@ function createRuntimeAdminActions(input: {
           return input.officialEventsAdopt(body);
         case 'official.community-events.recoverJobs':
           return input.officialEventsRecoverJobs();
+        case 'official.address-book-sync.backfill':
+          return backfillAddressBookSync(body, input);
         case 'official.send-group-history.manualSend':
           return sendConfiguredGroupHistoryManually(body, input);
         case 'group.discover': {
@@ -2642,6 +2661,154 @@ function createRuntimeAdminActions(input: {
           throw httpError(404, `Unknown runtime admin action: ${actionId}`);
       }
     }
+  };
+}
+
+async function backfillAddressBookSync(
+  body: unknown,
+  input: {
+    transport: TransportAdapter;
+    pluginManager: PluginManager;
+    scopeResolver: PluginScopeResolver;
+    privateRecipientResolver: PrivateRecipientResolver;
+    pluginActionExecutor: PluginActionExecutor;
+    addressBookSyncEphemeralStore: PluginEphemeralStore;
+    currentBotWids: () => string[] | undefined;
+    audit: PrismaAuditLogger;
+  }
+): Promise<unknown> {
+  const parsed = runtimeActionSchemas.addressBookSyncBackfill.parse(body);
+  const scope = await resolveBackfillScope(input.scopeResolver, parsed.scopeId, parsed.chatId);
+  if (!scope) {
+    throw httpError(409, `Group ${parsed.chatId} is not covered by scope ${parsed.scopeId}.`);
+  }
+  if (!parsed.dryRun && scope.managementMode !== 'MANAGE') {
+    throw httpError(409, `Address book backfill requires MANAGE mode; ${parsed.chatId} is currently ${scope.managementMode}.`);
+  }
+
+  const config = parseAddressBookSyncConfig(
+    (await input.pluginManager.resolveConfig(ADDRESS_BOOK_SYNC_PLUGIN_ID, parsed.scopeId, parsed.actorWid)).config
+  );
+  const participants = await input.transport.getGroupParticipants(parsed.chatId);
+  const targetWids = parsed.participantWids?.length
+    ? parsed.participantWids
+    : participants.map((participant) => participant.wid);
+  const participantCount = participants.length;
+
+  if (!config.enabled) {
+    if (!parsed.dryRun) {
+      throw httpError(409, 'official.address-book-sync must be enabled for this scope before running backfill.');
+    }
+    return addressBookSyncBackfillSkippedResult(parsed, participantCount, targetWids.length, 'plugin-disabled');
+  }
+
+  if (config.exemptGroupChatIds.map((chatId) => chatId.trim()).includes(parsed.chatId)) {
+    return addressBookSyncBackfillSkippedResult(parsed, participantCount, targetWids.length, 'exempt-group');
+  }
+
+  const plan = await planAddressBookSync({
+    runtime: {
+      ephemeralStore: input.addressBookSyncEphemeralStore,
+      isKnownContact: (wid) => input.transport.isKnownContact(wid),
+      resolvePrivateRecipient: (wid) => input.privateRecipientResolver.resolve(wid)
+    },
+    target: {
+      scopeId: parsed.scopeId,
+      chatId: parsed.chatId,
+      participantAction: 'backfill'
+    },
+    config,
+    participants,
+    targetWids,
+    botWids: input.currentBotWids(),
+    dryRun: parsed.dryRun
+  });
+
+  if (!parsed.dryRun && plan.actions.length > 0) {
+    await input.pluginActionExecutor.executeMany({
+      pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
+      manifest: addressBookSyncManifest,
+      scopeId: parsed.scopeId,
+      groupId: scope.groupId,
+      groupWid: parsed.chatId,
+      managementMode: scope.managementMode,
+      actions: plan.actions
+    });
+  }
+
+  const result = {
+    pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
+    scopeId: parsed.scopeId,
+    chatId: parsed.chatId,
+    dryRun: parsed.dryRun,
+    enabled: true,
+    participantCount,
+    targetCount: targetWids.length,
+    ...plan.summary,
+    results: plan.results.slice(0, ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT),
+    resultLimit: ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT,
+    resultsTruncated: plan.results.length > ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT
+  };
+
+  await input.audit.record({
+    scopeId: parsed.scopeId,
+    groupId: scope.groupId,
+    action: parsed.dryRun ? 'address-book-sync.backfill_dry_run' : 'address-book-sync.backfill_run',
+    targetJson: {
+      pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
+      scopeId: parsed.scopeId,
+      chatId: parsed.chatId
+    },
+    metadataJson: {
+      participantCount,
+      targetCount: targetWids.length,
+      summary: plan.summary
+    }
+  });
+
+  return result;
+}
+
+async function resolveBackfillScope(
+  scopeResolver: PluginScopeResolver,
+  scopeId: string,
+  chatId: string
+): Promise<{ scopeId: string; groupId: string; groupWid: string; managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE' } | undefined> {
+  const groupScopes = await scopeResolver.resolveGroupScopes(chatId);
+  for (const groupScope of groupScopes) {
+    if (groupScope.scopeId === scopeId) {
+      return { ...groupScope, scopeId };
+    }
+    const effectiveScopeIds = await scopeResolver.resolveEffectiveScopeIds(groupScope.scopeId).catch((): string[] => []);
+    if (effectiveScopeIds.includes(scopeId)) {
+      return { ...groupScope, scopeId };
+    }
+  }
+  return undefined;
+}
+
+function addressBookSyncBackfillSkippedResult(
+  parsed: z.infer<typeof runtimeActionSchemas.addressBookSyncBackfill>,
+  participantCount: number,
+  targetCount: number,
+  reason: string
+): Record<string, unknown> {
+  return {
+    pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
+    scopeId: parsed.scopeId,
+    chatId: parsed.chatId,
+    dryRun: parsed.dryRun,
+    enabled: reason !== 'plugin-disabled',
+    participantCount,
+    targetCount,
+    scanned: targetCount,
+    saveRequests: 0,
+    wouldSave: 0,
+    skipped: targetCount,
+    skippedReasons: { [reason]: targetCount },
+    results: [],
+    resultLimit: ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT,
+    resultsTruncated: false
   };
 }
 
