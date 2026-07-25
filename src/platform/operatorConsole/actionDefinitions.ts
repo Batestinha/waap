@@ -624,6 +624,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
         confirm: { type: 'boolean', required: true }
       }
     },
+    defaultInput: { dryRun: false },
     confirmation: { required: true }
   }),
 

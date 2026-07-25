@@ -682,6 +682,7 @@ export interface OperatorConsoleActionDescriptor {
   runtime: 'operator-console' | 'bot' | 'docker-compose';
   status: 'implemented' | 'runtime_bridge_required';
   inputSchema?: ControlSchemaMetadata | undefined;
+  defaultInput?: Record<string, unknown> | undefined;
   requiresReauth?: boolean | undefined;
   confirmation?: {
     required: boolean;

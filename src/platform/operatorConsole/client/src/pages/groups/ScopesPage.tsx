@@ -674,7 +674,7 @@ function PluginRelatedActions(props: {
           icon={action.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />}
           onClick={() => void props.runAction({
             actionId: action.id,
-            body: { scopeId: props.scopeId },
+            body: { ...(action.defaultInput ?? {}), scopeId: props.scopeId },
             confirm: action.dangerous === true || action.confirmation?.required === true,
             confirmTitle: action.title,
             confirmContent: action.confirmation?.phrase ? `Confirm ${action.confirmation.phrase}.` : action.description,

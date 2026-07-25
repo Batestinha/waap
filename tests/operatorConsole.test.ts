@@ -2901,7 +2901,7 @@ describe('operator console', () => {
     expect(scopesPage).toContain("stringValue(storage.path) !== 'enabled'");
     expect(scopesPage).toContain("confirmTitle: 'Enable plugin for scope'");
     expect(scopesPage).toContain('function PluginRelatedActions');
-    expect(scopesPage).toContain('body: { scopeId: props.scopeId }');
+    expect(scopesPage).toContain('body: { ...(action.defaultInput ?? {}), scopeId: props.scopeId }');
     expect(scopesPage).toContain('function relatedControlActions');
     expect(app).not.toContain('<Drawer title={scopeLabel');
     expect(app).not.toContain('Require managed groups');
@@ -3592,6 +3592,12 @@ describe('operator console', () => {
                 actionId: 'whatsapp.account.displayName.set',
                 result: { updated: true, displayName: 'Bot Platform' }
               }
+          : urlText.includes('/internal/admin/actions/official.address-book-sync.backfill')
+            ? {
+                ok: true,
+                actionId: 'official.address-book-sync.backfill',
+                result: { dryRun: false, saveRequests: 2, wouldSave: 0 }
+              }
           : {
               ok: true,
               actionId: 'group.discover',
@@ -3643,6 +3649,14 @@ describe('operator console', () => {
       ok: true,
       result: { chatCount: 1 }
     });
+    await expect(runtimeOperations.executeOperatorConsoleAction('official.address-book-sync.backfill', {
+      scopeId: 'scope-1',
+      runtimeBindingId: 'docker-local',
+      confirm: true
+    })).resolves.toMatchObject({
+      ok: true,
+      result: { dryRun: false, saveRequests: 2 }
+    });
     await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.account.displayName.set', {
       displayName: 'Bot Platform',
       runtimeBindingId: 'docker-local'
@@ -3691,7 +3705,17 @@ describe('operator console', () => {
         'x-wa-bot-admin-token': 'bridge-token'
       })
     }));
-    expect(fetchMock).toHaveBeenNthCalledWith(8, new URL('http://localhost:3000/internal/admin/actions/whatsapp.account.displayName.set'), expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(8, new URL('http://localhost:3000/internal/admin/actions/official.address-book-sync.backfill'), expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        dryRun: false,
+        scopeId: 'scope-1'
+      }),
+      headers: expect.objectContaining({
+        'x-wa-bot-admin-token': 'bridge-token'
+      })
+    }));
+    expect(fetchMock).toHaveBeenNthCalledWith(10, new URL('http://localhost:3000/internal/admin/actions/whatsapp.account.displayName.set'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
         displayName: 'Bot Platform'

@@ -124,6 +124,7 @@ export interface ActionDescriptor {
   order: number;
   visibility: ControlVisibility;
   inputSchema: ControlSchemaMetadata;
+  defaultInput?: Record<string, unknown> | undefined;
   ui: ControlUiHint;
   permission?: string | undefined;
   dangerous: boolean;

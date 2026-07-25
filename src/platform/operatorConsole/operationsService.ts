@@ -1171,7 +1171,8 @@ export class OperatorConsoleOperationsService {
       throw httpError(501, `Operator-console action ${actionId} requires the bot runtime bridge.`);
     }
 
-    const envelope = actionEnvelopeSchema.parse(body ?? {});
+    const actionBody = operatorActionBodyWithDefaults(action, body ?? {});
+    const envelope = actionEnvelopeSchema.parse(actionBody);
     if (action.dangerous && envelope.confirm !== true) {
       throw httpError(409, `Operator-console action ${actionId} requires confirm=true.`);
     }
@@ -1182,13 +1183,13 @@ export class OperatorConsoleOperationsService {
       actionId === 'whatsapp.transport.unpair' ||
       actionId === 'whatsapp.account.displayName.set' ||
       actionId === 'official.address-book-sync.backfill'
-      ? runtimeBridgeActionBody(body)
-      : body ?? {};
+      ? runtimeBridgeActionBody(actionBody)
+      : actionBody;
     const result = action.runtime === 'bot'
       ? await this.executeRuntimeBridgeActionForBinding(actionId, runtimeBody, (await this.resolveRuntimeContext(envelope)).runtimeBindingId)
-      : await this.executeImplementedOperatorConsoleAction(actionId, body ?? {});
+      : await this.executeImplementedOperatorConsoleAction(actionId, actionBody);
     if (action.mutation !== 'none') {
-      await this.auditOperatorConsoleAction(actionId, body);
+      await this.auditOperatorConsoleAction(actionId, actionBody);
     }
     return {
       ok: true,
@@ -3859,6 +3860,16 @@ function runtimeBridgeActionBody(body: unknown): unknown {
   }
   const { confirm: _confirm, runtimeBindingId: _runtimeBindingId, envFile: _envFile, ...runtimeBody } = body;
   return runtimeBody;
+}
+
+function operatorActionBodyWithDefaults(action: { defaultInput?: Record<string, unknown> | undefined }, body: unknown): unknown {
+  if (!action.defaultInput) {
+    return body ?? {};
+  }
+  if (!isRecord(body)) {
+    return { ...action.defaultInput };
+  }
+  return { ...action.defaultInput, ...body };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

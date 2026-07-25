@@ -151,6 +151,7 @@ export const schemaBackedOperatorActions: ActionDescriptor[] = OPERATOR_CONSOLE_
   inputSchema: action.dangerous
     ? action.inputSchema ?? { type: 'object', properties: { confirm: { type: 'boolean', required: true } } }
     : action.inputSchema ?? objectSchema,
+  defaultInput: action.defaultInput,
   ui: { widget: 'action' },
   permission: action.permission,
   dangerous: action.dangerous ?? false,
