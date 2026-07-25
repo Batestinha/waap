@@ -377,6 +377,11 @@ function platformSettingsModule(): OperatorConsoleModule {
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         })));
+      server.get('/api/v1/plugins/official.community-events/events/:scopeId', async (request) =>
+        deps.operations.officialEventsForScope(eventProfileOptionsScopeContextSchema.parse({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        })));
       server.get('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId', async (request) => {
         const context = eventCalendarScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),

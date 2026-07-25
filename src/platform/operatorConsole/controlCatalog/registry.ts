@@ -962,7 +962,8 @@ function officialCatalogControlPluginIds(): Set<string> {
 
 function officialCatalogControlsForPlugin(pluginId: string): ControlDescriptor[] {
   return OFFICIAL_CATALOG_PLUGIN_CONTROLS.filter((control) =>
-    control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === pluginId
+    (control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === pluginId) ||
+    control.id.startsWith(`plugin.${pluginId}.`)
   );
 }
 

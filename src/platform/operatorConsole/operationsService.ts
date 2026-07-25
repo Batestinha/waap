@@ -100,8 +100,12 @@ import {
   eventsDatabase,
   getCalendarPublicationStatus,
   listCalendarEvents,
+  listScopeEvents,
+  listVotes,
   recordCalendarPublicationStatus,
-  type StoredCalendarPublicationStatus
+  type StoredCalendarPublicationStatus,
+  type StoredEventRecord,
+  type StoredEventVote
 } from '../../plugins/official/community-events/store';
 import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
@@ -199,6 +203,7 @@ const eventCalendarFeedParamsSchema = eventCalendarParamsSchema.merge(selectedRu
 const eventProfileOptionsRuntimeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 }).merge(selectedRuntimeSchema);
+const eventScopeRuntimeParamsSchema = eventProfileOptionsRuntimeParamsSchema;
 const eventAdoptionRuntimeParamsSchema = eventProfileOptionsRuntimeParamsSchema.extend({
   profileId: z.preprocess(firstQueryValue, z.string().trim().min(1))
 });
@@ -231,6 +236,43 @@ interface OfficialEventsAdoptionOption {
   label: string;
   chatId?: string | undefined;
   timestamp?: string | undefined;
+}
+
+interface OfficialEventsScopeEventSummary {
+  id: string;
+  title: string;
+  profileId: string;
+  profileLabel: string;
+  origin: string;
+  eventStatus: string;
+  groupLifecycleStatus: string;
+  calendarStatus: string;
+  actorLabel: string;
+  actorWid: string;
+  startsAt: string;
+  startsAtUtc: string;
+  timezone: string;
+  localDate: string;
+  localTime: string;
+  place: string;
+  style: string;
+  closeAt: string;
+  cleanupAt: string;
+  pollWaMsgId: string;
+  pollQuestion: string;
+  subgroupChatId: string;
+  subgroupTitle: string;
+  groupTitle: string;
+  voteCount: number;
+  attendanceCount: number;
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string;
+  cleanedAt: string;
+  cancelledAt: string;
+  cancelledByLabel: string;
+  cancelReason: string;
+  error: string;
 }
 
 const actionSchemas = {
@@ -2650,6 +2692,58 @@ export class OperatorConsoleOperationsService {
     };
   }
 
+  async officialEventsForScope(input: unknown = {}) {
+    const { scopeId, runtimeBindingId } = eventScopeRuntimeParamsSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext({ runtimeBindingId });
+    await this.assertScopeForRuntime(context, scopeId);
+    const config = await this.eventsConfigForScope(scopeId, context);
+    const selectedConfig = this.configForRuntime(context);
+    const registry = createPluginDatabaseRegistry({
+      rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
+      whatsAppAccountId: context.whatsAppAccountId,
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    });
+    try {
+      const db = eventsDatabase(registry);
+      const warnings: string[] = [];
+      let events: StoredEventRecord[] = [];
+      let votesByEvent = new Map<string, StoredEventVote[]>();
+      try {
+        events = listScopeEvents(db, scopeId);
+      } catch (error) {
+        if (!isMissingPluginDatabaseTable(error)) {
+          throw error;
+        }
+        warnings.push('Event records are not available until the events plugin database is initialized.');
+      }
+      if (events.length) {
+        try {
+          votesByEvent = new Map(events.map((event) => [event.id, listVotes(db, event.id)]));
+        } catch (error) {
+          if (!isMissingPluginDatabaseTable(error)) {
+            throw error;
+          }
+          warnings.push('Event vote counts are not available until the events plugin database is initialized.');
+        }
+      }
+      const rows = events.map((event) => officialEventsScopeEventSummary(event, votesByEvent.get(event.id) ?? []));
+      return {
+        pluginId: EVENTS_PLUGIN_ID,
+        scopeId,
+        runtimeBindingId,
+        enabled: config.enabled,
+        timezone: config.timezone,
+        generatedAt: new Date().toISOString(),
+        eventCount: rows.length,
+        events: rows,
+        warnings
+      };
+    } finally {
+      registry.closeAll();
+    }
+  }
+
   async officialEventsAdoptionOptions(input: unknown = {}) {
     const { scopeId, profileId, runtimeBindingId } = eventAdoptionRuntimeParamsSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
@@ -3909,6 +4003,57 @@ function calendarEventsOrEmpty(
     }
     throw error;
   }
+}
+
+function officialEventsScopeEventSummary(
+  event: StoredEventRecord,
+  votes: StoredEventVote[]
+): OfficialEventsScopeEventSummary {
+  const attendanceOptionIds = new Set(event.pollOptions
+    .filter((option) => {
+      const responseClass = event.responseClasses.find((candidate) => candidate.id === option.responseClassId);
+      return responseClass?.includeInAttendanceCount === true;
+    })
+    .map((option) => option.id));
+  const attendanceCount = attendanceOptionIds.size
+    ? votes.filter((vote) => vote.selectedOptionIds.some((optionId) => attendanceOptionIds.has(optionId))).length
+    : 0;
+  return {
+    id: event.id,
+    title: event.subgroupTitle || event.groupTitle || event.pollQuestion || event.id,
+    profileId: event.profileId,
+    profileLabel: event.profileLabel,
+    origin: event.origin,
+    eventStatus: event.eventStatus,
+    groupLifecycleStatus: event.groupLifecycleStatus,
+    calendarStatus: event.calendarStatus,
+    actorLabel: event.actorLabel,
+    actorWid: event.actorWid,
+    startsAt: event.startsAt,
+    startsAtUtc: event.startsAtUtc || event.startsAt,
+    timezone: event.timezone,
+    localDate: event.localDate ?? '',
+    localTime: event.localTime ?? '',
+    place: event.place ?? '',
+    style: event.style ?? '',
+    closeAt: event.closeAt,
+    cleanupAt: event.cleanupAt,
+    pollWaMsgId: event.pollWaMsgId ?? '',
+    pollQuestion: event.pollQuestion ?? '',
+    subgroupChatId: event.subgroupChatId ?? '',
+    subgroupTitle: event.subgroupTitle ?? '',
+    groupTitle: event.groupTitle,
+    voteCount: votes.length,
+    attendanceCount,
+    createdAt: event.createdAt,
+    updatedAt: event.updatedAt,
+    closedAt: event.closedAt ?? '',
+    cleanedAt: event.cleanedAt ?? '',
+    cancelledAt: event.cancelledAt ?? '',
+    cancelledByLabel: event.cancelledByLabel ?? '',
+    cancelReason: event.cancelReason ?? '',
+    error: event.error ?? ''
+  };
 }
 
 async function calendarFileUpdatedAt(

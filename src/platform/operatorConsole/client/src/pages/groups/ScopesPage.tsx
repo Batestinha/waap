@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, List, Select, Space, Tag, Tree, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, List, Select, Space, Tabs, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import { Eye, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -546,6 +546,7 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
     !(control.descriptor.ui.builderId && control.descriptor.ui.hideWhenBuilderMounted)
   );
   const inlineBuilderControlIds = new Set(inlineBuilderControlsFor(pluginControls).map((control) => control.descriptor.id));
+  const topLevelBuilderControls = uniqueBuilderControlsForTabs(builderControlsFor(pluginControls));
   const relatedActions = relatedControlActions(pluginControls, props.actions);
   const serverConfig = useMemo(() => pluginConfigFromControls(pluginControls), [pluginControls]);
   const [config, setConfig] = useState<JsonRecord>(() => serverConfig);
@@ -610,49 +611,61 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
       throw error;
     }
   };
+  const settingsTab = formControls.length
+    ? (
+      <SchemaForm
+        controls={formControls}
+        runtimeBindingId={props.runtimeBindingId}
+        scopeId={props.scopeId}
+        onChanged={() => {
+          props.reloadControls();
+          props.onChanged();
+        }}
+        onMessage={(type, content) => void message[type](content)}
+        renderAfterControl={(control) => inlineBuilderControlIds.has(control.descriptor.id)
+          ? (
+            <OperatorControlBuilderHost
+              context={builderContext}
+              config={config}
+              controls={props.controls}
+              builderControls={[control]}
+              refreshKey={props.refreshKey}
+              onAuthLost={props.onAuthLost}
+              onChanged={builderChanged}
+              onConfigSaved={(nextConfig, successMessage, options) => saveBuilderConfig(nextConfig, successMessage, options)}
+            />
+          )
+          : null}
+      />
+    )
+    : null;
+  const tabItems = [
+    ...topLevelBuilderControls.map((control) => ({
+      key: `builder:${control.descriptor.ui.builderId ?? control.descriptor.id}`,
+      label: control.descriptor.ui.label ?? control.descriptor.label,
+      children: (
+        <OperatorControlBuilderHost
+          context={builderContext}
+          config={config}
+          controls={props.controls}
+          builderControls={[control]}
+          refreshKey={props.refreshKey}
+          onAuthLost={props.onAuthLost}
+          onChanged={builderChanged}
+          onConfigSaved={(nextConfig, successMessage, options) => saveBuilderConfig(nextConfig, successMessage, options)}
+        />
+      )
+    })),
+    ...(settingsTab ? [{ key: 'settings', label: 'Settings', children: settingsTab }] : [])
+  ];
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <OperatorControlBuilderHost
-        context={builderContext}
-        config={config}
-        controls={props.controls}
-        builderControls={builderControlsFor(pluginControls)}
-        refreshKey={props.refreshKey}
-        onAuthLost={props.onAuthLost}
-        onChanged={builderChanged}
-        onConfigSaved={(nextConfig, successMessage, options) => saveBuilderConfig(nextConfig, successMessage, options)}
-      />
       <PluginRelatedActions
         actions={relatedActions}
         scopeId={props.scopeId}
         runAction={props.runAction}
       />
-      {formControls.length ? (
-        <SchemaForm
-          controls={formControls}
-          runtimeBindingId={props.runtimeBindingId}
-          scopeId={props.scopeId}
-          onChanged={() => {
-            props.reloadControls();
-            props.onChanged();
-          }}
-          onMessage={(type, content) => void message[type](content)}
-          renderAfterControl={(control) => inlineBuilderControlIds.has(control.descriptor.id)
-            ? (
-              <OperatorControlBuilderHost
-                context={builderContext}
-                config={config}
-                controls={props.controls}
-                builderControls={[control]}
-                refreshKey={props.refreshKey}
-                onAuthLost={props.onAuthLost}
-                onChanged={builderChanged}
-                onConfigSaved={(nextConfig, successMessage, options) => saveBuilderConfig(nextConfig, successMessage, options)}
-              />
-            )
-            : null}
-        />
-      ) : null}
+      {tabItems.length > 1 ? <Tabs items={tabItems} /> : tabItems[0]?.children ?? null}
     </Space>
   );
 }
@@ -693,6 +706,21 @@ function relatedControlActions(controls: ControlValueResponse[], actions: Operat
   return relatedActionIds
     .map((actionId) => actions.find((action) => action.id === actionId))
     .filter((action): action is OperatorConsoleActionDescriptor => Boolean(action && action.status === 'implemented'));
+}
+
+function uniqueBuilderControlsForTabs(controls: ControlValueResponse[]): ControlValueResponse[] {
+  const seen = new Set<string>();
+  const result: ControlValueResponse[] = [];
+  for (const control of controls) {
+    const builderId = control.descriptor.ui.builderId;
+    const key = builderId || control.descriptor.id;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    result.push(control);
+  }
+  return result;
 }
 
 function pluginScopeControls(controls: ControlValueResponse[], pluginId: string): ControlValueResponse[] {

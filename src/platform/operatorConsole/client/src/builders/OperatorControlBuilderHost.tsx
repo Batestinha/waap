@@ -211,6 +211,16 @@ registerOperatorControlBuilder('official.community-events.adoption.v1', (props) 
   />
 ));
 
+registerOperatorControlBuilder('official.community-events.events.v1', (props) => (
+  <OfficialEventsCardsPanel
+    control={props.control}
+    scopeId={builderContextValue(props.context, 'scopeId')}
+    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+    refreshKey={props.refreshKey}
+    onAuthLost={props.onAuthLost}
+  />
+));
+
 registerOperatorControlBuilder('official.send-group-history.prepare-history.v1', (props) => (
   <SendGroupHistoryPreparePanel
     control={props.control}
@@ -1218,6 +1228,152 @@ function EventAdoptionResultSummary(props: { result: JsonRecord }): ReactElement
       ) : null}
     </Descriptions>
   );
+}
+
+function OfficialEventsCardsPanel(props: {
+  control: ControlValueResponse;
+  scopeId: string;
+  runtimeBindingId: string;
+  refreshKey: number;
+  onAuthLost: () => void;
+}): ReactElement {
+  const [query, setQuery] = useState('');
+  const statePath = props.scopeId && props.runtimeBindingId
+    ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
+    : null;
+  const state = useOptionalPageData<JsonRecord>(statePath, props.refreshKey, props.onAuthLost);
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      <div className="events-cards-toolbar">
+        <div>
+          <Typography.Title level={5}>Events</Typography.Title>
+          <Typography.Text type="secondary">Recorded event lifecycles for this scope.</Typography.Text>
+        </div>
+        <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh</Button>
+      </div>
+      <AsyncBoundary state={state}>
+        {(data) => {
+          const events = asArray(data.events).map(asRecord);
+          const warnings = asArray(data.warnings).map((warning) => stringValue(warning)).filter(Boolean);
+          const normalizedQuery = query.trim().toLowerCase();
+          const visibleEvents = normalizedQuery
+            ? events.filter((event) => eventMatchesEventQuery(event, normalizedQuery))
+            : events;
+          return (
+            <Space direction="vertical" size="middle" className="full-width">
+              {warnings.map((warning) => <Alert key={warning} type="warning" showIcon message={warning} />)}
+              <div className="events-cards-summary">
+                <Statistic title="Events" value={events.length} />
+                <Statistic title="Scheduled" value={events.filter((event) => stringValue(event.eventStatus) === 'scheduled').length} />
+                <Statistic title="Open polls" value={events.filter((event) => stringValue(event.groupLifecycleStatus) === 'poll_open').length} />
+                <Statistic title="Event groups" value={events.filter((event) => stringValue(event.subgroupChatId)).length} />
+              </div>
+              <Input.Search
+                allowClear
+                value={query}
+                placeholder="Search events by title, profile, place, actor, or ID"
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              {visibleEvents.length ? (
+                <div className="events-card-list">
+                  {visibleEvents.map((event, index) => <OfficialEventsCard key={stringValue(event.id, String(index))} event={event} />)}
+                </div>
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={events.length ? 'No matching events.' : 'No events recorded.'} />
+              )}
+            </Space>
+          );
+        }}
+      </AsyncBoundary>
+    </Space>
+  );
+}
+
+function OfficialEventsCard(props: { event: JsonRecord }): ReactElement {
+  const event = props.event;
+  const id = stringValue(event.id);
+  const title = stringValue(event.title, stringValue(event.groupTitle, id || 'Event'));
+  const subgroupChatId = stringValue(event.subgroupChatId);
+  const pollWaMsgId = stringValue(event.pollWaMsgId);
+  const eventStatus = stringValue(event.eventStatus, 'unknown');
+  const lifecycle = stringValue(event.groupLifecycleStatus, 'unknown');
+  const calendarStatus = stringValue(event.calendarStatus, 'unknown');
+  const startsAt = stringValue(event.startsAt);
+  return (
+    <article className="resource-list-item events-event-card">
+      <div className="resource-list-heading">
+        <div className="resource-list-title">
+          <Typography.Text strong>{title}</Typography.Text>
+          <Typography.Text type="secondary" copyable={id ? { text: id } : false}>{id || 'No event ID'}</Typography.Text>
+        </div>
+        <Space size={[6, 6]} wrap className="tag-list">
+          <StatusTag value={eventStatus} positive={['scheduled']} negative={['cancelled', 'failed']} />
+          <StatusTag value={lifecycle} positive={['poll_open', 'poll_closed', 'cleaned']} negative={['cleanup_failed', 'missed']} />
+          <Tag>{calendarStatus}</Tag>
+        </Space>
+      </div>
+      <dl className="resource-list-fields events-event-card-fields">
+        <div className="resource-list-field"><dt>Profile</dt><dd>{stringValue(event.profileLabel, stringValue(event.profileId, 'Unknown'))}</dd></div>
+        <div className="resource-list-field"><dt>Starts</dt><dd>{formatEventTimestamp(startsAt, stringValue(event.timezone))}</dd></div>
+        <div className="resource-list-field"><dt>Place</dt><dd>{stringValue(event.place, 'None')}</dd></div>
+        <div className="resource-list-field"><dt>Style</dt><dd>{stringValue(event.style, 'None')}</dd></div>
+        <div className="resource-list-field"><dt>Creator</dt><dd>{stringValue(event.actorLabel, stringValue(event.actorWid, 'Unknown'))}</dd></div>
+        <div className="resource-list-field"><dt>Votes</dt><dd>{numberValue(event.voteCount)} total / {numberValue(event.attendanceCount)} attending</dd></div>
+        <div className="resource-list-field"><dt>Poll</dt><dd>{stringValue(event.pollQuestion, pollWaMsgId || 'None')}</dd></div>
+        <div className="resource-list-field"><dt>Event group</dt><dd>{stringValue(event.subgroupTitle, subgroupChatId || 'None')}</dd></div>
+        <div className="resource-list-field"><dt>Updated</dt><dd>{formatEventTimestamp(stringValue(event.updatedAt), '')}</dd></div>
+        <div className="resource-list-field"><dt>Origin</dt><dd>{stringValue(event.origin, 'unknown')}</dd></div>
+      </dl>
+      {subgroupChatId || pollWaMsgId ? (
+        <Space size={[8, 4]} wrap className="events-event-references">
+          {subgroupChatId ? <Typography.Text type="secondary" copyable={{ text: subgroupChatId }}>Group {subgroupChatId}</Typography.Text> : null}
+          {pollWaMsgId ? <Typography.Text type="secondary" copyable={{ text: pollWaMsgId }}>Poll {pollWaMsgId}</Typography.Text> : null}
+        </Space>
+      ) : null}
+      {stringValue(event.error) ? <Typography.Text type="danger">{stringValue(event.error)}</Typography.Text> : null}
+      {stringValue(event.cancelReason) ? <Typography.Text type="secondary">Cancelled: {stringValue(event.cancelReason)}</Typography.Text> : null}
+    </article>
+  );
+}
+
+function eventMatchesEventQuery(event: JsonRecord, normalizedQuery: string): boolean {
+  return [
+    event.title,
+    event.id,
+    event.profileId,
+    event.profileLabel,
+    event.place,
+    event.style,
+    event.actorLabel,
+    event.actorWid,
+    event.pollQuestion,
+    event.pollWaMsgId,
+    event.subgroupTitle,
+    event.subgroupChatId,
+    event.groupTitle,
+    event.origin,
+    event.eventStatus,
+    event.groupLifecycleStatus,
+    event.calendarStatus
+  ].map((value) => stringValue(value).toLowerCase()).join(' ').includes(normalizedQuery);
+}
+
+function formatEventTimestamp(value: string, timezone: string): string {
+  if (!value) {
+    return 'Unknown';
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  const formatted = date.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+  return timezone ? `${formatted} ${timezone}` : formatted;
 }
 
 function SendGroupHistoryPreparePanel(props: {
