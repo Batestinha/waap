@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { PrismaClient } from '@prisma/client';
 import { EnrollmentStatus } from '@prisma/client';
 import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
@@ -205,7 +206,11 @@ export function createPluginCommunityOperations(
         )
       );
 
-      const participantWids = await groupCreateParticipantWids(deps.transport, input.participantWids);
+      const participantTargets = await groupCreateParticipantTargets(deps.transport, input.participantWids);
+      if (participantTargets.length === 0) {
+        throw new Error('At least one subgroup participant is required.');
+      }
+      const participantWids = uniqueStrings(participantTargets.map((target) => target.createWid));
       const childGroupOptions = {
         messageTimer: disappearingSeconds,
         autoSendInviteV4: policy.autoSendInviteV4,
@@ -214,18 +219,15 @@ export function createPluginCommunityOperations(
         isRestrict: infoAdminsOnly,
         isAnnounce: messagesAdminsOnly
       };
-      let created: CreatedGroup;
-      try {
-        created = await deps.transport.createGroup(title, participantWids, childGroupOptions);
-      } catch (standaloneCreateError) {
-        if (participantWids.length !== 1 || isWhatsAppCreateGroupTemporaryBlock(standaloneCreateError)) {
-          throw subgroupStageError('creating standalone attendee group', standaloneCreateError);
-        }
-        created = await createSubgroupStage(
-          'creating invite-only fallback group',
-          () => deps.transport.createGroup(title, [], childGroupOptions)
-        );
-      }
+      let created = await createSubgroupStage(
+        'creating standalone attendee group',
+        () => deps.transport.createGroup(title, participantWids, childGroupOptions)
+      );
+      const verifiedParticipantWids = await createSubgroupStage(
+        'verifying subgroup attendees',
+        () => ensureSubgroupAttendees(deps.transport, created.chatId, participantTargets)
+      );
+      created = withVerifiedCreatedGroupParticipants(created, verifiedParticipantWids);
       await createSubgroupStage(
         'linking standalone group to parent community',
         () => deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid)
@@ -343,21 +345,41 @@ async function groupCreateParticipantWids(
   transport: Pick<TransportAdapter, 'getContactAliases'>,
   participantWids: string[]
 ): Promise<string[]> {
+  return uniqueStrings((await groupCreateParticipantTargets(transport, participantWids)).map((target) => target.createWid));
+}
+
+interface GroupCreateParticipantTarget {
+  requestedWid: string;
+  createWid: string;
+  aliases: string[];
+}
+
+async function groupCreateParticipantTargets(
+  transport: Pick<TransportAdapter, 'getContactAliases'>,
+  participantWids: string[]
+): Promise<GroupCreateParticipantTarget[]> {
   const requestedWids = uniqueStrings(participantWids);
-  if (requestedWids.length === 0 || requestedWids.every(isPhoneWid)) {
-    return requestedWids;
+  if (requestedWids.length === 0) {
+    return [];
   }
   const getContactAliases = typeof transport.getContactAliases === 'function'
     ? transport.getContactAliases.bind(transport)
     : undefined;
   if (!getContactAliases) {
-    return requestedWids;
+    return requestedWids.map((wid) => ({
+      requestedWid: wid,
+      createWid: wid,
+      aliases: [wid]
+    }));
   }
-  const resolvedWids = await Promise.all(requestedWids.map(async (wid) => {
-    const aliases = await getContactAliases(wid).catch(() => [wid]);
-    return preferredGroupCreateWid([wid, ...aliases]);
+  return Promise.all(requestedWids.map(async (wid) => {
+    const aliases = uniqueStrings([wid, ...await getContactAliases(wid).catch(() => [wid])]);
+    return {
+      requestedWid: wid,
+      createWid: preferredGroupCreateWid(aliases),
+      aliases
+    };
   }));
-  return uniqueStrings(resolvedWids);
 }
 
 function preferredGroupCreateWid(wids: string[]): string {
@@ -367,6 +389,89 @@ function preferredGroupCreateWid(wids: string[]): string {
 
 function isPhoneWid(wid: string): boolean {
   return wid.endsWith('@c.us');
+}
+
+async function ensureSubgroupAttendees(
+  transport: Pick<TransportAdapter, 'addParticipant' | 'getGroupParticipants'>,
+  chatId: string,
+  targets: GroupCreateParticipantTarget[]
+): Promise<string[]> {
+  const initial = await waitForSubgroupAttendees(transport, chatId, targets, 1, 500);
+  if (initial.missing.length === 0) {
+    return initial.matchedWids;
+  }
+
+  for (const target of initial.missing) {
+    await transport.addParticipant(chatId, target.createWid);
+  }
+
+  const final = await waitForSubgroupAttendees(transport, chatId, targets, 6, 500);
+  if (final.missing.length > 0) {
+    throw new Error(`Subgroup ${chatId} is missing attendee(s): ${final.missing.map((target) => target.requestedWid).join(', ')}`);
+  }
+  return final.matchedWids;
+}
+
+async function waitForSubgroupAttendees(
+  transport: Pick<TransportAdapter, 'getGroupParticipants'>,
+  chatId: string,
+  targets: GroupCreateParticipantTarget[],
+  attempts: number,
+  delayMs: number
+): Promise<SubgroupAttendeeVerification> {
+  let verification: SubgroupAttendeeVerification = {
+    matchedWids: [],
+    missing: targets
+  };
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) {
+      await sleep(delayMs);
+    }
+    const participantWids = (await transport.getGroupParticipants(chatId)).map((participant) => participant.wid);
+    verification = verifySubgroupAttendees(participantWids, targets);
+    if (verification.missing.length === 0) {
+      return verification;
+    }
+  }
+  return verification;
+}
+
+interface SubgroupAttendeeVerification {
+  matchedWids: string[];
+  missing: GroupCreateParticipantTarget[];
+}
+
+function verifySubgroupAttendees(participantWids: string[], targets: GroupCreateParticipantTarget[]): SubgroupAttendeeVerification {
+  const current = new Set(participantWids);
+  const matchedWids: string[] = [];
+  const missing: GroupCreateParticipantTarget[] = [];
+  for (const target of targets) {
+    const matchedWid = target.aliases.find((alias) => current.has(alias)) ??
+      (current.has(target.createWid) ? target.createWid : undefined);
+    if (matchedWid) {
+      matchedWids.push(matchedWid);
+    } else {
+      missing.push(target);
+    }
+  }
+  return {
+    matchedWids: uniqueStrings(matchedWids),
+    missing
+  };
+}
+
+function withVerifiedCreatedGroupParticipants(created: CreatedGroup, participantWids: string[]): CreatedGroup {
+  const participants = { ...created.participants };
+  for (const participantWid of participantWids) {
+    participants[participantWid] = participants[participantWid] ?? {
+      isGroupCreator: false,
+      isInviteV4Sent: false
+    };
+  }
+  return {
+    ...created,
+    participants
+  };
 }
 
 async function bestEffortParentCommunityPolicyMutation(mutation: () => Promise<void>): Promise<void> {
@@ -403,14 +508,6 @@ async function createSubgroupStage<T>(stage: string, run: () => Promise<T>): Pro
 function subgroupStageError(stage: string, error: unknown): Error {
   const message = error instanceof Error ? error.message : String(error);
   return new Error(`Managed community subgroup failed while ${stage}: ${message}`);
-}
-
-function isWhatsAppCreateGroupTemporaryBlock(error: unknown): boolean {
-  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
-  return message.includes('rate-overlimit') ||
-    message.includes('account_reachout_restricted') ||
-    /\b429\b/.test(message) ||
-    /\b463\b/.test(message);
 }
 
 function disappearingMessagesSeconds(value: ManagedCommunitySubgroupCreationPolicy['disappearingMessages']): number {
