@@ -3,6 +3,7 @@ import type { OperatorConsoleModule } from './moduleRegistry';
 import type { OperatorConsoleNavGroup, OperatorConsoleNavSection } from './types';
 import { operatorConsoleActionsForDomain } from './actionDefinitions';
 import { operatorConsoleOverview } from './overviewService';
+import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { ASSISTANT_MODEL_PROVIDERS, testAssistantModelProvider } from '../nlAssistant';
 
 const envFileParamsSchema = z.object({
@@ -15,6 +16,10 @@ const transportProviderParamsSchema = envFileParamsSchema.extend({
 
 const sessionIdParamsSchema = z.object({
   sessionId: z.string().min(1)
+});
+
+const notificationIdParamsSchema = z.object({
+  id: z.string().trim().min(1)
 });
 
 const whatsAppAccountIdParamsSchema = z.object({
@@ -186,25 +191,51 @@ function overviewModule(): OperatorConsoleModule {
       navOrder: 1,
       permissions: ['operator_console.read'],
       actions: [],
-      pages: [{
-        id: 'operator-overview',
-        title: 'Overview',
-        navLabel: 'Overview',
-        description: 'Operational health, attention items, and next actions for the WhatsApp bot platform.',
-        path: '/operator-console/overview',
-        apiPath: '/api/v1/operator-console/overview',
-        renderer: 'overview',
-        order: 1,
-        refreshIntervalMs: 10000,
-        mutation: 'none',
-        permission: 'operator_console.read'
-      }]
+      pages: [
+        {
+          id: 'operator-overview',
+          title: 'Overview',
+          navLabel: 'Overview',
+          description: 'Operational health, attention items, and next actions for the WhatsApp bot platform.',
+          path: '/operator-console/overview',
+          apiPath: '/api/v1/operator-console/overview',
+          renderer: 'overview',
+          order: 1,
+          refreshIntervalMs: 10000,
+          mutation: 'none',
+          permission: 'operator_console.read'
+        },
+        {
+          id: 'operator-notifications',
+          title: 'Notifications',
+          navLabel: 'Notifications',
+          description: 'Review active, unread, dismissed, and resolved operator notifications.',
+          path: '/operator-console/notifications',
+          apiPath: '/api/v1/operator-console/notifications',
+          renderer: 'notifications',
+          order: 2,
+          refreshIntervalMs: 10000,
+          mutation: 'none',
+          permission: 'operator_console.read'
+        }
+      ]
     },
     registerRoutes(server, deps) {
+      const notifications = deps.notifications ?? new OperatorConsoleNotificationCenterService({
+        accountRuntimes: deps.accountRuntimes,
+        operations: deps.operations
+      });
       server.get('/api/v1/operator-console/overview', async () => operatorConsoleOverview({
         accountRuntimes: deps.accountRuntimes,
         operations: deps.operations
       }));
+      server.get('/api/v1/operator-console/notifications/summary', async () => notifications.summary());
+      server.get('/api/v1/operator-console/notifications', async (request) => notifications.list(request.query ?? {}));
+      server.patch('/api/v1/operator-console/notifications/:id', async (request) => {
+        const { id } = notificationIdParamsSchema.parse(request.params);
+        return notifications.updateNotification(id, request.body ?? {});
+      });
+      server.post('/api/v1/operator-console/notifications/read-all', async (request) => notifications.markAllRead(request.body ?? {}));
     }
   };
 }

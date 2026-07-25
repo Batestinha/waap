@@ -1,15 +1,13 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Alert, App, Button, Empty, Popconfirm, Space, Tag, Tooltip, Typography } from 'antd';
-import { ExternalLink, Eye, Play, RefreshCw, RotateCw, Settings, Square } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Alert, Button, Empty, Space, Tag, Typography } from 'antd';
+import { RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
-import { api, errorMessage } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
+import { OperatorConsoleActions } from '../../components/OperatorConsoleActions';
 import { StatusTag } from '../../components/StatusTag';
 import type {
   OperatorConsoleOverviewAction,
-  OperatorConsoleOverviewActionIcon,
   OperatorConsoleOverviewAuditEvent,
   OperatorConsoleOverviewIncident,
   OperatorConsoleOverviewRuntime,
@@ -106,7 +104,7 @@ function IncidentItem(props: { incident: OperatorConsoleOverviewIncident; reload
         <Typography.Paragraph type="secondary">{props.incident.detail}</Typography.Paragraph>
         {props.incident.referenceId ? <Typography.Text code copyable>{props.incident.referenceId}</Typography.Text> : null}
       </div>
-      <OverviewActions actions={props.incident.actions} reload={props.reload} />
+      <OperatorConsoleActions actions={props.incident.actions} reload={props.reload} />
     </article>
   );
 }
@@ -156,7 +154,7 @@ function RuntimeRow(props: { runtime: OperatorConsoleOverviewRuntime; reload: ()
         {props.runtime.lastError ? <Typography.Text type="danger">{props.runtime.lastError}</Typography.Text> : null}
         <Typography.Text code copyable>{props.runtime.runtimeBindingId}</Typography.Text>
       </div>
-      <OverviewActions actions={actions} reload={props.reload} />
+      <OperatorConsoleActions actions={actions} reload={props.reload} />
     </article>
   );
 }
@@ -234,63 +232,8 @@ function SectionHeader(props: { title: string; detail: string; action?: Operator
         <Typography.Title level={4}>{props.title}</Typography.Title>
         <Typography.Text type="secondary">{props.detail}</Typography.Text>
       </div>
-      {props.action ? <OverviewActions actions={[props.action]} reload={() => undefined} /> : null}
+      {props.action ? <OperatorConsoleActions actions={[props.action]} reload={() => undefined} /> : null}
     </div>
-  );
-}
-
-function OverviewActions(props: { actions: OperatorConsoleOverviewAction[]; reload: () => void }): ReactElement | null {
-  const navigate = useNavigate();
-  const { message } = App.useApp();
-  if (!props.actions.length) {
-    return null;
-  }
-  const run = async (action: Extract<OperatorConsoleOverviewAction, { kind: 'request' }>) => {
-    try {
-      await api(action.path, { method: action.method, bodyJson: {} });
-      message.success(`${action.label} completed.`);
-      props.reload();
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  return (
-    <Space wrap size="small" className="overview-actions">
-      {props.actions.map((action) => {
-        const button = (
-          <Button
-            key={`${action.kind}-${action.label}-${action.path}`}
-            size="small"
-            icon={actionIcon(action.icon)}
-            onClick={() => {
-              if (action.kind === 'navigate') {
-                navigate(action.path);
-                return;
-              }
-              if (!action.confirm) {
-                void run(action);
-              }
-            }}
-          >
-            {action.label}
-          </Button>
-        );
-        if (action.kind === 'request' && action.confirm) {
-          return (
-            <Popconfirm
-              key={`${action.kind}-${action.label}-${action.path}`}
-              title={action.label}
-              description="Confirm this runtime action."
-              okText="Run"
-              onConfirm={() => void run(action)}
-            >
-              {button}
-            </Popconfirm>
-          );
-        }
-        return button;
-      })}
-    </Space>
   );
 }
 
@@ -308,40 +251,6 @@ function CountTag(props: { count: number; singular: string; plural: string; nega
       negative={props.negative && props.count > 0 ? [label] : []}
     />
   );
-}
-
-function actionIcon(icon: OperatorConsoleOverviewActionIcon): ReactElement {
-  const size = 15;
-  const icons = {
-    eye: <Eye size={size} />,
-    settings: <Settings size={size} />,
-    play: <Play size={size} />,
-    stop: <Square size={size} />,
-    restart: <RotateCw size={size} />,
-    refresh: <RefreshCw size={size} />,
-    external: <ExternalLink size={size} />
-  } satisfies Record<OperatorConsoleOverviewActionIcon, ReactElement>;
-  return (
-    <Tooltip title={iconLabel(icon)}>
-      {icons[icon]}
-    </Tooltip>
-  );
-}
-
-function iconLabel(icon: OperatorConsoleOverviewActionIcon): string {
-  return icon === 'eye'
-    ? 'Inspect'
-    : icon === 'settings'
-      ? 'Settings'
-      : icon === 'play'
-        ? 'Start'
-        : icon === 'stop'
-          ? 'Stop'
-          : icon === 'restart'
-            ? 'Restart'
-            : icon === 'refresh'
-              ? 'Refresh'
-              : 'Open';
 }
 
 function statusLabel(status: OperatorConsoleOverviewState['overallStatus']): string {

@@ -8,6 +8,7 @@ import type { OperatorConsoleManifest, OperatorConsoleNavIcon, OperatorConsolePa
 import { pageIdForPath, routeForPage } from '../app/paths';
 import { TopContextBar } from './TopContextBar';
 import { RuntimeContextControls } from './RuntimeContextControls';
+import { NotificationBell } from './NotificationBell';
 
 const { Header, Sider, Content } = Layout;
 
@@ -103,6 +104,7 @@ export function OperatorLayout(props: {
             {activePage?.runtimeContext === 'single-required' ? (
               <RuntimeContextControls runtimeContext={props.runtimeContext} />
             ) : null}
+            <NotificationBell pages={props.pages} />
             <Divider type="vertical" className="operator-header-divider" />
             <Button type="text" icon={<LogOut size={18} />} onClick={props.logout} aria-label="Log out" />
           </Space>

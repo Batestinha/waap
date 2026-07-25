@@ -1330,3 +1330,31 @@ model AuditLog {
   @@index([scopeId, createdAt])
   @@index([action, createdAt])
 }
+
+model OperatorConsoleNotification {
+  id           String    @id @default(cuid())
+  sourceKind   String
+  sourceId     String
+  contentHash  String
+  severity     String
+  domain       String
+  title        String
+  detail       String
+  primaryLabel String?
+  referenceId  String?
+  actionsJson  Json?
+  metadataJson Json?
+  occurredAt   DateTime  @default(now())
+  firstSeenAt  DateTime  @default(now())
+  lastSeenAt   DateTime  @default(now())
+  readAt       DateTime?
+  dismissedAt  DateTime?
+  resolvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([sourceKind, sourceId])
+  @@index([dismissedAt, resolvedAt, readAt, lastSeenAt])
+  @@index([severity, lastSeenAt])
+  @@index([domain, lastSeenAt])
+}

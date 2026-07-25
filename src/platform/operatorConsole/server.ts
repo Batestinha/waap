@@ -13,6 +13,7 @@ import { TailscaleAccessService } from './tailscaleAccess';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { OperatorConsolePluginPageService, type OperatorConsolePluginPageProvider } from './pluginPageService';
+import type { OperatorConsoleNotificationCenterProvider } from './notificationCenterService';
 
 const authSessionSchema = z.object({
   token: z.string().min(1)
@@ -51,6 +52,7 @@ export interface OperatorConsoleServerDeps {
   tailscale?: TailscaleAccessService | undefined;
   controlCatalog?: ControlCatalogService | undefined;
   pluginPages?: OperatorConsolePluginPageProvider | undefined;
+  notifications?: OperatorConsoleNotificationCenterProvider | undefined;
 }
 
 export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): FastifyInstance {
@@ -175,7 +177,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     operations: deps.operations,
     tailscale,
     whatsappLinks,
-    whatsappWeb
+    whatsappWeb,
+    notifications: deps.notifications
   });
 
   server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html', { spaFallback: false }));

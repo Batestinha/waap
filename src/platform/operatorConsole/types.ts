@@ -611,6 +611,48 @@ export interface OperatorConsoleOverviewAuditEvent {
   groupLabel: string | null;
 }
 
+export type OperatorConsoleNotificationSeverity = Exclude<OperatorConsoleOverviewSeverity, 'ok'>;
+export type OperatorConsoleNotificationDomain = OperatorConsoleOverviewIncident['domain'];
+export type OperatorConsoleNotificationStatus = 'active' | 'unread' | 'read' | 'dismissed' | 'resolved' | 'all';
+
+export interface OperatorConsoleNotification {
+  id: string;
+  sourceKind: string;
+  sourceId: string;
+  severity: OperatorConsoleNotificationSeverity;
+  domain: OperatorConsoleNotificationDomain;
+  title: string;
+  detail: string;
+  primaryLabel: string | null;
+  referenceId: string | null;
+  actions: OperatorConsoleOverviewAction[];
+  metadata: Record<string, unknown>;
+  occurredAt: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  readAt: string | null;
+  dismissedAt: string | null;
+  resolvedAt: string | null;
+}
+
+export interface OperatorConsoleNotificationListResponse {
+  generatedAt: string;
+  notifications: OperatorConsoleNotification[];
+  nextCursor: string | null;
+  summary: OperatorConsoleNotificationSummary;
+}
+
+export interface OperatorConsoleNotificationSummary {
+  generatedAt: string;
+  active: number;
+  unread: number;
+  dismissed: number;
+  resolved: number;
+  critical: number;
+  warning: number;
+  info: number;
+}
+
 export interface OperatorConsoleCommandSummary {
   command: string;
   namespace: string;
@@ -737,6 +779,7 @@ export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | '
 
 export type OperatorConsolePageRenderer =
   | 'overview'
+  | 'notifications'
   | 'controls'
   | 'resource'
   | 'workbench'

@@ -178,6 +178,73 @@ select {
   border-inline-start-color: rgba(255, 255, 255, 0.22);
 }
 
+.notification-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(380px, calc(100vw - 48px));
+}
+
+.notification-popover-header,
+.notification-popover-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notification-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.notification-popover-item {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  color: inherit;
+  text-align: left;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+}
+
+.notification-popover-item:hover,
+.notification-popover-item:focus-visible {
+  border-color: rgba(79, 140, 255, 0.5);
+}
+
+.notification-popover-item span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notification-popover-item .ant-typography {
+  overflow-wrap: anywhere;
+}
+
+.notification-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: #4f8cff;
+}
+
+.notification-dot-critical {
+  background: #ff4d4f;
+}
+
+.notification-dot-warning {
+  background: #faad14;
+}
+
 .operator-runtime-controls {
   min-width: 0;
   justify-content: flex-end;
@@ -252,12 +319,18 @@ select {
   gap: 18px;
 }
 
+.notification-center-page {
+  gap: 18px;
+}
+
 .overview-toolbar,
+.notification-toolbar,
 .overview-section-header,
 .overview-incident,
 .overview-runtime-row,
 .overview-plugin-row,
-.overview-activity-row {
+.overview-activity-row,
+.notification-item {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -265,8 +338,29 @@ select {
   min-width: 0;
 }
 
-.overview-toolbar {
+.overview-toolbar,
+.notification-toolbar {
   align-items: center;
+}
+
+.notification-toolbar-actions,
+.notification-item-actions,
+.notification-source-actions {
+  flex: 0 0 auto;
+}
+
+.notification-filter-bar {
+  display: grid;
+  grid-template-columns: minmax(260px, auto) minmax(260px, 1fr) minmax(150px, 180px) minmax(150px, 180px);
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.notification-search,
+.notification-filter-select {
+  width: 100%;
+  min-width: 0;
 }
 
 .overview-metric-grid {
@@ -331,6 +425,13 @@ select {
   min-width: 0;
 }
 
+.notification-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
 .overview-section-header {
   align-items: center;
 }
@@ -352,26 +453,31 @@ select {
 .overview-incident,
 .overview-runtime-row,
 .overview-plugin-row,
-.overview-activity-row {
+.overview-activity-row,
+.notification-item {
   padding: 12px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.03);
 }
 
-.overview-incident-critical {
+.overview-incident-critical,
+.notification-item-critical {
   border-color: rgba(255, 77, 79, 0.5);
 }
 
-.overview-incident-warning {
+.overview-incident-warning,
+.notification-item-warning {
   border-color: rgba(250, 173, 20, 0.5);
 }
 
-.overview-incident-info {
+.overview-incident-info,
+.notification-item-info {
   border-color: rgba(79, 140, 255, 0.42);
 }
 
-.overview-item-main {
+.overview-item-main,
+.notification-item-main {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -379,13 +485,15 @@ select {
   min-width: 0;
 }
 
-.overview-item-main .ant-typography {
+.overview-item-main .ant-typography,
+.notification-item-main .ant-typography {
   margin: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
 
-.overview-actions {
+.overview-actions,
+.notification-item-actions {
   flex: 0 0 auto;
   justify-content: flex-end;
 }
@@ -1767,6 +1875,10 @@ select {
   .overview-grid-two {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .notification-filter-bar {
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 1fr);
+  }
 }
 
 @media (max-width: 767px) {
@@ -1812,6 +1924,7 @@ select {
   .overview-runtime-row,
   .overview-plugin-row,
   .overview-activity-row,
+  .notification-item,
   .archive-chat-card,
   .guided-builder-card,
   .guided-template-builder,
@@ -1941,17 +2054,24 @@ select {
   }
 
   .overview-toolbar,
+  .notification-toolbar,
   .overview-section-header,
   .overview-incident,
   .overview-runtime-row,
   .overview-plugin-row,
-  .overview-activity-row {
+  .overview-activity-row,
+  .notification-item {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .overview-actions {
+  .overview-actions,
+  .notification-item-actions {
     justify-content: flex-start;
+  }
+
+  .notification-filter-bar {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .operator-workbench {

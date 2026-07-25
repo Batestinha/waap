@@ -131,6 +131,7 @@ describe('operator console', () => {
     expect(manifest.remote.mode).toBe('private');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
+      'operator-notifications',
       'console-auth-token',
       'platform-remote-access',
       'secret-resolution',
@@ -3093,6 +3094,131 @@ describe('operator console', () => {
     expect(app).not.toContain('ResourceList rows={data.controls}');
     expect(app).not.toContain('refreshContactsButton');
     expect(app).not.toContain('account.refreshContacts');
+  });
+
+  it('declares the notification center through operator-console metadata and shared renderers', () => {
+    const app = operatorClientSource();
+    const css = operatorClientStyles();
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
+    const types = readFileSync(path.resolve('src/platform/operatorConsole/types.ts'), 'utf8');
+    const schema = readFileSync(path.resolve('prisma/schema.prisma'), 'utf8');
+
+    expect(modules).toContain("id: 'operator-notifications'");
+    expect(modules).toContain("path: '/operator-console/notifications'");
+    expect(modules).toContain("apiPath: '/api/v1/operator-console/notifications'");
+    expect(modules).toContain("renderer: 'notifications'");
+    expect(modules).toContain('/api/v1/operator-console/notifications/summary');
+    expect(modules).toContain('/api/v1/operator-console/notifications/read-all');
+    expect(types).toContain("export interface OperatorConsoleNotification");
+    expect(types).toContain("| 'notifications'");
+    expect(schema).toContain('model OperatorConsoleNotification');
+    expect(app).toContain('function NotificationCenterPage');
+    expect(app).toContain('notifications: (props) => <NotificationCenterPage');
+    expect(app).toContain('<NotificationBell pages={props.pages} />');
+    expect(app).toContain('function OperatorConsoleActions');
+    expect(app).toContain('<Segmented');
+    expect(app).toContain('notification-source-actions');
+    expect(app).not.toContain('Notification JSON');
+    expect(css).toContain('.notification-list');
+    expect(css).toContain('.notification-popover');
+    expect(css).toContain('.notification-filter-bar');
+  });
+
+  it('serves notification center routes through the injected notification provider', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const summary = {
+      generatedAt: '2026-07-25T00:00:00.000Z',
+      active: 1,
+      unread: 1,
+      dismissed: 0,
+      resolved: 0,
+      critical: 0,
+      warning: 1,
+      info: 0
+    };
+    const notifications = {
+      summary: vi.fn(async () => summary),
+      list: vi.fn(async (input: unknown) => ({
+        generatedAt: summary.generatedAt,
+        notifications: [{
+          id: 'notification-1',
+          sourceKind: 'overview.incident',
+          sourceId: 'runtime-stopped-runtime-1',
+          severity: 'warning',
+          domain: 'runtime',
+          title: 'Bot runtime is stopped',
+          detail: 'Runtime 1 is configured but not running.',
+          primaryLabel: 'Runtime 1',
+          referenceId: 'runtime-1',
+          actions: [],
+          metadata: {},
+          occurredAt: summary.generatedAt,
+          firstSeenAt: summary.generatedAt,
+          lastSeenAt: summary.generatedAt,
+          readAt: null,
+          dismissedAt: null,
+          resolvedAt: null
+        }],
+        nextCursor: null,
+        summary
+      })),
+      updateNotification: vi.fn(async (id: string, input: unknown) => ({
+        id,
+        sourceKind: 'overview.incident',
+        sourceId: 'runtime-stopped-runtime-1',
+        severity: 'warning',
+        domain: 'runtime',
+        title: 'Bot runtime is stopped',
+        detail: 'Runtime 1 is configured but not running.',
+        primaryLabel: 'Runtime 1',
+        referenceId: 'runtime-1',
+        actions: [],
+        metadata: {},
+        occurredAt: summary.generatedAt,
+        firstSeenAt: summary.generatedAt,
+        lastSeenAt: summary.generatedAt,
+        readAt: (input as { read?: boolean }).read ? summary.generatedAt : null,
+        dismissedAt: null,
+        resolvedAt: null
+      })),
+      markAllRead: vi.fn(async () => ({ ...summary, unread: 0 }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      accountRuntimes: { launcherState: vi.fn() } as never,
+      operations: {} as never,
+      notifications: notifications as never
+    });
+    const headers = await authenticatedHeaders(server);
+
+    const summaryResponse = await server.inject({ method: 'GET', url: '/api/v1/operator-console/notifications/summary', headers });
+    const listResponse = await server.inject({ method: 'GET', url: '/api/v1/operator-console/notifications?status=unread&q=runtime', headers });
+    const updateResponse = await server.inject({
+      method: 'PATCH',
+      url: '/api/v1/operator-console/notifications/notification-1',
+      headers,
+      payload: { read: true }
+    });
+    const readAllResponse = await server.inject({ method: 'POST', url: '/api/v1/operator-console/notifications/read-all', headers });
+    await server.close();
+
+    expect(summaryResponse.statusCode).toBe(200);
+    expect(summaryResponse.json()).toMatchObject({ unread: 1, warning: 1 });
+    expect(listResponse.statusCode).toBe(200);
+    expect(listResponse.json()).toMatchObject({ notifications: [expect.objectContaining({ title: 'Bot runtime is stopped' })] });
+    expect(updateResponse.statusCode).toBe(200);
+    expect(updateResponse.json()).toMatchObject({ id: 'notification-1', readAt: summary.generatedAt });
+    expect(readAllResponse.statusCode).toBe(200);
+    expect(readAllResponse.json()).toMatchObject({ unread: 0 });
+    expect(notifications.list).toHaveBeenCalledWith(expect.objectContaining({ status: 'unread', q: 'runtime' }));
+    expect(notifications.updateNotification).toHaveBeenCalledWith('notification-1', { read: true });
+    expect(notifications.markAllRead).toHaveBeenCalledOnce();
   });
 
   it('auto-saves ordinary catalog controls without reloading the page', () => {
