@@ -511,13 +511,6 @@ describe('official.community-events command flow startup', () => {
             sourcePluginId: EVENTS_PLUGIN_ID
           })
         }));
-        expect(harness.pollVotesFor).toHaveBeenCalledWith('poll-1');
-        expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
-          jobName: EVENTS_JOBS.pollHydrate,
-          scopeId: 'scope-1',
-          payload: expect.objectContaining({ eventId: expect.stringMatching(/^evt-/) }),
-          dedupeKey: expect.stringMatching(new RegExp(`^${EVENTS_JOBS.pollHydrate}:evt-.*:publish$`))
-        }));
         expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
           expect.objectContaining({
             chatId: 'announce@g.us',
@@ -951,8 +944,6 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
   };
   const activeTransport = new MockTransportAdapter();
   const doasPollServiceCall = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
-  const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
-  const pollVotesFor = vi.fn().mockResolvedValue([]);
   const createSubgroupServiceCall = vi.fn(async (request: { input: { title: string; participantWids: string[] } }) => ({
     created: {
       chatId: 'event-group@g.us',
@@ -1005,8 +996,7 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] }),
     getGroupInviteCode: vi.fn().mockResolvedValue('invite-code'),
     explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
-    enqueuePluginJob,
-    pollVotesFor
+    enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
   });
 
   return {
@@ -1014,8 +1004,6 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     activeTransport,
     doasPollServiceCall,
     createSubgroupServiceCall,
-    enqueuePluginJob,
-    pollVotesFor,
     async completeEventFlow(hours: number) {
       const body = '/event';
       const message = normalizedMessage({

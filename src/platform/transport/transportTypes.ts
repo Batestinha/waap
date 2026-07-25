@@ -404,10 +404,6 @@ export interface PollVoteSelection {
   number?: number | undefined;
 }
 
-export const POLL_VOTE_READBACK_SOURCE: unique symbol = Symbol('wabp.pollVoteReadbackSource');
-
-export type PollVoteReadbackSource = 'private-probe';
-
 export interface PollVoteUpdate {
   pollWaMsgId: string;
   pollChatId?: string | undefined;
@@ -418,25 +414,6 @@ export interface PollVoteUpdate {
   selectedOptionNames: string[];
   selectedOptionNumbers: number[];
   interactedAt?: Date | undefined;
-  [POLL_VOTE_READBACK_SOURCE]?: PollVoteReadbackSource | undefined;
-}
-
-export interface TransportProviderPollVoteReadback {
-  providerId: TransportProviderRuntimeId;
-  voteCount: number;
-  votes: PollVoteUpdate[];
-}
-
-export function markPollVoteReadbackSource<T extends PollVoteUpdate>(
-  vote: T,
-  source: PollVoteReadbackSource
-): T {
-  Object.defineProperty(vote, POLL_VOTE_READBACK_SOURCE, {
-    value: source,
-    enumerable: false,
-    configurable: true
-  });
-  return vote;
 }
 
 export interface NormalizedMessageLink {
@@ -552,7 +529,6 @@ export interface TransportAdapter {
   validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
   getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
   getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
-  getPollVotesFromProvider?(providerId: TransportProviderRuntimeId, pollWaMsgId: string): Promise<TransportProviderPollVoteReadback>;
   syncChatHistory?(chatId: string): Promise<boolean>;
   prepareChatHistoryForArchive(chatId: string, options?: ChatHistoryPreparationOptions): Promise<ChatHistoryPreparationResult>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;

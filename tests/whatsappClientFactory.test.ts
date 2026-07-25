@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  DEFAULT_WHATSAPP_WEB_USER_AGENT,
-  createPuppeteerOptions,
-  normalizePairingPhoneNumber,
-  resolveWhatsappWebUserAgent
-} from '../src/platform/transport/clientFactory';
+import { createPuppeteerOptions, normalizePairingPhoneNumber } from '../src/platform/transport/clientFactory';
 
 describe('WhatsApp client factory', () => {
   it('accepts formatted international pairing phone numbers', () => {
@@ -21,16 +16,5 @@ describe('WhatsApp client factory', () => {
       executablePath: '/usr/bin/chromium',
       args: ['--no-sandbox', '--disable-dev-shm-usage']
     });
-  });
-
-  it('uses a modern WhatsApp Web user agent by default', () => {
-    expect(resolveWhatsappWebUserAgent({ WA_WEB_USER_AGENT: '' })).toBe(DEFAULT_WHATSAPP_WEB_USER_AGENT);
-    expect(DEFAULT_WHATSAPP_WEB_USER_AGENT).toContain('Chrome/150.');
-  });
-
-  it('uses the configured WhatsApp Web user agent when provided', () => {
-    expect(resolveWhatsappWebUserAgent({
-      WA_WEB_USER_AGENT: 'Mozilla/5.0 custom browser'
-    })).toBe('Mozilla/5.0 custom browser');
   });
 });

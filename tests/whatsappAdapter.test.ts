@@ -517,84 +517,43 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.syncHistoryCalls).toEqual(['group@g.us']);
   });
 
-  it('reads poll votes through the private probe using group message id aliases', async () => {
+  it('reads poll votes through group message id aliases', async () => {
     fake.client = new FakeWhatsappClient();
     const storedPollId = 'true_group@g.us_3EB0POLL_sender:25@lid';
     const webPollId = 'true_group@g.us_3EB0POLL_sender@lid';
-    const pollMessage = {
-      id: {
-        _serialized: webPollId,
-        remote: { _serialized: 'group@g.us' }
-      },
-      pollOptions: [{ localId: 0, name: '1) Going' }]
-    };
-    const rowsByParent = new Map<string, unknown[]>([
-      [webPollId, [
-        {
-          sender: { user: 'voter', server: 'lid' },
-          senderTimestampMs: 1784233166156,
-          selectedOptionLocalIds: Uint8Array.from([0]).buffer
-        }
-      ]]
-    ]);
     fake.client.pollVotesByMessageId.set(webPollId, [
       {
-        voter: 'ignored-public-wrapper@lid',
-        selectedOptions: [{ localId: 1, name: '2) Ignored' }]
+        voter: 'voter@lid',
+        selectedOptions: [{ localId: 0, name: '1) Going' }],
+        interractedAtTs: 1784233166156,
+        parentMessage: {
+          id: {
+            _serialized: webPollId,
+            remote: { _serialized: 'group@g.us' }
+          },
+          fromMe: true,
+          author: 'sender@lid'
+        }
       }
     ]);
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
-    const evaluate = vi.fn();
-    const originalEvaluate = fake.client.pupPage?.evaluate;
-    fake.client.pupPage = {
-      evaluate: async <T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> => {
-        evaluate(pageFunction, ...args);
-        return originalEvaluate!(pageFunction, ...args);
-      }
-    };
 
-    await withPageGlobals({
-      WWebJS: {
-        getMessageModel: (message: typeof pollMessage) => message
-      },
-      require: (moduleName: string) => {
-        switch (moduleName) {
-          case 'WAWebCollections':
-            return {
-              Msg: {
-                get: (messageId: string) => messageId === webPollId ? pollMessage : undefined,
-                getMessagesById: async (messageIds: string[]) => ({
-                  messages: messageIds.flatMap((messageId) => messageId === webPollId ? [pollMessage] : [])
-                })
-              }
-            };
-          case 'WAWebMsgKey':
-            return { fromString: (messageId: string) => ({ toString: () => messageId }) };
-          case 'WAWebPollsVotesSchema':
-            return {
-              getTable: () => ({
-                equals: async (_fields: string[], parentKey: string) => rowsByParent.get(parentKey) ?? []
-              })
-            };
-          default:
-            throw new Error(`missing ${moduleName}`);
-        }
-      }
-    }, async () => {
-      await adapter.start({});
+    await adapter.start({});
 
-      await expect(adapter.getPollVotes(storedPollId)).resolves.toEqual([
-        expect.objectContaining({
-          pollWaMsgId: webPollId,
-          pollChatId: 'group@g.us',
-          voterWid: 'voter@lid',
-          selectedOptionNames: ['1) Going'],
-          selectedOptionNumbers: [1]
-        })
-      ]);
-    });
-    expect(fake.client.pollVoteCalls).toEqual([]);
-    expect(evaluate).toHaveBeenCalled();
+    await expect(adapter.getPollVotes(storedPollId)).resolves.toEqual([
+      expect.objectContaining({
+        pollWaMsgId: webPollId,
+        pollChatId: 'group@g.us',
+        voterWid: 'voter@lid',
+        selectedOptionNames: ['1) Going'],
+        selectedOptionNumbers: [1]
+      })
+    ]);
+    expect(fake.client.pollVoteCalls).toEqual([
+      storedPollId,
+      webPollId,
+      'true_group@g.us_3EB0POLL'
+    ]);
   });
 
   it('falls back to peer data history sync when the client wrapper does not start sync', async () => {

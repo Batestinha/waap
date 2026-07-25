@@ -2183,10 +2183,6 @@ const runtimeActionSchemas = {
   transportPollVotes: z.object({
     pollWaMsgId: z.string().trim().min(1)
   }).strict(),
-  transportProviderPollVotes: z.object({
-    providerId: runtimeTransportProviderIdSchema,
-    pollWaMsgId: z.string().trim().min(1)
-  }).strict(),
   officialEventsAdopt: z.object({
     scopeId: z.string().trim().min(1),
     mode: z.enum(['poll', 'group']),
@@ -2508,13 +2504,6 @@ function createRuntimeAdminActions(input: {
             voteCount: votes.length,
             votes
           };
-        }
-        case 'transport.pollVotes.readProvider': {
-          if (!input.transport.getPollVotesFromProvider) {
-            throw httpError(501, 'Current transport does not expose provider-specific poll vote readback.');
-          }
-          const parsed = runtimeActionSchemas.transportProviderPollVotes.parse(body);
-          return input.transport.getPollVotesFromProvider(parsed.providerId, parsed.pollWaMsgId);
         }
         case 'chatArchive.replayNow': {
           const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);

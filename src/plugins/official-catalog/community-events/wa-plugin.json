@@ -29,7 +29,6 @@
   "backgroundJobs": [
     "event.close",
     "event.cleanup",
-    "event.pollHydrate",
     "event.weatherForecast"
   ],
   "cancellation": {

@@ -6,9 +6,6 @@ type WhatsappWebJsModule = {
   RemoteAuth?: new (options: Record<string, unknown>) => unknown;
 };
 
-export const DEFAULT_WHATSAPP_WEB_USER_AGENT =
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36';
-
 export function createWhatsappClient(config: AppConfig): unknown {
   // Keep the direct whatsapp-web.js import isolated to this adapter boundary.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -16,15 +13,10 @@ export function createWhatsappClient(config: AppConfig): unknown {
 
   const clientOptions: Record<string, unknown> = {
     authStrategy: createAuthStrategy(wwebjs, config),
-    puppeteer: createPuppeteerOptions(config),
-    userAgent: resolveWhatsappWebUserAgent(config)
+    puppeteer: createPuppeteerOptions(config)
   };
 
   return new wwebjs.Client(clientOptions);
-}
-
-export function resolveWhatsappWebUserAgent(config: Pick<AppConfig, 'WA_WEB_USER_AGENT'>): string {
-  return String(config.WA_WEB_USER_AGENT ?? '').trim() || DEFAULT_WHATSAPP_WEB_USER_AGENT;
 }
 
 export function createPuppeteerOptions(config: Pick<AppConfig, 'PUPPETEER_ARGS' | 'PUPPETEER_EXECUTABLE_PATH'>): Record<string, unknown> {

@@ -73,7 +73,6 @@ export const appConfigSchema = z.object({
   WA_WHATSMEOW_STORE_DSN: z.string().optional().default(''),
   WA_BAILEYS_AUTH_PATH: z.string().optional().default(''),
   WA_WEB_FEATURE_IDLE_TIMEOUT_MS: z.coerce.number().int().min(0).max(3600000).default(300000),
-  WA_WEB_USER_AGENT: z.string().optional().default(''),
   WA_TRANSPORT_RAW_ERROR_LOG: z.enum(['off', 'redacted', 'raw']).default('off'),
   WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: z.coerce.number().int().positive().max(262144).default(20000),
   WA_REMOTE_AUTH_STORE_MODULE: z.string().optional().default(''),
@@ -111,12 +110,11 @@ export const appConfigSchema = z.object({
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });
 
-export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'WHATSAPP_SESSION_ID' | 'RUNTIME_BINDING_ID' | 'WA_BAILEYS_AUTH_PATH' | 'WA_BAILEYS_PASSKEY_SIGNER_MODULE' | 'WA_WEB_USER_AGENT'> & {
+export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'WHATSAPP_SESSION_ID' | 'RUNTIME_BINDING_ID' | 'WA_BAILEYS_AUTH_PATH' | 'WA_BAILEYS_PASSKEY_SIGNER_MODULE'> & {
   WHATSAPP_SESSION_ID: string;
   RUNTIME_BINDING_ID: string;
   WA_BAILEYS_AUTH_PATH?: string | undefined;
   WA_BAILEYS_PASSKEY_SIGNER_MODULE?: string | undefined;
-  WA_WEB_USER_AGENT?: string | undefined;
 };
 
 export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
@@ -138,7 +136,6 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'WA_WHATSMEOW_STORE_DSN',
   'WA_BAILEYS_AUTH_PATH',
   'WA_WEB_FEATURE_IDLE_TIMEOUT_MS',
-  'WA_WEB_USER_AGENT',
   'WA_TRANSPORT_RAW_ERROR_LOG',
   'WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES',
   'WA_REMOTE_AUTH_STORE_MODULE',

@@ -5,7 +5,6 @@ import { createTransportRouter, TransportCapabilityError } from '../../src/platf
 import { TransportPairingCodeNotAcknowledgedError, TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
 import {
   MockTransportAdapter,
-  markPollVoteReadbackSource,
   type ChatMessageFetchOptions,
   type NormalizedMessage,
   type PollVoteUpdate,
@@ -47,10 +46,8 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker', 'deleteChat:chat@g.us']);
   });
 
-  it('routes poll vote snapshots to the WhatsApp Web private-probe provider', async () => {
-    const primary = new RecordingTransport('primary@mock', {
-      pollVotes: [pollVote('poll-1', 'ignored-primary@c.us', '2) Maybe', 2)]
-    });
+  it('reads poll vote snapshots from WhatsApp Web when the primary provider has no cached votes', async () => {
+    const primary = new RecordingTransport('primary@mock', { pollVotes: [] });
     const baileysFeatures = new RecordingTransport('baileys@mock', {
       pollVotes: [pollVote('poll-1', 'ignored@c.us', '1) Going', 1)]
     });
@@ -84,41 +81,8 @@ describe('createTransportRouter', () => {
     await expect(transport.getPollVotes('poll-1')).resolves.toEqual([
       pollVote('poll-1', 'voter@c.us', '1) Going', 1)
     ]);
-    expect(primary.calls).toEqual(['start']);
+    expect(primary.calls).toEqual(['start', 'getPollVotes:poll-1']);
     expect(baileysFeatures.calls).toEqual([]);
-    expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
-  });
-
-  it('can read poll vote snapshots from one named provider for diagnostics', async () => {
-    const primary = new RecordingTransport('primary@mock', { pollVotes: [] });
-    const webVote = pollVote('poll-1', 'voter@c.us', '1) Going', 1);
-    const webFeatures = new RecordingTransport('web@mock', {
-      pollVotes: [webVote]
-    });
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: primary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
-        eventMode: 'full'
-      },
-      {
-        id: 'web',
-        adapter: webFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
-        kind: 'web',
-        eventMode: 'silent'
-      }
-    ], { mode: 'hybrid' });
-
-    await transport.start({});
-
-    await expect(transport.getPollVotesFromProvider?.('web', 'poll-1')).resolves.toEqual({
-      providerId: 'web',
-      voteCount: 1,
-      votes: [webVote]
-    });
-    expect(primary.calls).toEqual(['start']);
     expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
   });
 
@@ -189,7 +153,7 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('uses WhatsApp Web poll vote snapshots instead of primary provider cached entries', async () => {
+  it('merges poll vote snapshots by voter and lets WhatsApp Web refresh primary cache entries', async () => {
     const stalePrimaryVote = pollVote('poll-1', 'voter@c.us', undefined, undefined);
     const currentWebVote = pollVote('poll-1', 'voter@c.us', '1) Going', 1);
     const otherWebVote = pollVote('poll-1', 'other@c.us', '2) Maybe', 2);
@@ -219,48 +183,6 @@ describe('createTransportRouter', () => {
       currentWebVote,
       otherWebVote
     ]);
-    expect(primary.calls).toEqual(['start']);
-    expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
-  });
-
-  it('lets private-probe poll votes own readback over provider-native snapshots', async () => {
-    const nativeVote = pollVote('poll-1', 'voter@c.us', '1) Going', 1);
-    const privateProbeVote = markPollVoteReadbackSource(
-      pollVote('poll-1', 'voter@c.us', '2) Maybe', 2),
-      'private-probe'
-    );
-    const privateOnlyVote = markPollVoteReadbackSource(
-      pollVote('poll-1', 'other@c.us', '2) Maybe', 2),
-      'private-probe'
-    );
-    const primary = new RecordingTransport('primary@mock', { pollVotes: [nativeVote] });
-    const webFeatures = new RecordingTransport('web@mock', {
-      pollVotes: [privateProbeVote, privateOnlyVote]
-    });
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: primary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
-        eventMode: 'full'
-      },
-      {
-        id: 'web',
-        adapter: webFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
-        kind: 'web',
-        eventMode: 'silent'
-      }
-    ], { mode: 'hybrid' });
-
-    await transport.start({});
-
-    await expect(transport.getPollVotes('poll-1')).resolves.toEqual([
-      privateProbeVote,
-      privateOnlyVote
-    ]);
-    expect(primary.calls).toEqual(['start']);
-    expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
   });
 
   it('keeps unsupported optional methods absent', () => {

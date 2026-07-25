@@ -201,7 +201,7 @@ describe('app server runtime admin actions', () => {
     expect(web?.effectiveFeatures).toContain('getPrivateProbeStatuses');
     expect(web?.effectiveFeatures).not.toContain('setGroupMemberTag');
     expect(web?.effectiveFeatures).not.toContain('pinMessage');
-    expect(web?.effectiveFeatures).toContain('getPollVotes');
+    expect(web?.effectiveFeatures).not.toContain('getPollVotes');
   });
 
   it('describes Baileys as primary when configured as the socket owner', () => {

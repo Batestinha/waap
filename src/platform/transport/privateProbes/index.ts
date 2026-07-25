@@ -171,19 +171,8 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
   {
     id: 'poll.votes.read',
     risk: 'read-only',
-    modules: [
-      'WAWebCollections',
-      'WAWebMsgKey',
-      'WAWebPollsVotesSchema',
-      'WAWebAddonPollVoteTableMode',
-      'WAWebPollsPollVoteCollection',
-      'WAWebAddonHydrationUtils',
-      'WAWebMsgType',
-      'WAWebCmd',
-      'WAWebDBProcessOrphansForNewMsg',
-      'WAWebBackendApi'
-    ],
-    fallback: 'Owns historical poll-voter readback; fails closed when WhatsApp Web cannot materialize poll vote rows.'
+    modules: ['WAWebCollections', 'WAWebMsgKey', 'WAWebPollsVotesSchema'],
+    fallback: 'whatsapp-web.js Client.getPollVotes when direct vote-table readback is unavailable.'
   },
   {
     id: 'message.quote.inspect',
@@ -2087,25 +2076,16 @@ export async function runPrivateProbeInPage(
 
     const votesByVoter = new Map<string, PrivateProbePollVote>();
     for (const pollWaMsgId of candidatePollWaMsgIds) {
-      const message = await findMessageById(collections, pollWaMsgId).catch(() => undefined);
+      const message = await findMessageById(collections, pollWaMsgId);
       const pollOptions = pollOptionsForMessage(message);
       const pollChatId = pollChatIdForMessageId(pollWaMsgId);
-      let parentMsgKey: any;
-      try {
-        parentMsgKey = msgKeyModule.fromString(pollWaMsgId);
-      } catch {
-        continue;
-      }
-      await openPollChatForHydration(message);
-      await materializePollVoteRows(message, parentMsgKey, pollChatId);
-      await forcePollVoteHydration(message, parentMsgKey);
-      const rows = await readHydratedPollVoteRows(voteSchema, parentMsgKey);
+      const rows = await voteSchema.getTable().equals(['parentMsgKey'], msgKeyModule.fromString(pollWaMsgId).toString());
       for (const row of Array.isArray(rows) ? rows : []) {
-        const voterWid = normalizeWid(rowField(row, 'sender') ?? row?.author ?? row?.from);
+        const voterWid = normalizeWid(row?.sender);
         if (!voterWid) {
           continue;
         }
-        const selectedOptionLocalIds = optionLocalIds(rowField(row, 'selectedOptionLocalIds'));
+        const selectedOptionLocalIds = optionLocalIds(row?.selectedOptionLocalIds);
         const selectedOptions = selectedOptionLocalIds.map((localId) => {
           const name = pollOptions.find((option) => option.localId === localId)?.name;
           return {
@@ -2122,156 +2102,11 @@ export async function runPrivateProbeInPage(
           selectedOptionIds: selectedOptions.flatMap((option) => option.id ? [option.id] : []),
           selectedOptionNames: selectedOptions.flatMap((option) => option.name ? [option.name] : []),
           selectedOptionNumbers: selectedOptions.flatMap((option) => typeof option.number === 'number' ? [option.number] : []),
-          ...pollVoteInteractedAt(row)
+          ...(row?.senderTimestampMs ? { interactedAt: new Date(Number(row.senderTimestampMs)).toISOString() } : {})
         });
       }
     }
     return [...votesByVoter.values()];
-  }
-
-  async function openPollChatForHydration(message: any): Promise<void> {
-    const remote = message?.id?.remote;
-    if (!message || !remote) {
-      return;
-    }
-    const cmd = requireOptional('WAWebCmd')?.Cmd;
-    if (typeof cmd?.openChatBottom !== 'function') {
-      return;
-    }
-    const collections = requireOptional('WAWebCollections');
-    const chat = collections?.Chat?.get?.(remote) ?? await ignoreErrors(() => collections?.Chat?.find?.(remote));
-    if (!chat) {
-      return;
-    }
-    try {
-      const opened = cmd.openChatBottom({ chat });
-      if (opened && typeof opened.catch === 'function') {
-        opened.catch(() => undefined);
-      }
-    } catch {
-      // Best-effort UI hydration only; poll row materialization below is authoritative.
-    }
-    await sleep(500);
-  }
-
-  async function readHydratedPollVoteRows(voteSchema: any, parentMsgKey: any): Promise<any[]> {
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const rows = await readPollVoteRows(voteSchema, parentMsgKey);
-      if (rows.length > 0 || attempt === 3) {
-        return rows;
-      }
-      await sleep(250);
-    }
-    return [];
-  }
-
-  async function readPollVoteRows(voteSchema: any, parentMsgKey: any): Promise<any[]> {
-    const collectionRows = await pollVoteRowsFromCollection(parentMsgKey);
-    if (collectionRows.length > 0) {
-      return collectionRows;
-    }
-    const pollVoteTableMode = requireOptional('WAWebAddonPollVoteTableMode')?.pollVoteTableMode;
-    if (typeof pollVoteTableMode?.bulkGetByParentMsgKey === 'function') {
-      const rows = await ignoreErrors(() => pollVoteTableMode.bulkGetByParentMsgKey([parentMsgKey]));
-      return Array.isArray(rows) ? rows : [];
-    }
-    const rows = await ignoreErrors(() => voteSchema.getTable().equals(['parentMsgKey'], parentMsgKey.toString()));
-    return Array.isArray(rows) ? rows : [];
-  }
-
-  async function pollVoteRowsFromCollection(parentMsgKey: any): Promise<any[]> {
-    const pollVoteCollection = requireOptional('WAWebPollsPollVoteCollection')?.PollVoteCollection;
-    if (typeof pollVoteCollection?.getForParentAddressingModeInsensitive !== 'function') {
-      return [];
-    }
-    let groups: any;
-    try {
-      groups = await pollVoteCollection.getForParentAddressingModeInsensitive([parentMsgKey]);
-    } catch {
-      return [];
-    }
-    const groupArray = Array.isArray(groups) ? groups : groups ? [groups] : [];
-    return groupArray.flatMap((group) => {
-      if (Array.isArray(group)) {
-        return group;
-      }
-      if (typeof group?.toArray === 'function') {
-        const rows = group.toArray();
-        return Array.isArray(rows) ? rows : [];
-      }
-      return [];
-    });
-  }
-
-  async function materializePollVoteRows(message: any, parentMsgKey: any, pollChatId: string | undefined): Promise<void> {
-    if (!message) {
-      return;
-    }
-    const orphanProcessor = requireOptional('WAWebDBProcessOrphansForNewMsg');
-    if (typeof orphanProcessor?.processOrphansForNewMsg === 'function') {
-      await ignoreErrors(() => orphanProcessor.processOrphansForNewMsg(message));
-    }
-    const backendApi = requireOptional('WAWebBackendApi');
-    if (typeof backendApi?.frontendSendAndReceive === 'function') {
-      const msgId = parentMsgKey?.toString?.();
-      const chatId = pollChatId ?? normalizeWid(message?.id?.remote);
-      if (msgId && chatId) {
-        await ignoreErrors(() => backendApi.frontendSendAndReceive('checkOrphanMutations', {
-          msgIds: [msgId],
-          chatIds: [chatId],
-          threadIds: []
-        }));
-      }
-    }
-  }
-
-  async function forcePollVoteHydration(message: any, parentMsgKey: any): Promise<void> {
-    if (!message && !parentMsgKey) {
-      return;
-    }
-    const hydrationUtils = requireOptional('WAWebAddonHydrationUtils');
-    if (typeof hydrationUtils?.hydrateAddons !== 'function') {
-      return;
-    }
-    const ids = uniquePollHydrationIds(message, parentMsgKey);
-    if (ids.length === 0) {
-      return;
-    }
-    if (typeof hydrationUtils.clearHydrationCache === 'function') {
-      for (const id of ids) {
-        await ignoreErrors(() => hydrationUtils.clearHydrationCache({ ids: [id] }));
-      }
-    }
-    for (const hydrationType of pollHydrationTypes()) {
-      for (const id of ids) {
-        await ignoreErrors(() => hydrationUtils.hydrateAddons({ ids: [id], hydrationType }));
-      }
-    }
-  }
-
-  function uniquePollHydrationIds(message: any, parentMsgKey: any): any[] {
-    const ids: any[] = [];
-    for (const candidate of [message?.id, parentMsgKey, parentMsgKey?.toString?.()]) {
-      if (candidate === undefined || candidate === null) {
-        continue;
-      }
-      if (!ids.some((existing) => existing === candidate || existing?.toString?.() === candidate?.toString?.())) {
-        ids.push(candidate);
-      }
-    }
-    return ids;
-  }
-
-  function pollHydrationTypes(): unknown[] {
-    const msgTypes = requireOptional('WAWebMsgType')?.MSG_TYPE ?? {};
-    return uniqueValues([
-      msgTypes.POLL_UPDATE,
-      msgTypes.POLL_CREATION,
-      msgTypes.POLL,
-      'poll_update',
-      'poll_creation',
-      'poll'
-    ]);
   }
 
   async function findMessageById(collections: any, messageId: string): Promise<any | undefined> {
@@ -2314,22 +2149,6 @@ export async function runPrivateProbeInPage(
       });
     }
     return [];
-  }
-
-  function pollVoteInteractedAt(row: any): { interactedAt?: string | undefined } {
-    const timestampMs = Number(rowField(row, 'senderTimestampMs'));
-    if (Number.isFinite(timestampMs) && timestampMs > 0) {
-      return { interactedAt: new Date(timestampMs).toISOString() };
-    }
-    const timestampSeconds = Number(rowField(row, 't'));
-    if (Number.isFinite(timestampSeconds) && timestampSeconds > 0) {
-      return { interactedAt: new Date(timestampSeconds * 1000).toISOString() };
-    }
-    return {};
-  }
-
-  function rowField(row: any, key: string): unknown {
-    return row?.[key] ?? row?.[`__x_${key}`];
   }
 
   function pollChatIdForMessageId(messageId: string): string | undefined {
@@ -2996,34 +2815,6 @@ export async function runPrivateProbeInPage(
       }
     }
     return result;
-  }
-
-  function uniqueValues(values: unknown[]): unknown[] {
-    const seen = new Set<string>();
-    const result: unknown[] = [];
-    for (const value of values) {
-      if (value === undefined || value === null) {
-        continue;
-      }
-      const key = typeof value === 'object' ? String((value as { toString?: () => string }).toString?.() ?? value) : String(value);
-      if (!seen.has(key)) {
-        seen.add(key);
-        result.push(value);
-      }
-    }
-    return result;
-  }
-
-  async function ignoreErrors<T>(operation: () => T | Promise<T>): Promise<T | undefined> {
-    try {
-      return await operation();
-    } catch {
-      return undefined;
-    }
-  }
-
-  async function sleep(milliseconds: number): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, milliseconds));
   }
 
   function isPrivateUserWidString(value: string): boolean {

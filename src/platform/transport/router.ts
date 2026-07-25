@@ -5,7 +5,6 @@ import type {
   PollVoteUpdate,
   TransportAdapter,
   TransportEventHandlers,
-  TransportProviderPollVoteReadback,
   TransportProviderRole,
   TransportProviderRuntimeId,
   TransportProviderStatus,
@@ -14,7 +13,6 @@ import type {
   TransportRuntimeMode,
   TransportStatusSnapshot
 } from './transportTypes';
-import { POLL_VOTE_READBACK_SOURCE } from './transportTypes';
 import {
   OPTIONAL_TRANSPORT_METHOD_NAME_SET,
   TRANSPORT_METHOD_NAME_SET,
@@ -301,24 +299,6 @@ class TransportRouterCore {
     await this.invokeProviderMethod(provider, index, 'unpair', []);
   }
 
-  async getPollVotesFromProvider(
-    providerId: TransportProviderRuntimeId,
-    pollWaMsgId: string
-  ): Promise<TransportProviderPollVoteReadback> {
-    const provider = this.providers.find((entry) => entry.id === providerId);
-    if (!provider || !provider.capabilities.has('getPollVotes') || typeof provider.adapter.getPollVotes !== 'function') {
-      throw new TransportCapabilityError('getPollVotes', this.providers.map((entry) => entry.id));
-    }
-    const index = this.providers.indexOf(provider);
-    const votes = await this.invokeProviderMethod<PollVoteUpdate[]>(provider, index, 'getPollVotes', [pollWaMsgId]);
-    const normalizedVotes = Array.isArray(votes) ? votes : [];
-    return {
-      providerId,
-      voteCount: normalizedVotes.length,
-      votes: normalizedVotes
-    };
-  }
-
   async invoke(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {
     if (methodName === 'start') {
       return this.start(args[0] as TransportEventHandlers);
@@ -377,14 +357,6 @@ class TransportRouterCore {
         }
         sawProviderResult = true;
         for (const vote of votes) {
-          const existing = votesByVoter.get(vote.voterWid);
-          if (
-            existing &&
-            vote[POLL_VOTE_READBACK_SOURCE] === 'private-probe' &&
-            existing[POLL_VOTE_READBACK_SOURCE] !== 'private-probe'
-          ) {
-            continue;
-          }
           votesByVoter.set(vote.voterWid, vote);
         }
       } catch (error) {
@@ -630,8 +602,15 @@ class TransportRouterCore {
 
   private pollVoteReadbackProviders(): TransportProviderBinding[] {
     const providers = this.providersFor('getPollVotes');
-    const webProviders = providers.filter((provider) => (provider.kind ?? transportProviderKind(provider.id)) === 'web');
-    return webProviders.length > 0 ? webProviders : providers;
+    if (this.mode !== 'hybrid') {
+      return providers;
+    }
+    return providers.filter((provider) => {
+      const index = this.providers.indexOf(provider);
+      return this.providerRole(provider, index) === 'primary' ||
+        (provider.kind ?? transportProviderKind(provider.id)) === 'web' ||
+        this.startedProviders.includes(provider);
+    });
   }
 
   private providersFor(methodName: TransportMethodName): TransportProviderBinding[] {
