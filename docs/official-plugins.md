@@ -86,6 +86,24 @@ Commands: none
 
 Notes: the plugin ignores `membership_request` and sends only after WhatsApp reports `join`, `add`, or `membership_approved`. It does not replay, sync, or backfill archive data when users arrive; it exports only retained archive messages that already exist and skips empty archives. The configured caption is sent on the PDF document message, not as a separate text message. Use the operator-console Prepare History panel or `/history fetch` to run the explicit history fetch before relying on join delivery.
 
+## `official.community-permanent-member-tag`
+
+Distribution: official catalog, not bundled.
+
+Purpose: keep the bot per-group WhatsApp member tag aligned with an operator-configured scope value.
+
+Events: `participant.change`, `group.scope.covered`, `plugin.job`
+
+Dangerous actions: `group.setMemberTag`
+
+Jobs: `reconcile-covered-groups`
+
+Safety defaults: empty tag value, apply-on-bot-join enabled, no exempt groups. With the empty default tag the plugin takes no mutating action until an operator configures a tag.
+
+Commands: none
+
+Notes: this plugin uses a private WhatsApp member-tag transport bridge and applies only the bot account member tag, not tags for other group members.
+
 ## `official.scheduler-announcements`
 
 Purpose: one-off and recurring announcements, immediate announcements, quiet-hours settings, scheduled group locks, and unlock jobs.
@@ -289,6 +307,8 @@ Commands:
 Notes: `/stats moderation` currently reports that moderation audit aggregation is not available. The plugin stores counts and metadata only, not raw message bodies.
 
 ## `official.weather`
+
+Distribution: official catalog, not bundled.
 
 Purpose: scoped current weather, forecast, wind, relative humidity, tide, wave, and marine-condition reports, plus a reusable weather API for other plugins.
 

@@ -119,8 +119,6 @@ import { adoptEventLifecycle } from '../../plugins/official/community-events/ado
 import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
 import { handleEventGroupTitleChangeIntent } from '../../plugins/official/community-events/commands';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
-import { COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID } from '../../plugins/official/community-permanent-member-tag/config';
-import { COMMUNITY_MEMBER_TAG_RECONCILE_JOB } from '../../plugins/official/community-permanent-member-tag/hooks';
 import {
   DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
   parseSendGroupHistoryConfig
@@ -132,6 +130,8 @@ import { replayTargetChats } from './chatArchiveReplayTargets';
 import { accountIdentityMatchesWid, cleanWhatsAppAccountDisplayName, formattedPhoneNumber, normalizedPlatformWid } from '../../platform/whatsapp/accountService';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
+const COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID = 'official.community-permanent-member-tag';
+const COMMUNITY_MEMBER_TAG_RECONCILE_JOB = 'reconcile-covered-groups';
 const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
@@ -3377,6 +3377,9 @@ async function scheduleCommunityMemberTagReconciliation(
   pluginManager: PluginManager,
   queue: ReturnType<typeof createJobQueue>
 ): Promise<void> {
+  if (!pluginManager.listManifests().some((manifest) => manifest.pluginId === COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID)) {
+    return;
+  }
   const scopes = await pluginManager.listEnabledScopes(COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID);
   for (const scope of scopes) {
     await enqueuePluginJob(queue, {

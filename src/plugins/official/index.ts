@@ -43,10 +43,12 @@ export const OFFICIAL_PLUGIN_SOURCES: PluginRuntimeSource[] = OFFICIAL_PLUGIN_SO
 export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
   addressBookSyncPlugin,
   sendGroupHistoryPlugin,
+  communityPermanentMemberTagPlugin,
   communitySubgroupsPlugin,
   eventsPlugin,
   piwigoGalleryPlugin,
-  climbingGuidePlugin
+  climbingGuidePlugin,
+  weatherPlugin
 ];
 export const OFFICIAL_CATALOG_PLUGIN_SOURCES: PluginRuntimeSource[] = officialPluginSourcesFor(OFFICIAL_CATALOG_PLUGINS);
 
@@ -71,10 +73,12 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
 export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
   ...addressBookSyncControls,
   ...sendGroupHistoryControls,
+  ...communityPermanentMemberTagControls,
   ...communitySubgroupsControls,
   ...eventsControls,
   ...piwigoGalleryControls,
-  ...climbingGuideControls
+  ...climbingGuideControls,
+  ...weatherControls
 ];
 
 export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = OFFICIAL_PLUGIN_CONTROLS.filter((control) =>

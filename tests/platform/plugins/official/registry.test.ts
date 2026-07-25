@@ -31,10 +31,8 @@ const officialPluginIds = [
 ];
 
 const bundledOfficialPluginIds = [
-  'official.community-permanent-member-tag',
   'official.doas',
-  'official.nl-assistant',
-  'official.weather'
+  'official.nl-assistant'
 ];
 
 describe('official plugin registry', () => {
@@ -67,7 +65,6 @@ describe('official plugin registry', () => {
       }
     }
     expect(getPluginManifest('official.nl-assistant')?.dangerousActions).toEqual([]);
-    expect(getPluginManifest('official.weather')?.dangerousActions).toEqual([]);
   });
 
   it('rejects official plugins with incomplete language catalogs', () => {
@@ -139,7 +136,18 @@ describe('official plugin registry', () => {
           expect(input).toMatchObject({
             where: {
               status: PluginInstallationStatus.INSTALLED,
-              pluginId: { in: ['official.address-book-sync', 'official.send-group-history', 'official.community-subgroups', 'official.community-events', 'official.piwigo-gallery', 'official.climbing-guide'] }
+              pluginId: {
+                in: [
+                  'official.address-book-sync',
+                  'official.send-group-history',
+                  'official.community-permanent-member-tag',
+                  'official.community-subgroups',
+                  'official.community-events',
+                  'official.piwigo-gallery',
+                  'official.climbing-guide',
+                  'official.weather'
+                ]
+              }
             },
             select: { pluginId: true }
           });
