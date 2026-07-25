@@ -225,14 +225,14 @@ describe('WhatsApp private probes', () => {
       pollOptions: [{ localId: 0, name: '1) Going' }]
     };
     const collectionRows: unknown[] = [];
-    const hydrateAddons = vi.fn(async () => {
+    const hydrateAddons = vi.fn(() => {
       collectionRows.push({
         __x_sender: { user: 'voter', server: 'lid' },
         __x_senderTimestampMs: 1784233166156,
         __x_selectedOptionLocalIds: [0]
       });
     });
-    const clearHydrationCache = vi.fn(async () => undefined);
+    const clearHydrationCache = vi.fn(() => undefined);
     const bulkGetByParentMsgKey = vi.fn(async () => {
       throw new Error('table fallback should not be used when collection is hydrated');
     });

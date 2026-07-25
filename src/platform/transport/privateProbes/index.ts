@@ -2145,10 +2145,10 @@ export async function runPrivateProbeInPage(
     }
     const pollVoteTableMode = requireOptional('WAWebAddonPollVoteTableMode')?.pollVoteTableMode;
     if (typeof pollVoteTableMode?.bulkGetByParentMsgKey === 'function') {
-      const rows = await pollVoteTableMode.bulkGetByParentMsgKey([parentMsgKey]).catch(() => []);
+      const rows = await ignoreErrors(() => pollVoteTableMode.bulkGetByParentMsgKey([parentMsgKey]));
       return Array.isArray(rows) ? rows : [];
     }
-    const rows = await voteSchema.getTable().equals(['parentMsgKey'], parentMsgKey.toString()).catch(() => []);
+    const rows = await ignoreErrors(() => voteSchema.getTable().equals(['parentMsgKey'], parentMsgKey.toString()));
     return Array.isArray(rows) ? rows : [];
   }
 
@@ -2182,18 +2182,18 @@ export async function runPrivateProbeInPage(
     }
     const orphanProcessor = requireOptional('WAWebDBProcessOrphansForNewMsg');
     if (typeof orphanProcessor?.processOrphansForNewMsg === 'function') {
-      await orphanProcessor.processOrphansForNewMsg(message).catch(() => undefined);
+      await ignoreErrors(() => orphanProcessor.processOrphansForNewMsg(message));
     }
     const backendApi = requireOptional('WAWebBackendApi');
     if (typeof backendApi?.frontendSendAndReceive === 'function') {
       const msgId = parentMsgKey?.toString?.();
       const chatId = pollChatId ?? normalizeWid(message?.id?.remote);
       if (msgId && chatId) {
-        await backendApi.frontendSendAndReceive('checkOrphanMutations', {
+        await ignoreErrors(() => backendApi.frontendSendAndReceive('checkOrphanMutations', {
           msgIds: [msgId],
           chatIds: [chatId],
           threadIds: []
-        }).catch(() => undefined);
+        }));
       }
     }
   }
@@ -2212,12 +2212,12 @@ export async function runPrivateProbeInPage(
     }
     if (typeof hydrationUtils.clearHydrationCache === 'function') {
       for (const id of ids) {
-        await hydrationUtils.clearHydrationCache({ ids: [id] }).catch(() => undefined);
+        await ignoreErrors(() => hydrationUtils.clearHydrationCache({ ids: [id] }));
       }
     }
     for (const hydrationType of pollHydrationTypes()) {
       for (const id of ids) {
-        await hydrationUtils.hydrateAddons({ ids: [id], hydrationType }).catch(() => undefined);
+        await ignoreErrors(() => hydrationUtils.hydrateAddons({ ids: [id], hydrationType }));
       }
     }
   }
@@ -2985,6 +2985,14 @@ export async function runPrivateProbeInPage(
       }
     }
     return result;
+  }
+
+  async function ignoreErrors<T>(operation: () => T | Promise<T>): Promise<T | undefined> {
+    try {
+      return await operation();
+    } catch {
+      return undefined;
+    }
   }
 
   async function sleep(milliseconds: number): Promise<void> {
