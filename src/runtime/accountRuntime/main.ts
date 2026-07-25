@@ -124,7 +124,7 @@ import {
   parseSendGroupHistoryConfig
 } from '../../plugins/official/send-group-history/config';
 import { addressBookSyncManifest } from '../../plugins/official/address-book-sync/manifest';
-import { parseAddressBookSyncConfig } from '../../plugins/official/address-book-sync/config';
+import { parseAddressBookSyncConfig, type AddressBookSyncConfig } from '../../plugins/official/address-book-sync/config';
 import { ADDRESS_BOOK_SYNC_PLUGIN_ID, planAddressBookSync } from '../../plugins/official/address-book-sync/sync';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginCancellationRegistration, PluginCommandContext, PluginServiceRegistrationContext } from '../../platform/pluginRuntime/types';
@@ -2145,7 +2145,7 @@ const runtimeActionSchemas = {
   }).strict(),
   addressBookSyncBackfill: z.object({
     scopeId: z.string().trim().min(1),
-    chatId: runtimeGroupChatIdSchema,
+    chatId: runtimeGroupChatIdSchema.optional(),
     participantWids: z.array(z.string().trim().min(1)).max(2000).optional(),
     dryRun: z.boolean().default(true),
     actorWid: z.string().trim().min(1).optional()
@@ -2678,34 +2678,118 @@ async function backfillAddressBookSync(
   }
 ): Promise<unknown> {
   const parsed = runtimeActionSchemas.addressBookSyncBackfill.parse(body);
-  const scope = await resolveBackfillScope(input.scopeResolver, parsed.scopeId, parsed.chatId);
-  if (!scope) {
-    throw httpError(409, `Group ${parsed.chatId} is not covered by scope ${parsed.scopeId}.`);
+  if (!parsed.chatId && parsed.participantWids?.length) {
+    throw httpError(400, 'participantWids can only be used when chatId is provided.');
   }
-  if (!parsed.dryRun && scope.managementMode !== 'MANAGE') {
-    throw httpError(409, `Address book backfill requires MANAGE mode; ${parsed.chatId} is currently ${scope.managementMode}.`);
-  }
-
   const config = parseAddressBookSyncConfig(
     (await input.pluginManager.resolveConfig(ADDRESS_BOOK_SYNC_PLUGIN_ID, parsed.scopeId, parsed.actorWid)).config
   );
-  const participants = await input.transport.getGroupParticipants(parsed.chatId);
+  const scopes = parsed.chatId
+    ? [await resolveBackfillScope(input.scopeResolver, parsed.scopeId, parsed.chatId)]
+    : await input.scopeResolver.resolveGroupsForEffectiveScope(parsed.scopeId);
+  const targetScopes = scopes.filter((scope): scope is AddressBookSyncBackfillScope => Boolean(scope));
+
+  if (parsed.chatId && targetScopes.length === 0) {
+    throw httpError(409, `Group ${parsed.chatId} is not covered by scope ${parsed.scopeId}.`);
+  }
+
+  if (!config.enabled && !parsed.dryRun) {
+    throw httpError(409, 'official.address-book-sync must be enabled for this scope before running backfill.');
+  }
+
+  const groupResults = [];
+  for (const scope of targetScopes) {
+    if (!parsed.dryRun && scope.managementMode !== 'MANAGE') {
+      if (parsed.chatId) {
+        throw httpError(409, `Address book backfill requires MANAGE mode; ${scope.groupWid} is currently ${scope.managementMode}.`);
+      }
+      groupResults.push(addressBookSyncBackfillSkippedGroupResult(parsed, scope, 'not-manage-mode'));
+      continue;
+    }
+    if (!config.enabled) {
+      groupResults.push(addressBookSyncBackfillSkippedGroupResult(parsed, scope, 'plugin-disabled'));
+      continue;
+    }
+    if (config.exemptGroupChatIds.map((chatId) => chatId.trim()).includes(scope.groupWid)) {
+      groupResults.push(addressBookSyncBackfillSkippedGroupResult(parsed, scope, 'exempt-group'));
+      continue;
+    }
+
+    groupResults.push(await backfillAddressBookSyncGroup(parsed, scope, config, input));
+  }
+
+  const result = summarizeAddressBookSyncBackfill(parsed, config.enabled, groupResults);
+
+  if (targetScopes.length > 0) {
+    await input.audit.record({
+      scopeId: parsed.scopeId,
+      ...(parsed.chatId && targetScopes[0]?.groupId ? { groupId: targetScopes[0].groupId } : {}),
+      action: parsed.dryRun ? 'address-book-sync.backfill_dry_run' : 'address-book-sync.backfill_run',
+      targetJson: {
+        pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
+        scopeId: parsed.scopeId,
+        ...(parsed.chatId ? { chatId: parsed.chatId } : {})
+      },
+      metadataJson: {
+        groupCount: targetScopes.length,
+        summary: {
+          scanned: result.scanned,
+          saveRequests: result.saveRequests,
+          wouldSave: result.wouldSave,
+          skipped: result.skipped,
+          skippedReasons: result.skippedReasons
+        }
+      }
+    });
+  }
+
+  return result;
+}
+
+type AddressBookSyncBackfillInput = z.infer<typeof runtimeActionSchemas.addressBookSyncBackfill>;
+
+interface AddressBookSyncBackfillScope {
+  scopeId: string;
+  groupId: string;
+  groupWid: string;
+  groupDisplayName?: string | undefined;
+  managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
+}
+
+interface AddressBookSyncBackfillGroupResult {
+  chatId: string;
+  groupId: string;
+  groupDisplayName?: string | undefined;
+  managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
+  participantCount: number;
+  targetCount: number;
+  scanned: number;
+  saveRequests: number;
+  wouldSave: number;
+  skipped: number;
+  skippedReasons: Record<string, number>;
+  results: unknown[];
+  resultLimit: number;
+  resultsTruncated: boolean;
+  skippedGroupReason?: string | undefined;
+}
+
+async function backfillAddressBookSyncGroup(
+  parsed: AddressBookSyncBackfillInput,
+  scope: AddressBookSyncBackfillScope,
+  config: AddressBookSyncConfig,
+  input: {
+    transport: TransportAdapter;
+    privateRecipientResolver: PrivateRecipientResolver;
+    pluginActionExecutor: PluginActionExecutor;
+    addressBookSyncEphemeralStore: PluginEphemeralStore;
+    currentBotWids: () => string[] | undefined;
+  }
+): Promise<AddressBookSyncBackfillGroupResult> {
+  const participants = await input.transport.getGroupParticipants(scope.groupWid);
   const targetWids = parsed.participantWids?.length
     ? parsed.participantWids
     : participants.map((participant) => participant.wid);
-  const participantCount = participants.length;
-
-  if (!config.enabled) {
-    if (!parsed.dryRun) {
-      throw httpError(409, 'official.address-book-sync must be enabled for this scope before running backfill.');
-    }
-    return addressBookSyncBackfillSkippedResult(parsed, participantCount, targetWids.length, 'plugin-disabled');
-  }
-
-  if (config.exemptGroupChatIds.map((chatId) => chatId.trim()).includes(parsed.chatId)) {
-    return addressBookSyncBackfillSkippedResult(parsed, participantCount, targetWids.length, 'exempt-group');
-  }
-
   const plan = await planAddressBookSync({
     runtime: {
       ephemeralStore: input.addressBookSyncEphemeralStore,
@@ -2714,7 +2798,7 @@ async function backfillAddressBookSync(
     },
     target: {
       scopeId: parsed.scopeId,
-      chatId: parsed.chatId,
+      chatId: scope.groupWid,
       participantAction: 'backfill'
     },
     config,
@@ -2730,43 +2814,64 @@ async function backfillAddressBookSync(
       manifest: addressBookSyncManifest,
       scopeId: parsed.scopeId,
       groupId: scope.groupId,
-      groupWid: parsed.chatId,
+      groupWid: scope.groupWid,
       managementMode: scope.managementMode,
       actions: plan.actions
     });
   }
 
-  const result = {
-    pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
-    scopeId: parsed.scopeId,
-    chatId: parsed.chatId,
-    dryRun: parsed.dryRun,
-    enabled: true,
-    participantCount,
+  return {
+    chatId: scope.groupWid,
+    groupId: scope.groupId,
+    ...(scope.groupDisplayName ? { groupDisplayName: scope.groupDisplayName } : {}),
+    managementMode: scope.managementMode,
+    participantCount: participants.length,
     targetCount: targetWids.length,
     ...plan.summary,
     results: plan.results.slice(0, ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT),
     resultLimit: ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT,
     resultsTruncated: plan.results.length > ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT
   };
+}
 
-  await input.audit.record({
-    scopeId: parsed.scopeId,
-    groupId: scope.groupId,
-    action: parsed.dryRun ? 'address-book-sync.backfill_dry_run' : 'address-book-sync.backfill_run',
-    targetJson: {
-      pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
-      scopeId: parsed.scopeId,
-      chatId: parsed.chatId
-    },
-    metadataJson: {
-      participantCount,
-      targetCount: targetWids.length,
-      summary: plan.summary
+function summarizeAddressBookSyncBackfill(
+  parsed: AddressBookSyncBackfillInput,
+  enabled: boolean,
+  groupResults: AddressBookSyncBackfillGroupResult[]
+): Record<string, unknown> {
+  const skippedReasons: Record<string, number> = {};
+  const totals = {
+    participantCount: 0,
+    targetCount: 0,
+    scanned: 0,
+    saveRequests: 0,
+    wouldSave: 0,
+    skipped: 0
+  };
+  for (const group of groupResults) {
+    totals.participantCount += group.participantCount;
+    totals.targetCount += group.targetCount;
+    totals.scanned += group.scanned;
+    totals.saveRequests += group.saveRequests;
+    totals.wouldSave += group.wouldSave;
+    totals.skipped += group.skipped;
+    for (const [reason, count] of Object.entries(group.skippedReasons)) {
+      skippedReasons[reason] = (skippedReasons[reason] ?? 0) + count;
     }
-  });
-
-  return result;
+  }
+  return {
+    pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
+    scopeId: parsed.scopeId,
+    ...(parsed.chatId ? { chatId: parsed.chatId } : {}),
+    dryRun: parsed.dryRun,
+    enabled,
+    groupCount: groupResults.length,
+    processedGroupCount: groupResults.filter((group) => !group.skippedGroupReason).length,
+    skippedGroupCount: groupResults.filter((group) => group.skippedGroupReason).length,
+    ...totals,
+    skippedReasons,
+    groups: groupResults
+  };
 }
 
 async function resolveBackfillScope(
@@ -2787,28 +2892,27 @@ async function resolveBackfillScope(
   return undefined;
 }
 
-function addressBookSyncBackfillSkippedResult(
-  parsed: z.infer<typeof runtimeActionSchemas.addressBookSyncBackfill>,
-  participantCount: number,
-  targetCount: number,
+function addressBookSyncBackfillSkippedGroupResult(
+  _parsed: AddressBookSyncBackfillInput,
+  scope: AddressBookSyncBackfillScope,
   reason: string
-): Record<string, unknown> {
+): AddressBookSyncBackfillGroupResult {
   return {
-    pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
-    scopeId: parsed.scopeId,
-    chatId: parsed.chatId,
-    dryRun: parsed.dryRun,
-    enabled: reason !== 'plugin-disabled',
-    participantCount,
-    targetCount,
-    scanned: targetCount,
+    chatId: scope.groupWid,
+    groupId: scope.groupId,
+    ...(scope.groupDisplayName ? { groupDisplayName: scope.groupDisplayName } : {}),
+    managementMode: scope.managementMode,
+    participantCount: 0,
+    targetCount: 0,
+    scanned: 0,
     saveRequests: 0,
     wouldSave: 0,
-    skipped: targetCount,
-    skippedReasons: { [reason]: targetCount },
+    skipped: 0,
+    skippedReasons: { [reason]: 1 },
     results: [],
     resultLimit: ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT,
-    resultsTruncated: false
+    resultsTruncated: false,
+    skippedGroupReason: reason
   };
 }
 

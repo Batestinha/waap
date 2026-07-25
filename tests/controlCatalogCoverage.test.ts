@@ -87,6 +87,14 @@ describe('operator console control catalog coverage', () => {
     }
   });
 
+  it('keeps scope-wide address book backfill metadata optional for chatId', () => {
+    const action = builtinActions.find((candidate) => candidate.id === 'official.address-book-sync.backfill');
+    const properties = action?.inputSchema.type === 'object' ? action.inputSchema.properties : undefined;
+
+    expect(properties?.scopeId?.required).toBe(true);
+    expect(properties?.chatId?.required).not.toBe(true);
+  });
+
   it('covers all official plugin config paths with curated descriptors', () => {
     expect(pluginControlCoverageIssues({
       plugins: OFFICIAL_PLUGINS,

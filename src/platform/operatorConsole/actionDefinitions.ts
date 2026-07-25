@@ -618,7 +618,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       properties: {
         runtimeBindingId: { type: 'string', required: true },
         scopeId: { type: 'string', required: true },
-        chatId: { type: 'string', required: true },
+        chatId: { type: 'string' },
         dryRun: { type: 'boolean' },
         participantWids: { type: 'array', items: { type: 'string' } },
         confirm: { type: 'boolean', required: true }
