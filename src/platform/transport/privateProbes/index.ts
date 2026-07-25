@@ -2143,7 +2143,14 @@ export async function runPrivateProbeInPage(
     if (!chat) {
       return;
     }
-    await ignoreErrors(() => cmd.openChatBottom({ chat }));
+    try {
+      const opened = cmd.openChatBottom({ chat });
+      if (opened && typeof opened.catch === 'function') {
+        opened.catch(() => undefined);
+      }
+    } catch {
+      // Best-effort UI hydration only; poll row materialization below is authoritative.
+    }
     await sleep(500);
   }
 

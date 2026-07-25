@@ -153,7 +153,7 @@ describe('WhatsApp private probes', () => {
       ]);
     });
     const frontendSendAndReceive = vi.fn(async () => undefined);
-    const openChatBottom = vi.fn(() => undefined);
+    const openChatBottom = vi.fn(() => new Promise(() => undefined));
     const bulkGetByParentMsgKey = vi.fn(async (parentKeys: Array<{ toString(): string }>) =>
       rowsByParent.get(parentKeys[0]?.toString?.() ?? '') ?? []);
 
