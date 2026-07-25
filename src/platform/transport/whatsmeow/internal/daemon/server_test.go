@@ -180,6 +180,53 @@ func TestBuildSaveContactPatchUsesPrimaryAddressBookFlag(t *testing.T) {
 	}
 }
 
+func TestIsAddressBookContactRequiresSavedName(t *testing.T) {
+	tests := []struct {
+		name    string
+		contact types.ContactInfo
+		want    bool
+	}{
+		{
+			name:    "full name",
+			contact: types.ContactInfo{Found: true, FullName: "Ana Rocha"},
+			want:    true,
+		},
+		{
+			name:    "first name",
+			contact: types.ContactInfo{Found: true, FirstName: "Ana"},
+			want:    true,
+		},
+		{
+			name:    "push name only",
+			contact: types.ContactInfo{Found: true, PushName: "Ana"},
+			want:    false,
+		},
+		{
+			name:    "business name only",
+			contact: types.ContactInfo{Found: true, BusinessName: "Ana Studio"},
+			want:    false,
+		},
+		{
+			name:    "redacted phone only",
+			contact: types.ContactInfo{Found: true, RedactedPhone: "+351....001"},
+			want:    false,
+		},
+		{
+			name:    "blank saved name",
+			contact: types.ContactInfo{Found: true, FullName: " ", FirstName: "\t"},
+			want:    false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isAddressBookContact(test.contact); got != test.want {
+				t.Fatalf("isAddressBookContact() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
 func TestIsSaveableContactJIDRejectsGroupJIDs(t *testing.T) {
 	groupJID, err := types.ParseJID("120363000000000000@g.us")
 	if err != nil {

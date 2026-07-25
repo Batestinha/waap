@@ -564,6 +564,9 @@ func (s *Server) handleKnownContacts(w http.ResponseWriter, r *http.Request) {
 	}
 	response := make([]rpc.KnownContact, 0, len(contacts))
 	for jid, contact := range contacts {
+		if !isAddressBookContact(contact) {
+			continue
+		}
 		response = append(response, rpc.KnownContact{
 			WID:         jid.String(),
 			DisplayName: contactDisplayName(contact),
@@ -613,7 +616,7 @@ func (s *Server) handleIsKnownContact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"known": contact.Found})
+	writeJSON(w, http.StatusOK, map[string]bool{"known": contact.Found && isAddressBookContact(contact)})
 }
 
 func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
@@ -2886,6 +2889,10 @@ func contactDisplayName(contact types.ContactInfo) string {
 		}
 	}
 	return ""
+}
+
+func isAddressBookContact(contact types.ContactInfo) bool {
+	return strings.TrimSpace(contact.FullName) != "" || strings.TrimSpace(contact.FirstName) != ""
 }
 
 func addressMode(jid types.JID) string {
