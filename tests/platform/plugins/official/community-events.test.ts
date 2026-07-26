@@ -27,7 +27,10 @@ import { parseEventDateTime } from '../../../../src/plugins/official/community-e
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { renderIcs } from '../../../../src/plugins/official/community-events/ics';
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
-import { EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND } from '../../../../src/plugins/official/community-events/weather';
+import {
+  EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+  renderEventWeatherForecast
+} from '../../../../src/plugins/official/community-events/weather';
 import {
   eventsDatabase,
   getEvent,
@@ -216,6 +219,62 @@ describe('official.community-events', () => {
     })).toThrow(/unknown template variable/);
   });
 
+  it('formats event weather as localized multiline sections without weather code', () => {
+    const i18n = new I18nService();
+    i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    const forecastDay: WeatherForecastOutput['days'][number] = {
+      date: '2026-07-26',
+      temperatureMax: { value: 29, unit: '°C' },
+      temperatureMin: { value: 19.6, unit: '°C' },
+      precipitationSum: { value: 0, unit: 'mm' },
+      precipitationProbabilityMax: { value: 0, unit: '%' },
+      windSpeedMax: { value: 17.9, unit: 'km/h' },
+      windGustsMax: { value: 43.6, unit: 'km/h' },
+      windDirectionDominant: { value: 350, unit: '°' },
+      weatherCode: 1
+    };
+
+    const text = renderEventWeatherForecast({
+      event: eventFixture({
+        groupLifecycleStatus: 'poll_closed',
+        subgroupChatId: 'event-group@g.us',
+        subgroupTitle: 'weather-e2e in Lisbon weather E2E: Sunday, 26-07-26',
+        startsAt: '2026-07-26T08:00:00.000Z',
+        startsAtUtc: '2026-07-26T08:00:00.000Z',
+        localDate: '2026-07-26',
+        localTime: '08:00'
+      }),
+      profile,
+      report: {
+        provider: 'open-meteo',
+        fetchedAt: '2026-07-26T00:35:23.958Z',
+        location: {
+          label: 'Lisbon',
+          latitude: 38.7223,
+          longitude: -9.1393,
+          timezone: 'Europe/Lisbon'
+        },
+        units: {
+          temperatureUnit: 'celsius',
+          windSpeedUnit: 'kmh',
+          precipitationUnit: 'mm'
+        },
+        days: [forecastDay]
+      },
+      forecastDay,
+      t: i18n.translator('en')
+    });
+
+    expect(text).toBe([
+      'Weather for weather-e2e in Lisbon weather E2E: Sunday, 26-07-26 on 2026-07-26:',
+      '*Temperature*: High: 29 °C, Low: 19.6 °C',
+      '*Precipitation*: 0 mm, Precipitation chance: 0 %',
+      '*Wind*: Speed: 17.9 km/h, Gust: 43.6 km/h, Direction: 350 °'
+    ].join('\n'));
+    expect(text).not.toContain('Weather code');
+  });
+
   it('localizes the built-in climbing event profile before building the flow', () => {
     const t = (key: string, params?: Record<string, unknown>) => {
       const messages: Record<string, string> = {
@@ -235,6 +294,7 @@ describe('official.community-events', () => {
         'official.community-events.profile.climbing.group.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}',
         'official.community-events.profile.climbing.unplanned.announcementTemplate': '{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}',
         'official.community-events.profile.climbing.calendar.hint.template': 'Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}',
+        'official.community-events.profile.climbing.weather.template': 'Meteorologia para {groupDisplayName} em {weatherDate}:\n{weatherSummary}',
         'official.community-events.profile.climbing.responseClass.event_group_member': 'Membro do grupo do evento',
         'official.community-events.profile.climbing.poll.option.going': 'Vou',
         'official.community-events.profile.climbing.poll.option.ride': 'Preciso de boleia'
@@ -257,6 +317,7 @@ describe('official.community-events', () => {
     expect(profile.poll.options.map((option) => option.label)).toEqual(['Vou', 'Preciso de boleia']);
     expect(profile.unplanned.announcementTemplate).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
     expect(profile.calendar.hint.template).toBe('Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}');
+    expect(profile.weather.template).toBe('Meteorologia para {groupDisplayName} em {weatherDate}:\n{weatherSummary}');
     expect(definition.steps.profile).toMatchObject({
       prompt: 'Que tipo de evento?',
       options: [{ label: 'Escalada', value: 'climbing' }],
