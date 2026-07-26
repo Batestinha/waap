@@ -244,41 +244,6 @@ Commands:
 
 Notes: active gallery upload setup and document collection are cancelled through the core `/cancel` or `/stop` controls, not a plugin-owned command. The plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. The gallery URL is an internal deployment setting (`PIWIGO_GALLERY_DEFAULT_BASE_URL`, `http://piwigo-gallery` in the local Docker deployment); the bot-to-Piwigo shared secret comes from `PIWIGO_GALLERY_DEFAULT_BOT_SECRET` or `PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE`. The public account profile link used in WhatsApp account-link instructions is deployment-level config (`PIWIGO_GALLERY_ACCOUNT_PROFILE_URL`), with legacy scoped `accountProfileUrl` rows treated as compatibility fallback only. There is no account-global gallery fallback: every upload, link, and registration path resolves through a Piwigo-enabled scope. Existing-account link confirmations and WhatsApp-originated registration requests are accepted only from WhatsApp identities that belong to an enrolled managed group where this plugin is enabled and `enabled=true` on the group scope or an ancestor scope. The matching Piwigo-side plugin is `piwigo-wabp-integration`, exposed to the bot at `http://piwigo-gallery` in the local Docker deployment and serving the `wabp.piwigo.*` webservice namespace.
 
-## `official.climbing-guide`
-
-Distribution: official catalog, not bundled.
-
-Purpose: searchable bot-owned catalog of climbing crags, sectors, routes, boulders, grades, locations, approaches, source metadata, aliases, and import runs.
-
-Events: none
-
-Dangerous actions: none
-
-Jobs: none
-
-Storage: plugin-owned SQLite database `catalog`, migrated from the package `migrations/catalog` directory.
-
-Safety defaults: `enabled=false`, coordinates shown when configured data exists, online HTTPS imports disabled, JSON import size limited to 512 KiB.
-
-Commands:
-
-- `/crag status`
-- `/crag search <name-or-area>`
-- `/crag info <name>`
-- `/crag near <lat>,<lon> [km]`
-- `/crag import <climbing-guide-json>`
-- `/crag import-doc`
-- `/crag import-url <https-url>`
-- `/crag alias add crag|sector|route <existing> | <alias>`
-- `/crag source`
-- `/sector list <crag>`
-- `/sector info <sector-or-crag/sector>`
-- `/route search <name-grade-or-area>`
-- `/route info <name>`
-- `/approach <crag-sector-or-route>`
-
-Notes: local imports accept a climbing-guide JSON document with `source` metadata and nested `crags -> sectors -> lines`, either pasted into `/crag import` or attached as a replied `.json` document with `/crag import-doc`. Search uses SQLite FTS when the database has migration `002_fts.sql`, with LIKE fallback for older databases. Online imports accept the same JSON shape from HTTPS URLs only when `allowOnlineImports=true`. The plugin does not scrape guidebook sites; operators are responsible for importing only data they have rights to store.
-
 ## `official.insights`
 
 Purpose: lightweight text analytics for message counts, command-like counts, link/media/forwarded counters, participant lifecycle counts, and weekly reports.

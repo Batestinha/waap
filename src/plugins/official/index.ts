@@ -7,8 +7,6 @@ import { addressBookSyncControls } from './address-book-sync/controls';
 import { addressBookSyncPlugin } from './address-book-sync';
 import { sendGroupHistoryControls } from './send-group-history/controls';
 import { sendGroupHistoryPlugin } from './send-group-history';
-import { climbingGuideControls } from './climbing-guide/controls';
-import { climbingGuidePlugin } from './climbing-guide';
 import { communityPermanentMemberTagControls } from './community-permanent-member-tag/controls';
 import { communityPermanentMemberTagPlugin } from './community-permanent-member-tag';
 import { communitySubgroupsControls } from './community-subgroups/controls';
@@ -35,7 +33,6 @@ const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
   officialPluginSource(eventsPlugin, 'community-events'),
   officialPluginSource(geocoderPlugin, 'geocoder'),
   officialPluginSource(piwigoGalleryPlugin, 'piwigo-gallery'),
-  officialPluginSource(climbingGuidePlugin, 'climbing-guide'),
   officialPluginSource(nlAssistantPlugin, 'nl-assistant'),
   officialPluginSource(weatherPlugin, 'weather')
 ];
@@ -51,7 +48,6 @@ export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
   eventsPlugin,
   geocoderPlugin,
   piwigoGalleryPlugin,
-  climbingGuidePlugin,
   weatherPlugin
 ];
 export const OFFICIAL_CATALOG_PLUGIN_SOURCES: PluginRuntimeSource[] = officialPluginSourcesFor(OFFICIAL_CATALOG_PLUGINS);
@@ -70,7 +66,6 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...eventsControls,
   ...geocoderControls,
   ...piwigoGalleryControls,
-  ...climbingGuideControls,
   ...nlAssistantControls,
   ...weatherControls
 ];
@@ -83,7 +78,6 @@ export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
   ...eventsControls,
   ...geocoderControls,
   ...piwigoGalleryControls,
-  ...climbingGuideControls,
   ...weatherControls
 ];
 
@@ -114,8 +108,6 @@ export {
   addressBookSyncPlugin,
   sendGroupHistoryControls,
   sendGroupHistoryPlugin,
-  climbingGuideControls,
-  climbingGuidePlugin,
   communityPermanentMemberTagControls,
   communityPermanentMemberTagPlugin,
   communitySubgroupsControls,
