@@ -1623,6 +1623,69 @@
       ]
     },
     {
+      "pluginId": "official.geocoder",
+      "name": "Geocoder",
+      "description": "Provider-neutral geocoding and map-link services for other plugins.",
+      "trust": "official",
+      "category": "utility",
+      "tags": [
+        "geocoding",
+        "maps",
+        "locations",
+        "services"
+      ],
+      "privacyNotes": "Place queries and coordinates are sent to the configured geocoding provider. The plugin does not log raw queries or expose a WhatsApp-facing command surface.",
+      "dataStored": [
+        "Ephemeral normalized geocoding results containing place labels, address components, coordinates, and attribution.",
+        "Short-lived provider request leases used to enforce an endpoint-wide request interval."
+      ],
+      "networkAccess": [
+        "Configured Nominatim-compatible search and reverse-geocoding endpoints."
+      ],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "coreApiRange": ">=0.2.0",
+          "source": {
+            "kind": "directory",
+            "uri": "file:///app/src/plugins/official-catalog/geocoder"
+          },
+          "commands": [],
+          "eventSubscriptions": [],
+          "services": [
+            {
+              "serviceId": "official.geocoder.v1",
+              "description": "Provider-neutral forward geocoding, reverse geocoding, and map links.",
+              "methods": [
+                {
+                  "name": "geocode",
+                  "access": "read",
+                  "timeoutMs": 10000
+                },
+                {
+                  "name": "reverseGeocode",
+                  "access": "read",
+                  "timeoutMs": 10000
+                },
+                {
+                  "name": "mapLinks",
+                  "access": "read"
+                }
+              ]
+            }
+          ],
+          "requiredPermissions": [],
+          "requiredBotCapabilities": [],
+          "dangerousActions": [],
+          "backgroundJobs": [],
+          "cancellation": {
+            "workflows": []
+          },
+          "dependencies": []
+        }
+      ]
+    },
+    {
       "pluginId": "official.weather",
       "name": "Weather",
       "description": "Scoped weather reports and plugin-to-plugin weather API.",

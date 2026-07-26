@@ -40,6 +40,10 @@ When a plugin command returns `pluginActions`, the reply router passes those act
 
 `registerServices(context)` exposes versioned methods declared in `manifest.services`. Callers use `context.services.call({ serviceId, method, scopeId, input })`; the registry verifies that the provider and caller plugins are enabled for the scope, validates method input and output with Zod, applies method permissions when declared, times out slow calls, and audits mutation calls. Services are the supported cross-plugin API boundary; plugins should not add provider-specific callbacks directly to command or hook contexts.
 
+Service-only plugins may omit commands, event subscriptions, hooks, jobs, and assistant metadata. `official.geocoder` is distributed through WABS as a service-only example: consumers call `official.geocoder.v1.geocode`, `reverseGeocode`, or `mapLinks` and render the structured response themselves. Expected misses are represented as empty results or `null`; provider, validation, timeout, and cancellation failures reject the service call.
+
+The ephemeral store also exposes an atomic expiring set-if-absent operation for distributed provider request leases. Provider plugins should use it when calls may originate from both the account runtime and worker, then recheck their response cache after acquiring the lease.
+
 ## Controlled Actions
 
 Plugins request side effects by returning controlled actions such as `message.sendText`, `message.sendDocument`, `message.delete`, participant add/remove/promote/demote, group locks, invite revoke, subject/description updates, membership approval/rejection, `plugin.enqueueJob`, and `audit.record`.

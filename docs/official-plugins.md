@@ -331,6 +331,24 @@ Commands:
 
 Notes: operator-console controls own the location, units, enabled metrics, cache TTL, and provider endpoints. Commands call the same service API used by other plugins. The default Open-Meteo provider does not require an API key; marine tide data uses sea-level height from the provider and should not be treated as navigation-grade tide guidance.
 
+## `official.geocoder`
+
+Distribution: WABS official catalog, not bundled.
+
+Purpose: provider-neutral forward geocoding, reverse geocoding, and deterministic map links for other plugins.
+
+Events: none
+
+Services: `official.geocoder.v1.geocode`, `official.geocoder.v1.reverseGeocode`, `official.geocoder.v1.mapLinks`
+
+Dangerous actions: none
+
+Jobs: none
+
+Commands: none
+
+Notes: this plugin has no WhatsApp or assistant-facing surface. Both caller and provider plugins must be enabled for the same scope. Service callers receive structured place data and own any localized presentation. The Nominatim-compatible provider caches responses, applies a distributed endpoint-level request interval, sends an identifying User-Agent, and returns OpenStreetMap attribution with normalized results. The public OpenStreetMap Nominatim endpoint is suitable only for policy-compliant low-volume use; production deployments should configure a self-hosted or managed compatible endpoint.
+
 ## `official.nl-assistant`
 
 Purpose: natural-language capability Q&A and tool-assisted operations for managed groups. The assistant answers from the current scope, enabled plugin state, command inventory, management mode, caller permission check, available bot capabilities, safe message/media metadata, and registered assistant tools. It validates model output as structured turns and never lets free-form text directly cause side effects.

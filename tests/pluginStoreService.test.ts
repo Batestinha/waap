@@ -47,6 +47,7 @@ describe('PluginStoreService', () => {
       'official.address-book-sync',
       'official.community-permanent-member-tag',
       'official.climbing-guide',
+      'official.geocoder',
       'official.piwigo-gallery',
       'official.weather',
       'vendor.installed',
@@ -59,10 +60,17 @@ describe('PluginStoreService', () => {
       'gallery-upload-setup',
       'gallery-upload-batch'
     ]);
+    expect(response.plugins.find((plugin) => plugin.pluginId === 'official.geocoder')).toMatchObject({
+      installed: false,
+      sourceSummary: 'registry',
+      trust: 'OFFICIAL',
+      commands: [],
+      eventSubscriptions: []
+    });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.registry')?.operatorConsole)
       .toMatchObject({ configPaths: ['enabled'] });
     expect(response.registries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'official', name: 'Official Plugin Registry', ok: true, pluginCount: 8 }),
+      expect.objectContaining({ type: 'official', name: 'Official Plugin Registry', ok: true, pluginCount: 9 }),
       expect.objectContaining({ type: 'bootstrap', name: 'Bootstrap registry 1', ok: true, pluginCount: 1 }),
       expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
     ]));

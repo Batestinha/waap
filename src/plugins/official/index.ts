@@ -17,6 +17,8 @@ import { doasControls } from './doas/controls';
 import { doasPlugin } from './doas';
 import { eventsControls } from './community-events/controls';
 import { eventsPlugin } from './community-events';
+import { geocoderControls } from './geocoder/controls';
+import { geocoderPlugin } from './geocoder';
 import { nlAssistantControls } from './nl-assistant/controls';
 import { nlAssistantPlugin } from './nl-assistant';
 import { piwigoGalleryControls } from './piwigo-gallery/controls';
@@ -31,6 +33,7 @@ const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
   officialPluginSource(communitySubgroupsPlugin, 'community-subgroups'),
   officialPluginSource(doasPlugin, 'doas'),
   officialPluginSource(eventsPlugin, 'community-events'),
+  officialPluginSource(geocoderPlugin, 'geocoder'),
   officialPluginSource(piwigoGalleryPlugin, 'piwigo-gallery'),
   officialPluginSource(climbingGuidePlugin, 'climbing-guide'),
   officialPluginSource(nlAssistantPlugin, 'nl-assistant'),
@@ -46,6 +49,7 @@ export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
   communityPermanentMemberTagPlugin,
   communitySubgroupsPlugin,
   eventsPlugin,
+  geocoderPlugin,
   piwigoGalleryPlugin,
   climbingGuidePlugin,
   weatherPlugin
@@ -64,6 +68,7 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...communitySubgroupsControls,
   ...doasControls,
   ...eventsControls,
+  ...geocoderControls,
   ...piwigoGalleryControls,
   ...climbingGuideControls,
   ...nlAssistantControls,
@@ -76,6 +81,7 @@ export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
   ...communityPermanentMemberTagControls,
   ...communitySubgroupsControls,
   ...eventsControls,
+  ...geocoderControls,
   ...piwigoGalleryControls,
   ...climbingGuideControls,
   ...weatherControls
@@ -118,6 +124,8 @@ export {
   doasPlugin,
   eventsControls,
   eventsPlugin,
+  geocoderControls,
+  geocoderPlugin,
   nlAssistantControls,
   nlAssistantPlugin,
   piwigoGalleryControls,

@@ -24,6 +24,7 @@ const officialPluginIds = [
   'official.community-subgroups',
   'official.doas',
   'official.community-events',
+  'official.geocoder',
   'official.piwigo-gallery',
   'official.climbing-guide',
   'official.nl-assistant',
@@ -143,6 +144,7 @@ describe('official plugin registry', () => {
                   'official.community-permanent-member-tag',
                   'official.community-subgroups',
                   'official.community-events',
+                  'official.geocoder',
                   'official.piwigo-gallery',
                   'official.climbing-guide',
                   'official.weather'
