@@ -284,6 +284,14 @@ type PollVoteUpdate struct {
 	InteractedAt          string              `json:"interactedAt,omitempty"`
 }
 
+type PollVoteReadback struct {
+	PollWaMsgID string           `json:"pollWaMsgId"`
+	Coverage    string           `json:"coverage"`
+	Source      string           `json:"source"`
+	Votes       []PollVoteUpdate `json:"votes"`
+	Reason      string           `json:"reason,omitempty"`
+}
+
 type NormalizedParticipantChangeEvent struct {
 	ID           string   `json:"id"`
 	ChatID       string   `json:"chatId"`

@@ -3,7 +3,6 @@ package daemon
 import (
 	"bufio"
 	"context"
-	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -398,32 +397,6 @@ func TestHistorySyncSeedMessageInfoExtractsSerializedMessageID(t *testing.T) {
 	}
 	if got.Timestamp.Format(time.RFC3339Nano) != "2026-06-10T09:00:00Z" {
 		t.Fatalf("Timestamp = %q, want 2026-06-10T09:00:00Z", got.Timestamp.Format(time.RFC3339Nano))
-	}
-}
-
-func TestPollOptionNamesMatchPollUpdateIDWithoutGroupParticipant(t *testing.T) {
-	server := NewServer(Config{})
-	options := []string{"1) Alpha", "2) Beta"}
-	server.messages["120363425587996803@g.us"] = []journalMessage{{
-		message: rpc.NormalizedMessage{
-			ID:     "true_120363425587996803@g.us_poll-1_219606660714619:25@lid",
-			ChatID: "120363425587996803@g.us",
-		},
-		raw: &waE2E.Message{
-			PollCreationMessage: &waE2E.PollCreationMessage{
-				Name: proto.String("Pick one"),
-				Options: []*waE2E.PollCreationMessage_Option{
-					{OptionName: proto.String(options[0])},
-					{OptionName: proto.String(options[1])},
-				},
-			},
-		},
-	}}
-
-	got := server.pollOptionNamesByHash("true_120363425587996803@g.us_poll-1")
-	firstHash := hex.EncodeToString(whatsmeow.HashPollOptions(options)[0])
-	if got[firstHash] != "1) Alpha" {
-		t.Fatalf("pollOptionNamesByHash() = %#v, want first option by hash", got)
 	}
 }
 

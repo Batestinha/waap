@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -20,7 +21,6 @@ import (
 	"github.com/lib/pq"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
-	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -100,6 +100,8 @@ type Server struct {
 
 	mu                    sync.Mutex
 	container             *sqlstore.Container
+	polls                 pollRegistry
+	pollAccountID         string
 	client                *whatsmeow.Client
 	started               bool
 	messages              map[string][]journalMessage
@@ -132,6 +134,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/unpair", s.handleUnpair)
 	mux.HandleFunc("POST /v1/send/text", s.handleSendText)
 	mux.HandleFunc("POST /v1/send/poll", s.handleSendPoll)
+	mux.HandleFunc("GET /v1/polls/{messageId}/votes", s.handlePollVotes)
 	mux.HandleFunc("POST /v1/send/media", s.handleSendMedia)
 	mux.HandleFunc("POST /v1/send/document", s.handleSendDocument)
 	mux.HandleFunc("POST /v1/messages/delete", s.handleDeleteMessage)
@@ -363,8 +366,53 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.storeOutboundMessage(chat, response.ID, message)
-	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
+	normalized, stored := s.storeOutboundMessage(chat, response.ID, message)
+	if !stored {
+		writeError(w, http.StatusInternalServerError, "sent poll could not be normalized for durable readback")
+		return
+	}
+	outbound := s.outboundSendResponse(chat, response)
+	normalized.ID = outbound.MessageID
+	normalized.ChatID = outbound.RemoteChatID
+	if err := s.registerPollCreation(r.Context(), normalized, nil, message); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, outbound)
+}
+
+func (s *Server) handlePollVotes(w http.ResponseWriter, r *http.Request) {
+	messageID := strings.TrimSpace(r.PathValue("messageId"))
+	if messageID == "" {
+		writeError(w, http.StatusBadRequest, "poll message id is required")
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	creation, votes, found, err := registry.ReadVotes(r.Context(), accountID, messageID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !found {
+		writeJSON(w, http.StatusOK, rpc.PollVoteReadback{
+			PollWaMsgID: messageID,
+			Coverage:    "incomplete",
+			Source:      providerID,
+			Votes:       []rpc.PollVoteUpdate{},
+			Reason:      "poll_not_registered",
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.PollVoteReadback{
+		PollWaMsgID: creation.CanonicalMessageID,
+		Coverage:    "complete",
+		Source:      providerID,
+		Votes:       votes,
+	})
 }
 
 func (s *Server) handleSendMedia(w http.ResponseWriter, r *http.Request) {
@@ -1011,19 +1059,30 @@ func (s *Server) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("open whatsmeow store: %w", err)
 	}
+	polls, err := openSQLPollRegistry(ctx, s.config.StoreDialect, store.DSN)
+	if err != nil {
+		_ = container.Close()
+		return err
+	}
 	device, err := container.GetFirstDevice(ctx)
 	if err != nil {
+		_ = polls.db.Close()
 		_ = container.Close()
 		return fmt.Errorf("load whatsmeow device: %w", err)
 	}
 	client := whatsmeow.NewClient(device, waLog.Stdout("Whatsmeow", "WARN", false))
 	client.AddEventHandler(s.handleWhatsmeowEvent)
 	if err := client.Connect(); err != nil {
+		_ = polls.db.Close()
 		_ = container.Close()
 		return fmt.Errorf("connect whatsmeow client: %w", err)
 	}
 	s.mu.Lock()
 	s.container = container
+	s.polls = polls
+	if device.ID != nil {
+		s.pollAccountID = platformUserWid(*device.ID)
+	}
 	s.client = client
 	s.started = true
 	s.mu.Unlock()
@@ -1158,6 +1217,10 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.Message:
 		normalized, ok := s.storeMessage(event, false)
 		if !ok {
+			return
+		}
+		if err := s.registerPollCreation(context.Background(), normalized, event, event.Message); err != nil {
+			fmt.Fprintf(os.Stderr, "persist incoming poll creation: %v\n", err)
 			return
 		}
 		if vote := s.normalizePollVote(event); vote != nil {
@@ -1537,9 +1600,13 @@ func isPlaceholderRerequestCandidate(event *events.Message, normalized rpc.Norma
 		isEmptyOrPlaceholderBody(normalized.Body)
 }
 
-func (s *Server) storeOutboundMessage(chat types.JID, messageID types.MessageID, raw *waE2E.Message) {
+func (s *Server) storeOutboundMessage(
+	chat types.JID,
+	messageID types.MessageID,
+	raw *waE2E.Message,
+) (rpc.NormalizedMessage, bool) {
 	if raw == nil || strings.TrimSpace(string(messageID)) == "" {
-		return
+		return rpc.NormalizedMessage{}, false
 	}
 	sender, _ := parseJID(s.currentBotWid())
 	event := &events.Message{
@@ -1555,7 +1622,7 @@ func (s *Server) storeOutboundMessage(chat types.JID, messageID types.MessageID,
 		},
 		Message: raw,
 	}
-	s.storeMessage(event, false)
+	return s.storeMessage(event, false)
 }
 
 func (s *Server) storeHistorySync(event *events.HistorySync) {
@@ -1577,7 +1644,13 @@ func (s *Server) storeHistorySync(event *events.HistorySync) {
 			if err != nil {
 				continue
 			}
-			s.storeMessage(parsed, true)
+			normalized, stored := s.storeMessage(parsed, true)
+			if !stored {
+				continue
+			}
+			if err := s.registerPollCreation(context.Background(), normalized, parsed, parsed.Message); err != nil {
+				fmt.Fprintf(os.Stderr, "persist history poll creation: %v\n", err)
+			}
 		}
 	}
 }
@@ -1628,46 +1701,73 @@ func (s *Server) normalizePollVote(event *events.Message) *rpc.PollVoteUpdate {
 		return nil
 	}
 	key := update.GetPollCreationMessageKey()
-	pollChatID := firstNonEmpty(key.GetRemoteJID(), event.Info.Chat.String())
-	pollWaMsgID := serializedPollMessageKey(key, pollChatID)
-	if pollWaMsgID == "" {
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve poll vote registry: %v\n", err)
 		return nil
 	}
-	voter := event.Info.Sender.String()
+	creation, found, err := registry.ResolveCreation(context.Background(), accountID, key.GetID())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve poll creation for vote: %v\n", err)
+		return nil
+	}
+	if !found {
+		fmt.Fprintf(os.Stderr, "discard poll vote for unregistered poll stanza %q\n", key.GetID())
+		return nil
+	}
+	voter := platformUserWid(event.Info.Sender)
 	if voter == "" && event.Info.IsFromMe {
 		voter = s.currentBotWid()
 	}
 	if voter == "" {
 		return nil
 	}
-	optionNamesByHash := s.pollOptionNamesByHash(pollWaMsgID)
-	selectedOptions := make([]rpc.PollVoteSelection, 0, len(vote.GetSelectedOptions()))
-	selectedOptionIDs := make([]string, 0, len(vote.GetSelectedOptions()))
-	selectedOptionNames := make([]string, 0, len(vote.GetSelectedOptions()))
-	selectedOptionNumbers := make([]int, 0, len(vote.GetSelectedOptions()))
-	for _, rawHash := range vote.GetSelectedOptions() {
-		id := hex.EncodeToString(rawHash)
-		selection := rpc.PollVoteSelection{ID: id}
-		if name := optionNamesByHash[id]; name != "" {
-			selection.Name = name
-			selectedOptionNames = append(selectedOptionNames, name)
-			if number := pollOptionNumber(name); number > 0 {
-				selection.Number = number
-				selectedOptionNumbers = append(selectedOptionNumbers, number)
-			}
-		}
-		selectedOptions = append(selectedOptions, selection)
-		selectedOptionIDs = append(selectedOptionIDs, id)
-	}
 	interactedAt := event.Info.Timestamp
 	if interactedAt.IsZero() {
 		interactedAt = time.Now()
 	}
 	fromMe := event.Info.IsFromMe
+	normalized := buildPollVoteUpdate(creation, voter, fromMe, vote.GetSelectedOptions(), interactedAt)
+	if err := registry.UpsertVote(context.Background(), accountID, *normalized); err != nil {
+		fmt.Fprintf(os.Stderr, "persist poll vote: %v\n", err)
+		return nil
+	}
+	return normalized
+}
+
+func buildPollVoteUpdate(
+	creation pollCreationRecord,
+	voterWID string,
+	fromMe bool,
+	selectedOptionHashes [][]byte,
+	interactedAt time.Time,
+) *rpc.PollVoteUpdate {
+	optionsByHash := make(map[string]pollOptionRecord, len(creation.Options))
+	for _, option := range creation.Options {
+		optionsByHash[option.ID] = option
+	}
+	selectedOptions := make([]rpc.PollVoteSelection, 0, len(selectedOptionHashes))
+	selectedOptionIDs := make([]string, 0, len(selectedOptionHashes))
+	selectedOptionNames := make([]string, 0, len(selectedOptionHashes))
+	selectedOptionNumbers := make([]int, 0, len(selectedOptionHashes))
+	for _, rawHash := range selectedOptionHashes {
+		id := hex.EncodeToString(rawHash)
+		selection := rpc.PollVoteSelection{ID: id}
+		if option, ok := optionsByHash[id]; ok {
+			selection.Name = option.Name
+			selection.Number = option.Number
+			selectedOptionNames = append(selectedOptionNames, option.Name)
+			if option.Number > 0 {
+				selectedOptionNumbers = append(selectedOptionNumbers, option.Number)
+			}
+		}
+		selectedOptions = append(selectedOptions, selection)
+		selectedOptionIDs = append(selectedOptionIDs, id)
+	}
 	return &rpc.PollVoteUpdate{
-		PollWaMsgID:           pollWaMsgID,
-		PollChatID:            pollChatID,
-		VoterWid:              voter,
+		PollWaMsgID:           creation.CanonicalMessageID,
+		PollChatID:            creation.ChatID,
+		VoterWid:              voterWID,
 		FromMe:                &fromMe,
 		SelectedOptions:       selectedOptions,
 		SelectedOptionIDs:     selectedOptionIDs,
@@ -1677,35 +1777,78 @@ func (s *Server) normalizePollVote(event *events.Message) *rpc.PollVoteUpdate {
 	}
 }
 
-func (s *Server) pollOptionNamesByHash(pollWaMsgID string) map[string]string {
+func (s *Server) pollRegistryAndAccount() (pollRegistry, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, journal := range s.messages {
-		for _, entry := range journal {
-			if !sameSerializedMessageID(entry.message.ID, pollWaMsgID) {
-				continue
-			}
-			creation := pollCreation(entry.raw)
-			if creation == nil {
-				return map[string]string{}
-			}
-			options := make([]string, 0, len(creation.GetOptions()))
-			for _, option := range creation.GetOptions() {
-				if name := strings.TrimSpace(option.GetOptionName()); name != "" {
-					options = append(options, name)
-				}
-			}
-			hashes := whatsmeow.HashPollOptions(options)
-			namesByHash := map[string]string{}
-			for idx, hash := range hashes {
-				if idx < len(options) {
-					namesByHash[hex.EncodeToString(hash)] = options[idx]
-				}
-			}
-			return namesByHash
+	if s.polls == nil {
+		return nil, "", errors.New("durable poll registry is not started")
+	}
+	accountID := s.pollAccountID
+	if accountID == "" {
+		return nil, "", errors.New("WhatsApp account identity is unavailable")
+	}
+	return s.polls, accountID, nil
+}
+
+func (s *Server) registerPollCreation(
+	ctx context.Context,
+	normalized rpc.NormalizedMessage,
+	event *events.Message,
+	raw *waE2E.Message,
+) error {
+	creationMessage := pollCreation(raw)
+	if creationMessage == nil && event != nil {
+		creationMessage = pollCreation(event.RawMessage)
+	}
+	if creationMessage == nil {
+		return nil
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		return err
+	}
+	parsed, err := parseSerializedMessageID(normalized.ID)
+	if err != nil {
+		return fmt.Errorf("parse poll creation message id: %w", err)
+	}
+	names := make([]string, 0, len(creationMessage.GetOptions()))
+	for _, option := range creationMessage.GetOptions() {
+		if name := strings.TrimSpace(option.GetOptionName()); name != "" {
+			names = append(names, name)
 		}
 	}
-	return map[string]string{}
+	hashes := whatsmeow.HashPollOptions(names)
+	options := make([]pollOptionRecord, 0, len(names))
+	for index, name := range names {
+		if index >= len(hashes) {
+			break
+		}
+		options = append(options, pollOptionRecord{
+			ID:     hex.EncodeToString(hashes[index]),
+			Name:   name,
+			Number: pollOptionNumber(name),
+		})
+	}
+	creatorWID := normalized.AuthorWID
+	if creatorWID == "" {
+		creatorWID = normalized.SenderWID
+	}
+	if creatorWID == "" && parsed.fromMe {
+		creatorWID = accountID
+	}
+	createdAt := time.Now().UTC()
+	if parsedAt, parseErr := time.Parse(time.RFC3339Nano, normalized.Timestamp); parseErr == nil {
+		createdAt = parsedAt.UTC()
+	}
+	return registry.RegisterCreation(ctx, pollCreationRecord{
+		AccountID:          accountID,
+		CanonicalMessageID: normalized.ID,
+		StanzaID:           parsed.stanzaID,
+		ChatID:             normalized.ChatID,
+		CreatorWID:         creatorWID,
+		Options:            options,
+		CreatedAt:          createdAt,
+	})
 }
 
 func pollUpdateMessage(message *waE2E.Message) *waE2E.PollUpdateMessage {
@@ -2240,35 +2383,6 @@ func quotedMessageID(contextInfo *waE2E.ContextInfo, chatID string, currentBotWi
 	participant := strings.TrimSpace(contextInfo.GetParticipant())
 	fromMe := containsString(currentBotWids, participant)
 	return serializeMessageID(fromMe, remoteChatID, contextInfo.GetStanzaID(), participant)
-}
-
-func serializedPollMessageKey(key *waCommon.MessageKey, fallbackChatID string) string {
-	if key == nil {
-		return ""
-	}
-	return serializeMessageID(key.GetFromMe(), firstNonEmpty(key.GetRemoteJID(), fallbackChatID), key.GetID(), key.GetParticipant())
-}
-
-func sameSerializedMessageID(left string, right string) bool {
-	left = strings.TrimSpace(left)
-	right = strings.TrimSpace(right)
-	if left == "" || right == "" {
-		return false
-	}
-	if left == right {
-		return true
-	}
-	leftParsed, leftErr := parseSerializedMessageID(left)
-	rightParsed, rightErr := parseSerializedMessageID(right)
-	if leftErr != nil || rightErr != nil {
-		return false
-	}
-	sameSender := leftParsed.sender.String() == rightParsed.sender.String() ||
-		(leftParsed.chat.Server == types.GroupServer && rightParsed.chat.Server == types.GroupServer)
-	return leftParsed.fromMe == rightParsed.fromMe &&
-		leftParsed.chat.String() == rightParsed.chat.String() &&
-		leftParsed.stanzaID == rightParsed.stanzaID &&
-		sameSender
 }
 
 func serializeMessageID(fromMe bool, chatID string, stanzaID string, participantWid string) string {
