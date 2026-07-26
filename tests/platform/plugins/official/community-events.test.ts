@@ -227,6 +227,9 @@ describe('official.community-events', () => {
       date: '2026-07-26',
       temperatureMax: { value: 29, unit: '°C' },
       temperatureMin: { value: 19.6, unit: '°C' },
+      relativeHumidityMax: { value: 82, unit: '%' },
+      relativeHumidityMin: { value: 47, unit: '%' },
+      relativeHumidityMean: { value: 64, unit: '%' },
       precipitationSum: { value: 0, unit: 'mm' },
       precipitationProbabilityMax: { value: 0, unit: '%' },
       windSpeedMax: { value: 17.9, unit: 'km/h' },
@@ -269,6 +272,7 @@ describe('official.community-events', () => {
     expect(text).toBe([
       'Weather for weather-e2e in Lisbon weather E2E: Sunday, 26-07-26 on 2026-07-26:',
       '*Temperature*: High: 29 °C, Low: 19.6 °C',
+      '*Relative humidity*: Maximum: 82 %, Minimum: 47 %, Mean: 64 %',
       '*Precipitation*: 0 mm, Precipitation chance: 0 %',
       '*Wind*: Speed: 17.9 km/h, Gust: 43.6 km/h, Direction: 350 °'
     ].join('\n'));

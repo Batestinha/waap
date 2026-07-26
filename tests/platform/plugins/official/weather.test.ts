@@ -92,6 +92,56 @@ describe('official.weather', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('fetches daily relative humidity aggregates from Open-Meteo', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const daily = new URL(url).searchParams.get('daily');
+      expect(daily).toContain('relative_humidity_2m_max');
+      expect(daily).toContain('relative_humidity_2m_min');
+      expect(daily).toContain('relative_humidity_2m_mean');
+      return jsonResponse({
+        daily: {
+          time: ['2026-07-26'],
+          relative_humidity_2m_max: [82],
+          relative_humidity_2m_min: [47],
+          relative_humidity_2m_mean: [64]
+        },
+        daily_units: {
+          time: 'iso8601',
+          relative_humidity_2m_max: '%',
+          relative_humidity_2m_min: '%',
+          relative_humidity_2m_mean: '%'
+        }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const forecastMethod = serviceMethod(WEATHER_FORECAST_METHOD, {
+      cacheTtlSeconds: 0,
+      metrics: {
+        temperature: false,
+        apparentTemperature: false,
+        relativeHumidity: true,
+        wind: false,
+        precipitation: false,
+        weatherCode: false,
+        tide: false,
+        wave: false,
+        oceanCurrent: false,
+        seaSurfaceTemperature: false
+      }
+    });
+
+    const report = await forecastMethod.handler(
+      forecastMethod.inputSchema.parse({ days: 1 }),
+      serviceContext()
+    ) as WeatherForecastOutput;
+
+    expect(report.days[0]).toMatchObject({
+      relativeHumidityMax: { value: 82, unit: '%' },
+      relativeHumidityMin: { value: 47, unit: '%' },
+      relativeHumidityMean: { value: 64, unit: '%' }
+    });
+  });
+
   it('renders weather commands through the service caller', async () => {
     const callMock = vi.fn(async (input: PluginServiceCallInput) => {
       if (input.method === WEATHER_CURRENT_METHOD) {
@@ -250,6 +300,9 @@ function forecastOutput(): WeatherForecastOutput {
       date: '2026-07-18',
       temperatureMax: { value: 28, unit: '°C' },
       temperatureMin: { value: 18, unit: '°C' },
+      relativeHumidityMax: { value: 82, unit: '%' },
+      relativeHumidityMin: { value: 47, unit: '%' },
+      relativeHumidityMean: { value: 64, unit: '%' },
       precipitationSum: { value: 0, unit: 'mm' }
     }]
   };
