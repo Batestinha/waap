@@ -17,7 +17,7 @@ export function assistantCoverageIssues(input: AssistantCoverageInput): string[]
   const controlsByPlugin = controlsByPluginId(input.controls ?? []);
 
   for (const manifest of input.manifests) {
-    if (input.requirePluginMetadata && !manifest.assistant?.summary?.trim()) {
+    if (input.requirePluginMetadata && !serviceOnlyManifest(manifest) && !manifest.assistant?.summary?.trim()) {
       issues.push(`${manifest.pluginId} is missing assistant.summary metadata.`);
     }
     for (const workflow of manifest.assistant?.workflows ?? []) {
@@ -75,6 +75,12 @@ function hasConfigDefaults(manifest: PluginManifest): boolean {
     return false;
   }
   return Object.keys(parsed.data as Record<string, unknown>).length > 0;
+}
+
+function serviceOnlyManifest(manifest: PluginManifest): boolean {
+  return manifest.commands.length === 0
+    && (manifest.eventSubscriptions ?? []).length === 0
+    && (manifest.services ?? []).length > 0;
 }
 
 function formatRegisteredCommand(command: RegisteredCommand): string {

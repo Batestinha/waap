@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assistantCoverageIssues } from '../../../../src/platform/nlAssistant';
 import type { PluginServiceCallContext } from '../../../../src/platform/pluginRuntime/pluginServices';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { geocoderPlugin } from '../../../../src/plugins/official/geocoder';
@@ -24,6 +25,11 @@ describe('official.geocoder', () => {
     expect(geocoderPlugin.registerCommands).toBeUndefined();
     expect(geocoderPlugin.registerHooks).toBeUndefined();
     expect(geocoderPlugin.registerAssistantTools).toBeUndefined();
+    expect(assistantCoverageIssues({
+      commands: [],
+      manifests: [geocoderPlugin.manifest],
+      requirePluginMetadata: true
+    })).toEqual([]);
 
     expect(() => geocodeInputSchema.parse({
       query: 'Lisbon',
