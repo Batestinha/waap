@@ -3,6 +3,7 @@ import Redis from 'ioredis';
 export interface PluginEphemeralStore {
   get<T = unknown>(key: string): Promise<T | undefined>;
   set(key: string, value: unknown, ttlSeconds?: number | undefined): Promise<void>;
+  setIfAbsent(key: string, value: unknown, ttlMilliseconds: number): Promise<boolean>;
   delete(key: string): Promise<number>;
   increment(key: string, ttlSeconds?: number | undefined): Promise<number>;
 }
@@ -30,6 +31,19 @@ export class MemoryPluginEphemeralStore implements PluginEphemeralStore {
       value,
       ...(ttlSeconds !== undefined ? { expiresAt: Date.now() + ttlSeconds * 1000 } : {})
     });
+  }
+
+  async setIfAbsent(key: string, value: unknown, ttlMilliseconds: number): Promise<boolean> {
+    const namespaced = this.key(key);
+    const current = this.values.get(namespaced);
+    if (current && (current.expiresAt === undefined || current.expiresAt > Date.now())) {
+      return false;
+    }
+    this.values.set(namespaced, {
+      value,
+      expiresAt: Date.now() + Math.max(1, ttlMilliseconds)
+    });
+    return true;
   }
 
   async delete(key: string): Promise<number> {
@@ -69,6 +83,17 @@ export class RedisPluginEphemeralStore implements PluginEphemeralStore {
       return;
     }
     await this.redis.set(this.key(key), serialized);
+  }
+
+  async setIfAbsent(key: string, value: unknown, ttlMilliseconds: number): Promise<boolean> {
+    const result = await this.redis.set(
+      this.key(key),
+      JSON.stringify(value),
+      'PX',
+      Math.max(1, ttlMilliseconds),
+      'NX'
+    );
+    return result === 'OK';
   }
 
   async delete(key: string): Promise<number> {
