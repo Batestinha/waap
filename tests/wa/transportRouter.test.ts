@@ -7,6 +7,7 @@ import {
   MockTransportAdapter,
   type ChatMessageFetchOptions,
   type NormalizedMessage,
+  type PollVoteReadback,
   type PollVoteUpdate,
   type SendTextOptions,
   type TransportProviderRuntimeId,
@@ -46,10 +47,14 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker', 'deleteChat:chat@g.us']);
   });
 
-  it('reads poll vote snapshots from WhatsApp Web when the primary provider has no cached votes', async () => {
-    const primary = new RecordingTransport('primary@mock', { pollVotes: [] });
+  it('falls through incomplete whatsmeow and Baileys readback before accepting complete Web coverage', async () => {
+    const primary = new RecordingTransport('primary@mock', {
+      pollVotes: [],
+      pollCoverage: 'incomplete'
+    });
     const baileysFeatures = new RecordingTransport('baileys@mock', {
-      pollVotes: [pollVote('poll-1', 'ignored@c.us', '1) Going', 1)]
+      pollVotes: [pollVote('poll-1', 'ignored@c.us', '1) Going', 1)],
+      pollCoverage: 'incomplete'
     });
     const webFeatures = new RecordingTransport('web@mock', {
       pollVotes: [pollVote('poll-1', 'voter@c.us', '1) Going', 1)]
@@ -78,11 +83,14 @@ describe('createTransportRouter', () => {
 
     await transport.start({});
 
-    await expect(transport.getPollVotes('poll-1')).resolves.toEqual([
-      pollVote('poll-1', 'voter@c.us', '1) Going', 1)
-    ]);
+    await expect(transport.getPollVotes('poll-1')).resolves.toEqual({
+      pollWaMsgId: 'poll-1',
+      coverage: 'complete',
+      source: 'web@mock',
+      votes: [pollVote('poll-1', 'voter@c.us', '1) Going', 1)]
+    });
     expect(primary.calls).toEqual(['start', 'getPollVotes:poll-1']);
-    expect(baileysFeatures.calls).toEqual([]);
+    expect(baileysFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
     expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
   });
 
@@ -157,7 +165,10 @@ describe('createTransportRouter', () => {
     const stalePrimaryVote = pollVote('poll-1', 'voter@c.us', undefined, undefined);
     const currentWebVote = pollVote('poll-1', 'voter@c.us', '1) Going', 1);
     const otherWebVote = pollVote('poll-1', 'other@c.us', '2) Maybe', 2);
-    const primary = new RecordingTransport('primary@mock', { pollVotes: [stalePrimaryVote] });
+    const primary = new RecordingTransport('primary@mock', {
+      pollVotes: [stalePrimaryVote],
+      pollCoverage: 'incomplete'
+    });
     const webFeatures = new RecordingTransport('web@mock', {
       pollVotes: [currentWebVote, otherWebVote]
     });
@@ -179,10 +190,12 @@ describe('createTransportRouter', () => {
 
     await transport.start({});
 
-    await expect(transport.getPollVotes('poll-1')).resolves.toEqual([
-      currentWebVote,
-      otherWebVote
-    ]);
+    await expect(transport.getPollVotes('poll-1')).resolves.toEqual({
+      pollWaMsgId: 'poll-1',
+      coverage: 'complete',
+      source: 'web@mock',
+      votes: [currentWebVote, otherWebVote]
+    });
   });
 
   it('keeps unsupported optional methods absent', () => {
@@ -1190,6 +1203,7 @@ interface RecordingTransportOptions {
   noopLinkCommunityGroup?: boolean | undefined;
   hangLinkCommunityGroup?: boolean | undefined;
   pollVotes?: PollVoteUpdate[] | undefined;
+  pollCoverage?: PollVoteReadback['coverage'] | undefined;
   statusProviderId?: TransportProviderRuntimeId | undefined;
   transportReady?: boolean | undefined;
   transportConnected?: boolean | undefined;
@@ -1200,8 +1214,11 @@ interface RecordingTransportOptions {
 class RecordingTransport extends MockTransportAdapter {
   readonly calls: string[] = [];
 
-  constructor(botWid: string, private readonly options: RecordingTransportOptions = {}) {
-    super(botWid);
+  constructor(
+    private readonly recordingBotWid: string,
+    private readonly options: RecordingTransportOptions = {}
+  ) {
+    super(recordingBotWid);
   }
 
   override async start(...args: Parameters<MockTransportAdapter['start']>): ReturnType<MockTransportAdapter['start']> {
@@ -1225,9 +1242,18 @@ class RecordingTransport extends MockTransportAdapter {
     return super.sendText(chatId, text, options);
   }
 
-  override async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
+  override async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
     this.calls.push(`getPollVotes:${pollWaMsgId}`);
-    return this.options.pollVotes ?? super.getPollVotes(pollWaMsgId);
+    if (this.options.pollVotes || this.options.pollCoverage) {
+      return {
+        pollWaMsgId,
+        coverage: this.options.pollCoverage ?? 'complete',
+        source: this.recordingBotWid,
+        votes: this.options.pollVotes ?? [],
+        ...(this.options.pollCoverage === 'incomplete' ? { reason: 'test_incomplete' } : {})
+      };
+    }
+    return super.getPollVotes(pollWaMsgId);
   }
 
   override async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {

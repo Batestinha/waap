@@ -536,24 +536,81 @@ describe('WhatsappWebJsAdapter', () => {
         }
       }
     ]);
+    const evaluate = vi.fn();
+    fake.client.pupPage = {
+      evaluate: async <T>(): Promise<T> => {
+        evaluate();
+        return { ok: true, value: { pollFound: false, votes: [] } } as T;
+      }
+    };
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
 
-    await expect(adapter.getPollVotes(storedPollId)).resolves.toEqual([
-      expect.objectContaining({
-        pollWaMsgId: webPollId,
-        pollChatId: 'group@g.us',
-        voterWid: 'voter@lid',
-        selectedOptionNames: ['1) Going'],
-        selectedOptionNumbers: [1]
-      })
-    ]);
+    await expect(adapter.getPollVotes(storedPollId)).resolves.toEqual({
+      pollWaMsgId: storedPollId,
+      coverage: 'complete',
+      source: 'whatsapp-web.js',
+      votes: [
+        expect.objectContaining({
+          pollWaMsgId: webPollId,
+          pollChatId: 'group@g.us',
+          voterWid: 'voter@lid',
+          selectedOptionNames: ['1) Going'],
+          selectedOptionNumbers: [1]
+        })
+      ]
+    });
     expect(fake.client.pollVoteCalls).toEqual([
       storedPollId,
       webPollId,
       'true_group@g.us_3EB0POLL'
     ]);
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  it('uses the private poll probe only after public Web readback is empty', async () => {
+    fake.client = new FakeWhatsappClient();
+    const storedPollId = 'true_group@g.us_3EB0PRIVATE_sender:25@lid';
+    const evaluate = vi.fn();
+    fake.client.pupPage = {
+      evaluate: async <T>(): Promise<T> => {
+        evaluate([...fake.client!.pollVoteCalls]);
+        return {
+          ok: true,
+          value: {
+            pollFound: true,
+            votes: [{
+              pollWaMsgId: storedPollId,
+              pollChatId: 'group@g.us',
+              voterWid: 'voter@lid',
+              selectedOptions: [{ id: '1', name: '2) Maybe', number: 2 }],
+              selectedOptionIds: ['1'],
+              selectedOptionNames: ['2) Maybe'],
+              selectedOptionNumbers: [2]
+            }]
+          }
+        } as T;
+      }
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.getPollVotes(storedPollId)).resolves.toEqual({
+      pollWaMsgId: storedPollId,
+      coverage: 'complete',
+      source: 'whatsapp-web.js-private-probe',
+      votes: [
+        expect.objectContaining({
+          voterWid: 'voter@lid',
+          selectedOptionNames: ['2) Maybe'],
+          selectedOptionNumbers: [2]
+        })
+      ]
+    });
+    expect(fake.client.pollVoteCalls.length).toBeGreaterThan(0);
+    expect(evaluate).toHaveBeenCalledWith([...fake.client.pollVoteCalls]);
   });
 
   it('falls back to peer data history sync when the client wrapper does not start sync', async () => {

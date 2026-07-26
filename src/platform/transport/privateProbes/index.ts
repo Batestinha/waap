@@ -113,6 +113,11 @@ export interface PrivateProbePollVote {
   interactedAt?: string | undefined;
 }
 
+export interface PrivateProbePollVoteReadback {
+  pollFound: boolean;
+  votes: PrivateProbePollVote[];
+}
+
 export interface PrivateProbeKnownChat {
   chatId: string;
   displayName?: string | undefined;
@@ -172,7 +177,7 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     id: 'poll.votes.read',
     risk: 'read-only',
     modules: ['WAWebCollections', 'WAWebMsgKey', 'WAWebPollsVotesSchema'],
-    fallback: 'whatsapp-web.js Client.getPollVotes when direct vote-table readback is unavailable.'
+    fallback: 'whatsapp-web.js Client.getPollVotes is attempted before this feature-gap probe.'
   },
   {
     id: 'message.quote.inspect',
@@ -2049,7 +2054,7 @@ export async function runPrivateProbeInPage(
     return msg ? wwebjs.getMessageModel(msg) : undefined;
   }
 
-  async function readPollVotes(input: unknown): Promise<PrivateProbePollVote[]> {
+  async function readPollVotes(input: unknown): Promise<PrivateProbePollVoteReadback> {
     const record = isRecord(input) ? input : {};
     const pollWaMsgIds = stringArray(record.pollWaMsgIds);
     const singlePollWaMsgId = typeof record.pollWaMsgId === 'string' && record.pollWaMsgId.trim()
@@ -2075,11 +2080,14 @@ export async function runPrivateProbeInPage(
     }
 
     const votesByVoter = new Map<string, PrivateProbePollVote>();
+    let pollFound = false;
     for (const pollWaMsgId of candidatePollWaMsgIds) {
       const message = await findMessageById(collections, pollWaMsgId);
+      pollFound = pollFound || Boolean(message);
       const pollOptions = pollOptionsForMessage(message);
       const pollChatId = pollChatIdForMessageId(pollWaMsgId);
       const rows = await voteSchema.getTable().equals(['parentMsgKey'], msgKeyModule.fromString(pollWaMsgId).toString());
+      pollFound = pollFound || (Array.isArray(rows) && rows.length > 0);
       for (const row of Array.isArray(rows) ? rows : []) {
         const voterWid = normalizeWid(row?.sender);
         if (!voterWid) {
@@ -2106,7 +2114,10 @@ export async function runPrivateProbeInPage(
         });
       }
     }
-    return [...votesByVoter.values()];
+    return {
+      pollFound,
+      votes: [...votesByVoter.values()]
+    };
   }
 
   async function findMessageById(collections: any, messageId: string): Promise<any | undefined> {

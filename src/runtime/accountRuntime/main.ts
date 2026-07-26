@@ -475,7 +475,7 @@ async function main(): Promise<void> {
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
     isKnownContact: (wid) => transport.isKnownContact(wid),
-    pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
+    pollVoteReadbackFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
@@ -1528,7 +1528,7 @@ async function main(): Promise<void> {
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
-      pollVotesFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
+      pollVoteReadbackFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
       protectedWidsForActions: async () => {
         const [ownerWid, subowners] = await Promise.all([
           ownerManager.getOwnerWid(),
@@ -1676,7 +1676,7 @@ async function main(): Promise<void> {
           ...subowners.map((subowner) => subowner.wid)
         ])];
       },
-      pollVotesFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
+      pollVoteReadbackFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
       communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
@@ -2490,11 +2490,10 @@ function createRuntimeAdminActions(input: {
           return input.transport.getPrivateProbeStatuses();
         case 'transport.pollVotes.read': {
           const parsed = runtimeActionSchemas.transportPollVotes.parse(body);
-          const votes = await input.transport.getPollVotes(parsed.pollWaMsgId);
+          const readback = await input.transport.getPollVotes(parsed.pollWaMsgId);
           return {
-            pollWaMsgId: parsed.pollWaMsgId,
-            voteCount: votes.length,
-            votes
+            ...readback,
+            voteCount: readback.votes.length
           };
         }
         case 'chatArchive.replayNow': {

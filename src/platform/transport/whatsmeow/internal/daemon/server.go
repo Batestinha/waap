@@ -46,6 +46,7 @@ var supportedMethods = []string{
 	"unpair",
 	"sendText",
 	"sendPoll",
+	"getPollVotes",
 	"sendMedia",
 	"sendDocument",
 	"deleteMessage",

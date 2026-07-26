@@ -117,7 +117,6 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'sendText',
   'sendPoll',
   'validatePollContent',
-  'getPollVotes',
   'getChatMessages',
   'sendMedia',
   'sendDocument',

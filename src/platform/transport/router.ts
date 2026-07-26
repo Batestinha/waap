@@ -2,6 +2,7 @@ import type {
   CommunityLinkedGroup,
   GroupMetadataSnapshot,
   NormalizedMessage,
+  PollVoteReadback,
   PollVoteUpdate,
   TransportAdapter,
   TransportEventHandlers,
@@ -343,40 +344,49 @@ class TransportRouterCore {
     throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
   }
 
-  private async collectPollVotes(args: readonly unknown[]): Promise<PollVoteUpdate[]> {
+  private async collectPollVotes(args: readonly unknown[]): Promise<PollVoteReadback> {
     const providers = this.pollVoteReadbackProviders();
     const votesByVoter = new Map<string, PollVoteUpdate>();
-    let sawProviderResult = false;
-    let unavailableError: unknown;
+    const requestedPollWaMsgId = String(args[0] ?? '');
+    let lastReadback: PollVoteReadback | undefined;
     for (const provider of providers) {
       const index = this.providers.indexOf(provider);
       try {
-        const votes = await this.invokeProviderMethod<PollVoteUpdate[]>(provider, index, 'getPollVotes', args);
-        if (!Array.isArray(votes)) {
+        const readback = await this.invokeProviderMethod<PollVoteReadback>(provider, index, 'getPollVotes', args);
+        if (!readback || !Array.isArray(readback.votes)) {
+          logger.warn({ providerId: provider.id }, 'WhatsApp transport returned an invalid poll readback');
           continue;
         }
-        sawProviderResult = true;
-        for (const vote of votes) {
+        lastReadback = readback;
+        for (const vote of readback.votes) {
           votesByVoter.set(vote.voterWid, vote);
+        }
+        if (readback.coverage === 'complete') {
+          return readback;
         }
       } catch (error) {
         if (isTransportProviderUnavailableError(error)) {
-          unavailableError = error;
           continue;
-        }
-        if (!sawProviderResult) {
-          throw error;
         }
         logger.warn({ error, providerId: provider.id }, 'Unable to read poll votes from WhatsApp transport provider');
       }
     }
-    if (votesByVoter.size > 0 || sawProviderResult) {
-      return [...votesByVoter.values()];
+    if (lastReadback) {
+      return {
+        pollWaMsgId: lastReadback.pollWaMsgId || requestedPollWaMsgId,
+        coverage: 'incomplete',
+        source: lastReadback.source,
+        votes: [...votesByVoter.values()],
+        reason: lastReadback.reason ?? 'no_provider_established_complete_readback'
+      };
     }
-    if (unavailableError) {
-      throw unavailableError;
-    }
-    throw new TransportCapabilityError('getPollVotes', this.providers.map((entry) => entry.id));
+    return {
+      pollWaMsgId: requestedPollWaMsgId,
+      coverage: 'incomplete',
+      source: 'transport-router',
+      votes: [],
+      reason: 'all_poll_readback_providers_unavailable'
+    };
   }
 
   private async getChatMessagesWithPrivateReadback(args: readonly unknown[]): Promise<NormalizedMessage[]> {
@@ -601,16 +611,7 @@ class TransportRouterCore {
   }
 
   private pollVoteReadbackProviders(): TransportProviderBinding[] {
-    const providers = this.providersFor('getPollVotes');
-    if (this.mode !== 'hybrid') {
-      return providers;
-    }
-    return providers.filter((provider) => {
-      const index = this.providers.indexOf(provider);
-      return this.providerRole(provider, index) === 'primary' ||
-        (provider.kind ?? transportProviderKind(provider.id)) === 'web' ||
-        this.startedProviders.includes(provider);
-    });
+    return this.providersFor('getPollVotes');
   }
 
   private providersFor(methodName: TransportMethodName): TransportProviderBinding[] {

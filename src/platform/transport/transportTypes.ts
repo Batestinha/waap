@@ -416,6 +416,16 @@ export interface PollVoteUpdate {
   interactedAt?: Date | undefined;
 }
 
+export type PollVoteReadbackCoverage = 'complete' | 'incomplete';
+
+export interface PollVoteReadback {
+  pollWaMsgId: string;
+  coverage: PollVoteReadbackCoverage;
+  source: string;
+  votes: PollVoteUpdate[];
+  reason?: string | undefined;
+}
+
 export interface NormalizedMessageLink {
   raw: string;
   url: string;
@@ -528,7 +538,7 @@ export interface TransportAdapter {
   ): Promise<OutboundSendResult>;
   validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
   getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
-  getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
+  getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback>;
   syncChatHistory?(chatId: string): Promise<boolean>;
   prepareChatHistoryForArchive(chatId: string, options?: ChatHistoryPreparationOptions): Promise<ChatHistoryPreparationResult>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;
@@ -701,8 +711,13 @@ export class MockTransportAdapter implements TransportAdapter {
     };
   }
 
-  async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
-    return this.pollVotes.get(pollWaMsgId) ?? [];
+  async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
+    return {
+      pollWaMsgId,
+      coverage: 'complete',
+      source: 'mock',
+      votes: this.pollVotes.get(pollWaMsgId) ?? []
+    };
   }
 
   async syncChatHistory(): Promise<boolean> {

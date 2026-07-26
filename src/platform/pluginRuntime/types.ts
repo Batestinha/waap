@@ -15,6 +15,7 @@ import type {
   GroupCapabilities,
   GroupParticipant,
   NormalizedMessage,
+  PollVoteReadback,
   PollVoteUpdate,
   TransportAdapter
 } from '../transport/transportTypes';
@@ -79,7 +80,7 @@ export interface PluginCommandContext {
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
   protectedWidsForActions?(): Promise<string[]>;
-  pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
+  pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
@@ -190,7 +191,7 @@ export interface PluginServiceRegistrationContext {
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
   protectedWidsForActions?(): Promise<string[]>;
-  pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
+  pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;

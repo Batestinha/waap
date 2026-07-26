@@ -15,6 +15,7 @@ import { UserLabelService } from '../../platform/identity/userLabel';
 import { resolveActorAliases } from '../../platform/identity/messageActor';
 import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
 import type { TranslateFn } from '../../platform/i18n/types';
+import { requireCompletePollVotes } from '../../platform/transport/pollVoteReadback';
 
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
 const CONTINUATION_POLL_TITLE = '⬇️';
@@ -366,7 +367,7 @@ export class FlowPromptManager {
     });
     const results: FlowPromptObservationResult[] = [];
     for (const message of messages) {
-      const votes = await transport.getPollVotes(message.pollWaMsgId);
+      const votes = requireCompletePollVotes(await transport.getPollVotes(message.pollWaMsgId));
       for (const vote of votes) {
         results.push(await this.observeVote(vote, transport, 'reconcile'));
       }

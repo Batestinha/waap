@@ -39,7 +39,12 @@ describe('Feature transport capabilities', () => {
       createWebFeatureTransportProvider(webFeatures)
     ], { mode: 'hybrid' });
 
-    await expect(transport.getPollVotes('poll-1')).resolves.toEqual([webVote]);
+    await expect(transport.getPollVotes('poll-1')).resolves.toEqual({
+      pollWaMsgId: 'poll-1',
+      coverage: 'complete',
+      source: 'mock',
+      votes: [webVote]
+    });
     await expect(transport.setGroupPicture('group@g.us', {
       filename: 'icon.png',
       mimeType: 'image/png',

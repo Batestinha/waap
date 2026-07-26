@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { FlowPromptStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditLog';
 import { FlowPromptManager } from '../src/adminBot/flows/flowPromptManager';
-import { MockTransportAdapter, type PollVoteUpdate } from '../src/platform/transport/transportTypes';
+import {
+  MockTransportAdapter,
+  type PollVoteReadback,
+  type PollVoteUpdate
+} from '../src/platform/transport/transportTypes';
 
 const TEST_POLL_TITLE_CHARACTER_LIMIT = 16;
 const TEST_POLL_OPTION_CHARACTER_LIMIT = 12;
@@ -588,6 +592,34 @@ describe('FlowPromptManager', () => {
         }
       }
     ]);
+  });
+
+  it('does not lock a private flow when poll readback coverage is incomplete', async () => {
+    const fixture = createFlowPromptFixture();
+    class IncompleteReadbackTransport extends MockTransportAdapter {
+      override async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
+        return {
+          pollWaMsgId,
+          coverage: 'incomplete',
+          source: 'whatsmeow',
+          votes: [],
+          reason: 'poll_not_registered'
+        };
+      }
+    }
+    const transport = new IncompleteReadbackTransport();
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(3),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    await expect(fixture.manager.reconcile(prompt.flowPromptId, transport))
+      .rejects.toThrow('Poll vote readback');
+    expect(fixture.flowPrompts[0]?.status).toBe(FlowPromptStatus.OPEN);
   });
 });
 

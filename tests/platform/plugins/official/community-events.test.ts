@@ -37,6 +37,7 @@ import {
   listCalendarEvents,
   listVotes,
   newEventId,
+  upsertVote,
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 import {
@@ -1197,6 +1198,40 @@ describe('official.community-events', () => {
           }]
         });
         const getGroupInviteCode = vi.fn().mockResolvedValue('planned-invite-code');
+        const completePollReadback = {
+          pollWaMsgId: 'poll-1',
+          coverage: 'complete' as const,
+          source: 'mock',
+          votes: [
+            {
+              pollWaMsgId: 'poll-1',
+              pollChatId: 'announce@g.us',
+              voterWid: 'bob@c.us',
+              selectedOptions: [],
+              selectedOptionIds: [],
+              selectedOptionNames: ["I'm going ✅"],
+              selectedOptionNumbers: [1]
+            },
+            {
+              pollWaMsgId: 'poll-1',
+              pollChatId: 'announce@g.us',
+              voterWid: 'carol@c.us',
+              selectedOptions: [],
+              selectedOptionIds: [],
+              selectedOptionNames: ["I can't go"],
+              selectedOptionNumbers: [3]
+            }
+          ]
+        };
+        const pollVoteReadbackFor = vi.fn()
+          .mockResolvedValueOnce({
+            pollWaMsgId: 'poll-1',
+            coverage: 'incomplete',
+            source: 'whatsmeow',
+            votes: [],
+            reason: 'poll_not_registered'
+          })
+          .mockResolvedValue(completePollReadback);
         const context: PluginRuntimeContext = {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
@@ -1219,26 +1254,7 @@ describe('official.community-events', () => {
             enabledFor: vi.fn().mockResolvedValue(true),
             configFor: vi.fn().mockResolvedValue({})
           },
-          pollVotesFor: vi.fn().mockResolvedValue([
-            {
-              pollWaMsgId: 'poll-1',
-              pollChatId: 'announce@g.us',
-              voterWid: 'bob@c.us',
-              selectedOptions: [],
-              selectedOptionIds: [],
-              selectedOptionNames: ["I'm going ✅"],
-              selectedOptionNumbers: [1]
-            },
-            {
-              pollWaMsgId: 'poll-1',
-              pollChatId: 'announce@g.us',
-              voterWid: 'carol@c.us',
-              selectedOptions: [],
-              selectedOptionIds: [],
-              selectedOptionNames: ["I can't go"],
-              selectedOptionNumbers: [3]
-            }
-          ]),
+          pollVoteReadbackFor,
           communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
           getGroupInviteCode,
           ensureChatArchivePolicyForScope,
@@ -1246,7 +1262,8 @@ describe('official.community-events', () => {
           dismantleManagedGroup
         };
         const hooks = createEventsHooks(context, { recoverJobs: false });
-        const closeActions = await hooks.onPluginJob?.({
+        upsertVote(db, eventId, pollVote('poll-1', 'stale@c.us', "I'm going ✅", 1, 'going'));
+        const closeJob = {
           pluginId: EVENTS_PLUGIN_ID,
           scopeId: 'scope-1',
           groupId: 'group-1',
@@ -1255,9 +1272,30 @@ describe('official.community-events', () => {
           jobName: EVENTS_JOBS.close,
           payload: { eventId },
           runAt: new Date('2026-07-11T00:30:00.000Z')
-        });
+        } as const;
+        const incompleteActions = await hooks.onPluginJob?.(closeJob);
 
-        expect(context.pollVotesFor).toHaveBeenCalledWith('poll-1');
+        expect(incompleteActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.close.readback_incomplete'
+        }));
+        expect(incompleteActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId }
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'poll_open'
+        });
+        expect(listVotes(db, eventId)).toEqual([
+          expect.objectContaining({ voterWid: 'stale@c.us' })
+        ]);
+
+        const closeActions = await hooks.onPluginJob?.(closeJob);
+
+        expect(pollVoteReadbackFor).toHaveBeenCalledTimes(2);
+        expect(pollVoteReadbackFor).toHaveBeenCalledWith('poll-1');
         expect(listVotes(db, eventId)).toEqual([
           expect.objectContaining({
             voterWid: 'bob@c.us',
@@ -2075,9 +2113,12 @@ describe('official.community-events', () => {
       });
       try {
         const db = eventsDatabase(registry);
-        const pollVotesFor = vi.fn().mockResolvedValue([
-          pollVote('poll-adopt', 'bob@c.us', "I'm going ✅", 1, 'going')
-        ]);
+        const pollVoteReadbackFor = vi.fn().mockResolvedValue({
+          pollWaMsgId: 'poll-adopt',
+          coverage: 'complete',
+          source: 'mock',
+          votes: [pollVote('poll-adopt', 'bob@c.us', "I'm going ✅", 1, 'going')]
+        });
         const botCapabilitiesFor = vi.fn().mockResolvedValue(groupCapabilities());
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
         const result = await adoptEventLifecycle({
@@ -2092,7 +2133,7 @@ describe('official.community-events', () => {
                 announcementGroupWid: 'announce@g.us'
               }]
             },
-            pollVotesFor,
+            pollVoteReadbackFor,
             botCapabilitiesFor,
             enqueuePluginJob
           }),
@@ -2136,7 +2177,7 @@ describe('official.community-events', () => {
             selectedOptionNames: ["I'm going ✅"]
           })
         ]);
-        expect(pollVotesFor).toHaveBeenCalledWith('poll-adopt');
+        expect(pollVoteReadbackFor).toHaveBeenCalledWith('poll-adopt');
         expect(botCapabilitiesFor).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.close,
@@ -2173,9 +2214,12 @@ describe('official.community-events', () => {
       try {
         const db = eventsDatabase(registry);
         const baseConfig = parseEventsConfig({});
-        const pollVotesFor = vi.fn().mockResolvedValue([
-          pollVote('poll-adopt', 'bob@c.us', "I'm going ✅", 1, 'going')
-        ]);
+        const pollVoteReadbackFor = vi.fn().mockResolvedValue({
+          pollWaMsgId: 'poll-adopt',
+          coverage: 'complete',
+          source: 'mock',
+          votes: [pollVote('poll-adopt', 'bob@c.us', "I'm going ✅", 1, 'going')]
+        });
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
 
         await expect(adoptEventLifecycle({
@@ -2193,7 +2237,7 @@ describe('official.community-events', () => {
                 announcementGroupWid: 'announce@g.us'
               }]
             },
-            pollVotesFor,
+            pollVoteReadbackFor,
             enqueuePluginJob
           }),
           adoption: {
@@ -2212,7 +2256,7 @@ describe('official.community-events', () => {
         })).rejects.toThrow('Calendar directory cannot contain relative path segments.');
 
         expect(getEventByPoll(db, 'poll-adopt')).toBeUndefined();
-        expect(pollVotesFor).toHaveBeenCalledWith('poll-adopt');
+        expect(pollVoteReadbackFor).toHaveBeenCalledWith('poll-adopt');
         expect(enqueuePluginJob).not.toHaveBeenCalled();
       } finally {
         registry.closeAll();
@@ -2240,14 +2284,19 @@ describe('official.community-events', () => {
       });
       try {
         const db = eventsDatabase(registry);
-        const pollVotesFor = vi.fn().mockResolvedValue([]);
+        const pollVoteReadbackFor = vi.fn().mockResolvedValue({
+          pollWaMsgId: 'unused',
+          coverage: 'complete',
+          source: 'mock',
+          votes: []
+        });
         const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
         const result = await adoptEventLifecycle({
           context: adoptionContext({
             rootDir,
             registry,
-            pollVotesFor,
+            pollVoteReadbackFor,
             registerManagedGroup,
             enqueuePluginJob,
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
@@ -2288,7 +2337,7 @@ describe('official.community-events', () => {
           chatId: 'event-group@g.us',
           displayName: expect.stringContaining('Bouldering in Sintra')
         });
-        expect(pollVotesFor).not.toHaveBeenCalled();
+        expect(pollVoteReadbackFor).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.cleanup,
           scopeId: 'scope-1',
@@ -2663,7 +2712,12 @@ describe('official.community-events', () => {
           cancelledByLabel: 'Alice'
         });
 
-        const pollVotesFor = vi.fn().mockResolvedValue([]);
+        const pollVoteReadbackFor = vi.fn().mockResolvedValue({
+          pollWaMsgId: 'unused',
+          coverage: 'complete',
+          source: 'mock',
+          votes: []
+        });
         const dismantleManagedGroup = vi.fn().mockResolvedValue({
           chatId: 'event-group@g.us',
           removedWids: [],
@@ -2698,7 +2752,7 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true),
-          pollVotesFor,
+          pollVoteReadbackFor,
           dismantleManagedGroup
         }, { recoverJobs: false });
 
@@ -2731,7 +2785,7 @@ describe('official.community-events', () => {
           type: 'audit.record',
           action: 'events.job.skipped'
         }));
-        expect(pollVotesFor).not.toHaveBeenCalled();
+        expect(pollVoteReadbackFor).not.toHaveBeenCalled();
         expect(dismantleManagedGroup).not.toHaveBeenCalled();
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'cancelled',
@@ -2779,7 +2833,7 @@ function adoptionContext(input: {
   registry: ReturnType<typeof createPluginDatabaseRegistry>;
   config?: Record<string, unknown> | undefined;
   botCapabilitiesFor?: PluginCommandContext['botCapabilitiesFor'] | undefined;
-  pollVotesFor?: PluginCommandContext['pollVotesFor'] | undefined;
+  pollVoteReadbackFor?: PluginCommandContext['pollVoteReadbackFor'] | undefined;
   registerManagedGroup?: PluginCommandContext['registerManagedGroup'] | undefined;
   enqueuePluginJob?: NonNullable<PluginCommandContext['enqueuePluginJob']> | undefined;
 }): PluginCommandContext {
@@ -2805,7 +2859,7 @@ function adoptionContext(input: {
     setConfig: vi.fn().mockResolvedValue(undefined),
     enqueuePluginJob: input.enqueuePluginJob ?? vi.fn().mockResolvedValue(undefined),
     ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
-    ...(input.pollVotesFor ? { pollVotesFor: input.pollVotesFor } : {}),
+    ...(input.pollVoteReadbackFor ? { pollVoteReadbackFor: input.pollVoteReadbackFor } : {}),
     ...(input.registerManagedGroup ? { registerManagedGroup: input.registerManagedGroup } : {})
   };
 }

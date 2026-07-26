@@ -118,8 +118,9 @@ describe('WhatsApp private probes', () => {
       });
       await expect(executePrivateProbe(fakePage(), 'poll.votes.read', {
         pollWaMsgIds: [storedPollId, webPollId]
-      })).resolves.toEqual([
-        {
+      })).resolves.toEqual({
+        pollFound: true,
+        votes: [{
           pollWaMsgId: webPollId,
           pollChatId: 'group@g.us',
           voterWid: 'voter@lid',
@@ -128,8 +129,8 @@ describe('WhatsApp private probes', () => {
           selectedOptionNames: ['2) Need a ride'],
           selectedOptionNumbers: [2],
           interactedAt: '2026-07-16T20:19:26.156Z'
-        }
-      ]);
+        }]
+      });
     });
   });
 

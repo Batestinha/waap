@@ -35,6 +35,7 @@ import type {
   OutboundSendAttempt,
   OutboundSendResult,
   PollContentValidation,
+  PollVoteReadback,
   PollVoteUpdate,
   PrivateDeliveryFallback,
   QuotedMessageChainOptions,
@@ -54,7 +55,6 @@ import {
   quotedMessageIdFromQuotePolicy,
   quotePolicyFromQuotedMessageId
 } from './transportTypes';
-import { equivalentWhatsAppMessageIds, whatsAppMessageIdAliases } from './messageIds';
 import { isTransportProviderUnavailableError, TransportProviderUnavailableError } from './transportErrors';
 import { splitTransportText } from './textChunking';
 
@@ -120,6 +120,10 @@ interface RpcPollVoteUpdate extends Omit<PollVoteUpdate, 'interactedAt'> {
   interactedAt?: string | undefined;
 }
 
+interface RpcPollVoteReadback extends Omit<PollVoteReadback, 'votes'> {
+  votes: RpcPollVoteUpdate[];
+}
+
 interface RpcParticipantChangeEvent extends Omit<NormalizedParticipantChangeEvent, 'timestamp'> {
   timestamp: string;
 }
@@ -177,7 +181,6 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private emittedPairingCode: string | undefined;
   private ready = false;
   private readinessKnown = false;
-  private readonly pollVotes = new Map<string, PollVoteUpdate[]>();
 
   constructor(
     private readonly config: AppConfig,
@@ -349,8 +352,15 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('getPrivateProbeStatuses');
   }
 
-  async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
-    return this.pollVotesForMessageId(pollWaMsgId);
+  async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
+    const readback = await this.request<RpcPollVoteReadback>(
+      'GET',
+      `/v1/polls/${encodeURIComponent(pollWaMsgId)}/votes`
+    );
+    return {
+      ...readback,
+      votes: Array.isArray(readback.votes) ? readback.votes.map(normalizeRpcPollVote) : []
+    };
   }
 
   async syncChatHistory(chatId: string): Promise<boolean> {
@@ -983,7 +993,6 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
     if (event.type === 'poll_vote' && event.pollVote) {
       const vote = normalizeRpcPollVote(event.pollVote);
-      this.rememberPollVote(vote);
       await this.handlers.onPollVote?.(vote);
       return;
     }
@@ -1009,28 +1018,6 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     } else {
       await this.handlers.onReady?.(botWid);
     }
-  }
-
-  private rememberPollVote(vote: PollVoteUpdate): void {
-    const existing = this.pollVotes.get(vote.pollWaMsgId) ?? [];
-    this.pollVotes.set(vote.pollWaMsgId, [
-      ...existing.filter((row) => row.voterWid !== vote.voterWid),
-      vote
-    ]);
-  }
-
-  private pollVotesForMessageId(pollWaMsgId: string): PollVoteUpdate[] {
-    const aliases = new Set(whatsAppMessageIdAliases(pollWaMsgId));
-    const votesByVoter = new Map<string, PollVoteUpdate>();
-    for (const [candidatePollWaMsgId, votes] of this.pollVotes.entries()) {
-      if (!aliases.has(candidatePollWaMsgId) && !equivalentWhatsAppMessageIds(candidatePollWaMsgId, pollWaMsgId)) {
-        continue;
-      }
-      for (const vote of votes) {
-        votesByVoter.set(vote.voterWid, vote);
-      }
-    }
-    return [...votesByVoter.values()];
   }
 
   private async emitPairingCode(code: string): Promise<void> {

@@ -104,8 +104,7 @@ func (s *sqlPollRegistry) RegisterCreation(ctx context.Context, creation pollCre
 		INSERT INTO wabp_poll_creations (
 			account_id, canonical_message_id, stanza_id, chat_id, creator_wid, options_json, created_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7)
-		ON CONFLICT (account_id, canonical_message_id) DO UPDATE SET
-			stanza_id = EXCLUDED.stanza_id,
+		ON CONFLICT (account_id, stanza_id) DO UPDATE SET
 			chat_id = EXCLUDED.chat_id,
 			creator_wid = EXCLUDED.creator_wid,
 			options_json = EXCLUDED.options_json

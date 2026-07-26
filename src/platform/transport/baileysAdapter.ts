@@ -43,6 +43,7 @@ import type {
   NormalizedParticipantChangeEvent,
   OutboundSendResult,
   PollContentValidation,
+  PollVoteReadback,
   PollVoteSelection,
   PollVoteUpdate,
   ScheduledEventInput,
@@ -106,7 +107,6 @@ export class BaileysAdapter implements TransportAdapter {
   private readonly groups = new Map<string, GroupMetadata>();
   private readonly messages = new Map<string, WAMessage>();
   private readonly chatMessages = new Map<string, WAMessage[]>();
-  private readonly pollVotes = new Map<string, PollVoteUpdate[]>();
 
   constructor(
     private readonly config: AppConfig,
@@ -281,8 +281,14 @@ export class BaileysAdapter implements TransportAdapter {
     };
   }
 
-  async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
-    return this.pollVotes.get(pollWaMsgId) ?? [];
+  async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
+    return {
+      pollWaMsgId,
+      coverage: 'incomplete',
+      source: 'baileys',
+      votes: [],
+      reason: 'public_poll_readback_unsupported'
+    };
   }
 
   async prepareChatHistoryForArchive(chatId: string, _options?: ChatHistoryPreparationOptions): Promise<ChatHistoryPreparationResult> {
@@ -887,7 +893,6 @@ export class BaileysAdapter implements TransportAdapter {
       const pollUpdates = update.update.pollUpdates ?? existing?.pollUpdates;
       if (pollUpdates?.length && existing) {
         for (const vote of votesFromPollUpdates(existing, pollUpdates, this.currentWid)) {
-          this.upsertPollVote(vote);
           await this.handlers.onPollVote?.(vote);
         }
       }
@@ -957,14 +962,6 @@ export class BaileysAdapter implements TransportAdapter {
   private async requestParticipantsUpdate(chatId: string, participantWids: string[], action: 'approve' | 'reject'): Promise<void> {
     const socket = await this.requireReadySocket();
     await socket.groupRequestParticipantsUpdate(toBaileysJid(chatId), participantWids.map(toBaileysJid), action);
-  }
-
-  private upsertPollVote(vote: PollVoteUpdate): void {
-    const existing = this.pollVotes.get(vote.pollWaMsgId) ?? [];
-    this.pollVotes.set(vote.pollWaMsgId, [
-      ...existing.filter((row) => row.voterWid !== vote.voterWid),
-      vote
-    ]);
   }
 
   private unsupported(method: string): Promise<never> {

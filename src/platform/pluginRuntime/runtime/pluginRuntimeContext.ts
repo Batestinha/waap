@@ -20,7 +20,7 @@ import type {
   GroupCapabilities,
   GroupParticipant,
   NormalizedMessage,
-  PollVoteUpdate,
+  PollVoteReadback,
   QuotePolicy
 } from '../../transport/transportTypes';
 import type { PluginManifest } from '../manifest';
@@ -123,7 +123,7 @@ export interface PluginRuntimeContext {
   getCurrentBotWid?(): Promise<string | undefined>;
   resolvePrivateRecipient?(wid: string): Promise<PrivateRecipientResolution>;
   protectedWidsForActions?(): Promise<string[]>;
-  pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
+  pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;

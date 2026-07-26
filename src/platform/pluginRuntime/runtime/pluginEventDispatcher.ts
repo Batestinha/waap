@@ -10,6 +10,7 @@ import type {
   CreatedGroup,
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
+  PollVoteReadback,
   PollVoteUpdate,
   GroupCapabilities
 } from '../../transport/transportTypes';
@@ -103,7 +104,7 @@ export interface PluginEventDispatcherDeps {
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   getGroupParticipants?: NonNullable<PluginRuntimeContext['getGroupParticipants']> | undefined;
   isKnownContact?: NonNullable<PluginRuntimeContext['isKnownContact']> | undefined;
-  pollVotesFor?: ((pollWaMsgId: string) => Promise<PollVoteUpdate[]>) | undefined;
+  pollVoteReadbackFor?: ((pollWaMsgId: string) => Promise<PollVoteReadback>) | undefined;
   resolvePrivateRecipient?: ((wid: string) => Promise<PrivateRecipientResolution>) | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
@@ -544,7 +545,7 @@ export class PluginEventDispatcher {
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
       ...(this.deps.getGroupParticipants ? { getGroupParticipants: this.deps.getGroupParticipants } : {}),
       ...(this.deps.isKnownContact ? { isKnownContact: this.deps.isKnownContact } : {}),
-      ...(this.deps.pollVotesFor ? { pollVotesFor: this.deps.pollVotesFor } : {}),
+      ...(this.deps.pollVoteReadbackFor ? { pollVoteReadbackFor: this.deps.pollVoteReadbackFor } : {}),
       ...(this.deps.resolvePrivateRecipient ? { resolvePrivateRecipient: this.deps.resolvePrivateRecipient } : {}),
       ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
       ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),

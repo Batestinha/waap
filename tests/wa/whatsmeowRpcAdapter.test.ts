@@ -624,33 +624,41 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it('reads poll votes by equivalent group poll message ids', async () => {
-    const fetchImpl = vi.fn<typeof fetch>();
-    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
-
-    await (adapter as unknown as {
-      handleEvent(event: unknown): Promise<void>;
-    }).handleEvent({
-      type: 'poll_vote',
-      at: '2026-07-15T12:00:00.000Z',
-      pollVote: {
-        pollWaMsgId: 'true_group@g.us_poll',
+  it('reads durable poll vote snapshots from the daemon', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+      coverage: 'complete',
+      source: 'whatsmeow',
+      votes: [{
+        pollWaMsgId: 'true_group@g.us_poll_bot@lid',
         pollChatId: 'group@g.us',
         voterWid: 'member@lid',
         selectedOptions: [{ id: 'abc123', name: '1) Alpha', number: 1 }],
         selectedOptionIds: ['abc123'],
         selectedOptionNames: ['1) Alpha'],
-        selectedOptionNumbers: [1]
-      }
-    });
+        selectedOptionNumbers: [1],
+        interactedAt: '2026-07-15T12:00:00.000Z'
+      }]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.getPollVotes('true_group@g.us_poll_bot@lid')).resolves.toEqual([
-      expect.objectContaining({
-        pollWaMsgId: 'true_group@g.us_poll',
-        voterWid: 'member@lid',
-        selectedOptionNames: ['1) Alpha']
-      })
-    ]);
+    await expect(adapter.getPollVotes('true_group@g.us_poll_bot@lid')).resolves.toEqual({
+      pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+      coverage: 'complete',
+      source: 'whatsmeow',
+      votes: [
+        expect.objectContaining({
+          pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+          voterWid: 'member@lid',
+          selectedOptionNames: ['1) Alpha'],
+          interactedAt: new Date('2026-07-15T12:00:00.000Z')
+        })
+      ]
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/polls/true_group%40g.us_poll_bot%40lid/votes',
+      expect.objectContaining({ method: 'GET' })
+    );
   });
 
   it('normalizes ready event bot JIDs before notifying handlers', async () => {

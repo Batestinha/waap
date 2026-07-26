@@ -30,7 +30,7 @@ import {
   type PrivateProbeHistoryBundleResult,
   type PrivateProbeId,
   type PrivateProbeKnownChat,
-  type PrivateProbePollVote,
+  type PrivateProbePollVoteReadback,
   type PrivateProbeQuoteInspectResult,
   type PrivateProbeState
 } from './privateProbes';
@@ -63,6 +63,7 @@ import type {
   OutboundSendResult,
   PollCharacterLimits,
   PollContentValidation,
+  PollVoteReadback,
   PollVoteUpdate,
   PrivateDeliveryFallback,
   QuotePolicy,
@@ -577,35 +578,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     });
   }
 
-  async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
+  async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
     const client = this.requireClient();
     const candidatePollWaMsgIds = whatsAppMessageIdAliases(pollWaMsgId);
     const votesByVoter = new Map<string, PollVoteUpdate>();
-    try {
-      const privateVotes = await this.executePrivateProbe<PrivateProbePollVote[]>('poll.votes.read', {
-        pollWaMsgIds: candidatePollWaMsgIds
-      });
-      if (Array.isArray(privateVotes)) {
-        for (const vote of privateVotes) {
-          const interactedAt = vote.interactedAt ? new Date(vote.interactedAt) : undefined;
-          votesByVoter.set(vote.voterWid, {
-            pollWaMsgId: vote.pollWaMsgId,
-            ...(vote.pollChatId ? { pollChatId: vote.pollChatId } : {}),
-            voterWid: vote.voterWid,
-            selectedOptions: vote.selectedOptions,
-            selectedOptionIds: vote.selectedOptionIds,
-            selectedOptionNames: vote.selectedOptionNames,
-            selectedOptionNumbers: vote.selectedOptionNumbers,
-            ...(interactedAt && !Number.isNaN(interactedAt.getTime()) ? { interactedAt } : {})
-          });
-        }
-      }
-      if (votesByVoter.size > 0) {
-        return [...votesByVoter.values()];
-      }
-    } catch (error) {
-      logger.debug({ error, pollWaMsgId }, 'Unable to read WhatsApp Web poll votes through private probe');
-    }
     let sawAliasResult = false;
     let lastError: unknown;
     for (const candidatePollWaMsgId of candidatePollWaMsgIds) {
@@ -628,10 +604,55 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         logger.debug({ error, pollWaMsgId: candidatePollWaMsgId }, 'Unable to read WhatsApp Web poll votes for message id alias');
       }
     }
-    if (votesByVoter.size > 0 || sawAliasResult || !lastError) {
-      return [...votesByVoter.values()];
+    if (votesByVoter.size > 0) {
+      return {
+        pollWaMsgId,
+        coverage: 'complete',
+        source: 'whatsapp-web.js',
+        votes: [...votesByVoter.values()]
+      };
     }
-    throw lastError;
+    try {
+      const privateReadback = await this.executePrivateProbe<PrivateProbePollVoteReadback>('poll.votes.read', {
+        pollWaMsgIds: candidatePollWaMsgIds
+      });
+      const privateVotes = Array.isArray(privateReadback?.votes) ? privateReadback.votes : [];
+      for (const vote of privateVotes) {
+        const interactedAt = vote.interactedAt ? new Date(vote.interactedAt) : undefined;
+        votesByVoter.set(vote.voterWid, {
+          pollWaMsgId: vote.pollWaMsgId,
+          ...(vote.pollChatId ? { pollChatId: vote.pollChatId } : {}),
+          voterWid: vote.voterWid,
+          selectedOptions: vote.selectedOptions,
+          selectedOptionIds: vote.selectedOptionIds,
+          selectedOptionNames: vote.selectedOptionNames,
+          selectedOptionNumbers: vote.selectedOptionNumbers,
+          ...(interactedAt && !Number.isNaN(interactedAt.getTime()) ? { interactedAt } : {})
+        });
+      }
+      if (privateReadback?.pollFound) {
+        return {
+          pollWaMsgId,
+          coverage: 'complete',
+          source: 'whatsapp-web.js-private-probe',
+          votes: [...votesByVoter.values()]
+        };
+      }
+    } catch (error) {
+      lastError = error;
+      logger.debug({ error, pollWaMsgId }, 'Unable to read WhatsApp Web poll votes through private probe');
+    }
+    return {
+      pollWaMsgId,
+      coverage: 'incomplete',
+      source: 'whatsapp-web.js',
+      votes: [],
+      reason: sawAliasResult
+        ? 'public_readback_empty_private_probe_inconclusive'
+        : lastError
+          ? 'public_and_private_readback_unavailable'
+          : 'poll_not_found'
+    };
   }
 
   async syncChatHistory(chatId: string): Promise<boolean> {
