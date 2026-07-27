@@ -4,6 +4,7 @@ interface ReplayArgs {
   appBaseUrl?: string | undefined;
   token?: string | undefined;
   chatIds: string[];
+  mode?: 'policy' | 'allKnownNonEmptyChats' | 'knownPrivateChats' | undefined;
   limit?: number | undefined;
   since?: string | undefined;
   until?: string | undefined;
@@ -114,6 +115,10 @@ function parseArgs(argv: string[]): ReplayArgs {
         args.chatIds.push(nextValue(argv, index, arg));
         index += 1;
         break;
+      case '--mode':
+        args.mode = parseReplayMode(nextValue(argv, index, arg));
+        index += 1;
+        break;
       case '--limit':
         args.limit = parsePositiveInteger(nextValue(argv, index, arg), arg);
         index += 1;
@@ -145,6 +150,9 @@ function replayPayload(args: ReplayArgs): Record<string, unknown> {
     payload.chatId = chatIds[0];
   } else if (chatIds.length > 1) {
     payload.chatIds = chatIds;
+  }
+  if (args.mode !== undefined) {
+    payload.mode = args.mode;
   }
   if (args.limit !== undefined) {
     payload.limit = args.limit;
@@ -200,6 +208,13 @@ function parseBoolean(value: string, flag: string): boolean {
   throw new Error(`${flag} must be true or false.`);
 }
 
+function parseReplayMode(value: string): NonNullable<ReplayArgs['mode']> {
+  if (value === 'policy' || value === 'allKnownNonEmptyChats' || value === 'knownPrivateChats') {
+    return value;
+  }
+  throw new Error('--mode must be policy, allKnownNonEmptyChats, or knownPrivateChats.');
+}
+
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
@@ -210,6 +225,7 @@ function printUsage(): void {
     '',
     'Options:',
     '  --chat-id <jid>       Replay one group; may be repeated. Defaults to every enrolled group.',
+    '  --mode <mode>         Target policy, allKnownNonEmptyChats, or knownPrivateChats.',
     '  --limit <count>       Messages to fetch per chat. Runtime max is 5000.',
     '  --since <iso>         Ignore fetched messages before this time.',
     '  --until <iso>         Ignore fetched messages after this time.',
