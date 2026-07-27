@@ -2999,16 +2999,19 @@ describe('operator console', () => {
     expect(css).not.toContain('.archive-managed-group-row');
   });
 
-  it('separates viewing and downloading chat archive exports in the operator-console UI', () => {
+  it('keeps archive viewing separate and folds downloads into one format selector', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
 
     expect(app).toContain('/api/v1/chat/archive-export');
-    expect(app).toContain("window.location.assign(exportUrl('pdf'))");
     expect(app).toContain("window.open(exportUrl('html', 'inline')");
     expect(app).toContain("params.set('disposition', disposition)");
-    expect(app).toContain("window.location.assign(exportUrl('html'))");
-    expect(app).toContain("window.location.assign(exportUrl('txt'))");
+    expect(app).toContain("window.location.assign(exportUrl(key))");
+    expect(app).toContain("{ key: 'html'");
+    expect(app).toContain("{ key: 'pdf'");
+    expect(app).toContain("{ key: 'txt'");
+    expect(app).toContain("{ key: 'json'");
+    expect(app).toContain('aria-label="Download chat archive"');
     expect(app).toContain('function ArchivePolicy');
     expect(app).toContain("api('/api/v1/chat/archive-policy'");
     expect(app).toContain('Turn on chat archiving for all group scopes');

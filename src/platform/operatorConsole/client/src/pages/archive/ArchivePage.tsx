@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Dropdown, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
+import type { MenuProps } from 'antd';
 import { CheckSquare, Download, Eye, FileJson, FileText, History, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -738,13 +739,26 @@ function ArchiveExportButtons(props: { chatId: string; disabled?: boolean; filte
     if (props.filters.until) params.set('until', props.filters.until);
     return `/api/v1/chat/archive-export?${params.toString()}`;
   };
+  const downloadItems: MenuProps['items'] = [
+    { key: 'html', icon: <FileText size={15} />, label: 'HTML' },
+    { key: 'pdf', icon: <FileText size={15} />, label: 'PDF' },
+    { key: 'txt', icon: <FileText size={15} />, label: 'TXT' },
+    { key: 'json', icon: <FileJson size={15} />, label: 'JSON' }
+  ];
   return (
     <Space size={4}>
-      <Button aria-label="Download PDF export" disabled={disabled} size="small" type="text" icon={<FileText size={15} />} onClick={() => window.location.assign(exportUrl('pdf'))}>PDF</Button>
       <Button aria-label="View HTML export" disabled={disabled} size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html', 'inline'), '_blank', 'noopener,noreferrer')} />
-      <Button aria-label="Download HTML export" disabled={disabled} size="small" type="text" icon={<Download size={15} />} onClick={() => window.location.assign(exportUrl('html'))} />
-      <Button disabled={disabled} size="small" type="text" icon={<FileText size={15} />} onClick={() => window.location.assign(exportUrl('txt'))}>TXT</Button>
-      <Button disabled={disabled} size="small" type="text" icon={<FileJson size={15} />} onClick={() => window.location.assign(exportUrl('json'))}>JSON</Button>
+      <Dropdown
+        disabled={disabled}
+        menu={{
+          items: downloadItems,
+          onClick: ({ key }) => window.location.assign(exportUrl(key))
+        }}
+        placement="bottomRight"
+        trigger={['click']}
+      >
+        <Button aria-label="Download chat archive" disabled={disabled} size="small" type="text" icon={<Download size={15} />} />
+      </Dropdown>
     </Space>
   );
 }
@@ -798,7 +812,7 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
           name="archivePrivateChats"
           label="Turn on chat archiving for private chats"
           valuePropName="checked"
-          extra="When enabled, normal private messages with the bot are archived. Bot messages and commands still follow their separate include flags."
+          extra="When enabled, both sides of private conversations are archived. Command capture still follows its separate include flag."
         >
           <Switch />
         </Form.Item>

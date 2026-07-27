@@ -189,6 +189,10 @@ describe('ChatArchiveExportService', () => {
     const archive = {
       listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Topo & Maré' }]),
       listMessages: vi.fn(async () => [archived]),
+      avatarDataUrlsForMessages: vi.fn(async () => new Map([
+        ['sender@c.us', 'data:image/jpeg;base64,c2VuZGVy'],
+        ['david@c.us', 'data:image/jpeg;base64,ZGF2aWQ=']
+      ])),
       getMediaDownload: vi.fn(async () => ({
         media: archived.media?.[0],
         chatId: 'group@g.us',
@@ -209,12 +213,18 @@ describe('ChatArchiveExportService', () => {
     expect(html).toContain('Diogo Felicíssimo');
     expect(html).toContain('Como é que é a rocha?');
     expect(html).toContain('title="David Vieira"');
+    expect(html).toContain('David Vieira reacted to:');
+    expect(html).toContain('class="reaction-event-lead"');
+    expect(html).toContain('class="reaction-event-emoji">👍');
+    expect(html).toContain('alt="Diogo Batista profile picture"');
+    expect(html).toContain('alt="David Vieira profile picture"');
     expect(html).toContain('data:image/jpeg;base64,');
     expect(html).toContain('porque a rocha tem este aspeto');
     expect(html).not.toContain('[reaction]');
     expect(html).not.toContain('[image] porque a rocha tem este aspeto image/jpeg');
     expect(html).not.toContain('87217984778477@lid');
     expect(html).not.toContain('118000720031768@lid');
+    expect(html.split('<section id="media-panel"')[0]).not.toContain('<figcaption>rocha.jpg, image/jpeg');
   });
 
   it('embeds retained media in self-contained HTML and marks metadata-only media', async () => {

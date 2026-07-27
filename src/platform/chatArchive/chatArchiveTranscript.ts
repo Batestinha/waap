@@ -13,7 +13,8 @@ export interface ChatArchiveTranscript {
 export interface ChatArchiveTranscriptMessage {
   id: string;
   timestamp: Date;
-  direction: 'incoming' | 'outgoing';
+  kind: 'message' | 'reaction-event';
+  direction: 'incoming' | 'outgoing' | 'system';
   author: ChatArchiveTranscriptIdentity;
   type: string;
   typeLabel: string;
@@ -30,6 +31,17 @@ export interface ChatArchiveTranscriptMessage {
     emoji: string;
     reactors: ChatArchiveTranscriptIdentity[];
   }>;
+  reactionEvent?: {
+    reactor: ChatArchiveTranscriptIdentity;
+    target: {
+      messageId: string;
+      author: ChatArchiveTranscriptIdentity;
+      text: string;
+      typeLabel: string;
+      hasMedia: boolean;
+    };
+    emoji: string;
+  } | undefined;
   media: ChatArchiveMediaSummary[];
   payload?: ChatArchiveSearchResult['payload'];
 }
@@ -37,59 +49,116 @@ export interface ChatArchiveTranscriptMessage {
 export interface ChatArchiveTranscriptIdentity {
   name: string;
   reference?: string | undefined;
+  avatarDataUrl?: string | undefined;
 }
 
-export function buildChatArchiveTranscript(messages: ChatArchiveSearchResult[]): ChatArchiveTranscript {
+export function buildChatArchiveTranscript(
+  messages: ChatArchiveSearchResult[],
+  options: { avatarDataUrls?: Map<string, string> | undefined } = {}
+): ChatArchiveTranscript {
+  const transcriptMessages = messages.flatMap((message) => {
+    const archivedMessage = transcriptMessage(message, options.avatarDataUrls);
+    const reactionEvents = message.reactions
+      .filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
+      .map((reaction): ChatArchiveTranscriptMessage => {
+        const reactor = transcriptIdentity(
+          reaction.reactorWid,
+          reaction.reactorIdentity,
+          false,
+          options.avatarDataUrls
+        );
+        return {
+          id: reaction.sourceMessageId,
+          timestamp: reaction.timestamp,
+          kind: 'reaction-event',
+          direction: 'system',
+          author: reactor,
+          type: 'reaction',
+          typeLabel: 'reaction',
+          text: reaction.emoji,
+          reactions: [],
+          reactionEvent: {
+            reactor,
+            target: {
+              messageId: message.waMsgId,
+              author: archivedMessage.author,
+              text: archivedMessage.text,
+              typeLabel: archivedMessage.typeLabel,
+              hasMedia: message.hasMedia
+            },
+            emoji: reaction.emoji
+          },
+          media: []
+        };
+      });
+    return [archivedMessage, ...reactionEvents];
+  });
   return {
-    messages: messages.map((message) => ({
-      id: message.waMsgId,
-      timestamp: message.timestamp,
-      direction: message.fromMe ? 'outgoing' : 'incoming',
-      author: transcriptIdentity(message.authorWid, message.authorIdentity, message.fromMe),
-      type: message.messageType,
-      typeLabel: chatArchiveMessageTypeLabel(message.messageType),
-      text: displayMentions(message.bodyText, message.mentions),
-      ...(message.replyTo
-        ? {
-            reply: {
-              messageId: message.replyTo.messageId,
-              ...(message.replyTo.authorWid || message.replyTo.authorIdentity
-                ? {
-                    author: transcriptIdentity(
-                      message.replyTo.authorWid ?? undefined,
-                      message.replyTo.authorIdentity,
-                      false
-                    )
-                  }
-                : {}),
-              text: displayMentions(message.replyTo.bodyText ?? '', []),
-              ...(message.replyTo.messageType
-                ? { typeLabel: chatArchiveMessageTypeLabel(message.replyTo.messageType) }
-                : {}),
-              hasMedia: message.replyTo.hasMedia === true,
-              unavailable: message.replyTo.bodyText === null
-                && message.replyTo.messageType === null
-                && message.replyTo.hasMedia === null
-            }
+    messages: transcriptMessages.sort((left, right) =>
+      left.timestamp.getTime() - right.timestamp.getTime()
+      || Number(left.kind === 'reaction-event') - Number(right.kind === 'reaction-event')
+      || left.id.localeCompare(right.id)
+    )
+  };
+}
+
+function transcriptMessage(
+  message: ChatArchiveSearchResult,
+  avatarDataUrls: Map<string, string> | undefined
+): ChatArchiveTranscriptMessage {
+  return {
+    id: message.waMsgId,
+    timestamp: message.timestamp,
+    kind: 'message',
+    direction: message.fromMe ? 'outgoing' : 'incoming',
+    author: transcriptIdentity(message.authorWid, message.authorIdentity, message.fromMe, avatarDataUrls),
+    type: message.messageType,
+    typeLabel: chatArchiveMessageTypeLabel(message.messageType),
+    text: displayMentions(message.bodyText, message.mentions),
+    ...(message.replyTo
+      ? {
+          reply: {
+            messageId: message.replyTo.messageId,
+            ...(message.replyTo.authorWid || message.replyTo.authorIdentity
+              ? {
+                  author: transcriptIdentity(
+                    message.replyTo.authorWid ?? undefined,
+                    message.replyTo.authorIdentity,
+                    false,
+                    avatarDataUrls
+                  )
+                }
+              : {}),
+            text: displayMentions(message.replyTo.bodyText ?? '', []),
+            ...(message.replyTo.messageType
+              ? { typeLabel: chatArchiveMessageTypeLabel(message.replyTo.messageType) }
+              : {}),
+            hasMedia: message.replyTo.hasMedia === true,
+            unavailable: message.replyTo.bodyText === null
+              && message.replyTo.messageType === null
+              && message.replyTo.hasMedia === null
           }
-        : {}),
-      reactions: groupReactions(message),
-      media: message.media ?? [],
-      ...(message.payload !== undefined ? { payload: message.payload } : {})
-    }))
+        }
+      : {}),
+    reactions: groupReactions(message),
+    media: message.media ?? [],
+    ...(message.payload !== undefined ? { payload: message.payload } : {})
   };
 }
 
 export function transcriptIdentity(
   wid: string | null | undefined,
   identity: ChatArchiveAuthorIdentity | undefined,
-  fromMe: boolean
+  fromMe: boolean,
+  avatarDataUrls?: Map<string, string> | undefined
 ): ChatArchiveTranscriptIdentity {
   const name = formatChatArchiveAuthor({ authorWid: wid, authorIdentity: identity, fromMe });
   const reference = stableIdentityReference(wid, identity);
+  const avatar = avatarDataUrl(wid, identity, avatarDataUrls);
   return {
     name,
-    ...(reference && reference !== name ? { reference } : {})
+    ...(reference && reference !== name ? { reference } : {}),
+    ...(avatar ? { avatarDataUrl: avatar } : {})
   };
 }
 
@@ -144,6 +213,23 @@ function groupReactions(message: ChatArchiveSearchResult): ChatArchiveTranscript
     ]);
   }
   return [...grouped].map(([emoji, reactors]) => ({ emoji, reactors }));
+}
+
+function avatarDataUrl(
+  wid: string | null | undefined,
+  identity: ChatArchiveAuthorIdentity | undefined,
+  avatarDataUrls: Map<string, string> | undefined
+): string | undefined {
+  if (!avatarDataUrls) {
+    return undefined;
+  }
+  for (const candidate of [wid ?? '', ...(identity?.aliases ?? [])]) {
+    const avatar = avatarDataUrls.get(candidate);
+    if (avatar) {
+      return avatar;
+    }
+  }
+  return undefined;
 }
 
 function stableIdentityReference(
