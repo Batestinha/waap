@@ -6,6 +6,7 @@ import type { PluginServiceCallInput } from '../../../../src/platform/pluginRunt
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
 import { weatherPlugin } from '../../../../src/plugins/official/weather';
+import { renderForecastMessages } from '../../../../src/plugins/official/weather/commands';
 import {
   WEATHER_CURRENT_METHOD,
   WEATHER_FORECAST_METHOD,
@@ -139,6 +140,157 @@ describe('official.weather', () => {
       relativeHumidityMax: { value: 82, unit: '%' },
       relativeHumidityMin: { value: 47, unit: '%' },
       relativeHumidityMean: { value: 64, unit: '%' }
+    });
+  });
+
+  it('fetches marine forecasts and renders tide times in a separate bubble', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === 'marine-api.open-meteo.com') {
+        expect(parsed.searchParams.get('minutely_15')).toBe('sea_level_height_msl');
+        expect(parsed.searchParams.get('daily')).toBe(
+          'wave_height_max,wave_direction_dominant,wave_period_max'
+        );
+        expect(parsed.searchParams.get('hourly')).toBe(
+          'ocean_current_velocity,ocean_current_direction,sea_surface_temperature'
+        );
+        expect(parsed.searchParams.get('cell_selection')).toBe('sea');
+        return jsonResponse({
+          minutely_15: {
+            time: [
+              '2026-07-27T01:45',
+              '2026-07-27T02:00',
+              '2026-07-27T02:15',
+              '2026-07-27T07:45',
+              '2026-07-27T08:00',
+              '2026-07-27T08:15',
+              '2026-07-27T14:00',
+              '2026-07-27T14:15',
+              '2026-07-27T14:30',
+              '2026-07-27T20:15',
+              '2026-07-27T20:30',
+              '2026-07-27T20:45'
+            ],
+            sea_level_height_msl: [2.5, 2.73, 2.6, 1.4, 1.21, 1.3, 2.8, 2.99, 2.8, 1.2, 1.07, 1.2]
+          },
+          minutely_15_units: {
+            sea_level_height_msl: 'm'
+          },
+          daily: {
+            time: ['2026-07-27'],
+            wave_height_max: [1.4],
+            wave_direction_dominant: [285],
+            wave_period_max: [9]
+          },
+          daily_units: {
+            wave_height_max: 'm',
+            wave_direction_dominant: '°',
+            wave_period_max: 's'
+          },
+          hourly: {
+            time: ['2026-07-27T08:00', '2026-07-27T09:00'],
+            ocean_current_velocity: [1.2, 1.8],
+            ocean_current_direction: [180, 190],
+            sea_surface_temperature: [18.2, 18.7]
+          },
+          hourly_units: {
+            ocean_current_velocity: 'km/h',
+            ocean_current_direction: '°',
+            sea_surface_temperature: '°C'
+          }
+        });
+      }
+      return jsonResponse({
+        daily: {
+          time: ['2026-07-27'],
+          temperature_2m_max: [33.5],
+          temperature_2m_min: [18.9]
+        },
+        daily_units: {
+          temperature_2m_max: '°C',
+          temperature_2m_min: '°C'
+        }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const forecastMethod = serviceMethod(WEATHER_FORECAST_METHOD, {
+      cacheTtlSeconds: 0,
+      metrics: {
+        temperature: true,
+        apparentTemperature: false,
+        relativeHumidity: false,
+        wind: false,
+        precipitation: false,
+        weatherCode: false,
+        tide: true,
+        wave: true,
+        oceanCurrent: true,
+        seaSurfaceTemperature: true
+      }
+    });
+
+    const report = await forecastMethod.handler(
+      forecastMethod.inputSchema.parse({ days: 1 }),
+      serviceContext()
+    ) as WeatherForecastOutput;
+    const i18n = new I18nService();
+    i18n.registerDefaultCatalog(
+      i18n.getDefaultLocale(),
+      weatherPlugin.manifest.messageNamespace,
+      weatherPlugin.manifest.defaultMessages
+    );
+    const messages = renderForecastMessages(report, i18n.translator('en'), 'en');
+
+    expect(report.days[0]?.marine).toMatchObject({
+      requested: ['tide', 'wave', 'oceanCurrent', 'seaSurfaceTemperature'],
+      unavailable: [],
+      tideEvents: [
+        { type: 'high', time: '2026-07-27T02:00', height: { value: 2.73, unit: 'm' } },
+        { type: 'low', time: '2026-07-27T08:00', height: { value: 1.21, unit: 'm' } },
+        { type: 'high', time: '2026-07-27T14:15', height: { value: 2.99, unit: 'm' } },
+        { type: 'low', time: '2026-07-27T20:30', height: { value: 1.07, unit: 'm' } }
+      ],
+      waveHeightMax: { value: 1.4, unit: 'm' },
+      oceanCurrentVelocityMax: { value: 1.8, unit: 'km/h' },
+      seaSurfaceTemperatureMin: { value: 18.2, unit: '°C' },
+      seaSurfaceTemperatureMax: { value: 18.7, unit: '°C' }
+    });
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toContain('Forecast for Lisbon');
+    expect(messages[1]).toContain([
+      'Tide times for Lisbon, 27-07-2026:',
+      'High Tide 02h00 (2.73 m)',
+      'Low Tide 08h00 (1.21 m)',
+      'High Tide 14h15 (2.99 m)',
+      'Low Tide 20h30 (1.07 m)'
+    ].join('\n'));
+  });
+
+  it('reports requested marine metrics as unavailable without failing the atmospheric forecast', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (new URL(url).hostname === 'marine-api.open-meteo.com') {
+        return new Response('{}', { status: 503 });
+      }
+      return jsonResponse({
+        daily: { time: ['2026-07-27'], temperature_2m_max: [30] },
+        daily_units: { temperature_2m_max: '°C' }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const forecastMethod = serviceMethod(WEATHER_FORECAST_METHOD, {
+      cacheTtlSeconds: 0,
+      metrics: { tide: true }
+    });
+
+    const report = await forecastMethod.handler(
+      forecastMethod.inputSchema.parse({ days: 1 }),
+      serviceContext()
+    ) as WeatherForecastOutput;
+
+    expect(report.days[0]?.marine).toMatchObject({
+      requested: ['tide'],
+      unavailable: ['tide'],
+      tideEvents: []
     });
   });
 
