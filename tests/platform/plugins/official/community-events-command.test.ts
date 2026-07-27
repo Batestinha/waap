@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
@@ -20,6 +21,10 @@ import {
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import { DOAS_POLL_PUBLISH_METHOD, DOAS_POLL_SERVICE_ID } from '../../../../src/plugins/official/doas/serviceApi';
+import {
+  GEOCODER_GEOCODE_METHOD,
+  GEOCODER_SERVICE_ID
+} from '../../../../src/plugins/official/geocoder/serviceApi';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 
 describe('official.community-events command flow startup', () => {
@@ -202,7 +207,7 @@ describe('official.community-events command flow startup', () => {
       scopeId: 'scope-1',
       state
     });
-    const handler = flowEngine.registerPromptHandler.mock.calls[0]?.[1];
+    const handler = flowCompletionHandler(flowEngine, definition.flowType);
     const activeTransport = new MockTransportAdapter();
     await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
 
@@ -329,7 +334,11 @@ describe('official.community-events command flow startup', () => {
         const flowEngine = {
           startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
           registerPromptHandler: vi.fn(),
-          getSessionSnapshot: vi.fn()
+          getSessionSnapshot: vi.fn(),
+          promptChoice: vi.fn().mockResolvedValue({
+            flowPromptId: 'location-prompt',
+            messageIds: ['location-prompt-message']
+          })
         };
         const doasPollServiceCall = vi.fn();
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
@@ -345,6 +354,9 @@ describe('official.community-events command flow startup', () => {
           participantCount: request.input.participantWids.length
         }));
         const pluginServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_GEOCODE_METHOD) {
+            return sintraGeocodeOutput();
+          }
           if (request.serviceId === COMMUNITY_SUBGROUPS_SERVICE_ID) {
             return createSubgroupServiceCall(request as never);
           }
@@ -430,9 +442,10 @@ describe('official.community-events command flow startup', () => {
           scopeId: 'scope-1',
           state
         });
-        const handler = flowEngine.registerPromptHandler.mock.calls[0]?.[1];
+        const handler = flowCompletionHandler(flowEngine, definition.flowType);
         const activeTransport = new MockTransportAdapter();
         await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
+        await completeLocationSelection(flowEngine, activeTransport);
 
         expect(doasPollServiceCall).not.toHaveBeenCalled();
         expect(createSubgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({
@@ -455,7 +468,16 @@ describe('official.community-events command flow startup', () => {
           eventStatus: 'scheduled',
           groupLifecycleStatus: 'poll_closed',
           subgroupChatId: 'event-group@g.us',
-          announcementGroupWid: 'announce@g.us'
+          announcementGroupWid: 'announce@g.us',
+          eventLocation: {
+            source: 'question',
+            query: 'Sintra',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon'
+          }
         });
         expect(event.pollWaMsgId).toBeUndefined();
         expect(event.pollOptions).toEqual([]);
@@ -940,7 +962,11 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
   const flowEngine = {
     startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
     registerPromptHandler: vi.fn(),
-    getSessionSnapshot: vi.fn()
+    getSessionSnapshot: vi.fn(),
+    promptChoice: vi.fn().mockResolvedValue({
+      flowPromptId: 'location-prompt',
+      messageIds: ['location-prompt-message']
+    })
   };
   const activeTransport = new MockTransportAdapter();
   const doasPollServiceCall = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
@@ -956,6 +982,9 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     participantCount: request.input.participantWids.length
   }));
   const pluginServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
+    if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_GEOCODE_METHOD) {
+      return sintraGeocodeOutput();
+    }
     if (request.serviceId === DOAS_POLL_SERVICE_ID) {
       return doasPollServiceCall(request);
     }
@@ -1051,8 +1080,9 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
         scopeId: 'scope-1',
         state
       });
-      const handler = flowEngine.registerPromptHandler.mock.calls[0]?.[1];
+      const handler = flowCompletionHandler(flowEngine, definition.flowType);
       await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
+      await completeLocationSelection(flowEngine, activeTransport);
     }
   };
 }
@@ -1163,8 +1193,81 @@ async function completeCancelFlow(harness: Awaited<ReturnType<typeof createCance
     scopeId: 'scope-1',
     state: resolution.state
   });
-  const handler = harness.flowEngine.registerPromptHandler.mock.calls[0]?.[1];
+  const handler = flowCompletionHandler(harness.flowEngine, definition.flowType);
   await expect(handler({ flowSessionId: 'flow-session-1' }, harness.activeTransport)).resolves.toBe(true);
+}
+
+function flowCompletionHandler(flowEngine: {
+  registerPromptHandler: ReturnType<typeof vi.fn>;
+}, flowType: string) {
+  const call = flowEngine.registerPromptHandler.mock.calls.find(([purpose]) =>
+    typeof purpose === 'string' && purpose.startsWith(`flow.${flowType}.`)
+  );
+  expect(call, `Expected a completion handler for ${flowType}`).toBeDefined();
+  return call?.[1] as (...args: any[]) => Promise<boolean>;
+}
+
+async function completeLocationSelection(
+  flowEngine: {
+    registerPromptHandler: ReturnType<typeof vi.fn>;
+    promptChoice: ReturnType<typeof vi.fn>;
+  },
+  activeTransport: MockTransportAdapter
+): Promise<void> {
+  const promptInput = flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+  expect(promptInput).toMatchObject({
+    purpose: 'official.community-events.location.select',
+    subjectType: 'CommunityEventLocation',
+    subjectId: expect.any(String),
+    options: [{
+      id: '0',
+      label: 'Sintra, Lisbon, Portugal'
+    }]
+  });
+  const handlerCall = flowEngine.registerPromptHandler.mock.calls.find(([purpose]) =>
+    purpose === 'official.community-events.location.select'
+  );
+  expect(handlerCall).toBeDefined();
+  const handler = handlerCall?.[1] as (...args: any[]) => Promise<boolean>;
+  await expect(handler({
+    flowPromptId: 'location-prompt',
+    purpose: 'official.community-events.location.select',
+    subjectType: 'CommunityEventLocation',
+    subjectId: promptInput.subjectId,
+    voterWid: 'creator@lid',
+    selectedOptions: [{
+      id: '0',
+      label: 'Sintra, Lisbon, Portugal',
+      number: 1
+    }],
+    selectionRule: PollSelectionRule.SINGLE
+  }, activeTransport)).resolves.toBe(true);
+}
+
+function sintraGeocodeOutput() {
+  return {
+    provider: 'nominatim',
+    fetchedAt: '2026-07-27T10:00:00.000Z',
+    results: [{
+      label: 'Sintra, Lisbon, Portugal',
+      name: 'Sintra',
+      point: {
+        latitude: 38.8029,
+        longitude: -9.3817
+      },
+      address: {
+        city: 'Sintra',
+        state: 'Lisbon',
+        country: 'Portugal',
+        countryCode: 'PT'
+      },
+      providerRef: '12345',
+      attribution: {
+        text: 'OpenStreetMap contributors',
+        url: 'https://www.openstreetmap.org/copyright'
+      }
+    }]
+  };
 }
 
 function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Partial<StoredEventRecord> = {}): string {
