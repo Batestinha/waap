@@ -46,7 +46,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     props.onAuthLost
   );
   const historyConversations = useMemo(
-    () => archiveHistoryCandidates(archive.data?.historyCandidates, groupTree.data, archive.data?.privateChatCandidates),
+    () => archiveHistoryCandidates(archive.data?.historyCandidates, groupTree.data),
     [archive.data, groupTree.data]
   );
   const archiveActions = useOperatorActionRunner(() => {
@@ -129,9 +129,8 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     <AsyncBoundary state={archive}>
       {(data) => {
         const chats = asArray(data.chats).map(asRecord);
-        const privateChatCandidates = asArray(data.privateChatCandidates).map(asRecord);
         const results = asArray(data.results);
-        const sections = groupTree.data ? archiveChatSections(groupTree.data, chats, privateChatCandidates) : [];
+        const sections = groupTree.data ? archiveChatSections(groupTree.data, chats) : [];
         const chatOptions = archiveChatSelectOptions(sections);
         return (
           <>
@@ -622,8 +621,6 @@ function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilte
   const chatId = props.entry.chatId;
   const displayName = props.entry.displayName;
   const fields = archiveChatFields(props.entry);
-  const archived = archivedMessageCount(props.entry) > 0;
-  const showExportButtons = archived || props.entry.kind === 'Private chat';
   const deleteArchive = (): void => {
     modal.confirm({
       title: 'Delete archived chat',
@@ -661,19 +658,16 @@ function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilte
         </div>
         <Space size={4} wrap>
           <Button size="small" type="text" icon={<Search size={15} />} onClick={() => props.onSelectChat(chatId)}>Search</Button>
-          {showExportButtons ? (
-            <ArchiveExportButtons
-              chatId={chatId}
-              disabled={!archived}
-              filters={props.filters}
-              runtimeBindingId={props.runtimeBindingId}
-            />
-          ) : null}
+          <ArchiveExportButtons
+            chatId={chatId}
+            filters={props.filters}
+            runtimeBindingId={props.runtimeBindingId}
+          />
           <Tooltip title="Delete archived chat">
             <Button
               aria-label="Delete archived chat"
               danger
-              disabled={!chatId || !archived}
+              disabled={!chatId}
               icon={<Trash2 size={15} />}
               loading={deleting}
               size="small"
@@ -725,12 +719,7 @@ function archiveChatFields(entry: ArchiveChatEntry): Array<{ label: string; valu
     .map(([label, value]) => ({ label, value: formatCell(value) }));
 }
 
-function archivedMessageCount(entry: ArchiveChatEntry): number {
-  return Number(entry.chat.archivedMessageCount ?? entry.chat.messageCount ?? 0);
-}
-
-function ArchiveExportButtons(props: { chatId: string; disabled?: boolean; filters: ArchiveFilters; runtimeBindingId: string }): ReactElement {
-  const disabled = props.disabled === true;
+function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters; runtimeBindingId: string }): ReactElement {
   const exportUrl = (format: string, disposition = 'attachment') => {
     const params = new URLSearchParams({ chatId: props.chatId, format });
     params.set('runtimeBindingId', props.runtimeBindingId);
@@ -747,9 +736,8 @@ function ArchiveExportButtons(props: { chatId: string; disabled?: boolean; filte
   ];
   return (
     <Space size={4}>
-      <Button aria-label="View HTML export" disabled={disabled} size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html', 'inline'), '_blank', 'noopener,noreferrer')} />
+      <Button aria-label="View HTML export" size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html', 'inline'), '_blank', 'noopener,noreferrer')} />
       <Dropdown
-        disabled={disabled}
         menu={{
           items: downloadItems,
           onClick: ({ key }) => window.location.assign(exportUrl(key))
@@ -757,7 +745,7 @@ function ArchiveExportButtons(props: { chatId: string; disabled?: boolean; filte
         placement="bottomRight"
         trigger={['click']}
       >
-        <Button aria-label="Download chat archive" disabled={disabled} size="small" type="text" icon={<Download size={15} />} />
+        <Button aria-label="Download chat archive" size="small" type="text" icon={<Download size={15} />} />
       </Dropdown>
     </Space>
   );

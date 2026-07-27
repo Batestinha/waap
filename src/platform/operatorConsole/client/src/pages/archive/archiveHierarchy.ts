@@ -56,7 +56,7 @@ export function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiv
   }
   const rows = new Map<string, ManagedArchiveGroup>();
   const add = (group: GroupSummary | undefined, kind: string, section: string) => {
-    if (!group?.chatId || !['DISCOVERED', 'ENROLLED'].includes(group.enrollmentStatus ?? '')) {
+    if (!group?.chatId || !isGroupChatId(group.chatId) || !['DISCOVERED', 'ENROLLED'].includes(group.enrollmentStatus ?? '')) {
       return;
     }
     rows.set(group.chatId, {
@@ -100,18 +100,15 @@ export function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiv
 
 export function archiveHistoryCandidates(
   candidates: unknown,
-  tree: GroupTreeState | null,
-  privateChatCandidates: unknown
+  tree: GroupTreeState | null
 ): ManagedArchiveGroup[] {
   const candidateRows = arrayFromUnknown(candidates)
     .map(recordFromUnknown)
     .map(historyCandidateFromRecord)
     .filter((entry): entry is ManagedArchiveGroup => Boolean(entry));
   const candidateChatIds = new Set(candidateRows.map((entry) => entry.chatId));
-  const fallbackRows = [
-    ...managedArchiveGroups(tree),
-    ...privateArchiveHistoryCandidates(privateChatCandidates)
-  ].filter((entry) => !candidateChatIds.has(entry.chatId));
+  const fallbackRows = managedArchiveGroups(tree)
+    .filter((entry) => !candidateChatIds.has(entry.chatId));
   return [
     ...candidateRows,
     ...fallbackRows
@@ -120,8 +117,7 @@ export function archiveHistoryCandidates(
 
 export function archiveChatSections(
   tree: GroupTreeState,
-  chats: Array<Record<string, unknown>>,
-  privateChatCandidates: Array<Record<string, unknown>> = []
+  chats: Array<Record<string, unknown>>
 ): ArchiveChatSection[] {
   const chatById = indexedArchiveChats(chats);
   const usedChatIds = new Set<string>();
@@ -182,17 +178,10 @@ export function archiveChatSections(
     .filter(([chatId, chat]) => isPrivateArchiveChat(chatId, chat))
     .map(([chatId, chat]) => archiveEntryForUnmatchedChat(chatId, chat, 'Private chat'))
     .sort(compareArchiveEntries);
-  const privateCandidateEntries = privateChatCandidates
-    .filter((chat) => {
-      const chatId = stringFromUnknown(chat.chatId).trim();
-      return chatId && !chatById.has(chatId) && !usedChatIds.has(chatId) && isPrivateArchiveChat(chatId, chat);
-    })
-    .map((chat) => archiveEntryForUnmatchedChat(stringFromUnknown(chat.chatId).trim(), chat, 'Private chat'))
-    .sort(compareArchiveEntries);
   sections.push({
     key: 'private',
     title: 'Private Messages',
-    entries: [...privateEntries, ...privateCandidateEntries].sort(compareArchiveEntries)
+    entries: privateEntries
   });
 
   const unclassifiedEntries = unmatchedChats
@@ -239,6 +228,9 @@ function archiveEntryForGroup(
   chatById: Map<string, Record<string, unknown>>,
   usedChatIds: Set<string>
 ): ArchiveChatEntry | null {
+  if (!isGroupChatId(group.chatId)) {
+    return null;
+  }
   const chat = chatById.get(group.chatId);
   if (!chat || usedChatIds.has(group.chatId)) {
     return null;
@@ -270,30 +262,6 @@ function archiveEntryForUnmatchedChat(
   };
 }
 
-function privateArchiveHistoryCandidates(value: unknown): ManagedArchiveGroup[] {
-  return arrayFromUnknown(value)
-    .map(recordFromUnknown)
-    .map((chat): ManagedArchiveGroup | null => {
-      const chatId = stringFromUnknown(chat.chatId).trim();
-      if (!chatId) {
-        return null;
-      }
-      return {
-        chatId,
-        displayName: displayNameForArchivedChat(chat, chatId),
-        kind: 'Private chat',
-        section: 'Private Messages',
-        scopes: [],
-        scoped: false,
-        category: 'private',
-        archivedMessageCount: numberFromUnknown(chat.archivedMessageCount),
-        ledgerMessageCount: numberFromUnknown(chat.ledgerMessageCount)
-      };
-    })
-    .filter((entry): entry is ManagedArchiveGroup => Boolean(entry))
-    .sort(compareManagedArchiveGroups);
-}
-
 function historyCandidateFromRecord(candidate: Record<string, unknown>): ManagedArchiveGroup | null {
   const chatId = stringFromUnknown(candidate.chatId).trim();
   if (!chatId) {
@@ -322,7 +290,11 @@ function isRetiredEntry(entry: ArchiveChatEntry): boolean {
 
 function isGroupArchiveChat(chatId: string, chat: Record<string, unknown>): boolean {
   const context = stringFromUnknown(chat.context).trim().toLowerCase();
-  return context === 'group' || chatId.endsWith('@g.us');
+  return context === 'group' || isGroupChatId(chatId);
+}
+
+function isGroupChatId(chatId: string): boolean {
+  return chatId.trim().toLowerCase().endsWith('@g.us');
 }
 
 function isPrivateArchiveChat(chatId: string, chat: Record<string, unknown>): boolean {

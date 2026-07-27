@@ -831,7 +831,10 @@ describe('group inspection commands', () => {
     };
     const transport = new MockTransportAdapter(
       'bot@mock',
-      [{ chatId: GROUP_CHAT_ID, displayName: 'Ops Group' }],
+      [
+        { chatId: GROUP_CHAT_ID, displayName: 'Ops Group' },
+        { chatId: '219606660714619@lid', displayName: 'Not a group' }
+      ],
       [],
       {},
       {},
@@ -857,6 +860,14 @@ describe('group inspection commands', () => {
       where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: GROUP_CHAT_ID } },
       create: expect.objectContaining({ runtimeBindingId: 'test-bot' }),
       select: { id: true }
+    }));
+    expect(db.groupRegistry.upsert).not.toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        runtimeBindingId_chatId: {
+          runtimeBindingId: 'test-bot',
+          chatId: '219606660714619@lid'
+        }
+      }
     }));
     expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { groupId: 'group-1' },

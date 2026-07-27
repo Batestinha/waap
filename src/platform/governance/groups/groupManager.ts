@@ -506,7 +506,7 @@ export class GroupManager {
 
   async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
-    const groups = await transport.getKnownGroups();
+    const groups = (await transport.getKnownGroups()).filter((group) => isGroupChatId(group.chatId));
     const suppressedChatIds = await this.suppressedDiscoveryChatIds(groups.map((group) => group.chatId));
     const discoverableGroups = groups.filter((group) => !suppressedChatIds.has(group.chatId));
     for (const group of discoverableGroups) {
@@ -1945,6 +1945,10 @@ function uniqueKnownGroups(groups: KnownGroup[]): KnownGroup[] {
     }
   }
   return [...byChatId.values()];
+}
+
+function isGroupChatId(chatId: string): boolean {
+  return chatId.trim().toLowerCase().endsWith('@g.us');
 }
 
 function normalizeEnrollmentStatus(input: string): EnrollmentStatus | undefined {

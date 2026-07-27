@@ -558,6 +558,11 @@ interface ArchiveHistoryCandidate {
   retired: boolean;
 }
 
+interface PrivateHistoryCandidateIdentityDetails {
+  knownTypes: Map<string, KnownTypeFilter>;
+  displayNames: Map<string, string>;
+}
+
 interface OperatorConsoleOperationsServiceDeps {
   runtimeBridgeTarget?: ((envFile?: string | undefined) => RuntimeBridgeActionTarget) | undefined;
   publicOrigin?: string | undefined;
@@ -2522,11 +2527,10 @@ export class OperatorConsoleOperationsService {
     const policy = await this.runtimeConfigForRuntime(context).chatArchivePolicy(selectedConfig);
     const chats = await this.chatArchiveForRuntime(context).listChats();
     const historyCandidates = await this.archiveHistoryCandidatesForRuntime(context);
-    const privateChatCandidates = historyCandidates.filter((candidate) => candidate.context === 'private');
     const results = parsed.query?.trim()
       ? await this.chatSearch(parsed)
       : [];
-    return { policy, chats, historyCandidates, privateChatCandidates, results, database };
+    return { policy, chats, historyCandidates, results, database };
   }
 
   async chatArchiveExport(input: unknown) {
@@ -3428,7 +3432,7 @@ export class OperatorConsoleOperationsService {
     ].filter(Boolean));
     const persistedGroupChatIds = persistedChatIds.filter(isGroupChatId);
 
-    const groupRows = await this.db.groupRegistry.findMany({
+    const storedGroupRows = await this.db.groupRegistry.findMany({
       where: {
         runtimeBindingId: context.runtimeBindingId,
         OR: [
@@ -3452,6 +3456,7 @@ export class OperatorConsoleOperationsService {
         }
       }
     });
+    const groupRows = storedGroupRows.filter((row) => isGroupChatId(row.chatId));
     const chatIds = uniqueStrings([
       ...persistedChatIds,
       ...groupRows.map((row) => row.chatId)
@@ -3495,7 +3500,7 @@ export class OperatorConsoleOperationsService {
       const displayName = contact.displayName?.trim();
       return displayName ? [[contact.wid, displayName] as const] : [];
     }));
-    const privateKnownTypes = await this.privateHistoryCandidateKnownTypes(
+    const privateIdentityDetails = await this.privateHistoryCandidateIdentityDetails(
       context,
       privateChatIds,
       new Set(contacts.map((contact) => contact.wid))
@@ -3513,7 +3518,7 @@ export class OperatorConsoleOperationsService {
         const ledger = ledgerByChatId.get(chatId);
         const archived = archivedByChatId.get(chatId);
         const contextKind = isGroupChatId(chatId) || chat?.context === PrismaChatContext.GROUP ? 'group' : 'private';
-        const knownType = contextKind === 'private' ? privateKnownTypes.get(chatId) : undefined;
+        const knownType = contextKind === 'private' ? privateIdentityDetails.knownTypes.get(chatId) : undefined;
         if (contextKind === 'private' && !knownType) {
           return [];
         }
@@ -3536,7 +3541,7 @@ export class OperatorConsoleOperationsService {
             chatId,
             chatDisplayName: chat?.displayName,
             groupDisplayName: group?.displayName,
-            contactDisplayName: contactNames.get(chatId)
+            contactDisplayName: contactNames.get(chatId) ?? privateIdentityDetails.displayNames.get(chatId)
           }),
           context: contextKind,
           category,
@@ -3560,13 +3565,14 @@ export class OperatorConsoleOperationsService {
       );
   }
 
-  private async privateHistoryCandidateKnownTypes(
+  private async privateHistoryCandidateIdentityDetails(
     context: SelectedRuntimeContext,
     privateChatIds: string[],
     activeContactWids: Set<string>
-  ): Promise<Map<string, KnownTypeFilter>> {
+  ): Promise<PrivateHistoryCandidateIdentityDetails> {
     const requestedChatIds = uniqueStrings(privateChatIds);
     const knownTypes = new Map<string, KnownTypeFilter>();
+    const displayNames = new Map<string, string>();
     for (const chatId of requestedChatIds) {
       if (activeContactWids.has(chatId)) {
         knownTypes.set(chatId, 'bot_contact');
@@ -3577,6 +3583,7 @@ export class OperatorConsoleOperationsService {
       waIdentity?: {
         findMany(args: PrismaClient['waIdentity']['findMany'] extends (args: infer Args) => unknown ? Args : never): Promise<Array<{
           wid: string;
+          displayName: string | null;
           aliases: Array<{ wid: string }>;
           accessRecords: Array<{ plane: KnownAccessPlane; sourceKind: KnownAccessSourceKind }>;
         }>>;
@@ -3611,6 +3618,7 @@ export class OperatorConsoleOperationsService {
         },
         select: {
           wid: true,
+          displayName: true,
           aliases: {
             select: { wid: true }
           },
@@ -3634,6 +3642,12 @@ export class OperatorConsoleOperationsService {
       if (aliases.length === 0) {
         continue;
       }
+      const displayName = identity.displayName?.trim();
+      if (displayName) {
+        for (const wid of aliases) {
+          displayNames.set(wid, displayName);
+        }
+      }
       const accessType = knownTypeFromAccessRecords(identity.accessRecords);
       if (!accessType) {
         continue;
@@ -3643,7 +3657,7 @@ export class OperatorConsoleOperationsService {
       }
     }
 
-    return knownTypes;
+    return { knownTypes, displayNames };
   }
 }
 
@@ -3708,10 +3722,15 @@ function chatDisplayNameForHistoryCandidate(input: {
   groupDisplayName?: string | null | undefined;
   contactDisplayName?: string | null | undefined;
 }): string {
-  return input.chatDisplayName?.trim() ||
-    input.groupDisplayName?.trim() ||
-    input.contactDisplayName?.trim() ||
+  return humanReadableChatName(input.chatDisplayName, input.chatId) ||
+    humanReadableChatName(input.groupDisplayName, input.chatId) ||
+    humanReadableChatName(input.contactDisplayName, input.chatId) ||
     input.chatId;
+}
+
+function humanReadableChatName(value: string | null | undefined, chatId: string): string | undefined {
+  const displayName = value?.trim();
+  return displayName && displayName !== chatId ? displayName : undefined;
 }
 
 function earliestDate(...values: Array<Date | null | undefined>): Date | null {

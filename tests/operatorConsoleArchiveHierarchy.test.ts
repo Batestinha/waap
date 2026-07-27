@@ -90,6 +90,24 @@ describe('operator console archive hierarchy', () => {
     expect(archiveChatSectionEntries(sections).map((entry) => entry.chatId)).not.toContain('community@g.us');
   });
 
+  it('does not let an invalid group-registry LID classify a private archive as a group', () => {
+    const invalidGroup = group('member@lid', 'member@lid', 'DISCOVERED');
+    const sections = archiveChatSections({
+      groups: [invalidGroup],
+      standaloneGroups: [invalidGroup]
+    }, [
+      chat('member@lid', 'Member Example', { context: 'private' })
+    ]);
+
+    expect(archiveChatSectionEntries(sections)).toEqual([
+      expect.objectContaining({
+        kind: 'Private chat',
+        chatId: 'member@lid',
+        displayName: 'Member Example'
+      })
+    ]);
+  });
+
   it('ignores archive-supplied community fields for matched group placement', () => {
     const tree: GroupTreeState = {
       groups: [group('community@g.us', 'Groups Source Community', 'ENROLLED'), group('child@g.us', 'Groups Source Child', 'ENROLLED')],
@@ -146,38 +164,26 @@ describe('operator console archive hierarchy', () => {
     });
   });
 
-  it('shows private message candidates discovered outside archive documents', () => {
+  it('does not manufacture archived cards without archive documents', () => {
     const sections = archiveChatSections({
       groups: [],
       standaloneGroups: []
-    }, [], [
-      {
-        chatId: 'alice@c.us',
-        chatDisplayName: 'Alice Example',
-        context: 'private',
-        archivedMessageCount: 0,
-        ledgerMessageCount: 12
-      }
-    ]);
+    }, []);
 
     expect(sections).toHaveLength(1);
     expect(sections[0]).toMatchObject({
       key: 'private',
       title: 'Private Messages',
-      entries: [{
-        kind: 'Private chat',
-        chatId: 'alice@c.us',
-        displayName: 'Alice Example',
-        chat: expect.objectContaining({
-          ledgerMessageCount: 12
-        })
-      }]
+      entries: []
     });
   });
 
   it('keeps fallback backfill selections limited to discovered and enrolled groups from the same tree', () => {
     const rows = managedArchiveGroups({
-      groups: [group('discovered@g.us', 'Discovered', 'DISCOVERED')],
+      groups: [
+        group('discovered@g.us', 'Discovered', 'DISCOVERED'),
+        group('219606660714619@lid', 'Not a group', 'DISCOVERED')
+      ],
       communities: [{
         community: group('community@g.us', 'Community', 'ENROLLED'),
         childGroups: [group('child@g.us', 'Child', 'ENROLLED'), group('left@g.us', 'Left Child', 'LEFT')]
@@ -224,7 +230,7 @@ describe('operator console archive hierarchy', () => {
         ledgerMessageCount: 1,
         archivedMessageCount: 0
       }
-    ], null, []);
+    ], null);
 
     expect(rows.map((row) => [row.section, row.displayName, row.scoped, row.kind, row.ledgerMessageCount])).toEqual([
       ['Scoped Conversations', 'Scoped Group', true, 'Group', 10],

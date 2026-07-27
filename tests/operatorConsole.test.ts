@@ -2968,7 +2968,7 @@ describe('operator console', () => {
     expect(app).toContain('archive-history-backfill-select');
     expect(app).toContain('archive-history-candidate-section');
     expect(app).toContain('<StringListInput');
-    expect(app).toContain('archiveChatSections(groupTree.data, chats, privateChatCandidates)');
+    expect(app).toContain('archiveChatSections(groupTree.data, chats)');
     expect(app).toContain('archiveChatSelectOptions(sections)');
     expect(app).toContain('Retired Children Groups');
     expect(app).toContain('Retired Standalone Groups');
@@ -3956,6 +3956,12 @@ describe('operator console', () => {
             _count: { _all: 1 },
             _min: { timestamp: new Date('2026-06-07T09:00:00.000Z') },
             _max: { timestamp: new Date('2026-06-08T09:00:00.000Z') }
+          },
+          {
+            chatId: 'member@lid',
+            _count: { _all: 2 },
+            _min: { timestamp: new Date('2026-06-07T10:00:00.000Z') },
+            _max: { timestamp: new Date('2026-06-08T10:00:00.000Z') }
           }
         ])
       },
@@ -3972,6 +3978,7 @@ describe('operator console', () => {
       waChat: {
         findMany: vi.fn(async () => [
           { chatId: 'alice@c.us', context: 'PRIVATE', displayName: null, lastMessageAt: null, groupId: null },
+          { chatId: 'member@lid', context: 'PRIVATE', displayName: 'member@lid', lastMessageAt: null, groupId: null },
           { chatId: 'archived-only@g.us', context: 'GROUP', displayName: 'Archived Only', lastMessageAt: null, groupId: null }
         ])
       },
@@ -4003,11 +4010,28 @@ describe('operator console', () => {
             managementMode: 'OBSERVE',
             communityMetadata: null,
             scopes: []
+          },
+          {
+            id: 'invalid-private-group',
+            chatId: 'phantom@lid',
+            displayName: 'phantom@lid',
+            enrollmentStatus: 'DISCOVERED',
+            managementMode: 'OBSERVE',
+            communityMetadata: null,
+            scopes: []
           }
         ])
       },
       waContactSnapshot: {
         findMany: vi.fn(async () => [{ wid: 'alice@c.us', displayName: 'Alice Example' }])
+      },
+      waIdentity: {
+        findMany: vi.fn(async () => [{
+          wid: 'member@lid',
+          displayName: 'Member Example',
+          aliases: [{ wid: 'member@lid' }],
+          accessRecords: [{ plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER' }]
+        }])
       }
     };
     const operations = new OperatorConsoleOperationsService(db as never, {} as never) as unknown as {
@@ -4020,10 +4044,12 @@ describe('operator console', () => {
       { chatId: 'unscoped@g.us', category: 'unscoped-managed', scoped: false, chatDisplayName: 'Unscoped Group', ledgerMessageCount: 5 },
       { chatId: 'archived-only@g.us', category: 'unmanaged-group', scoped: false, chatDisplayName: 'Archived Only', archivedMessageCount: 3 },
       { chatId: 'unmanaged@g.us', category: 'unmanaged-group', scoped: false, chatDisplayName: 'unmanaged@g.us', ledgerMessageCount: 2 },
-      { chatId: 'alice@c.us', category: 'private', knownType: 'bot_contact', scoped: false, chatDisplayName: 'Alice Example', ledgerMessageCount: 1 }
+      { chatId: 'alice@c.us', category: 'private', knownType: 'bot_contact', scoped: false, chatDisplayName: 'Alice Example', ledgerMessageCount: 1 },
+      { chatId: 'member@lid', category: 'private', knownType: 'bot_group', scoped: false, chatDisplayName: 'Member Example', ledgerMessageCount: 2 }
     ]);
     const rows = await operations.archiveHistoryCandidatesForRuntime({ runtimeBindingId: 'docker-local' });
     expect(rows.map((row) => row.chatId)).not.toContain('unknown@c.us');
+    expect(rows.map((row) => row.chatId)).not.toContain('phantom@lid');
   });
 
   it('routes runtime actions to the selected account bridge', async () => {
