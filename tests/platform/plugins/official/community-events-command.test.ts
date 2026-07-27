@@ -557,6 +557,45 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('publishes geocoded events after Redis-style JSON serialization of pending location state', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false }),
+        new JsonRoundTripPluginEphemeralStore(EVENTS_PLUGIN_ID)
+      );
+      try {
+        await harness.completeEventFlow(24);
+
+        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: DOAS_POLL_SERVICE_ID,
+          method: DOAS_POLL_PUBLISH_METHOD,
+          input: expect.objectContaining({
+            groupWid: 'announce@g.us',
+            question: expect.stringContaining('Sintra')
+          })
+        }));
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'creator@lid',
+            kind: 'text',
+            payload: {
+              text: eventsManifest.defaultMessages['official.community-events.pollPublished']
+            }
+          })
+        ]));
+        expect(harness.activeTransport.sentMessages.some((entry) =>
+          sentTextIncludes(entry, 'Invalid time value')
+        )).toBe(false);
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('prefers hosted calendar publication subscription URLs in event hints', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
@@ -944,7 +983,11 @@ function eventsConfigWithCalendarHint(
   };
 }
 
-async function createCreationHarness(rootDir: string, config: ReturnType<typeof parseEventsConfig>) {
+async function createCreationHarness(
+  rootDir: string,
+  config: ReturnType<typeof parseEventsConfig>,
+  ephemeralStore = new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID)
+) {
   await migratePluginDatabases({
     rootDir,
     whatsAppAccountId: 'profile-1',
@@ -1017,7 +1060,7 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
     pluginId: EVENTS_PLUGIN_ID,
     manifest: eventsManifest,
     dataStore: new MemoryPluginDataStore(),
-    ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+    ephemeralStore,
     databases: registry,
     services: { call: pluginServiceCall },
     configFor: vi.fn().mockResolvedValue(config),
@@ -1093,6 +1136,12 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
       await completeLocationSelection(flowEngine, activeTransport);
     }
   };
+}
+
+class JsonRoundTripPluginEphemeralStore extends MemoryPluginEphemeralStore {
+  override async set(key: string, value: unknown, ttlSeconds?: number | undefined): Promise<void> {
+    await super.set(key, JSON.parse(JSON.stringify(value)), ttlSeconds);
+  }
 }
 
 async function createCancellationHarness(rootDir: string, overrides: {
