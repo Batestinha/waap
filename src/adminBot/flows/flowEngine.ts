@@ -213,10 +213,11 @@ export class FlowEngine {
       history: input.initialHistory ?? [],
       data: flowInitialData(input.initialData, input.privateDeliveryFallback)
     };
-    const step = input.definition.steps[input.definition.initialStepId];
-    if (!step) {
+    const rawStep = input.definition.steps[input.definition.initialStepId];
+    if (!rawStep) {
       throw new Error(`Flow ${input.definition.flowType} has no initial step ${input.definition.initialStepId}`);
     }
+    const step = flowStepForState(rawStep, state);
 
     const data: Prisma.FlowSessionUncheckedCreateInput = {
       runtimeBindingId: this.runtimeBindingId,
@@ -370,7 +371,8 @@ export class FlowEngine {
       fallback: context?.t
     });
     const state = parseFlowState(session.stateJson);
-    const step = definition.steps[state.currentStepId];
+    const rawStep = definition.steps[state.currentStepId];
+    const step = rawStep ? flowStepForState(rawStep, state) : undefined;
     if (step?.kind === 'choice') {
       const controlResolution = resolveChoiceControlInput(definition, state, input);
       if (controlResolution) {
@@ -462,8 +464,12 @@ export class FlowEngine {
       return false;
     }
 
-    const step = definition.steps[lock.stepId];
-    if (!step || step.kind !== 'choice') {
+    const rawStep = definition.steps[lock.stepId];
+    if (!rawStep) {
+      return false;
+    }
+    const step = flowStepForState(rawStep, state);
+    if (step.kind !== 'choice') {
       return false;
     }
 
@@ -631,6 +637,7 @@ export class FlowEngine {
     step: FlowStep,
     state: FlowState
   ): Promise<PrivateDeliveryFallbackResult | undefined> {
+    step = flowStepForState(step, state);
     const prompt = step.promptForState?.(state) ?? step.prompt;
     const mentionedWids = step.mentionedWidsForState?.(state) ?? [];
     const promptSendOptions = step.promptSendOptionsForState?.(state);
@@ -695,10 +702,11 @@ export function resolveFlowStepInput(
   input: string,
   message?: NormalizedMessage
 ): FlowInputResolution {
-  const step = definition.steps[state.currentStepId];
-  if (!step) {
+  const rawStep = definition.steps[state.currentStepId];
+  if (!rawStep) {
     return { status: 'error', state, reply: definition.t('core.flow.unknownStep', { stepId: state.currentStepId }) };
   }
+  const step = flowStepForState(rawStep, state);
 
   if (step.privateOnly && message?.context === 'group') {
     return { status: 'error', state, reply: definition.t('core.flow.privateOnly') };
@@ -827,16 +835,22 @@ function flowValueKey(value: unknown): string | undefined {
 }
 
 function continueToStep(definition: FlowDefinition, state: FlowState, stepId: string): FlowInputResolution {
-  const nextStep = definition.steps[stepId];
-  if (!nextStep) {
+  const rawNextStep = definition.steps[stepId];
+  if (!rawNextStep) {
     return { status: 'error', state, reply: definition.t('core.flow.unknownNextStep', { stepId }) };
   }
+  const nextStep = flowStepForState(rawNextStep, state);
   return {
     status: 'continue',
     state,
     reply: renderStepPrompt(nextStep, definition.t),
     nextStep
   };
+}
+
+function flowStepForState(step: FlowStep, state: FlowState): FlowStep {
+  const options = step.optionsForState?.(state);
+  return options ? { ...step, options } : step;
 }
 
 function isFlowCancelCommand(input: string): boolean {

@@ -99,6 +99,44 @@ describe('flow step resolution', () => {
     }
   });
 
+  it('resolves state-derived choice options', () => {
+    const dynamicDefinition: FlowDefinition = {
+      ...definition,
+      steps: {
+        menu: {
+          id: 'menu',
+          kind: 'choice',
+          prompt: 'Choose:',
+          optionsForState: (current) => (
+            Array.isArray(current.data.targets) ? current.data.targets : []
+          ).map((target) => {
+            const row = target as { id: string; label: string };
+            return { label: row.label, value: row.id };
+          })
+        }
+      }
+    };
+    const dynamicState: FlowState = {
+      currentStepId: 'menu',
+      history: [],
+      data: {
+        targets: [
+          { id: 'scope-a', label: 'Community A' },
+          { id: 'scope-b', label: 'Community B' }
+        ]
+      }
+    };
+
+    expect(resolveFlowStepInput(dynamicDefinition, dynamicState, '2')).toMatchObject({
+      status: 'complete',
+      state: {
+        data: {
+          menu: ['scope-b']
+        }
+      }
+    });
+  });
+
   it('lets text steps normalize input before advancing', () => {
     const result = resolveFlowStepInput({
       ...definition,

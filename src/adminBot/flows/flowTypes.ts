@@ -23,6 +23,7 @@ export interface FlowStep {
   kind: FlowStepKind;
   prompt: string;
   promptForState?: ((state: FlowState) => string) | undefined;
+  optionsForState?: ((state: FlowState) => FlowOption[]) | undefined;
   mentionedWidsForState?: ((state: FlowState) => string[]) | undefined;
   promptSendOptionsForState?: ((state: FlowState) => SendTextOptions | undefined) | undefined;
   resolveInput?: ((input: FlowStepInputResolutionInput) => FlowStepInputHandlerResult | undefined) | undefined;
