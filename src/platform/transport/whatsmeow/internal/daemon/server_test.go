@@ -11,6 +11,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
@@ -442,6 +443,76 @@ func TestNormalizeMessageRecoversBotInvokeTextAndMention(t *testing.T) {
 	}
 	if strings.Join(mentionWIDs, ",") != "219606660714619@lid,351920121402@s.whatsapp.net" {
 		t.Fatalf("Mentions = %#v", got.Mentions)
+	}
+}
+
+func TestNormalizeMessageTreatsStickersAsDownloadableMedia(t *testing.T) {
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:    types.NewJID("120363425587996803", types.GroupServer),
+				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				IsGroup: true,
+			},
+			ID:        "sticker-1",
+			Timestamp: time.Date(2026, 7, 16, 10, 11, 39, 0, time.UTC),
+		},
+		Message: &waE2E.Message{
+			StickerMessage: &waE2E.StickerMessage{
+				Mimetype:   proto.String("image/webp"),
+				FileLength: proto.Uint64(512),
+				Width:      proto.Uint32(128),
+				Height:     proto.Uint32(128),
+			},
+		},
+	}
+
+	got := normalizeMessage(event, true, "351920121402@s.whatsapp.net", nil)
+
+	if got.Type != "sticker" || !got.HasMedia || got.Media == nil {
+		t.Fatalf("normalized sticker = %#v", got)
+	}
+	if got.Media.MimeType != "image/webp" || got.Media.SizeBytes != 512 {
+		t.Fatalf("sticker media = %#v", got.Media)
+	}
+}
+
+func TestNormalizeMessageProjectsProtocolEditsAsTheirOriginalMessage(t *testing.T) {
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:     types.NewJID("alice", types.DefaultUserServer),
+				Sender:   types.NewJID("351920121402", types.DefaultUserServer),
+				IsFromMe: true,
+			},
+			ID:        "protocol-edit-1",
+			Timestamp: time.Date(2026, 7, 16, 10, 11, 39, 0, time.UTC),
+		},
+		Message: &waE2E.Message{
+			ProtocolMessage: &waE2E.ProtocolMessage{
+				Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+				Key: &waCommon.MessageKey{
+					RemoteJID: proto.String("alice@s.whatsapp.net"),
+					FromMe:    proto.Bool(true),
+					ID:        proto.String("original-1"),
+				},
+				EditedMessage: &waE2E.Message{
+					Conversation: proto.String("corrected text"),
+				},
+			},
+		},
+	}
+
+	got := normalizeMessage(event, true, "351920121402@s.whatsapp.net", nil)
+
+	if got.Type != "chat" || got.Body != "corrected text" {
+		t.Fatalf("normalized edit = %#v", got)
+	}
+	if got.ID != "true_alice@s.whatsapp.net_original-1" {
+		t.Fatalf("ID = %q", got.ID)
+	}
+	if got.Payload["kind"] != "message_edit" {
+		t.Fatalf("Payload = %#v", got.Payload)
 	}
 }
 

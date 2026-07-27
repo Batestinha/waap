@@ -1043,7 +1043,10 @@ async function main(): Promise<void> {
     const chatArchivePolicy = await runtimeConfig.cachedChatArchivePolicy(config);
     try {
       return await chatArchive.archiveMessageIfEligible(message, chatArchivePolicy, {
-        downloadMedia: (messageId) => transport.downloadMedia(messageId)
+        downloadMedia: (messageId) => transport.downloadMedia(messageId),
+        ...(transport.downloadProfilePicture
+          ? { downloadProfilePicture: (wid) => transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null) }
+          : {})
       });
     } catch (error) {
       logger.warn({

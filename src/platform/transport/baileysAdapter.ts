@@ -20,6 +20,7 @@ import { normalizePairingPhoneNumber } from './clientFactory';
 import { extractMessageLinks, inferChatContext } from './whatsappWebNormalizer';
 import { serializeWhatsAppMessageKey } from './messageIds';
 import { acceptedPairingCode } from './pairingCode';
+import { downloadProfilePictureUrl } from './profilePicture';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { splitTransportText } from './textChunking';
 import { TransportProviderUnavailableError } from './transportErrors';
@@ -353,6 +354,13 @@ export class BaileysAdapter implements TransportAdapter {
       mimeType: media.mimeType,
       buffer: Buffer.concat(chunks)
     };
+  }
+
+  async downloadProfilePicture(wid: string): Promise<DownloadedMedia | null> {
+    const socket = await this.requireReadySocket();
+    return downloadProfilePictureUrl(
+      await socket.profilePictureUrl(toBaileysJid(wid), 'preview').catch(() => undefined)
+    );
   }
 
   async deleteMessage(messageId: string): Promise<void> {

@@ -597,6 +597,7 @@ export interface TransportAdapter {
   sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
   sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
+  downloadProfilePicture?(wid: string): Promise<DownloadedMedia | null>;
   deleteMessage(messageId: string): Promise<void>;
   pinMessage(messageId: string, durationSeconds: number): Promise<void>;
   unpinMessage(messageId: string): Promise<void>;

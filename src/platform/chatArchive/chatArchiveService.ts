@@ -44,6 +44,7 @@ export interface ChatArchiveMessageOptions {
   language?: string | undefined;
   allowUnmanagedGroupChats?: boolean | undefined;
   downloadMedia?: ((messageId: string) => Promise<DownloadedMedia | null>) | undefined;
+  downloadProfilePicture?: ((wid: string) => Promise<DownloadedMedia | null>) | undefined;
 }
 
 export interface ChatArchiveServiceOptions {
@@ -179,6 +180,8 @@ export interface ChatArchiveAuthorIdentity {
   aliases: string[];
 }
 
+export type ChatArchiveAvatarDataUrls = Map<string, string>;
+
 export interface ChatArchiveMediaSummary {
   id: string;
   filename?: string | null | undefined;
@@ -248,6 +251,8 @@ const HISTORY_SYNC_PAGE_SIZE = 50;
 const DEFAULT_REPLAY_SYNC_WAIT_MS = 3_000;
 const MAX_MESSAGE_LIST_LIMIT = 25_000;
 const MEDIA_BULKY_THRESHOLD_BYTES = 5 * 1024 * 1024;
+const MAX_ARCHIVE_AVATAR_BYTES = 2 * 1024 * 1024;
+const ARCHIVE_AVATAR_REFRESH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
 const BULKY_MEDIA_RETENTION_DAYS = 90;
 
@@ -305,7 +310,11 @@ export class ChatArchiveService {
       }
     }
 
-    if (message.fromMe && !scopePolicyAllows(policy, matchedScopeIds, 'includeBotMessages')) {
+    if (
+      message.context === 'group'
+      && message.fromMe
+      && !scopePolicyAllows(policy, matchedScopeIds, 'includeBotMessages')
+    ) {
       return skipped(message, 'bot-message');
     }
     if (!scopePolicyAllows(policy, matchedScopeIds, 'includeCommands') && isCommandBody(message.body)) {
@@ -386,7 +395,10 @@ export class ChatArchiveService {
       const result = await this.archiveMessageIfEligible(message, policy, {
         chatDisplayName: options.chatDisplayName,
         allowUnmanagedGroupChats: options.allowUnmanagedGroupChats,
-        downloadMedia: (messageId) => transport.downloadMedia(messageId)
+        downloadMedia: (messageId) => transport.downloadMedia(messageId),
+        ...(transport.downloadProfilePicture
+          ? { downloadProfilePicture: (wid) => transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null) }
+          : {})
       });
       if (result.archived) {
         archived += 1;
@@ -741,6 +753,9 @@ export class ChatArchiveService {
       await Promise.all(oldStorageKeys
         .filter((key) => key !== writtenStorageKey)
         .map((key) => this.mediaStore.delete(key).catch(() => undefined)));
+      if (result.archived && options.downloadProfilePicture) {
+        await this.refreshAuthorAvatar(message.authorWid, options.downloadProfilePicture).catch(() => undefined);
+      }
       return result;
     } catch (error) {
       if (writtenStorageKey) {
@@ -1241,6 +1256,121 @@ export class ChatArchiveService {
       chatId: row.message.chatId,
       buffer
     };
+  }
+
+  async avatarDataUrlsForMessages(messages: ChatArchiveSearchResult[]): Promise<ChatArchiveAvatarDataUrls> {
+    const wids = uniqueStrings(messages.flatMap((message) => [
+      message.authorWid ?? '',
+      ...(message.authorIdentity?.aliases ?? []),
+      message.replyTo?.authorWid ?? '',
+      ...(message.replyTo?.authorIdentity?.aliases ?? []),
+      ...message.mentions.flatMap((mention) => [mention.wid, ...(mention.identity?.aliases ?? [])]),
+      ...message.reactions.flatMap((reaction) => [
+        reaction.reactorWid,
+        ...(reaction.reactorIdentity?.aliases ?? [])
+      ])
+    ]));
+    if (wids.length === 0) {
+      return new Map();
+    }
+    const rows = await this.db.waArchiveAvatar.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        wid: { in: wids },
+        storageKey: { not: null },
+        mimeType: { not: null }
+      },
+      select: {
+        wid: true,
+        mimeType: true,
+        storageKey: true
+      }
+    });
+    const avatars = new Map<string, string>();
+    await Promise.all(rows.map(async (row) => {
+      if (!row.storageKey || !row.mimeType) {
+        return;
+      }
+      const buffer = await this.mediaStore.read(row.storageKey);
+      if (buffer) {
+        avatars.set(row.wid, `data:${row.mimeType};base64,${buffer.toString('base64')}`);
+      }
+    }));
+    return avatars;
+  }
+
+  private async refreshAuthorAvatar(
+    wid: string,
+    downloadProfilePicture: (wid: string) => Promise<DownloadedMedia | null>,
+    now: Date = new Date()
+  ): Promise<void> {
+    const normalizedWid = wid.trim();
+    if (!normalizedWid) {
+      return;
+    }
+    const existing = await this.db.waArchiveAvatar.findUnique({
+      where: {
+        runtimeBindingId_wid: {
+          runtimeBindingId: this.runtimeBindingId,
+          wid: normalizedWid
+        }
+      },
+      select: {
+        id: true,
+        mimeType: true,
+        sha256: true,
+        storageKey: true,
+        refreshedAt: true
+      }
+    });
+    if (existing && now.getTime() - existing.refreshedAt.getTime() < ARCHIVE_AVATAR_REFRESH_INTERVAL_MS) {
+      return;
+    }
+    const downloaded = await downloadProfilePicture(normalizedWid).catch(() => null);
+    const usable = downloaded
+      && downloaded.buffer.length > 0
+      && downloaded.buffer.length <= MAX_ARCHIVE_AVATAR_BYTES
+      && downloaded.mimeType.startsWith('image/')
+      ? downloaded
+      : null;
+    const avatarId = existing?.id ?? randomUUID();
+    const storageKey = usable
+      ? await this.mediaStore.write({
+          whatsAppAccountId: this.whatsAppAccountId,
+          mediaId: `avatar-${avatarId}`,
+          buffer: usable.buffer
+        })
+      : existing?.storageKey ?? null;
+    const mimeType = usable?.mimeType ?? existing?.mimeType ?? null;
+    const sha256 = usable
+      ? createHash('sha256').update(usable.buffer).digest('hex')
+      : existing?.sha256 ?? null;
+    await this.db.waArchiveAvatar.upsert({
+      where: {
+        runtimeBindingId_wid: {
+          runtimeBindingId: this.runtimeBindingId,
+          wid: normalizedWid
+        }
+      },
+      create: {
+        id: avatarId,
+        runtimeBindingId: this.runtimeBindingId,
+        wid: normalizedWid,
+        mimeType,
+        sha256,
+        storageKey,
+        refreshedAt: now
+      },
+      update: {
+        mimeType,
+        sha256,
+        storageKey,
+        refreshedAt: now
+      }
+    });
+    if (existing?.storageKey && existing.storageKey !== storageKey) {
+      await this.mediaStore.delete(existing.storageKey).catch(() => undefined);
+    }
   }
 
   private async prepareMediaArchive(
@@ -2058,7 +2188,7 @@ function expirationPredicate(input: { includeExpired?: boolean | undefined; now?
 }
 
 function archiveBodyText(message: Pick<NormalizedMessage, 'body' | 'type' | 'hasMedia'>): string {
-  return message.body;
+  return isCollapsedTransportBody(message.body) ? '' : message.body;
 }
 
 const PROVISIONAL_EMPTY_TEXT_TYPES = new Set([
@@ -2066,6 +2196,9 @@ const PROVISIONAL_EMPTY_TEXT_TYPES = new Set([
   'conversation',
   'extended_text',
   'extendedtextmessage',
+  'media',
+  'protocol',
+  'sticker',
   'text',
   'unknown'
 ]);
@@ -2074,7 +2207,19 @@ function isProvisionalEmptyTextMessage(message: NormalizedMessage): boolean {
   return !message.reaction &&
     !message.hasMedia &&
     PROVISIONAL_EMPTY_TEXT_TYPES.has(message.type.trim().toLowerCase()) &&
-    !message.body.trim();
+    !archiveBodyText(message).trim();
+}
+
+const COLLAPSED_TRANSPORT_BODIES = new Set([
+  '[media]',
+  '[protocol]',
+  '[sticker]',
+  '[text]',
+  '[unknown]'
+]);
+
+function isCollapsedTransportBody(body: string): boolean {
+  return COLLAPSED_TRANSPORT_BODIES.has(body.trim().toLowerCase());
 }
 
 function earlierDate(existing: Date | null | undefined, incoming: Date): Date {

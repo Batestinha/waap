@@ -46,7 +46,7 @@ describe('ChatArchiveService', () => {
       .resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
   });
 
-  it('retains system messages in the archive', async () => {
+  it('retains meaningful system messages and rejects opaque protocol shells', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({
       groupRegistry: {
@@ -75,11 +75,16 @@ describe('ChatArchiveService', () => {
       body: ''
     }), policy)).resolves.toMatchObject({ archived: true });
     await expect(service.archiveMessageIfEligible(message({
+      id: 'disappearing-msg',
+      type: 'disappearing_messages',
+      body: 'Disappearing messages were turned off'
+    }), policy)).resolves.toMatchObject({ archived: true });
+    await expect(service.archiveMessageIfEligible(message({
       id: 'protocol-msg',
       type: 'protocol',
       fromMe: true,
       body: ''
-    }), policy)).resolves.toMatchObject({ archived: true });
+    }), policy)).resolves.toMatchObject({ archived: false, reason: 'empty-content' });
 
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(2);
     expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledTimes(2);
@@ -126,7 +131,7 @@ describe('ChatArchiveService', () => {
     }));
   });
 
-  it('does not let an empty protocol echo degrade decoded archive content', async () => {
+  it('skips an empty protocol echo before it can degrade decoded archive content', async () => {
     const tx = transactionHarness();
     tx.waMessage.findUnique.mockResolvedValue({
       chatId: 'group@g.us',
@@ -160,21 +165,13 @@ describe('ChatArchiveService', () => {
       fromMe: true,
       type: 'protocol',
       body: ''
-    }), { groupId: 'group-1' })).resolves.toMatchObject({ archived: true });
+    }), { groupId: 'group-1' })).resolves.toMatchObject({
+      archived: false,
+      reason: 'empty-content'
+    });
 
-    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      update: expect.objectContaining({
-        messageType: 'chat',
-        payloadJson: { source: 'outbound' }
-      })
-    }));
-    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      update: expect.objectContaining({
-        bodyText: 'weather report',
-        messageType: 'chat',
-        language: 'pt-PT'
-      })
-    }));
+    expect(tx.waMessage.upsert).not.toHaveBeenCalled();
+    expect(tx.waMessageSearchDocument.upsert).not.toHaveBeenCalled();
     expect(tx.waMessageReply.deleteMany).not.toHaveBeenCalled();
   });
 
@@ -201,6 +198,28 @@ describe('ChatArchiveService', () => {
         displayName: 'Alice Example'
       })
     }));
+  });
+
+  it('always archives the bot side of enabled private conversations', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessageIfEligible(message({
+      context: 'private',
+      chatId: 'alice@c.us',
+      authorWid: 'bot@c.us',
+      senderWid: 'bot@c.us',
+      fromMe: true,
+      body: 'hello from the bot'
+    }), {
+      archivePrivateChats: true,
+      scopePolicies: {}
+    })).resolves.toMatchObject({
+      archived: true,
+      chatId: 'alice@c.us'
+    });
   });
 
   it('skips private chats when private capture is explicitly disabled', async () => {

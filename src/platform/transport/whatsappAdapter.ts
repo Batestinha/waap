@@ -6,6 +6,7 @@ import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './
 import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFactory';
 import { equivalentWhatsAppMessageIds, normalizeWhatsAppMessageId, whatsAppMessageIdAliases } from './messageIds';
 import { normalizeWhatsappWebMessage } from './whatsappWebNormalizer';
+import { downloadProfilePictureUrl } from './profilePicture';
 import { normalizePollVote } from './pollVoteNormalizer';
 import { acceptedPairingCode } from './pairingCode';
 import { qrCodeMatrix } from './qrCodeMatrix';
@@ -97,6 +98,7 @@ type WhatsappClientLike = {
   getContactLidAndPhone?(userIds: string | string[]): Promise<Array<{ lid?: string; pn?: string }>>;
   getChatById(chatId: string): Promise<any>;
   getContactById?(contactId: string): Promise<any>;
+  getProfilePicUrl?(contactId: string): Promise<string>;
   getPollVotes?(messageId: string): Promise<any[]>;
   getMessageById?(messageId: string): Promise<any | null>;
   syncHistory?(chatId: string): Promise<boolean>;
@@ -790,6 +792,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       mimeType: media.mimetype,
       buffer: Buffer.from(media.data, 'base64')
     };
+  }
+
+  async downloadProfilePicture(wid: string): Promise<DownloadedMedia | null> {
+    const client = this.requireClient();
+    if (!client.getProfilePicUrl) {
+      return null;
+    }
+    return downloadProfilePictureUrl(await client.getProfilePicUrl(wid).catch(() => undefined));
   }
 
   async deleteMessage(messageId: string): Promise<void> {

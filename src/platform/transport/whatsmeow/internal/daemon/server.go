@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -53,6 +54,7 @@ var supportedMethods = []string{
 	"sendDocument",
 	"deleteMessage",
 	"downloadMedia",
+	"downloadProfilePicture",
 	"getCurrentBotWid",
 	"syncChatHistory",
 	"prepareChatHistoryForArchive",
@@ -142,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/send/document", s.handleSendDocument)
 	mux.HandleFunc("POST /v1/messages/delete", s.handleDeleteMessage)
 	mux.HandleFunc("GET /v1/messages/{messageId}/media", s.handleDownloadMedia)
+	mux.HandleFunc("GET /v1/contacts/{jid}/picture", s.handleProfilePicture)
 	mux.HandleFunc("POST /v1/chats/history-sync", s.handleSyncChatHistory)
 	mux.HandleFunc("GET /v1/chats/{jid}/messages", s.handleChatMessages)
 	mux.HandleFunc("GET /v1/groups", s.handleKnownGroups)
@@ -496,6 +499,66 @@ func (s *Server) handleDownloadMedia(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{
 		Found:      true,
 		Filename:   filename,
+		MimeType:   mimeType,
+		DataBase64: base64.StdEncoding.EncodeToString(data),
+	})
+}
+
+func (s *Server) handleProfilePicture(w http.ResponseWriter, r *http.Request) {
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	jid, err := parseJID(r.PathValue("jid"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	info, err := client.GetProfilePictureInfo(r.Context(), jid, &whatsmeow.GetProfilePictureParams{Preview: true})
+	if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) || errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) {
+		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if info == nil || strings.TrimSpace(info.URL) == "" {
+		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
+		return
+	}
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, info.URL, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer response.Body.Close()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
+		return
+	}
+	const maxProfilePictureBytes = 2 * 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxProfilePictureBytes+1))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if len(data) == 0 || len(data) > maxProfilePictureBytes {
+		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
+		return
+	}
+	mimeType := strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0])
+	if mimeType == "" {
+		mimeType = "image/jpeg"
+	}
+	writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{
+		Found:      true,
 		MimeType:   mimeType,
 		DataBase64: base64.StdEncoding.EncodeToString(data),
 	})
@@ -2025,6 +2088,42 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string,
 	messageType := messageType(event)
 	media, mediaMimeType := messageMedia(event.Message)
 	contextInfo := normalizedMessageContextInfo(event)
+	messageID := serializeMessageID(event.Info.IsFromMe, chatID, string(event.Info.ID), senderWid)
+	var payload map[string]any
+	var protocolReply *rpc.NormalizedMessageReply
+	if protocol := firstProtocolMessage(event); protocol != nil {
+		switch protocol.GetType() {
+		case waE2E.ProtocolMessage_MESSAGE_EDIT:
+			if edited := protocol.GetEditedMessage(); edited != nil {
+				body = messageBody(edited)
+				messageType = messageTypeForMessage(edited)
+				media, mediaMimeType = messageMedia(edited)
+				contextInfo = messageContextInfo(edited)
+				if targetID := serializedProtocolTargetID(protocol, chatID, senderWid); targetID != "" {
+					messageID = targetID
+				}
+				payload = map[string]any{"kind": "message_edit"}
+			}
+		case waE2E.ProtocolMessage_REVOKE:
+			messageType = "message_deleted"
+			body = "Message deleted"
+			payload = map[string]any{"kind": "message_deleted"}
+			if targetID := serializedProtocolTargetID(protocol, chatID, senderWid); targetID != "" {
+				protocolReply = &rpc.NormalizedMessageReply{MessageID: targetID}
+			}
+		case waE2E.ProtocolMessage_EPHEMERAL_SETTING:
+			messageType = "disappearing_messages"
+			if protocol.GetEphemeralExpiration() == 0 {
+				body = "Disappearing messages were turned off"
+			} else {
+				body = fmt.Sprintf("Disappearing messages were set to %s", formatProtocolDuration(protocol.GetEphemeralExpiration()))
+			}
+			payload = map[string]any{
+				"kind":              "disappearing_messages",
+				"expirationSeconds": protocol.GetEphemeralExpiration(),
+			}
+		}
+	}
 	context := "private"
 	if event.Info.IsGroup || strings.HasSuffix(chatID, "@g.us") {
 		context = "group"
@@ -2034,7 +2133,7 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string,
 		timestamp = time.Now()
 	}
 	return rpc.NormalizedMessage{
-		ID:                serializeMessageID(event.Info.IsFromMe, chatID, string(event.Info.ID), senderWid),
+		ID:                messageID,
 		ChatID:            chatID,
 		AuthorWID:         senderWid,
 		SenderWID:         senderWid,
@@ -2043,15 +2142,59 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string,
 		Timestamp:         timestamp.UTC().Format(time.RFC3339Nano),
 		Type:              messageType,
 		Body:              body,
+		Payload:           payload,
 		HasMedia:          media != nil,
 		Media:             media,
 		Links:             extractMessageLinks(body),
 		IsHistoryMessage:  history,
 		MediaMimeType:     mediaMimeType,
-		ReplyTo:           normalizedMessageReply(contextInfo, chatID, currentBotWids),
+		ReplyTo:           firstNormalizedReply(protocolReply, normalizedMessageReply(contextInfo, chatID, currentBotWids)),
 		Mentions:          normalizedMessageMentions(body, contextInfo, currentBotWids, event.IsBotInvoke),
 		Reaction:          normalizedMessageReaction(event, chatID),
 		Context:           context,
+	}
+}
+
+func firstProtocolMessage(event *events.Message) *waE2E.ProtocolMessage {
+	if event == nil {
+		return nil
+	}
+	for _, message := range []*waE2E.Message{event.Message, event.RawMessage, event.SourceWebMsg.GetMessage()} {
+		if message != nil && message.GetProtocolMessage() != nil {
+			return message.GetProtocolMessage()
+		}
+	}
+	return nil
+}
+
+func serializedProtocolTargetID(protocol *waE2E.ProtocolMessage, fallbackChatID string, fallbackSenderWid string) string {
+	if protocol == nil || protocol.GetKey() == nil || strings.TrimSpace(protocol.GetKey().GetID()) == "" {
+		return ""
+	}
+	key := protocol.GetKey()
+	chatID := firstNonEmpty(key.GetRemoteJID(), fallbackChatID)
+	participant := firstNonEmpty(key.GetParticipant(), fallbackSenderWid)
+	return serializeMessageID(key.GetFromMe(), chatID, key.GetID(), participant)
+}
+
+func firstNormalizedReply(replies ...*rpc.NormalizedMessageReply) *rpc.NormalizedMessageReply {
+	for _, reply := range replies {
+		if reply != nil {
+			return reply
+		}
+	}
+	return nil
+}
+
+func formatProtocolDuration(seconds uint32) string {
+	duration := time.Duration(seconds) * time.Second
+	switch {
+	case duration%(24*time.Hour) == 0:
+		return fmt.Sprintf("%d days", int(duration/(24*time.Hour)))
+	case duration%time.Hour == 0:
+		return fmt.Sprintf("%d hours", int(duration/time.Hour))
+	default:
+		return duration.String()
 	}
 }
 
@@ -2259,6 +2402,11 @@ func messageMedia(message *waE2E.Message) (*rpc.NormalizedMessageMediaMetadata, 
 	if message == nil {
 		return nil, ""
 	}
+	for _, wrapped := range wrappedMessages(message) {
+		if media, mimeType := messageMedia(wrapped); media != nil {
+			return media, mimeType
+		}
+	}
 	if image := message.GetImageMessage(); image != nil {
 		mimeType := image.GetMimetype()
 		return &rpc.NormalizedMessageMediaMetadata{
@@ -2294,6 +2442,15 @@ func messageMedia(message *waE2E.Message) (*rpc.NormalizedMessageMediaMetadata, 
 			SizeBytes: document.GetFileLength(),
 			Width:     document.GetThumbnailWidth(),
 			Height:    document.GetThumbnailHeight(),
+		}, mimeType
+	}
+	if sticker := message.GetStickerMessage(); sticker != nil {
+		mimeType := sticker.GetMimetype()
+		return &rpc.NormalizedMessageMediaMetadata{
+			MimeType:  mimeType,
+			SizeBytes: sticker.GetFileLength(),
+			Width:     sticker.GetWidth(),
+			Height:    sticker.GetHeight(),
 		}, mimeType
 	}
 	if bundle := message.GetMessageHistoryBundle(); bundle != nil {

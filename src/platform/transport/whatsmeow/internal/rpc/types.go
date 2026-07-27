@@ -282,6 +282,7 @@ type NormalizedMessage struct {
 	Timestamp         string                          `json:"timestamp"`
 	Type              string                          `json:"type"`
 	Body              string                          `json:"body"`
+	Payload           map[string]any                  `json:"payload,omitempty"`
 	HasMedia          bool                            `json:"hasMedia"`
 	Media             *NormalizedMessageMediaMetadata `json:"media,omitempty"`
 	Links             []NormalizedMessageLink         `json:"links"`

@@ -338,6 +338,7 @@ model RuntimeBinding {
   waMessages                 WaMessage[]
   waMessageMedia             WaMessageMedia[]
   waMessageReactions         WaMessageReaction[]
+  waArchiveAvatars           WaArchiveAvatar[]
   waChats                    WaChat[]
   flowSessions               FlowSession[]
   assistantThreads           AssistantThread[]
@@ -1151,6 +1152,21 @@ model WaMessageMedia {
   @@index([runtimeBindingId, redactedAt])
   @@index([waMessageId])
   @@index([sha256])
+}
+
+model WaArchiveAvatar {
+  id               String         @id @default(cuid())
+  runtimeBindingId String
+  wid              String
+  mimeType         String?
+  sha256           String?
+  storageKey       String?
+  refreshedAt      DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+
+  @@unique([runtimeBindingId, wid])
+  @@index([runtimeBindingId, refreshedAt])
 }
 
 model WaChat {

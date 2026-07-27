@@ -204,7 +204,15 @@ class ChatArchiveTransportCapture {
       await this.options.archive.archiveMessageIfEligible(
         message,
         await this.options.policy(),
-        downloadMedia ? { downloadMedia } : {}
+        {
+          ...(downloadMedia ? { downloadMedia } : {}),
+          ...(this.transport.downloadProfilePicture
+            ? {
+                downloadProfilePicture: (wid) =>
+                  this.transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null)
+              }
+            : {})
+        }
       );
     } catch (error) {
       logger.warn({

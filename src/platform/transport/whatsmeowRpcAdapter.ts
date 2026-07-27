@@ -514,6 +514,20 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     };
   }
 
+  async downloadProfilePicture(wid: string): Promise<DownloadedMedia | null> {
+    const response = await this.request<DownloadedMediaResponse>(
+      'GET',
+      `/v1/contacts/${encodeURIComponent(wid)}/picture`
+    );
+    if (!response.found || !response.dataBase64 || !response.mimeType) {
+      return null;
+    }
+    return {
+      mimeType: response.mimeType,
+      buffer: Buffer.from(response.dataBase64, 'base64')
+    };
+  }
+
   async deleteMessage(messageId: string): Promise<void> {
     await this.postOk('/v1/messages/delete', { messageId });
   }
