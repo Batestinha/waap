@@ -35,6 +35,12 @@ import { registerAccountCommands } from '../../adminBot/commands/accountCommands
 import { GroupManager } from '../governance/groups/groupManager';
 import { registerGroupCommands } from '../../adminBot/commands/groupCommands';
 import { ScopeManager } from '../governance/scopes/scopeManager';
+import {
+  ScopeDuplicationGlobalSourceError,
+  ScopeDuplicationRateLimitError,
+  ScopeDuplicationService,
+  ScopeDuplicationSourceNotFoundError
+} from '../governance/scopes/scopeDuplicationService';
 import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
 import { AuditService, registerAuditCommands } from '../audit';
 import { OpsService, registerOpsCommands } from '../operations';
@@ -427,7 +433,19 @@ const actionSchemas = {
   scopeDelete: z.object({
     scopeId: z.string().trim().min(1),
     confirm: z.boolean().optional()
-  })
+  }),
+  scopeDuplicate: z.object({
+    sourceScopeId: z.string().trim().min(1),
+    name: z.string().trim().min(1),
+    copyPlugins: z.boolean(),
+    copyLanguage: z.boolean(),
+    copyArchivePolicy: z.boolean(),
+    copyGroups: z.boolean(),
+    copyAccess: z.boolean(),
+    copyIdentityPluginConfig: z.boolean(),
+    confirm: z.boolean(),
+    runtimeBindingId: z.string().trim().min(1).optional()
+  }).strict()
 };
 
 const groupTreeInputSchema = z.object({
@@ -1405,6 +1423,42 @@ export class OperatorConsoleOperationsService {
       case 'scope.tree': {
         const input = optionalScopeIdSchema.parse(body);
         return this.scopeTree({ ...selectedRuntimeSchema.parse(body), ...(input.scopeId ? { rootScopeId: input.scopeId } : {}) });
+      }
+      case 'scope.duplicate': {
+        const input = actionSchemas.scopeDuplicate.parse(body);
+        const context = await this.runtimeContextFromBody(input);
+        const runtimeConfig = this.runtimeConfigForRuntime(context);
+        const archivePolicy = await runtimeConfig.chatArchivePolicy(this.configForRuntime(context));
+        try {
+          return await new ScopeDuplicationService(
+            this.db,
+            context.whatsAppAccountId,
+            context.runtimeBindingId
+          ).duplicate({
+            sourceScopeId: input.sourceScopeId,
+            name: input.name,
+            copyPlugins: input.copyPlugins,
+            copyLanguage: input.copyLanguage,
+            copyArchivePolicy: input.copyArchivePolicy,
+            copyGroups: input.copyGroups,
+            copyAccess: input.copyAccess,
+            copyIdentityPluginConfig: input.copyIdentityPluginConfig
+          }, {
+            actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+            archivePolicy
+          });
+        } catch (error) {
+          if (error instanceof ScopeDuplicationSourceNotFoundError) {
+            throw httpError(404, error.message);
+          }
+          if (error instanceof ScopeDuplicationGlobalSourceError) {
+            throw httpError(400, error.message);
+          }
+          if (error instanceof ScopeDuplicationRateLimitError) {
+            throw httpError(429, error.message);
+          }
+          throw error;
+        }
       }
       case 'scope.delete': {
         const context = await this.runtimeContextFromBody(body);

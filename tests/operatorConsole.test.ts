@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { ScopeKind } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { assertAllowedBind, loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
 import { OperatorConsoleAuth } from '../src/platform/operatorConsole/auth';
@@ -8,6 +9,7 @@ import { createDefaultOperatorConsoleModules } from '../src/platform/operatorCon
 import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/moduleRegistry';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 import { OperatorConsoleOperationsService, runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/operationsService';
+import { OPERATOR_CONSOLE_ACTIONS } from '../src/platform/operatorConsole/actionDefinitions';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
 import { getOperatorConsoleBootServiceState, setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
@@ -17,6 +19,8 @@ import { whatsappSessionLocalAuthPath, loadAccountRuntimeSettings, normalizeCrea
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
+import { ScopeDuplicationService } from '../src/platform/governance/scopes/scopeDuplicationService';
+import type { ChatArchivePolicy } from '../src/platform/chatArchive/chatArchiveService';
 import {
   DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE,
   DEFAULT_EVENT_WEATHER_TEMPLATE,
@@ -3067,6 +3071,125 @@ describe('operator console', () => {
       pluginInstances: [expect.objectContaining({ pluginId: 'official.doas' })]
     })]);
     expect(operations.scopesDump).toHaveBeenCalledOnce();
+  });
+
+  it('declares and dispatches safe scope duplication with strict confirmation and defaults', async () => {
+    const descriptor = OPERATOR_CONSOLE_ACTIONS.find((action) => action.id === 'scope.duplicate');
+    expect(descriptor).toMatchObject({
+      mutation: 'durable',
+      dangerous: true,
+      permission: 'group.scope.manage',
+      runtime: 'operator-console',
+      confirmation: { required: true },
+      defaultInput: {
+        copyPlugins: true,
+        copyLanguage: true,
+        copyArchivePolicy: true,
+        copyGroups: false,
+        copyAccess: false,
+        copyIdentityPluginConfig: false
+      }
+    });
+    expect(descriptor?.inputSchema?.properties).toMatchObject({
+      sourceScopeId: { type: 'string', required: true },
+      name: { type: 'string', required: true },
+      copyGroups: { type: 'boolean', required: true },
+      copyAccess: { type: 'boolean', required: true },
+      confirm: { type: 'boolean', required: true }
+    });
+
+    const duplicate = vi.spyOn(ScopeDuplicationService.prototype, 'duplicate').mockResolvedValue({
+      scope: {
+        id: 'scope-copy',
+        whatsAppAccountId: 'docker-local',
+        parentScopeId: 'scope-parent',
+        kind: ScopeKind.SINGLE_GROUP,
+        name: 'Ops copy'
+      },
+      sourceScopeId: 'scope-source',
+      options: {
+        copyPlugins: true,
+        copyLanguage: true,
+        copyArchivePolicy: true,
+        copyGroups: false,
+        copyAccess: false,
+        copyIdentityPluginConfig: false
+      },
+      counts: {
+        pluginInstances: 2,
+        pluginIdentityConfigs: 0,
+        languagePackInstallations: 1,
+        localePreferences: 1,
+        scopeGroups: 0,
+        roleAssignments: 0,
+        permissionOverrides: 0,
+        archiveScopePolicies: 1,
+        archiveScopeEnrollments: 1
+      }
+    });
+    const db = {
+      ...runtimeBindingDb(),
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const operations = new OperatorConsoleOperationsService(db as never, appConfig({
+      WHATSAPP_ACCOUNT_ID: 'docker-local'
+    }));
+    (operations as unknown as {
+      runtimeConfigForRuntime: () => { chatArchivePolicy: () => Promise<ChatArchivePolicy> };
+    }).runtimeConfigForRuntime = () => ({
+      chatArchivePolicy: vi.fn(async () => ({
+        scopeIds: ['scope-source'],
+        scopePolicies: { 'scope-source': { includeBotMessages: true } }
+      }))
+    });
+
+    await expect(operations.executeOperatorConsoleAction('scope.duplicate', {
+      sourceScopeId: 'scope-source',
+      name: 'Ops copy',
+      runtimeBindingId: 'docker-local'
+    })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(operations.executeOperatorConsoleAction('scope.duplicate', {
+      sourceScopeId: 'scope-source',
+      name: 'Ops copy',
+      runtimeBindingId: 'docker-local',
+      confirm: true,
+      unexpected: true
+    })).rejects.toThrow();
+
+    await expect(operations.executeOperatorConsoleAction('scope.duplicate', {
+      sourceScopeId: 'scope-source',
+      name: 'Ops copy',
+      runtimeBindingId: 'docker-local',
+      confirm: true
+    })).resolves.toMatchObject({
+      ok: true,
+      actionId: 'scope.duplicate',
+      result: {
+        scope: { id: 'scope-copy' },
+        counts: { pluginInstances: 2, scopeGroups: 0 }
+      }
+    });
+    expect(duplicate).toHaveBeenCalledWith({
+      sourceScopeId: 'scope-source',
+      name: 'Ops copy',
+      copyPlugins: true,
+      copyLanguage: true,
+      copyArchivePolicy: true,
+      copyGroups: false,
+      copyAccess: false,
+      copyIdentityPluginConfig: false
+    }, {
+      actorWid: 'operator-console@system',
+      archivePolicy: {
+        scopeIds: ['scope-source'],
+        scopePolicies: { 'scope-source': { includeBotMessages: true } }
+      }
+    });
   });
 
   it('exposes the actionable overview without restoring removed developer workflows or legacy overview routes', () => {

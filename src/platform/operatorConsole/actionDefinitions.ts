@@ -398,6 +398,42 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented'
   }),
   action({
+    id: 'scope.duplicate',
+    title: 'Duplicate scope',
+    description: 'Create a new scope by copying selected configuration from an existing non-GLOBAL scope.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'group.scope.manage',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        sourceScopeId: { type: 'string', required: true },
+        name: { type: 'string', min: 1, required: true },
+        copyPlugins: { type: 'boolean', required: true },
+        copyLanguage: { type: 'boolean', required: true },
+        copyArchivePolicy: { type: 'boolean', required: true },
+        copyGroups: { type: 'boolean', required: true },
+        copyAccess: { type: 'boolean', required: true },
+        copyIdentityPluginConfig: { type: 'boolean', required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    defaultInput: {
+      copyPlugins: true,
+      copyLanguage: true,
+      copyArchivePolicy: true,
+      copyGroups: false,
+      copyAccess: false,
+      copyIdentityPluginConfig: false
+    },
+    confirmation: { required: true }
+  }),
+  action({
     id: 'scope.delete',
     title: 'Delete scope',
     description: 'Delete a scope and related scope data.',
