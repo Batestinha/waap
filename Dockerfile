@@ -35,6 +35,7 @@ RUN apt-get update \
     docker-ce-cli \
     docker-compose-plugin \
     fonts-liberation \
+    fonts-noto-color-emoji \
     postgresql-client-16 \
     redis-tools \
   && rm -rf /var/lib/apt/lists/*

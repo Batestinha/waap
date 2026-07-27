@@ -226,7 +226,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
   <style>
     :root { color-scheme: dark; --app: #111b21; --chat: #0b141a; --incoming: #202c33; --outgoing: #005c4b; --text: #e9edef; --muted: #8696a0; --accent: #00a884; --quote: #182229; --line: rgba(134,150,160,.2); }
     * { box-sizing: border-box; }
-    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; color: var(--text); background: var(--app); }
+    body { font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif; margin: 0; color: var(--text); background: var(--app); }
     main { max-width: 1000px; min-height: 100vh; margin: 0 auto; padding: 0 24px 32px; background-color: var(--chat); background-image: radial-gradient(circle at 18px 18px, rgba(134,150,160,.045) 1.2px, transparent 1.4px), radial-gradient(circle at 4px 42px, rgba(134,150,160,.03) 1px, transparent 1.3px); background-size: 52px 52px, 64px 64px; }
     header { position: sticky; top: 0; z-index: 2; margin: 0 -24px 20px; padding: 18px 24px; background: rgba(32,44,51,.98); border-bottom: 1px solid var(--line); }
     h1 { font-size: 22px; margin: 0 0 6px; }
@@ -246,6 +246,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .message-kind { color: var(--muted); font-style: italic; }
     .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0 -12px 4px; }
     .reaction { padding: 2px 7px; border: 1px solid rgba(134,150,160,.28); border-radius: 999px; background: #182229; font-size: 13px; cursor: help; }
+    .reaction-emoji { font-family: "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif; }
     .tabs { display: flex; gap: 8px; margin: 20px 0; }
     .tabs label { border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px; background: var(--incoming); color: var(--text); cursor: pointer; }
     .tab-input { position: absolute; opacity: 0; pointer-events: none; }
@@ -327,6 +328,7 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .message-kind { color: #8696a0; font-style: italic; }
     .reactions { margin: 4px 0 -10px 3px; }
     .reaction { display: inline-block; margin-right: 3px; padding: 1px 5px; border: 1px solid rgba(134,150,160,.3); border-radius: 999px; background: #182229; }
+    .reaction-emoji { font-family: "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif; }
     .media-preview { margin: 8px 0 0; break-inside: avoid; page-break-inside: avoid; }
     .media-preview img { display: block; max-width: 100%; max-height: 120mm; border-radius: 4px; background: #111b21; }
     .media-preview figcaption, .media-note { margin-top: 5px; color: #8696a0; font-size: 9px; line-height: 1.35; overflow-wrap: anywhere; }
@@ -444,7 +446,7 @@ function renderReactions(message: ChatArchiveTranscriptMessage): string {
   }
   const chips = message.reactions.map((reaction) => {
     const reactors = reaction.reactors.map(identityName).join(', ');
-    return `<span class="reaction" title="${escapeHtml(reactors)}">${escapeHtml(reaction.emoji)} ${reaction.reactors.length}</span>`;
+    return `<span class="reaction" title="${escapeHtml(reactors)}"><span class="reaction-emoji">${escapeHtml(reaction.emoji)}</span> ${reaction.reactors.length}</span>`;
   });
   return `<div class="reactions">${chips.join('')}</div>`;
 }
