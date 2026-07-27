@@ -27,6 +27,7 @@ describe('ChatArchiveExportService', () => {
       mimeType: 'application/pdf',
       messageCount: 2,
       messageTypeCounts: { chat: 2 },
+      placeholderMessageTypeCounts: {},
       chatTitle: 'Launch Group',
       format: 'pdf'
     });
@@ -43,7 +44,7 @@ describe('ChatArchiveExportService', () => {
     const archive = {
       listChats: vi.fn(async (_input: unknown) => []),
       listMessages: vi.fn(async (_input: unknown) => [
-        message('[protocol]', { messageType: 'protocol' }),
+        message('[text]', { messageType: 'text' }),
         message('[e2e notification]', { messageType: 'e2e_notification' })
       ])
     };
@@ -61,10 +62,11 @@ describe('ChatArchiveExportService', () => {
 
     expect(document.messageCount).toBe(2);
     expect(document.messageTypeCounts).toEqual({
-      protocol: 1,
+      text: 1,
       e2e_notification: 1
     });
-    expect(document.buffer.toString('utf8')).toContain('[protocol]');
+    expect(document.placeholderMessageTypeCounts).toEqual({ text: 1 });
+    expect(document.buffer.toString('utf8')).toContain('[text]');
     expect(document.buffer.toString('utf8')).toContain('[e2e notification]');
   });
 

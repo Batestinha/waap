@@ -84,7 +84,7 @@ Safety defaults: `enabled=false`, `ensureArchivePolicy=true`, direct joins enabl
 
 Commands: none
 
-Notes: the plugin ignores `membership_request` and sends only after WhatsApp reports `join`, `add`, or `membership_approved`. It does not replay, sync, or backfill archive data when users arrive; it exports only retained archive messages that already exist. Delivery requires at least one non-system message in the configured history window. WhatsApp system/control messages remain archived and remain in mixed-history PDFs, but a system-only history is not sent. The configured caption is sent on the PDF document message, not as a separate text message. Use the operator-console Prepare History panel or `/history fetch` to run the explicit history fetch before relying on join delivery.
+Notes: the plugin ignores `membership_request` and sends only after WhatsApp reports `join`, `add`, or `membership_approved`. It does not replay, sync, or backfill archive data when users arrive; it exports only retained archive messages that already exist. Delivery requires at least one non-system, decoded message in the configured history window. WhatsApp system/control messages and undecoded transport placeholders remain archived and remain in mixed-history PDFs, but a history containing only those rows is not sent. The configured caption is sent on the PDF document message, not as a separate text message. Use the operator-console Prepare History panel or `/history fetch` to run the explicit history fetch before relying on join delivery.
 
 ## `official.community-permanent-member-tag`
 

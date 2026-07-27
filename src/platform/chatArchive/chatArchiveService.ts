@@ -169,6 +169,12 @@ export interface ChatArchiveMediaDownload {
   buffer: Buffer;
 }
 
+export interface ChatArchiveMessageTypeSummary {
+  messageCount: number;
+  messageTypeCounts: Record<string, number>;
+  placeholderMessageTypeCounts: Record<string, number>;
+}
+
 export interface ChatArchiveRedactResult {
   redacted: boolean;
   waMsgId: string;
@@ -704,7 +710,7 @@ export class ChatArchiveService {
     return this.db.waMessageSearchDocument.count({ where });
   }
 
-  async countMessagesByType(input: ChatArchiveListMessagesInput = {}): Promise<Record<string, number>> {
+  async summarizeMessageTypes(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveMessageTypeSummary> {
     const chatIdFilter = await this.resolveSearchChatIds({
       query: '*',
       chatIds: [
@@ -714,7 +720,11 @@ export class ChatArchiveService {
       includeCommunityRootGroups: input.includeCommunityRootGroups
     });
     if (chatIdFilter.kind === 'none') {
-      return {};
+      return {
+        messageCount: 0,
+        messageTypeCounts: {},
+        placeholderMessageTypeCounts: {}
+      };
     }
     const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
 
@@ -732,12 +742,43 @@ export class ChatArchiveService {
       ]
     };
 
-    const rows = await this.db.waMessageSearchDocument.groupBy({
-      by: ['messageType'],
-      where,
-      _count: { _all: true }
-    });
-    return Object.fromEntries(rows.map((row) => [row.messageType, row._count._all]));
+    const [rows, placeholderRows] = await Promise.all([
+      this.db.waMessageSearchDocument.groupBy({
+        by: ['messageType'],
+        where,
+        _count: { _all: true }
+      }),
+      this.db.waMessageSearchDocument.groupBy({
+        by: ['messageType'],
+        where: {
+          AND: [
+            where,
+            {
+              bodyText: {
+                in: ['[text]', '[unknown]'],
+                mode: 'insensitive'
+              }
+            },
+            {
+              message: {
+                is: {
+                  hasMedia: false
+                }
+              }
+            }
+          ]
+        },
+        _count: { _all: true }
+      })
+    ]);
+    const messageTypeCounts = Object.fromEntries(rows.map((row) => [row.messageType, row._count._all]));
+    return {
+      messageCount: Object.values(messageTypeCounts).reduce((sum, count) => sum + count, 0),
+      messageTypeCounts,
+      placeholderMessageTypeCounts: Object.fromEntries(
+        placeholderRows.map((row) => [row.messageType, row._count._all])
+      )
+    };
   }
 
   async listChats(input: {

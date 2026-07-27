@@ -2950,7 +2950,10 @@ async function sendConfiguredGroupHistoryManually(
           reason,
           messageCount: document.messageCount,
           sendableMessageCount,
-          ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {})
+          ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
+          ...(document.placeholderMessageTypeCounts
+            ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
+            : {})
         }
       });
       results.push({
@@ -2993,6 +2996,9 @@ async function sendConfiguredGroupHistoryManually(
           messageCount: document.messageCount,
           sendableMessageCount,
           ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
+          ...(document.placeholderMessageTypeCounts
+            ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
+            : {}),
           deliveryChatId: sent.deliveryChatId,
           ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
           ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
@@ -3008,6 +3014,9 @@ async function sendConfiguredGroupHistoryManually(
         messageCount: document.messageCount,
         sendableMessageCount,
         ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
+        ...(document.placeholderMessageTypeCounts
+          ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
+          : {}),
         ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
         ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
         ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
@@ -3024,6 +3033,9 @@ async function sendConfiguredGroupHistoryManually(
         messageCount: document.messageCount,
         sendableMessageCount,
         ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
+        ...(document.placeholderMessageTypeCounts
+          ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
+          : {}),
         privateFailureReason: errorMessage(error)
       });
     }
@@ -3055,6 +3067,7 @@ interface PendingManualGroupHistoryFallback {
   messageCount: number;
   sendableMessageCount: number;
   messageTypeCounts?: Record<string, number> | undefined;
+  placeholderMessageTypeCounts?: Record<string, number> | undefined;
   privateFailureReason: string;
 }
 
@@ -3096,6 +3109,9 @@ async function flushManualGroupHistoryFallbacks(
             messageCount: item.messageCount,
             sendableMessageCount: item.sendableMessageCount,
             ...(item.messageTypeCounts ? { messageTypeCounts: item.messageTypeCounts } : {}),
+            ...(item.placeholderMessageTypeCounts
+              ? { placeholderMessageTypeCounts: item.placeholderMessageTypeCounts }
+              : {}),
             deliveryMode: 'group-fallback',
             privateDeliveryFailed: true,
             privateFailureReason: item.privateFailureReason,
@@ -3116,6 +3132,9 @@ async function flushManualGroupHistoryFallbacks(
           messageCount: item.messageCount,
           sendableMessageCount: item.sendableMessageCount,
           ...(item.messageTypeCounts ? { messageTypeCounts: item.messageTypeCounts } : {}),
+          ...(item.placeholderMessageTypeCounts
+            ? { placeholderMessageTypeCounts: item.placeholderMessageTypeCounts }
+            : {}),
           deliveryMode: 'group-fallback',
           privateDeliveryFailed: true,
           privateFailureReason: item.privateFailureReason,

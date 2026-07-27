@@ -2869,17 +2869,18 @@ export class OperatorConsoleOperationsService {
     for (const group of groups) {
       const archiveSummary = archiveSummaries.get(group.chatId);
       const archivedMessageCount = archiveSummary?.archivedMessageCount ?? 0;
-      const deliveryMessageTypeCounts = archivedMessageCount > 0
-        ? await archive.countMessagesByType({
+      const deliverySummary = archivedMessageCount > 0
+        ? await archive.summarizeMessageTypes({
           chatId: group.chatId,
           ...(historySince ? { since: historySince } : {}),
           includeExpired: false
         })
-        : {};
-      const deliveryMessageCount = sendableGroupHistoryMessageCount({
-        messageCount: Object.values(deliveryMessageTypeCounts).reduce((sum, count) => sum + count, 0),
-        messageTypeCounts: deliveryMessageTypeCounts
-      });
+        : {
+            messageCount: 0,
+            messageTypeCounts: {},
+            placeholderMessageTypeCounts: {}
+          };
+      const deliveryMessageCount = sendableGroupHistoryMessageCount(deliverySummary);
 
       groupRows.push({
         chatId: group.chatId,
@@ -2896,7 +2897,8 @@ export class OperatorConsoleOperationsService {
         ),
         archivedMessageCount,
         deliveryMessageCount,
-        deliveryMessageTypeCounts,
+        deliveryMessageTypeCounts: deliverySummary.messageTypeCounts,
+        deliveryPlaceholderMessageTypeCounts: deliverySummary.placeholderMessageTypeCounts,
         firstMessageAt: archiveSummary?.firstMessageAt ?? null,
         lastMessageAt: archiveSummary?.lastMessageAt ?? null,
         empty: deliveryMessageCount === 0

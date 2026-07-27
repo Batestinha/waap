@@ -273,13 +273,42 @@ describe('official.send-group-history', () => {
     })]);
   });
 
+  it('skips archives containing only transport placeholders', async () => {
+    const exportChatArchive = vi.fn(async () => archiveDocument({
+      messageCount: 1,
+      messageTypeCounts: { text: 1 },
+      placeholderMessageTypeCounts: { text: 1 }
+    }));
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true },
+      exportChatArchive
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+
+    expect(actions).toEqual([expect.objectContaining({
+      type: 'audit.record',
+      action: 'send-group-history.skipped',
+      metadataJson: expect.objectContaining({
+        reason: 'system-only-archive',
+        messageCount: 1,
+        sendableMessageCount: 0,
+        messageTypeCounts: { text: 1 },
+        placeholderMessageTypeCounts: { text: 1 }
+      })
+    })]);
+  });
+
   it('sends mixed archives containing at least one non-system message', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument({
       messageCount: 3,
       messageTypeCounts: {
         protocol: 2,
         chat: 1
-      }
+      },
+      placeholderMessageTypeCounts: { protocol: 1 }
     }));
     const hooks = createSendGroupHistoryHooks(runtimeContext({
       pluginId: sendGroupHistoryManifest.pluginId,
@@ -520,6 +549,7 @@ function archiveDocument(overrides: Partial<{
   buffer: Buffer;
   messageCount: number;
   messageTypeCounts: Record<string, number>;
+  placeholderMessageTypeCounts: Record<string, number>;
   chatTitle: string;
 }> = {}) {
   return {
@@ -528,6 +558,7 @@ function archiveDocument(overrides: Partial<{
     buffer: overrides.buffer ?? Buffer.from('%PDF-archive'),
     messageCount: overrides.messageCount ?? 3,
     messageTypeCounts: overrides.messageTypeCounts ?? { chat: overrides.messageCount ?? 3 },
+    placeholderMessageTypeCounts: overrides.placeholderMessageTypeCounts ?? {},
     chatTitle: overrides.chatTitle ?? 'Group',
     format: 'pdf' as const
   };

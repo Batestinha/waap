@@ -29,6 +29,7 @@ export interface ChatArchiveExportDocument {
   buffer: Buffer;
   messageCount: number;
   messageTypeCounts?: Record<string, number> | undefined;
+  placeholderMessageTypeCounts?: Record<string, number> | undefined;
   chatTitle: string;
   format: ChatArchiveExportFormat;
 }
@@ -94,6 +95,7 @@ export class ChatArchiveExportService {
       buffer,
       messageCount: messages.length,
       messageTypeCounts: countMessageTypes(messages),
+      placeholderMessageTypeCounts: countPlaceholderMessageTypes(messages),
       chatTitle,
       format
     };
@@ -142,6 +144,12 @@ function countMessageTypes(messages: ChatArchiveSearchResult[]): Record<string, 
     counts[messageType] = (counts[messageType] ?? 0) + 1;
   }
   return counts;
+}
+
+function countPlaceholderMessageTypes(messages: ChatArchiveSearchResult[]): Record<string, number> {
+  return countMessageTypes(messages.filter((message) =>
+    !message.hasMedia && ['[text]', '[unknown]'].includes(message.bodyText.trim().toLowerCase())
+  ));
 }
 
 function renderExport(input: {

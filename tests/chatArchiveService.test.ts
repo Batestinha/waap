@@ -974,27 +974,39 @@ describe('ChatArchiveService', () => {
     expect(identityFindMany).not.toHaveBeenCalled();
   });
 
-  it('counts archived messages by type without omitting system rows', async () => {
-    const groupBy = vi.fn(async (_args: unknown) => [
-      { messageType: 'chat', _count: { _all: 2 } },
-      { messageType: 'protocol', _count: { _all: 3 } },
-      { messageType: 'e2e_notification', _count: { _all: 1 } }
-    ]);
+  it('summarizes archived system and placeholder rows without omitting them', async () => {
+    const groupBy = vi.fn()
+      .mockResolvedValueOnce([
+        { messageType: 'chat', _count: { _all: 2 } },
+        { messageType: 'text', _count: { _all: 1 } },
+        { messageType: 'protocol', _count: { _all: 3 } },
+        { messageType: 'e2e_notification', _count: { _all: 1 } }
+      ])
+      .mockResolvedValueOnce([
+        { messageType: 'text', _count: { _all: 1 } }
+      ]);
     const since = new Date('2026-06-12T00:00:00.000Z');
     const service = new ChatArchiveService({
       waMessageSearchDocument: { groupBy }
     } as never);
 
-    await expect(service.countMessagesByType({
+    await expect(service.summarizeMessageTypes({
       chatId: 'group@g.us',
       since
     })).resolves.toEqual({
-      chat: 2,
-      protocol: 3,
-      e2e_notification: 1
+      messageCount: 7,
+      messageTypeCounts: {
+        chat: 2,
+        text: 1,
+        protocol: 3,
+        e2e_notification: 1
+      },
+      placeholderMessageTypeCounts: {
+        text: 1
+      }
     });
 
-    expect(groupBy).toHaveBeenCalledWith(expect.objectContaining({
+    expect(groupBy).toHaveBeenNthCalledWith(1, expect.objectContaining({
       by: ['messageType'],
       where: expect.objectContaining({
         redactedAt: null,
@@ -1003,6 +1015,34 @@ describe('ChatArchiveService', () => {
           { timestamp: { gte: since } }
         ])
       }),
+      _count: { _all: true }
+    }));
+    expect(groupBy).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      by: ['messageType'],
+      where: {
+        AND: expect.arrayContaining([
+          expect.objectContaining({
+            redactedAt: null,
+            AND: expect.arrayContaining([
+              { chatId: { in: ['group@g.us'] } },
+              { timestamp: { gte: since } }
+            ])
+          }),
+          {
+            bodyText: {
+              in: ['[text]', '[unknown]'],
+              mode: 'insensitive'
+            }
+          },
+          {
+            message: {
+              is: {
+                hasMedia: false
+              }
+            }
+          }
+        ])
+      },
       _count: { _all: true }
     }));
   });
