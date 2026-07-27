@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isTransportUndecodedPlaceholder, transportDecodeStatus } from '../../src/platform/transport/messageSemantics';
+import { isTransportEmptyProtocolMessage, isTransportUndecodedPlaceholder, transportDecodeStatus } from '../../src/platform/transport/messageSemantics';
 import type { NormalizedMessage } from '../../src/platform/transport/transportTypes';
 
 describe('transport message semantics', () => {
@@ -18,6 +18,21 @@ describe('transport message semantics', () => {
 
   it('honors an explicit transport decode status', () => {
     expect(isTransportUndecodedPlaceholder(normalizedMessage({ body: 'placeholder recovered later', decodeStatus: 'undecoded-placeholder' }))).toBe(true);
+  });
+
+  it('identifies only content-free protocol events', () => {
+    expect(isTransportEmptyProtocolMessage(normalizedMessage({ type: 'protocol', fromMe: true }))).toBe(true);
+    expect(isTransportEmptyProtocolMessage(normalizedMessage({ type: 'protocol', body: '[protocol]' }))).toBe(true);
+    expect(isTransportEmptyProtocolMessage(normalizedMessage({ type: 'protocol', body: 'group settings changed' }))).toBe(false);
+    expect(isTransportEmptyProtocolMessage(normalizedMessage({ type: 'protocol', hasMedia: true }))).toBe(false);
+    expect(isTransportEmptyProtocolMessage(normalizedMessage({
+      type: 'protocol',
+      reaction: {
+        targetMessageId: 'target-1',
+        emoji: '👍',
+        removed: false
+      }
+    }))).toBe(false);
   });
 });
 

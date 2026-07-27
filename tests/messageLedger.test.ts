@@ -49,9 +49,24 @@ describe('MessageLedger', () => {
       select: { id: true }
     });
   });
+
+  it('does not persist empty protocol events', async () => {
+    const upsert = vi.fn();
+    const ledger = new MessageLedger({
+      waMessage: { upsert }
+    } as never, 'test-bot', 'test-bot');
+
+    await ledger.remember(message({
+      type: 'protocol',
+      body: '',
+      fromMe: true
+    }));
+
+    expect(upsert).not.toHaveBeenCalled();
+  });
 });
 
-function message(): NormalizedMessage {
+function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
   return {
     id: 'msg-1',
     chatId: 'chat@g.us',
@@ -64,6 +79,7 @@ function message(): NormalizedMessage {
     hasMedia: false,
     links: [],
     mentions: [],
-    context: 'group'
+    context: 'group',
+    ...overrides
   };
 }

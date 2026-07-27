@@ -86,7 +86,7 @@ import { actorMatchesWid, messageWithActor, resolveMessageActor, type MessageAct
 import { IdentityResolver } from '../../platform/identity/identityResolver';
 import { PrivateRecipientResolver } from '../../platform/identity/privateRecipientResolver';
 import { MessageLedger } from '../../platform/transport/messageLedger';
-import { isTransportUndecodedPlaceholder } from '../../platform/transport/messageSemantics';
+import { isTransportEmptyProtocolMessage, isTransportUndecodedPlaceholder } from '../../platform/transport/messageSemantics';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
 import {
   ChatArchiveAccessService,
@@ -1882,6 +1882,14 @@ async function main(): Promise<void> {
         stopParticipantRefreshTimer();
       },
       onMessage: async (message) => {
+        if (isTransportEmptyProtocolMessage(message)) {
+          logger.debug({
+            messageId: message.id,
+            chatId: message.chatId,
+            providerId: message.transportProviderId
+          }, 'Skipped empty WhatsApp protocol event');
+          return;
+        }
         if (isTransportUndecodedPlaceholder(message)) {
           logger.warn({
             messageId: message.id,

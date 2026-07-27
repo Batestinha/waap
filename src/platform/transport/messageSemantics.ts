@@ -8,7 +8,8 @@ type PlaceholderMessageInput = Pick<NormalizedMessage,
   'type' |
   'body' |
   'hasMedia' |
-  'decodeStatus'
+  'decodeStatus' |
+  'reaction'
 >;
 
 export function normalizeTransportText(value: string | undefined): string {
@@ -28,6 +29,14 @@ export function isTransportUndecodedPlaceholder(message: PlaceholderMessageInput
   }
   const body = normalizeTransportText(message.body);
   return PLACEHOLDER_TEXT.has(body);
+}
+
+export function isTransportEmptyProtocolMessage(message: PlaceholderMessageInput): boolean {
+  const body = normalizeTransportText(message.body).toLowerCase();
+  return message.type.trim().toLowerCase() === 'protocol' &&
+    !message.hasMedia &&
+    !message.reaction &&
+    (body === '' || body === '[protocol]');
 }
 
 export function transportDecodeStatus(message: PlaceholderMessageInput): NormalizedMessage['decodeStatus'] {
