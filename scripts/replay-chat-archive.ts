@@ -1,4 +1,4 @@
-import { loadRuntimeEnv } from '../src/platform/config/env';
+import { loadConfig } from '../src/platform/config/runtimeConfig';
 
 interface ReplayArgs {
   appBaseUrl?: string | undefined;
@@ -39,9 +39,9 @@ async function main(): Promise<void> {
     return;
   }
 
-  const env = loadRuntimeEnv().env;
-  const appBaseUrl = args.appBaseUrl ?? defaultRuntimeBaseUrl(env);
-  const token = args.token ?? env.BOT_INTERNAL_ADMIN_TOKEN ?? '';
+  const config = loadConfig();
+  const appBaseUrl = args.appBaseUrl ?? defaultRuntimeBaseUrl(config.APP_PORT);
+  const token = args.token ?? config.BOT_INTERNAL_ADMIN_TOKEN;
   const payload = replayPayload(args);
   const url = new URL('/internal/admin/actions/chatArchive.replayNow', appBaseUrl);
   const headers: Record<string, string> = {
@@ -169,9 +169,8 @@ function replayPayload(args: ReplayArgs): Record<string, unknown> {
   return payload;
 }
 
-function defaultRuntimeBaseUrl(env: NodeJS.ProcessEnv): string {
-  const port = env.APP_PORT?.trim() || '3000';
-  return `http://127.0.0.1:${port}`;
+function defaultRuntimeBaseUrl(appPort: number): string {
+  return `http://127.0.0.1:${appPort}`;
 }
 
 function nextValue(argv: string[], index: number, flag: string): string {
