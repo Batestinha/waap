@@ -277,7 +277,7 @@ Notes: `/stats moderation` currently reports that moderation audit aggregation i
 
 Distribution: official catalog, not bundled.
 
-Purpose: scoped current weather, forecast, wind, relative humidity, tide, wave, and marine-condition reports, plus a reusable weather API for other plugins.
+Purpose: reusable scoped current-weather, forecast, wind, relative-humidity, tide, wave, and marine-condition API for other plugins.
 
 Events: none
 
@@ -289,14 +289,9 @@ Jobs: none
 
 Safety defaults: enabled, Open-Meteo provider, Lisbon default location, 10 minute response cache, weather metrics enabled for temperature, humidity, wind, precipitation, and weather code; marine metrics are opt-in.
 
-Commands:
+Commands: none
 
-- `/weather`
-- `/weather current`
-- `/weather forecast`
-- `/weather marine`
-
-Notes: operator-console controls own the default location, units, enabled metrics, cache TTL, and provider endpoints. Complete service-call location overrides may replace the default atomically; partial overrides are rejected. Commands call the same service API used by other plugins. Forecast commands and service consumers receive enabled marine metrics with the atmospheric forecast, while chat rendering puts marine information in a separate bubble. High/low tide times are extrema derived from the provider’s sea-level forecast series and should not be treated as navigation-grade tide guidance. The default Open-Meteo provider does not require an API key.
+Notes: operator-console controls own the default location, units, enabled metrics, cache TTL, and provider endpoints. Complete service-call location overrides may replace the default atomically; partial overrides are rejected. Forecast service consumers receive enabled marine metrics with the atmospheric forecast. High/low tide times are extrema derived from the provider’s sea-level forecast series and should not be treated as navigation-grade tide guidance. The default Open-Meteo provider does not require an API key.
 
 ## `official.geocoder`
 

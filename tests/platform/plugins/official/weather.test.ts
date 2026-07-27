@@ -1,26 +1,24 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
-import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { I18nService } from '../../../../src/platform/i18n';
-import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
 import { weatherPlugin } from '../../../../src/plugins/official/weather';
-import { renderForecastMessages } from '../../../../src/plugins/official/weather/commands';
+import { renderMarineForecast } from '../../../../src/plugins/official/weather/marineForecast';
 import {
   WEATHER_CURRENT_METHOD,
   WEATHER_FORECAST_METHOD,
-  WEATHER_MARINE_METHOD,
   WEATHER_SERVICE_ID,
   type WeatherCurrentOutput,
-  type WeatherForecastOutput,
-  type WeatherMarineOutput
+  type WeatherForecastOutput
 } from '../../../../src/plugins/official/weather/serviceApi';
-import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 
 describe('official.weather', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('exposes weather services without registering chat commands', () => {
+    expect(weatherPlugin.manifest.commands).toEqual([]);
+    expect(weatherPlugin.registerCommands).toBeUndefined();
   });
 
   it('fetches current and marine weather through the service and caches responses', async () => {
@@ -169,7 +167,7 @@ describe('official.weather', () => {
     });
   });
 
-  it('fetches marine forecasts and renders tide times in a separate bubble', async () => {
+  it('fetches marine forecasts and renders tide times for service consumers', async () => {
     const fetchMock = vi.fn(async (url: string) => {
       const parsed = new URL(url);
       if (parsed.hostname === 'marine-api.open-meteo.com') {
@@ -265,7 +263,7 @@ describe('official.weather', () => {
       weatherPlugin.manifest.messageNamespace,
       weatherPlugin.manifest.defaultMessages
     );
-    const messages = renderForecastMessages(report, i18n.translator('en'), 'en');
+    const marineForecast = renderMarineForecast(report, i18n.translator('en'), 'en');
 
     expect(report.days[0]?.marine).toMatchObject({
       requested: ['tide', 'wave', 'oceanCurrent', 'seaSurfaceTemperature'],
@@ -281,9 +279,7 @@ describe('official.weather', () => {
       seaSurfaceTemperatureMin: { value: 18.2, unit: '°C' },
       seaSurfaceTemperatureMax: { value: 18.7, unit: '°C' }
     });
-    expect(messages).toHaveLength(2);
-    expect(messages[0]).toContain('Forecast for Lisbon');
-    expect(messages[1]).toContain([
+    expect(marineForecast).toContain([
       'Tide times for Lisbon, 27-07-2026:',
       'High Tide 02h00 (2.73 m)',
       'Low Tide 08h00 (1.21 m)',
@@ -320,48 +316,6 @@ describe('official.weather', () => {
     });
   });
 
-  it('renders weather commands through the service caller', async () => {
-    const callMock = vi.fn(async (input: PluginServiceCallInput) => {
-      if (input.method === WEATHER_CURRENT_METHOD) {
-        return currentOutput();
-      }
-      if (input.method === WEATHER_FORECAST_METHOD) {
-        return forecastOutput();
-      }
-      if (input.method === WEATHER_MARINE_METHOD) {
-        return marineOutput();
-      }
-      throw new Error(`Unexpected weather method: ${input.method}`);
-    });
-    const harness = commandHarness({
-      call: <Output = unknown>(input: PluginServiceCallInput): Promise<Output> =>
-        callMock(input) as Promise<Output>
-    });
-
-    const current = await harness.run('/weather');
-    expect(current.response).toMatchObject({
-      kind: 'text',
-      text: expect.stringContaining('Weather for Lisbon')
-    });
-
-    const forecast = await harness.run('/weather forecast 2');
-    expect(forecast.response).toMatchObject({
-      kind: 'text',
-      text: expect.stringContaining('Forecast for Lisbon')
-    });
-    expect(callMock).toHaveBeenCalledWith(expect.objectContaining({
-      serviceId: WEATHER_SERVICE_ID,
-      method: WEATHER_FORECAST_METHOD,
-      scopeId: 'scope-1',
-      input: { days: 2 }
-    }));
-
-    const marine = await harness.run('/weather marine');
-    expect(marine.response).toMatchObject({
-      kind: 'text',
-      text: expect.stringContaining('Marine weather for Lisbon')
-    });
-  });
 });
 
 function serviceMethod(methodName: string, config: Record<string, unknown> = {}) {
@@ -394,109 +348,6 @@ function serviceContext() {
     method: WEATHER_CURRENT_METHOD,
     scopeId: 'scope-1',
     actorWid: 'user@c.us'
-  };
-}
-
-function commandHarness(services: { call: <Output = unknown>(input: PluginServiceCallInput) => Promise<Output> }) {
-  const i18n = new I18nService();
-  i18n.registerDefaultCatalog(
-    i18n.getDefaultLocale(),
-    weatherPlugin.manifest.messageNamespace,
-    weatherPlugin.manifest.defaultMessages
-  );
-  const router = new CommandRouter({
-    authorize: vi.fn().mockResolvedValue({
-      allowed: true,
-      scopeId: 'scope-1',
-      groupId: 'group-1',
-      groupWid: 'group@g.us',
-      managementMode: 'ASSIST'
-    })
-  } as never, undefined, false, i18n);
-  weatherPlugin.registerCommands?.({
-    router,
-    permissions: {} as never,
-    config: {} as never,
-    flowEngine: {} as never,
-    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
-    i18n,
-    pluginId: weatherPlugin.manifest.pluginId,
-    manifest: weatherPlugin.manifest,
-    dataStore: new MemoryPluginDataStore(),
-    ephemeralStore: new MemoryPluginEphemeralStore(weatherPlugin.manifest.pluginId),
-    services,
-    configFor: vi.fn(async () => ({ enabled: true })),
-    enabledFor: vi.fn(async () => true),
-    setConfig: vi.fn(),
-    enqueuePluginJob: vi.fn()
-  });
-  return {
-    async run(body: string) {
-      const message = normalizedMessage({
-        body,
-        chatId: 'group@g.us',
-        senderWid: 'user@c.us',
-        authorWid: 'user@c.us',
-        context: 'group'
-      });
-      const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
-      if (!command) {
-        throw new Error(`Not a command: ${body}`);
-      }
-      return router.route({
-        message,
-        command,
-        transport: new MockTransportAdapter(),
-        actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false }
-      });
-    }
-  };
-}
-
-function currentOutput(): WeatherCurrentOutput {
-  return {
-    provider: 'open-meteo',
-    fetchedAt: '2026-07-18T12:00:00.000Z',
-    location: { label: 'Lisbon', latitude: 38.7223, longitude: -9.1393, timezone: 'Europe/Lisbon' },
-    units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
-    current: {
-      time: '2026-07-18T12:00',
-      temperature2m: { value: 23, unit: '°C' },
-      relativeHumidity2m: { value: 65, unit: '%' },
-      windSpeed10m: { value: 14, unit: 'km/h' }
-    }
-  };
-}
-
-function forecastOutput(): WeatherForecastOutput {
-  return {
-    provider: 'open-meteo',
-    fetchedAt: '2026-07-18T12:00:00.000Z',
-    location: { label: 'Lisbon', latitude: 38.7223, longitude: -9.1393, timezone: 'Europe/Lisbon' },
-    units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
-    days: [{
-      date: '2026-07-18',
-      temperatureMax: { value: 28, unit: '°C' },
-      temperatureMin: { value: 18, unit: '°C' },
-      relativeHumidityMax: { value: 82, unit: '%' },
-      relativeHumidityMin: { value: 47, unit: '%' },
-      relativeHumidityMean: { value: 64, unit: '%' },
-      precipitationSum: { value: 0, unit: 'mm' }
-    }]
-  };
-}
-
-function marineOutput(): WeatherMarineOutput {
-  return {
-    provider: 'open-meteo',
-    fetchedAt: '2026-07-18T12:00:00.000Z',
-    location: { label: 'Lisbon', latitude: 38.7223, longitude: -9.1393, timezone: 'Europe/Lisbon' },
-    units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
-    marine: {
-      time: '2026-07-18T12:15',
-      seaLevelHeightMsl: { value: 1.2, unit: 'm' },
-      waveHeight: { value: 0.8, unit: 'm' }
-    }
   };
 }
 

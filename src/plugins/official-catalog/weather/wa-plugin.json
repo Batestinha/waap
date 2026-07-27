@@ -2,19 +2,14 @@
   "schemaVersion": 1,
   "pluginId": "official.weather",
   "name": "Weather",
-  "description": "Scoped weather reports and plugin-to-plugin weather API.",
+  "description": "Scoped plugin-to-plugin weather API.",
   "kind": "managed_group",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.weather",
   "descriptionKey": "official.weather.description",
-  "commands": [
-    "/weather",
-    "/weather current",
-    "/weather forecast",
-    "/weather marine"
-  ],
+  "commands": [],
   "eventSubscriptions": [],
   "services": [
     {
@@ -44,39 +39,13 @@
   },
   "dependencies": [],
   "assistant": {
-    "summary": "Weather, forecast, tide, wind, humidity, and marine-condition reports for the configured scope location.",
+    "summary": "Normalized weather, forecast, tide, wind, humidity, and marine-condition data for other plugins.",
     "useCases": [
-      "Show current weather for the configured group location.",
-      "Show a short multi-day forecast for the configured location.",
       "Expose normalized weather and marine data for other plugins through a versioned service API."
     ],
     "prerequisites": [
       "The plugin must be enabled for the target scope.",
       "The operator must configure the location and the metrics that should be reported."
-    ],
-    "workflows": [
-      {
-        "intent": "weather_current",
-        "description": "Read current weather for the configured scope location.",
-        "commands": [
-          "/weather",
-          "/weather current"
-        ]
-      },
-      {
-        "intent": "weather_forecast",
-        "description": "Read the configured forecast for the scope location.",
-        "commands": [
-          "/weather forecast"
-        ]
-      },
-      {
-        "intent": "weather_marine",
-        "description": "Read marine, tide, wave, and ocean-current conditions for the scope location.",
-        "commands": [
-          "/weather marine"
-        ]
-      }
     ]
   },
   "operatorConsole": {
@@ -110,28 +79,23 @@
         "id": "plugin.official.weather.enabled",
         "path": "enabled",
         "label": "Enabled",
-        "description": "Enable weather commands and the plugin weather service for this scope.",
+        "description": "Enable the plugin weather service for this scope.",
         "section": "Weather",
         "order": 10,
         "schema": {
           "type": "boolean"
         },
         "ui": {
-          "helpText": "Enable weather commands and the plugin weather service for this scope.",
+          "helpText": "Enable the plugin weather service for this scope.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.provider",
         "path": "provider",
         "label": "Provider",
-        "description": "Weather data provider used by commands and service calls.",
+        "description": "Weather data provider used by service calls.",
         "section": "Weather",
         "order": 20,
         "schema": {
@@ -144,7 +108,7 @@
           ]
         },
         "ui": {
-          "helpText": "Weather data provider used by commands and service calls.",
+          "helpText": "Weather data provider used by service calls.",
           "widget": "segmented",
           "options": [
             {
@@ -153,12 +117,7 @@
             }
           ]
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.cacheTtlSeconds",
@@ -177,18 +136,13 @@
           "helpText": "Seconds to cache provider responses in the plugin ephemeral store. Use 0 to disable caching.",
           "widget": "number"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.forecastDays",
         "path": "forecastDays",
         "label": "Forecast days",
-        "description": "Default number of days returned by /weather forecast and service forecast calls.",
+        "description": "Default number of days returned by forecast service calls.",
         "section": "Weather",
         "order": 40,
         "schema": {
@@ -198,15 +152,10 @@
           "max": 16
         },
         "ui": {
-          "helpText": "Default number of days returned by /weather forecast and service forecast calls.",
+          "helpText": "Default number of days returned by forecast service calls.",
           "widget": "number"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.location.label",
@@ -224,12 +173,7 @@
           "widget": "text",
           "placeholder": "Lisbon"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.location.latitude",
@@ -247,12 +191,7 @@
           "helpText": "Configured weather latitude in decimal degrees.",
           "widget": "number"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.location.longitude",
@@ -270,12 +209,7 @@
           "helpText": "Configured weather longitude in decimal degrees.",
           "widget": "number"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.location.timezone",
@@ -294,12 +228,7 @@
           "widget": "text",
           "placeholder": "Europe/Lisbon"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.units.temperatureUnit",
@@ -335,12 +264,7 @@
             }
           ]
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.units.windSpeedUnit",
@@ -392,12 +316,7 @@
             }
           ]
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.units.precipitationUnit",
@@ -433,12 +352,7 @@
             }
           ]
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.metrics.temperature",
@@ -454,12 +368,7 @@
           "helpText": "Include air temperature in current weather and daily forecasts.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.metrics.apparentTemperature",
@@ -475,12 +384,7 @@
           "helpText": "Include apparent temperature in current weather.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.metrics.relativeHumidity",
@@ -496,12 +400,7 @@
           "helpText": "Include relative humidity in current weather.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.metrics.wind",
@@ -517,12 +416,7 @@
           "helpText": "Include wind speed, direction, and gust metrics.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.metrics.precipitation",
@@ -538,12 +432,7 @@
           "helpText": "Include current precipitation and daily precipitation forecast metrics.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.metrics.weatherCode",
@@ -559,12 +448,7 @@
           "helpText": "Include provider weather condition codes.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.metrics.tide",
@@ -580,12 +464,7 @@
           "helpText": "Include current sea-level height and forecast high/low tide times from the marine provider.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.metrics.wave",
@@ -601,12 +480,7 @@
           "helpText": "Include wave height, direction, and period from the marine provider.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.metrics.oceanCurrent",
@@ -622,12 +496,7 @@
           "helpText": "Include ocean current speed and direction from the marine provider.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.metrics.seaSurfaceTemperature",
@@ -643,12 +512,7 @@
           "helpText": "Include sea surface temperature from the marine provider.",
           "widget": "toggle"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.providerSettings.openMeteo.forecastBaseUrl",
@@ -666,12 +530,7 @@
           "helpText": "Open-Meteo forecast API base URL.",
           "widget": "url"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       },
       {
         "id": "plugin.official.weather.providerSettings.openMeteo.marineBaseUrl",
@@ -689,12 +548,7 @@
           "helpText": "Open-Meteo marine API base URL.",
           "widget": "url"
         },
-        "relatedCommandIds": [
-          "/weather",
-          "/weather current",
-          "/weather forecast",
-          "/weather marine"
-        ]
+        "relatedCommandIds": []
       }
     ],
     "internalConfigPaths": []
