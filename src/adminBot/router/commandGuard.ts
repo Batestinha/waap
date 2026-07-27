@@ -25,6 +25,16 @@ export interface GuardDecision {
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   targets?: ResolvedCommandTargets | undefined;
   remainingArgs?: string[] | undefined;
+  privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
+}
+
+export interface PrivateManagedTargetChoice {
+  id: string;
+  label: string;
+}
+
+export interface PrivateManagedTargetSelection {
+  choices: PrivateManagedTargetChoice[];
 }
 
 export interface GuardReasonMessage {
@@ -69,8 +79,9 @@ interface PrivateManagedTargetResolution {
 }
 
 type PrivateManagedTargetDecision =
-  | { ok: true; target: PrivateManagedTargetResolution }
-  | { ok: false; reason: string; reasonKey?: string | undefined; reasonParams?: MessageParams | undefined };
+  | { kind: 'resolved'; target: PrivateManagedTargetResolution }
+  | { kind: 'selection_required'; selection: PrivateManagedTargetSelection }
+  | { kind: 'denied'; reason: string; reasonKey?: string | undefined; reasonParams?: MessageParams | undefined };
 
 export class CommandGuard {
   private readonly policy: PolicyEngine;
@@ -153,7 +164,15 @@ export class CommandGuard {
         remainingArgs,
         targets
       );
-      if (!privateTarget.ok) {
+      if (privateTarget.kind === 'selection_required') {
+        return {
+          allowed: false,
+          privateManagedTargetSelection: privateTarget.selection,
+          targets,
+          remainingArgs
+        };
+      }
+      if (privateTarget.kind === 'denied') {
         return {
           allowed: false,
           reason: privateTarget.reason,
@@ -491,7 +510,7 @@ export class CommandGuard {
         const identity = await this.findActorIdentityForPrincipal(actorWids);
         if (!identity) {
           return {
-            ok: false,
+            kind: 'denied',
             reason: context.t('core.guard.privateManagedTargetUnavailable'),
             reasonKey: 'core.guard.privateManagedTargetUnavailable'
           };
@@ -504,10 +523,21 @@ export class CommandGuard {
         );
         if (logicalTargets.length === 0) {
           return {
-            ok: false,
+            kind: 'denied',
             reason: context.t('core.guard.privateManagedTargetUnavailable'),
             reasonKey: 'core.guard.privateManagedTargetUnavailable'
           };
+        }
+
+        if (context.privateManagedTargetId) {
+          const selected = logicalTargets.find((target) => target.logicalKey === context.privateManagedTargetId);
+          return selected
+            ? { kind: 'resolved', target: toPrivateManagedTargetResolution(selected, 0) }
+            : {
+                kind: 'denied',
+                reason: context.t('core.guard.privateManagedTargetUnavailable'),
+                reasonKey: 'core.guard.privateManagedTargetUnavailable'
+              };
         }
 
         const explicitTarget = spec.explicitTargetName
@@ -516,13 +546,16 @@ export class CommandGuard {
         if (explicitTarget?.id) {
           const exactMatches = matchingPrivateManagedTargets(logicalTargets, explicitTarget.id);
           if (exactMatches.length === 1) {
-            return { ok: true, target: toPrivateManagedTargetResolution(exactMatches[0]!, 0) };
+            return { kind: 'resolved', target: toPrivateManagedTargetResolution(exactMatches[0]!, 0) };
           }
           if (exactMatches.length > 1) {
-            return { ok: false, ...privateManagedTargetAmbiguousMessage(context, exactMatches) };
+            return {
+              kind: 'selection_required',
+              selection: privateManagedTargetSelection(exactMatches)
+            };
           }
           return {
-            ok: false,
+            kind: 'denied',
             reason: context.t('core.guard.privateManagedTargetUnavailable'),
             reasonKey: 'core.guard.privateManagedTargetUnavailable'
           };
@@ -533,19 +566,25 @@ export class CommandGuard {
           if (explicitArg) {
             const exactMatches = matchingPrivateManagedTargets(logicalTargets, explicitArg);
             if (exactMatches.length === 1) {
-              return { ok: true, target: toPrivateManagedTargetResolution(exactMatches[0]!, 1) };
+              return { kind: 'resolved', target: toPrivateManagedTargetResolution(exactMatches[0]!, 1) };
             }
             if (exactMatches.length > 1) {
-              return { ok: false, ...privateManagedTargetAmbiguousMessage(context, exactMatches) };
+              return {
+                kind: 'selection_required',
+                selection: privateManagedTargetSelection(exactMatches)
+              };
             }
           }
         }
 
         if (logicalTargets.length === 1) {
-          return { ok: true, target: toPrivateManagedTargetResolution(logicalTargets[0]!, 0) };
+          return { kind: 'resolved', target: toPrivateManagedTargetResolution(logicalTargets[0]!, 0) };
         }
 
-        return { ok: false, ...privateManagedTargetAmbiguousMessage(context, logicalTargets) };
+        return {
+          kind: 'selection_required',
+          selection: privateManagedTargetSelection(logicalTargets)
+        };
       }
     }
   }
@@ -753,21 +792,15 @@ function toPrivateManagedTargetResolution(
   };
 }
 
-function privateManagedTargetAmbiguousMessage(
-  context: CommandContext,
+function privateManagedTargetSelection(
   targets: LogicalPrivateManagedTarget[]
-): { reason: string; reasonKey: string; reasonParams: MessageParams } {
+): PrivateManagedTargetSelection {
   const labels = displayLabelsForPrivateManagedTargets(targets);
-  const command = commandInvocationName(context);
-  const example = labels[0] ? `${command} "${labels[0].replace(/"/g, '\\"')}"` : command;
-  const reasonParams = {
-    targets: labels.map((label, index) => `${index + 1}) ${label}`).join('\n'),
-    example
-  };
   return {
-    reason: context.t('core.guard.privateManagedTargetAmbiguous', reasonParams),
-    reasonKey: 'core.guard.privateManagedTargetAmbiguous',
-    reasonParams
+    choices: targets.map((target, index) => ({
+      id: target.logicalKey,
+      label: labels[index] ?? target.displayName
+    }))
   };
 }
 
@@ -781,13 +814,6 @@ function displayLabelsForPrivateManagedTargets(targets: LogicalPrivateManagedTar
       ? `${target.displayName} (${target.logicalKey})`
       : target.displayName
   );
-}
-
-function commandInvocationName(context: CommandContext): string {
-  return `/${[
-    context.command.namespace,
-    context.command.subcommand
-  ].filter((value): value is string => Boolean(value)).join(' ')}`;
 }
 
 function consumePrivateManagedTargetArgs(args: string[], position: number, count: number): string[] {

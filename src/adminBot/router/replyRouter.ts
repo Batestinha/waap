@@ -11,6 +11,7 @@ import { messageWithActor, resolveMessageActor } from '../../platform/identity/m
 import type { PluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { TranslateFn } from '../../platform/i18n';
+import type { PrivateManagedTargetFlow } from './privateManagedTargetFlow';
 
 export interface ActiveFlowLookup {
   hasActiveFlow(message: NormalizedMessage, context?: FlowLookupContext | undefined): Promise<boolean>;
@@ -64,6 +65,7 @@ export async function routeReplyOrCommand(input: {
     actor: MessageActor;
     text: string;
   }) => Promise<boolean>) | undefined;
+  privateManagedTargetFlow?: Pick<PrivateManagedTargetFlow, 'start'> | undefined;
 }): Promise<void> {
   const actor = input.actor ?? await resolveMessageActor(input.message, input.transport);
   const message = messageWithActor(input.message, actor);
@@ -131,7 +133,7 @@ export async function routeReplyOrCommand(input: {
     return;
   }
 
-  await executeParsedCommand({
+  const result = await executeParsedCommand({
     message,
     command: parsed.command,
     actor,
@@ -144,6 +146,22 @@ export async function routeReplyOrCommand(input: {
     ...(input.pluginActionExecutor ? { pluginActionExecutor: input.pluginActionExecutor } : {}),
     ...(input.pluginManifests ? { pluginManifests: input.pluginManifests } : {})
   });
+  if (result.privateManagedTargetSelection) {
+    if (!input.privateManagedTargetFlow) {
+      throw new Error('Private managed target selection flow is not configured.');
+    }
+    const t = await resolveFlowReplyTranslator();
+    if (!t) {
+      throw new Error('Private managed target selection translator is not configured.');
+    }
+    await input.privateManagedTargetFlow.start({
+      message,
+      actor,
+      command: parsed.command,
+      selection: result.privateManagedTargetSelection,
+      t
+    });
+  }
 }
 
 export async function executeParsedCommand(input: {
@@ -155,6 +173,7 @@ export async function executeParsedCommand(input: {
   outbox?: OutboxService | undefined;
   queue?: BotJobQueue | undefined;
   scopeId?: string | undefined;
+  privateManagedTargetId?: string | undefined;
   signal?: AbortSignal | undefined;
   pluginActionExecutor?: PluginActionExecutor | undefined;
   pluginManifests?: PluginManifest[] | undefined;
@@ -166,6 +185,7 @@ export async function executeParsedCommand(input: {
     transport: input.transport,
     ...(input.actor ? { actor: input.actor } : {}),
     ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+    ...(input.privateManagedTargetId ? { privateManagedTargetId: input.privateManagedTargetId } : {}),
     ...(input.signal ? { signal: input.signal } : {})
   });
 

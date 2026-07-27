@@ -155,6 +155,49 @@ describe('routeReplyOrCommand flow prompt replies', () => {
       actor: expect.objectContaining({ wid: 'owner@c.us' })
     }));
   });
+
+  it('starts private managed target selection instead of dispatching a denial', async () => {
+    const start = vi.fn().mockResolvedValue(undefined);
+    const commandRouter = {
+      route: vi.fn().mockResolvedValue({
+        handled: true,
+        response: { kind: 'none' },
+        metadata: { conversation: 'same_chat' },
+        privateManagedTargetSelection: {
+          choices: [
+            { id: 'community-a@g.us', label: 'Community A' },
+            { id: 'community-b@g.us', label: 'Community B' }
+          ]
+        }
+      })
+    } as unknown as CommandRouter;
+
+    await routeReplyOrCommand({
+      message: message({
+        body: '/event',
+        context: 'private',
+        chatId: 'owner@c.us',
+        senderWid: 'owner@c.us'
+      }),
+      commandRouter,
+      flowLookup: flowLookup({}),
+      flowTranslator: async () => (key) => key,
+      privateManagedTargetFlow: { start },
+      transport: new MockTransportAdapter()
+    });
+
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.objectContaining({ body: '/event' }),
+      actor: expect.objectContaining({ wid: 'owner@c.us' }),
+      command: expect.objectContaining({ namespace: 'event' }),
+      selection: {
+        choices: [
+          { id: 'community-a@g.us', label: 'Community A' },
+          { id: 'community-b@g.us', label: 'Community B' }
+        ]
+      }
+    }));
+  });
 });
 
 function commandRouterStub(): CommandRouter {

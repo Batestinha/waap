@@ -355,14 +355,12 @@ describe('CommandGuard private plugin managed target authorization', () => {
     await expect(guard.authorize(privatePluginContext(['payload']), privatePluginMetadata()))
       .resolves.toMatchObject({
         allowed: false,
-        reason: [
-          'I can use this command for more than one group. Send it again with one group or community name:',
-          '',
-          '1) Community A',
-          '2) Community B',
-          '',
-          'Example: /relay send "Community A"'
-        ].join('\n')
+        privateManagedTargetSelection: {
+          choices: [
+            { id: 'community-a@g.us', label: 'Community A' },
+            { id: 'community-b@g.us', label: 'Community B' }
+          ]
+        }
       });
 
     await expect(guard.authorize(privatePluginContext(['Community B', 'payload']), privatePluginMetadata()))
@@ -372,6 +370,23 @@ describe('CommandGuard private plugin managed target authorization', () => {
         groupWid: 'child-b@g.us',
         remainingArgs: ['payload']
       });
+
+    await expect(guard.authorize({
+      ...privatePluginContext(['payload']),
+      privateManagedTargetId: 'community-b@g.us'
+    }, privatePluginMetadata())).resolves.toMatchObject({
+      allowed: true,
+      groupId: 'group-child-b',
+      groupWid: 'child-b@g.us',
+      remainingArgs: ['payload']
+    });
+    await expect(guard.authorize({
+      ...privatePluginContext(['payload']),
+      privateManagedTargetId: 'community-removed@g.us'
+    }, privatePluginMetadata())).resolves.toMatchObject({
+      allowed: false,
+      reasonKey: 'core.guard.privateManagedTargetUnavailable'
+    });
   });
 
   it('adds chat references only when ambiguous private targets share a display name', async () => {
@@ -415,7 +430,12 @@ describe('CommandGuard private plugin managed target authorization', () => {
     await expect(guard.authorize(privatePluginContext(['payload']), privatePluginMetadata()))
       .resolves.toMatchObject({
         allowed: false,
-        reason: expect.stringContaining('1) Community (community-a@g.us)\n2) Community (community-b@g.us)')
+        privateManagedTargetSelection: {
+          choices: [
+            { id: 'community-a@g.us', label: 'Community (community-a@g.us)' },
+            { id: 'community-b@g.us', label: 'Community (community-b@g.us)' }
+          ]
+        }
       });
 
     await expect(guard.authorize(privatePluginContext(['Community (community-b@g.us)', 'payload']), privatePluginMetadata()))
@@ -951,18 +971,7 @@ function context(input: {
     transport: new MockTransportAdapter(),
     actor: input.actor,
     locale: 'en',
-    t: (key: string, params?: Record<string, unknown>) => {
-      if (key === 'core.guard.privateManagedTargetAmbiguous') {
-        return [
-          'I can use this command for more than one group. Send it again with one group or community name:',
-          '',
-          String(params?.targets ?? ''),
-          '',
-          `Example: ${params?.example ?? ''}`
-        ].join('\n');
-      }
-      return key;
-    }
+    t: (key: string) => key
   };
 }
 

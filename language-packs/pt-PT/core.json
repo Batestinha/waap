@@ -31,7 +31,7 @@
   "guard.principalUnauthorized": "Não autorizado para este comando.",
   "guard.pluginDisabled": "O plugin {pluginId} está desativado neste âmbito.",
   "guard.privateManagedTargetUnavailable": "Não há nenhum grupo gerido com este plugin ativado disponível para este comando privado.",
-  "guard.privateManagedTargetAmbiguous": "Posso usar este comando em mais do que um grupo. Envia-o de novo com o nome de um grupo ou comunidade:\n\n{targets}\n\nExemplo: {example}",
+  "guard.privateManagedTargetQuestion": "Que grupo ou comunidade devo usar para {command}?",
   "guard.botCapabilityMissing": "O bot não tem a capacidade necessária: {capability}.",
   "guard.rateLimitExceeded": "Limite de taxa excedido para esta ação. Tenta novamente dentro de {retryAfterSeconds}s.",
   "guard.missingRequiredTarget": "Falta o alvo obrigatório {targetName}.",

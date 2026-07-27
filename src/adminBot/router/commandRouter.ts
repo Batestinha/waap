@@ -16,6 +16,7 @@ import { IdentityResolver } from '../../platform/identity/identityResolver';
 import { I18nService, type TranslateFn } from '../../platform/i18n';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { ResolvedCommandTargets } from './commandTargets';
+import type { PrivateManagedTargetSelection } from './commandGuard';
 import { isAssistantCancellation, throwIfAborted } from '../../platform/nlAssistant/cancellation';
 import { isReservedCoreCommandNamespace } from '../../platform/commands/reservedCommands';
 
@@ -25,6 +26,7 @@ export interface CommandRouteInput {
   transport: TransportAdapter;
   actor?: MessageActor | undefined;
   scopeId?: string | undefined;
+  privateManagedTargetId?: string | undefined;
   signal?: AbortSignal | undefined;
 }
 
@@ -55,6 +57,7 @@ export interface RoutedCommandResult extends CommandResult {
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   targets?: ResolvedCommandTargets | undefined;
   remainingArgs?: string[] | undefined;
+  privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
 }
 
 export interface RegisteredCommand {
@@ -178,6 +181,18 @@ export class CommandRouter {
       locale: scopedLocale.locale,
       t: scopedT
     };
+    if (decision.privateManagedTargetSelection) {
+      await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'deferred', 'private_managed_target_selection');
+      return {
+        metadata: registration.metadata,
+        handled: true,
+        ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
+        ...(decision.targets ? { targets: decision.targets } : {}),
+        ...(decision.remainingArgs ? { remainingArgs: decision.remainingArgs } : {}),
+        privateManagedTargetSelection: decision.privateManagedTargetSelection,
+        response: { kind: 'none' }
+      };
+    }
     if (!decision.allowed) {
       const denialText = decision.reasonMessages?.length
         ? decision.reasonMessages.map((message) => scopedT(message.key, message.params)).join('\n')
@@ -258,7 +273,7 @@ export class CommandRouter {
     context: CommandContext & { actor: MessageActor },
     scopeId: string | undefined,
     groupId: string | undefined,
-    outcome: 'allowed' | 'denied' | 'failed',
+    outcome: 'allowed' | 'deferred' | 'denied' | 'failed',
     reason?: string | undefined
   ): Promise<void> {
     if (!registration.metadata.auditAction || !this.audit) {

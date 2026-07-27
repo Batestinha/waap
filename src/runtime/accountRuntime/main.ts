@@ -23,6 +23,7 @@ import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '../../adminBot/router/replyRouter';
 import { parseCommand } from '../../adminBot/router/commandParser';
+import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
 import { createJobQueue, enqueuePluginJob } from '../../platform/jobs/queue';
 import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
 import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
@@ -448,6 +449,24 @@ async function main(): Promise<void> {
       ...(responseText ? { responseText } : {})
     };
   };
+  const privateManagedTargetFlow = new PrivateManagedTargetFlow(
+    flowEngine,
+    async (input) => {
+      await executeParsedCommand({
+        message: input.message,
+        command: input.command,
+        actor: input.actor,
+        privateManagedTargetId: input.privateManagedTargetId,
+        commandRouter: router,
+        transport,
+        outbox,
+        queue,
+        pluginActionExecutor,
+        pluginManifests: loadedPluginManifests
+      });
+    },
+    i18n.translator('en')
+  );
   const assistantTools: AssistantTool[] = [];
   pluginEventDispatcher = new PluginEventDispatcher({
     plugins: loadedPlugins,
@@ -1972,6 +1991,7 @@ async function main(): Promise<void> {
           queue,
           pluginActionExecutor,
           pluginManifests: loadedPluginManifests,
+          privateManagedTargetFlow,
           textFallback: ({ message, actor: fallbackActor, text }) =>
             handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
         });

@@ -208,6 +208,52 @@ describe('CommandRouter', () => {
     });
   });
 
+  it('returns private managed target choices as a deferred command', async () => {
+    const records: AuditRecordInput[] = [];
+    const handler = vi.fn(async () => ({ handled: true, text: 'should not run' }));
+    const router = new CommandRouter({
+      authorize: async () => ({
+        allowed: false,
+        privateManagedTargetSelection: {
+          choices: [
+            { id: 'community-a@g.us', label: 'Community A' },
+            { id: 'community-b@g.us', label: 'Community B' }
+          ]
+        }
+      })
+    } as never, {
+      record: async (input) => {
+        records.push(input);
+      }
+    });
+    router.register('scoped', 'run', {
+      plane: 'group_operation',
+      mutation: 'durable',
+      auditAction: 'scoped.run'
+    }, handler);
+
+    await expect(route(router, '/scoped run')).resolves.toMatchObject({
+      handled: true,
+      response: { kind: 'none' },
+      privateManagedTargetSelection: {
+        choices: [
+          { id: 'community-a@g.us', label: 'Community A' },
+          { id: 'community-b@g.us', label: 'Community B' }
+        ]
+      }
+    });
+    expect(handler).not.toHaveBeenCalled();
+    expect(records).toEqual([
+      expect.objectContaining({
+        action: 'scoped.run',
+        metadataJson: expect.objectContaining({
+          outcome: 'deferred',
+          reason: 'private_managed_target_selection'
+        })
+      })
+    ]);
+  });
+
   it('records audit metadata for commands that declare audit actions', async () => {
     const records: AuditRecordInput[] = [];
     const router = new CommandRouter({
