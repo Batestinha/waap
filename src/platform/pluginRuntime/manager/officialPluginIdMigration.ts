@@ -39,6 +39,7 @@ export interface OfficialPluginIdMigrationResult {
   pluginDataMigrationsMerged: number;
   pluginQuotaUsagesRenamed: number;
   pluginQuotaUsagesMerged: number;
+  pluginConfigsMigrated: number;
   pluginDatabaseDirectoriesMoved: number;
   pluginDatabaseFilesMoved: number;
   pluginDatabaseFileConflicts: number;
@@ -91,7 +92,136 @@ export async function migrateOfficialPluginIds(
     }
     results.push(result);
   }
+  const configMigrations = await migrateCommunityEventsConfigShapes(db);
+  const eventsResult = results.find((result) => result.pluginId === 'official.community-events');
+  if (eventsResult) {
+    eventsResult.pluginConfigsMigrated = configMigrations;
+  }
   return results;
+}
+
+async function migrateCommunityEventsConfigShapes(db: MigrationDb): Promise<number> {
+  let migrated = 0;
+  const instances = await db.pluginInstance.findMany({
+    where: { pluginId: 'official.community-events' }
+  });
+  for (const instance of instances) {
+    const configJson = migratedCommunityEventsConfig(instance.configJson);
+    if (!configJson) {
+      continue;
+    }
+    await db.pluginInstance.update({
+      where: { id: instance.id },
+      data: { configJson: toJsonInput(configJson) }
+    });
+    migrated += 1;
+  }
+  const identityConfigs = await db.pluginIdentityConfig.findMany({
+    where: { pluginId: 'official.community-events' }
+  });
+  for (const identityConfig of identityConfigs) {
+    const configJson = migratedCommunityEventsConfig(identityConfig.configJson);
+    if (!configJson) {
+      continue;
+    }
+    await db.pluginIdentityConfig.update({
+      where: { id: identityConfig.id },
+      data: { configJson: toJsonInput(configJson) }
+    });
+    migrated += 1;
+  }
+  return migrated;
+}
+
+function migratedCommunityEventsConfig(value: unknown): Record<string, unknown> | undefined {
+  const config = asRecord(value);
+  if (!Array.isArray(config.eventProfiles)) {
+    return undefined;
+  }
+  let changed = false;
+  const eventProfiles = config.eventProfiles.map((candidate) => {
+    const profile = asRecord(candidate);
+    if (!Object.keys(profile).length) {
+      return candidate;
+    }
+    const calendar = asRecord(profile.calendar);
+    const weather = asRecord(profile.weather);
+    const {
+      locationQuestionKey: legacyLocationQuestionKey,
+      ...nextCalendar
+    } = calendar;
+    const {
+      locationSource: legacyLocationSource,
+      location: legacyWeatherLocation,
+      metrics: _legacyMetrics,
+      ...nextWeather
+    } = weather;
+    const hasCanonicalLocation = Object.keys(asRecord(profile.location)).length > 0;
+    const location = hasCanonicalLocation
+      ? profile.location
+      : migratedEventLocation(profile, legacyLocationSource, legacyWeatherLocation, legacyLocationQuestionKey);
+    if (
+      !hasCanonicalLocation ||
+      legacyLocationQuestionKey !== undefined ||
+      legacyLocationSource !== undefined ||
+      legacyWeatherLocation !== undefined ||
+      _legacyMetrics !== undefined
+    ) {
+      changed = true;
+    }
+    return {
+      ...profile,
+      location,
+      ...(Object.keys(calendar).length ? { calendar: nextCalendar } : {}),
+      ...(Object.keys(weather).length ? { weather: nextWeather } : {})
+    };
+  });
+  return changed ? { ...config, eventProfiles } : undefined;
+}
+
+function migratedEventLocation(
+  profile: Record<string, unknown>,
+  legacyLocationSource: unknown,
+  legacyWeatherLocation: unknown,
+  legacyLocationQuestionKey: unknown
+): Record<string, unknown> {
+  const weatherLocation = asRecord(legacyWeatherLocation);
+  if (
+    legacyLocationSource === 'profile-override' &&
+    typeof weatherLocation.label === 'string' &&
+    typeof weatherLocation.latitude === 'number' &&
+    Number.isFinite(weatherLocation.latitude) &&
+    typeof weatherLocation.longitude === 'number' &&
+    Number.isFinite(weatherLocation.longitude) &&
+    typeof weatherLocation.timezone === 'string'
+  ) {
+    return {
+      source: 'fixed',
+      label: weatherLocation.label,
+      latitude: weatherLocation.latitude,
+      longitude: weatherLocation.longitude,
+      timezone: weatherLocation.timezone
+    };
+  }
+  const questionKeys = Array.isArray(profile.questions)
+    ? profile.questions
+        .map((question) => asRecord(question))
+        .filter((question) => question.type === 'text' || question.type === 'choice' || question.type === undefined)
+        .map((question) => question.key)
+        .filter((key): key is string => typeof key === 'string' && Boolean(key.trim()))
+    : [];
+  const requestedKey = typeof legacyLocationQuestionKey === 'string'
+    ? legacyLocationQuestionKey.trim()
+    : '';
+  const questionKey = questionKeys.includes(requestedKey)
+    ? requestedKey
+    : questionKeys.includes('place')
+      ? 'place'
+      : questionKeys[0] ?? 'place';
+  return {
+    source: 'question',
+    questionKey
+  };
 }
 
 async function migratePluginInstallations(
@@ -427,6 +557,7 @@ function emptyResult(rename: OfficialPluginIdRename): OfficialPluginIdMigrationR
     pluginDataMigrationsMerged: 0,
     pluginQuotaUsagesRenamed: 0,
     pluginQuotaUsagesMerged: 0,
+    pluginConfigsMigrated: 0,
     pluginDatabaseDirectoriesMoved: 0,
     pluginDatabaseFilesMoved: 0,
     pluginDatabaseFileConflicts: 0

@@ -28,6 +28,11 @@ import { eventJsonLogPath } from '../../../../src/plugins/official/community-eve
 import { renderIcs } from '../../../../src/plugins/official/community-events/ics';
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
 import {
+  eventLocationQuery,
+  fixedEventLocation,
+  geocodedEventLocation
+} from '../../../../src/plugins/official/community-events/eventLocation';
+import {
   EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
   renderEventWeatherForecast
 } from '../../../../src/plugins/official/community-events/weather';
@@ -48,6 +53,7 @@ import {
   WEATHER_SERVICE_ID,
   type WeatherForecastOutput
 } from '../../../../src/plugins/official/weather/serviceApi';
+import { weatherManifest } from '../../../../src/plugins/official/weather/manifest';
 
 const eventFlowTestT = (key: string, params?: Record<string, unknown>) => {
   if (key === 'official.community-events.flow.datePrompt') return `${params?.prompt} (date?)`;
@@ -148,24 +154,18 @@ describe('official.community-events', () => {
     const configured = parseEventsConfig({
       eventProfiles: [{
         ...baseProfile,
+        location: {
+          source: 'fixed',
+          label: 'Sintra',
+          latitude: 38.8029,
+          longitude: -9.3817,
+          timezone: 'Europe/Lisbon'
+        },
         weather: {
           enabled: true,
           sendOnPollClose: false,
           sendDaily: true,
           sendAtLocalTime: '07:15',
-          locationSource: 'profile-override',
-          location: {
-            label: 'Sintra',
-            latitude: 38.8029,
-            longitude: -9.3817,
-            timezone: 'Europe/Lisbon'
-          },
-          metrics: {
-            temperature: true,
-            precipitation: true,
-            wind: false,
-            weatherCode: true
-          },
           template: 'Weather for {groupDisplayName}: {weatherSummary}'
         }
       }]
@@ -175,8 +175,7 @@ describe('official.community-events', () => {
       enabled: true,
       sendOnPollClose: false,
       sendDaily: true,
-      sendAtLocalTime: '07:15',
-      locationSource: 'profile-override'
+      sendAtLocalTime: '07:15'
     });
     expect(parseEventsConfig({
       eventProfiles: [{
@@ -201,13 +200,14 @@ describe('official.community-events', () => {
     expect(() => parseEventsConfig({
       eventProfiles: [{
         ...baseProfile,
-        weather: {
-          enabled: true,
-          locationSource: 'profile-override',
-          location: { label: 'Sintra', timezone: 'Europe/Lisbon' }
-        }
+        location: {
+          source: 'fixed',
+          label: 'Sintra',
+          timezone: 'Europe/Lisbon'
+        },
+        weather: { enabled: true }
       }]
-    })).toThrow(/weather\.location\.latitude/);
+    })).toThrow(/"latitude"/);
     expect(() => parseEventsConfig({
       eventProfiles: [{
         ...baseProfile,
@@ -217,6 +217,75 @@ describe('official.community-events', () => {
         }
       }]
     })).toThrow(/unknown template variable/);
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        weather: {
+          enabled: true,
+          locationSource: 'weather-scope'
+        }
+      }]
+    })).toThrow(/Unrecognized key/);
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        location: {
+          source: 'question',
+          questionKey: 'startDate'
+        }
+      }]
+    })).toThrow(/text or choice question/);
+  });
+
+  it('materializes fixed and confirmed question-driven event locations', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const fixedProfile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        location: {
+          source: 'fixed',
+          label: 'Praia da Califórnia',
+          latitude: 38.4437,
+          longitude: -9.1011,
+          timezone: 'Europe/Lisbon'
+        }
+      }]
+    }).eventProfiles[0]!;
+
+    expect(fixedEventLocation(fixedProfile, 'UTC')).toEqual({
+      source: 'fixed',
+      displayLabel: 'Praia da Califórnia',
+      resolvedLabel: 'Praia da Califórnia',
+      latitude: 38.4437,
+      longitude: -9.1011,
+      timezone: 'Europe/Lisbon'
+    });
+    expect(eventLocationQuery(baseProfile, { place: 'Sintra' })).toBe('Sintra');
+    expect(geocodedEventLocation({
+      query: 'Sintra',
+      timezone: 'Europe/Lisbon',
+      provider: 'nominatim',
+      place: {
+        label: 'Sintra, Lisbon, Portugal',
+        point: { latitude: 38.8029, longitude: -9.3817 },
+        address: {},
+        providerRef: '123',
+        attribution: {
+          text: 'OpenStreetMap contributors',
+          url: 'https://www.openstreetmap.org/copyright'
+        }
+      }
+    })).toEqual({
+      source: 'question',
+      displayLabel: 'Sintra',
+      resolvedLabel: 'Sintra, Lisbon, Portugal',
+      latitude: 38.8029,
+      longitude: -9.3817,
+      timezone: 'Europe/Lisbon',
+      query: 'Sintra',
+      provider: 'nominatim',
+      providerRef: '123'
+    });
   });
 
   it('formats event weather as localized multiline sections without weather code', () => {
@@ -238,7 +307,7 @@ describe('official.community-events', () => {
       weatherCode: 1
     };
 
-    const text = renderEventWeatherForecast({
+    const messages = renderEventWeatherForecast({
       event: eventFixture({
         groupLifecycleStatus: 'poll_closed',
         subgroupChatId: 'event-group@g.us',
@@ -266,17 +335,19 @@ describe('official.community-events', () => {
         days: [forecastDay]
       },
       forecastDay,
-      t: i18n.translator('en')
+      t: i18n.translator('en'),
+      locale: 'en'
     });
 
-    expect(text).toBe([
+    expect(messages.meteorologicalText).toBe([
       'Weather for weather-e2e in Lisbon weather E2E: Sunday, 26-07-26 on 2026-07-26:',
       '*Temperature*: High: 29 °C, Low: 19.6 °C',
       '*Relative humidity*: Maximum: 82 %, Minimum: 47 %, Mean: 64 %',
       '*Precipitation*: 0 mm, Precipitation chance: 0 %',
       '*Wind*: Speed: 17.9 km/h, Gust: 43.6 km/h, Direction: 350 °'
     ].join('\n'));
-    expect(text).not.toContain('Weather code');
+    expect(messages.meteorologicalText).not.toContain('Weather code');
+    expect(messages.marineText).toBeUndefined();
   });
 
   it('localizes the built-in climbing event profile before building the flow', () => {
@@ -1500,7 +1571,7 @@ describe('official.community-events', () => {
         const forecast: WeatherForecastOutput = {
           provider: 'open-meteo',
           fetchedAt: new Date().toISOString(),
-          location: { label: 'Lisbon', latitude: 38.7223, longitude: -9.1393, timezone: 'Europe/Lisbon' },
+          location: { label: 'Sintra', latitude: 38.8029, longitude: -9.3817, timezone: 'Europe/Lisbon' },
           units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
           days: [{
             date: localDate,
@@ -1508,12 +1579,23 @@ describe('official.community-events', () => {
             temperatureMin: { value: 18, unit: '°C' },
             precipitationSum: { value: 0, unit: 'mm' },
             windSpeedMax: { value: 14, unit: 'km/h' },
-            weatherCode: 1
+            weatherCode: 1,
+            marine: {
+              requested: ['tide'],
+              unavailable: [],
+              tideEvents: [
+                { type: 'high', time: `${localDate}T02:08`, height: { value: 2.73, unit: 'm' } },
+                { type: 'low', time: `${localDate}T08:08`, height: { value: 1.21, unit: 'm' } },
+                { type: 'high', time: `${localDate}T14:23`, height: { value: 2.99, unit: 'm' } },
+                { type: 'low', time: `${localDate}T20:42`, height: { value: 1.07, unit: 'm' } }
+              ]
+            }
           }]
         };
         const weatherServiceCall = vi.fn(async (_request: PluginServiceCallInput) => forecast);
         const i18n = new I18nService();
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
+        i18n.registerDefaultCatalog(i18n.getDefaultLocale(), weatherManifest.messageNamespace, weatherManifest.defaultMessages);
         const context: PluginRuntimeContext = {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
@@ -1568,13 +1650,35 @@ describe('official.community-events', () => {
           serviceId: WEATHER_SERVICE_ID,
           method: WEATHER_FORECAST_METHOD,
           scopeId: 'scope-1',
-          input: expect.objectContaining({ days: 1 })
+          input: {
+            days: 1,
+            location: {
+              label: 'Sintra',
+              latitude: 38.8029,
+              longitude: -9.3817,
+              timezone: 'Europe/Lisbon'
+            }
+          }
         }));
-        expect(actions).toContainEqual(expect.objectContaining({
+        const textActions = actions?.filter((action) => action.type === 'message.sendText') ?? [];
+        expect(textActions).toHaveLength(2);
+        expect(textActions[0]).toMatchObject({
           type: 'message.sendText',
           chatId: 'event-group@g.us',
-          text: expect.stringContaining(`Forecast ${localDate} Lisbon`)
-        }));
+          text: expect.stringContaining(`Forecast ${localDate} Sintra`)
+        });
+        const [year, month, day] = localDate.split('-');
+        expect(textActions[1]).toEqual({
+          type: 'message.sendText',
+          chatId: 'event-group@g.us',
+          text: [
+            `Tide times for Sintra, ${day}-${month}-${year}:`,
+            'High Tide 02h08 (2.73 m)',
+            'Low Tide 08h08 (1.21 m)',
+            'High Tide 14h23 (2.99 m)',
+            'Low Tide 20h42 (1.07 m)'
+          ].join('\n')
+        });
         expect(getEventWeatherDelivery(db, eventId, EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND)).toMatchObject({
           status: 'queued'
         });
@@ -2983,6 +3087,16 @@ function eventFixture(overrides: Partial<StoredEventRecord> = {}): StoredEventRe
       { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
     ],
     answers: { place: 'Sintra', style: 'Bouldering', startDate: '2026-07-11', startTime: '09:30' },
+    eventLocation: {
+      source: 'question',
+      displayLabel: 'Sintra',
+      resolvedLabel: 'Sintra, Lisbon, Portugal',
+      latitude: 38.8029,
+      longitude: -9.3817,
+      timezone: 'Europe/Lisbon',
+      query: 'Sintra',
+      provider: 'OpenStreetMap contributors'
+    },
     startsAt: '2026-07-11T08:30:00.000Z',
     timezone: 'Europe/Lisbon',
     closeAt: '2026-07-11T00:30:00.000Z',

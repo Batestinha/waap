@@ -143,6 +143,32 @@ describe('official.weather', () => {
     });
   });
 
+  it('requires service location overrides to be complete and atomic', () => {
+    const forecastMethod = serviceMethod(WEATHER_FORECAST_METHOD);
+
+    expect(() => forecastMethod.inputSchema.parse({
+      location: {
+        label: 'Sintra',
+        latitude: 38.8029
+      }
+    })).toThrow();
+    expect(forecastMethod.inputSchema.parse({
+      location: {
+        label: 'Sintra',
+        latitude: 38.8029,
+        longitude: -9.3817,
+        timezone: 'Europe/Lisbon'
+      }
+    })).toMatchObject({
+      location: {
+        label: 'Sintra',
+        latitude: 38.8029,
+        longitude: -9.3817,
+        timezone: 'Europe/Lisbon'
+      }
+    });
+  });
+
   it('fetches marine forecasts and renders tide times in a separate bubble', async () => {
     const fetchMock = vi.fn(async (url: string) => {
       const parsed = new URL(url);

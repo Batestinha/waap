@@ -88,6 +88,61 @@ describe('official plugin id migration', () => {
       await rm(pluginDatabaseDir, { recursive: true, force: true });
     }
   });
+
+  it('migrates community-event location and removes obsolete weather paths', async () => {
+    const state = migrationState();
+    state.pluginInstances.push({
+      id: 'events-legacy-config',
+      pluginId: 'official.community-events',
+      scopeId: 'scope-legacy',
+      enabled: true,
+      configJson: {
+        eventProfiles: [{
+          id: 'climbing',
+          questions: [{ key: 'crag' }],
+          calendar: {
+            locationQuestionKey: 'crag',
+            durationMinutes: 240
+          },
+          weather: {
+            enabled: true,
+            locationSource: 'weather-default',
+            location: {
+              label: 'Lisbon',
+              latitude: 38.7223,
+              longitude: -9.1393,
+              timezone: 'Europe/Lisbon'
+            },
+            metrics: {
+              temperature: true,
+              tide: false
+            }
+          }
+        }]
+      } as never
+    });
+
+    const result = await migrateOfficialPluginIds(fakeDb(state));
+    expect(result.find((entry) => entry.pluginId === 'official.community-events')).toMatchObject({
+      pluginConfigsMigrated: 1
+    });
+    expect(state.pluginInstances.find((row) => row.id === 'events-legacy-config')?.configJson).toEqual({
+      eventProfiles: [{
+        id: 'climbing',
+        questions: [{ key: 'crag' }],
+        location: {
+          source: 'question',
+          questionKey: 'crag'
+        },
+        calendar: {
+          durationMinutes: 240
+        },
+        weather: {
+          enabled: true
+        }
+      }]
+    });
+  });
 });
 
 function migrationState() {
