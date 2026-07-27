@@ -171,7 +171,7 @@ Events: `poll.vote`, `plugin.job`, `group.dismantled`
 
 Dangerous actions: none directly; poll publishing goes through the configured `official.doas` dependency, and event subgroup creation uses the shared `official.community-subgroups` creation policy.
 
-Jobs: `event.close`, `event.cleanup`
+Jobs: `event.close`, `event.cleanup`, `event.weatherForecast`
 
 Safety defaults: `enabled=false`, one built-in climbing profile, calendar export enabled, subgroup cleanup after the configured event-profile offset.
 
@@ -181,9 +181,11 @@ Commands:
 - `/event status`
 - `/event cancel`
 
-Dependencies: `official.doas`, `official.community-subgroups`
+Dependencies: `official.doas`, `official.community-subgroups`, `official.geocoder`; optional `official.weather`
 
-Notes: event profile JSON defines poll response classes separately from visible poll options. Options reference `responseClassId`; response classes define neutral behavior flags such as `includeInEventGroup` and `includeInAttendanceCount`, so operators can choose their own response vocabulary without code-level response meanings. Calendar exports can stay bot-hosted through a tokenized ICS URL, be exposed through the dedicated Tailscale Funnel sidecar, or be pushed to an operator-configured POST endpoint that accepts `scope_id`, `calendar_id`, `label`, and `ics_body` form fields. Event-created subgroups use `official.community-subgroups` scoped creation-policy defaults.
+Notes: each event profile defines one canonical location: either fixed coordinates or a text/choice question whose answer is geocoded and confirmed by the event creator. That location is stored with the event and reused by calendars and event weather; event forecasts never fall back to the weather plugin’s default location. The `official.weather` scope controls are authoritative for every atmospheric and marine metric. Atmospheric forecast text is sent first, with enabled marine information in a separate chat bubble. Tide forecasts use `Tide times for {place}, {date}:` followed by localized high/low tide lines.
+
+Event profile JSON defines poll response classes separately from visible poll options. Options reference `responseClassId`; response classes define neutral behavior flags such as `includeInEventGroup` and `includeInAttendanceCount`, so operators can choose their own response vocabulary without code-level response meanings. Calendar exports can stay bot-hosted through a tokenized ICS URL, be exposed through the dedicated Tailscale Funnel sidecar, or be pushed to an operator-configured POST endpoint that accepts `scope_id`, `calendar_id`, `label`, and `ics_body` form fields. Event-created subgroups use `official.community-subgroups` scoped creation-policy defaults.
 
 ## `official.doas`
 
@@ -294,7 +296,7 @@ Commands:
 - `/weather forecast`
 - `/weather marine`
 
-Notes: operator-console controls own the location, units, enabled metrics, cache TTL, and provider endpoints. Commands call the same service API used by other plugins. The default Open-Meteo provider does not require an API key; marine tide data uses sea-level height from the provider and should not be treated as navigation-grade tide guidance.
+Notes: operator-console controls own the default location, units, enabled metrics, cache TTL, and provider endpoints. Complete service-call location overrides may replace the default atomically; partial overrides are rejected. Commands call the same service API used by other plugins. Forecast commands and service consumers receive enabled marine metrics with the atmospheric forecast, while chat rendering puts marine information in a separate bubble. High/low tide times are extrema derived from the provider’s sea-level forecast series and should not be treated as navigation-grade tide guidance. The default Open-Meteo provider does not require an API key.
 
 ## `official.geocoder`
 

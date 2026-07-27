@@ -4,7 +4,7 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
@@ -95,6 +95,10 @@
       "versionRange": ">=0.1.0"
     },
     {
+      "pluginId": "official.geocoder",
+      "versionRange": ">=0.1.0"
+    },
+    {
       "pluginId": "official.weather",
       "versionRange": ">=0.1.0",
       "optional": true
@@ -108,7 +112,7 @@
       "migrations": "migrations/events"
     }
   ],
-  "dataVersion": "1",
+  "dataVersion": "2",
   "assistant": {
     "summary": "Guided event creation with scoped polls, unplanned attendee subgroups, and calendar export.",
     "useCases": [
@@ -122,10 +126,11 @@
     "prerequisites": [
       "official.doas must be enabled for the target scope.",
       "official.community-subgroups must be installed so event subgroups use the shared creation policy.",
+      "official.geocoder must be enabled for event profiles whose location comes from a question.",
       "The bot must be an admin of the announcement and community groups.",
       "The caller needs the configured profile-specific events.create.* permission to create events.",
       "The event creator or an events.manage actor can cancel active events.",
-      "Event-day weather forecasts require official.weather to be installed, enabled, and configured for the same scope unless the event profile supplies an explicit weather location."
+      "Event-day weather forecasts require official.weather to be installed, enabled, and configured for the same scope. The weather plugin metric controls determine which atmospheric and marine values are sent."
     ],
     "workflows": [
       {
@@ -198,7 +203,7 @@
         "id": "plugin.official.community-events.eventProfiles",
         "path": "eventProfiles",
         "label": "Event profiles",
-        "description": "Event profile definitions managed by the event profile builder.",
+        "description": "Event profile definitions, canonical locations, calendars, and event forecast delivery managed by the event profile builder.",
         "section": "Community Events",
         "order": 60,
         "schema": {
@@ -213,11 +218,11 @@
           "builderEndpoints": {
             "options": "/api/v1/plugins/official.community-events/profiles/:scopeId/options",
             "calendarState": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId",
-            "configureFunnel": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel",
-            "publishPiwigo": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/piwigo",
+            "setFunnel": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel",
+            "publish": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish",
             "rotateToken": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token"
           },
-          "helpText": "Event profile definitions managed by the event profile builder."
+          "helpText": "Event profile definitions, canonical locations, calendars, and event forecast delivery managed by the event profile builder."
         }
       },
       {

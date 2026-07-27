@@ -4,7 +4,7 @@
   "name": "Weather",
   "description": "Scoped weather reports and plugin-to-plugin weather API.",
   "kind": "managed_group",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.weather",
@@ -570,14 +570,14 @@
         "id": "plugin.official.weather.metrics.tide",
         "path": "metrics.tide",
         "label": "Tide / sea level",
-        "description": "Include sea-level height from the marine provider as the tide-related metric.",
+        "description": "Include current sea-level height and forecast high/low tide times from the marine provider.",
         "section": "Marine metrics",
         "order": 360,
         "schema": {
           "type": "boolean"
         },
         "ui": {
-          "helpText": "Include sea-level height from the marine provider as the tide-related metric.",
+          "helpText": "Include current sea-level height and forecast high/low tide times from the marine provider.",
           "widget": "toggle"
         },
         "relatedCommandIds": [

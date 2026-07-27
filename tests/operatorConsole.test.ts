@@ -1053,6 +1053,10 @@ describe('operator console', () => {
       optionalPromptSuffix: '',
       startsAtDateQuestionKey: 'startDate',
       startsAtTimeQuestionKey: 'startTime',
+      location: {
+        source: 'question',
+        questionKey: 'place'
+      },
       questions: [
         { key: 'startDate', prompt: 'Date', type: 'date', required: true, choices: [] },
         { key: 'startTime', prompt: 'Time', type: 'time', required: true, choices: [] },
@@ -1075,8 +1079,7 @@ describe('operator console', () => {
       },
       calendar: {
         calendarId: 'events',
-        durationMinutes: 120,
-        locationQuestionKey: 'place'
+        durationMinutes: 120
       }
     }];
 
@@ -1102,17 +1105,6 @@ describe('operator console', () => {
         sendOnPollClose: true,
         sendDaily: false,
         sendAtLocalTime: '07:00',
-        locationSource: 'weather-scope',
-        location: {
-          label: '',
-          timezone: ''
-        },
-        metrics: {
-          temperature: true,
-          precipitation: true,
-          wind: true,
-          weatherCode: true
-        },
         template: DEFAULT_EVENT_WEATHER_TEMPLATE
       }
     }]);

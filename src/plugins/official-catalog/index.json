@@ -921,7 +921,7 @@
       ],
       "versions": [
         {
-          "version": "0.1.0",
+          "version": "0.2.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -1013,6 +1013,10 @@
               "versionRange": ">=0.1.0"
             },
             {
+              "pluginId": "official.geocoder",
+              "versionRange": ">=0.1.0"
+            },
+            {
               "pluginId": "official.weather",
               "versionRange": ">=0.1.0",
               "optional": true
@@ -1073,7 +1077,7 @@
                 "id": "plugin.official.community-events.eventProfiles",
                 "path": "eventProfiles",
                 "label": "Event profiles",
-                "description": "Event profile definitions managed by the event profile builder.",
+                "description": "Event profile definitions, canonical locations, calendars, and event forecast delivery managed by the event profile builder.",
                 "section": "Community Events",
                 "order": 60,
                 "schema": {
@@ -1088,11 +1092,11 @@
                   "builderEndpoints": {
                     "options": "/api/v1/plugins/official.community-events/profiles/:scopeId/options",
                     "calendarState": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId",
-                    "configureFunnel": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel",
-                    "publishPiwigo": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/piwigo",
+                    "setFunnel": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel",
+                    "publish": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish",
                     "rotateToken": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token"
                   },
-                  "helpText": "Event profile definitions managed by the event profile builder."
+                  "helpText": "Event profile definitions, canonical locations, calendars, and event forecast delivery managed by the event profile builder."
                 }
               },
               {
@@ -1525,7 +1529,7 @@
       ],
       "versions": [
         {
-          "version": "0.1.0",
+          "version": "0.2.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -2056,14 +2060,14 @@
                 "id": "plugin.official.weather.metrics.tide",
                 "path": "metrics.tide",
                 "label": "Tide / sea level",
-                "description": "Include sea-level height from the marine provider as the tide-related metric.",
+                "description": "Include current sea-level height and forecast high/low tide times from the marine provider.",
                 "section": "Marine metrics",
                 "order": 360,
                 "schema": {
                   "type": "boolean"
                 },
                 "ui": {
-                  "helpText": "Include sea-level height from the marine provider as the tide-related metric.",
+                  "helpText": "Include current sea-level height and forecast high/low tide times from the marine provider.",
                   "widget": "toggle"
                 },
                 "relatedCommandIds": [

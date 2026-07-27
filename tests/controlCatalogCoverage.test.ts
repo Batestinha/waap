@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { appConfigSchema, APP_CONFIG_ENV_BOOTSTRAP_KEYS } from '../src/platform/config/runtimeConfig';
@@ -137,6 +137,36 @@ describe('operator console control catalog coverage', () => {
         actualConfigDefaults: plugin.manifest.configSchema.parse({}),
         metadata: packageManifest.operatorConsole
       })).not.toThrow();
+      for (const database of packageManifest.databases) {
+        const sourceMigrations = readdirSync(path.join(
+          process.cwd(),
+          'src/plugins/official',
+          packageDir,
+          database.migrations
+        )).sort();
+        const packagedMigrations = readdirSync(path.join(
+          process.cwd(),
+          'src/plugins/official-catalog',
+          packageDir,
+          database.migrations
+        )).sort();
+        expect(packagedMigrations, `${packageManifest.pluginId}:${database.name}`).toEqual(sourceMigrations);
+        for (const migration of sourceMigrations) {
+          expect(readFileSync(path.join(
+            process.cwd(),
+            'src/plugins/official-catalog',
+            packageDir,
+            database.migrations,
+            migration
+          ), 'utf8'), `${packageManifest.pluginId}:${database.name}:${migration}`).toBe(readFileSync(path.join(
+            process.cwd(),
+            'src/plugins/official',
+            packageDir,
+            database.migrations,
+            migration
+          ), 'utf8'));
+        }
+      }
     }
   });
 });
