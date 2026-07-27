@@ -727,6 +727,15 @@ describe('official.community-events', () => {
           cancelledByLabel: 'Alice'
         }));
         insertEvent(db, eventFixture({
+          id: 'evt-completed',
+          pollWaMsgId: 'poll-completed',
+          eventStatus: 'completed',
+          groupLifecycleStatus: 'cleaned',
+          calendarStatus: 'included',
+          groupTitle: 'Completed climb',
+          cleanedAt: '2026-07-12T00:00:00.000Z'
+        }));
+        insertEvent(db, eventFixture({
           id: 'evt-hidden',
           pollWaMsgId: 'poll-hidden',
           eventStatus: 'failed',
@@ -736,13 +745,14 @@ describe('official.community-events', () => {
         }));
 
         const calendarEvents = listCalendarEvents(db, 'scope-1');
-        expect(calendarEvents.map((event) => event.id)).toEqual(['evt-active', 'evt-cancelled']);
+        expect(calendarEvents.map((event) => event.id)).toEqual(['evt-active', 'evt-cancelled', 'evt-completed']);
 
         const ics = renderIcs(calendarEvents, new Date('2026-07-01T00:00:00.000Z'));
         expect(ics).toContain('X-WR-CALNAME:Events');
         expect(ics).toContain('NAME:Events');
         expect(ics).toContain('SUMMARY:Active climb');
         expect(ics).toContain('SUMMARY:Cancelled climb');
+        expect(ics).toContain('SUMMARY:Completed climb');
         expect(ics).toContain('STATUS:CONFIRMED');
         expect(ics).toContain('STATUS:CANCELLED');
         expect(ics).not.toContain('Hidden failed climb');

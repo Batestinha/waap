@@ -187,6 +187,8 @@ Notes: each event profile defines one canonical location: either fixed coordinat
 
 Event profile JSON defines poll response classes separately from visible poll options. Options reference `responseClassId`; response classes define neutral behavior flags such as `includeInEventGroup` and `includeInAttendanceCount`, so operators can choose their own response vocabulary without code-level response meanings. Calendar exports can stay bot-hosted through a tokenized ICS URL, be exposed through the dedicated Tailscale Funnel sidecar, or be pushed to an operator-configured POST endpoint that accepts `scope_id`, `calendar_id`, `label`, and `ics_body` form fields. Event-created subgroups use `official.community-subgroups` scoped creation-policy defaults.
 
+The event state machine has four canonical event statuses. `active` covers creation through cleanup attempts, `completed` means cleanup succeeded (including when the subgroup was already absent), `cancelled` is an explicit operator or creator cancellation, and `failed` is an unrecoverable event failure. Group lifecycle remains a separate diagnostic dimension (`poll_open`, `poll_closed`, `cleanup_failed`, `cleaned`, `missed`, or `none`). Successful cleanup atomically produces `completed/cleaned` and clears the event error. Calendar history is selected only by `calendarStatus`, so completed events with `included` status remain in the feed.
+
 ## `official.doas`
 
 Purpose: scoped WhatsApp group and community administration through bot-mediated admin actions, including locks, invite revocation, membership request decisions, participant add/remove/promote/demote, and group profile updates.

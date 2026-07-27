@@ -2726,6 +2726,15 @@ describe('operator console', () => {
     expect(builderHost).toContain('Hosted ICS publication');
     expect(builderHost).toContain('Enable hosted ICS publication');
     expect(builderHost).toContain('Hosted ICS publication enabled.');
+    expect(builderHost).toContain('<Statistic title="Active"');
+    expect(builderHost).toContain('<Statistic title="Completed"');
+    expect(builderHost).toContain('<EventStatusTag value={eventStatus} />');
+    expect(builderHost).toContain("active: 'blue'");
+    expect(builderHost).toContain("completed: 'green'");
+    expect(builderHost).toContain("cancelled: 'gold'");
+    expect(builderHost).toContain("failed: 'red'");
+    expect(builderHost).toContain("positive={['poll_open', 'poll_closed', 'cleaned']}");
+    expect(builderHost).not.toContain('<Statistic title="Scheduled"');
     expect(builderHost).toContain('Publication POST URL');
     expect(builderHost).toContain('Published feed ID');
     expect(builderHost).toContain('Shared secret');

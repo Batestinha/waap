@@ -693,6 +693,14 @@ describe('official.community-events command flow startup', () => {
           kind: 'text',
           text: eventsManifest.defaultMessages['official.community-events.cancel.started']
         });
+        const startInput = harness.flowEngine.startFlow.mock.calls[0]?.[0];
+        const lifecyclePrompt = startInput.definition.steps.confirm.promptForState({
+          currentStepId: 'confirm',
+          history: [],
+          data: startInput.initialData
+        });
+        expect(lifecyclePrompt).toContain('Status: Active / Poll open');
+        expect(lifecyclePrompt).not.toContain('active/poll_open');
         await completeCancelFlow(harness);
 
         expect(getEvent(harness.db, eventId)).toMatchObject({
