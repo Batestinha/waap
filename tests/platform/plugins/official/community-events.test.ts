@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -1939,6 +1939,175 @@ describe('official.community-events', () => {
           PLUGIN_DATABASE_DIR: rootDir
         } as never, 'scope-1'), 'utf8');
         expect(jsonLog).toContain('"action":"event.cleaned_external"');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a calendar-failed closed event monotonic through external subgroup dismantling', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-calendar-failure';
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-calendar-failure',
+          closeAt: '2026-07-10T00:30:00.000Z',
+          cleanupAt: '2026-07-13T08:30:00.000Z'
+        }));
+        const invalidPluginDatabaseDir = path.join(rootDir, 'calendar-root-is-a-file');
+        writeFileSync(invalidPluginDatabaseDir, 'not a directory', 'utf8');
+        const createSubgroupServiceCall = vi.fn(async (_request: PluginServiceCallInput) => ({
+          created: {
+            chatId: 'event-group@g.us',
+            title: 'Bouldering in Sintra',
+            participants: {
+              'bob@c.us': {
+                statusCode: 200,
+                message: 'added',
+                isGroupCreator: false,
+                isInviteV4Sent: false
+              }
+            }
+          },
+          participantCount: 1
+        }));
+        const services = {
+          call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+            createSubgroupServiceCall(request) as Promise<Output>
+        };
+        const contextLogger = {
+          warn: vi.fn(),
+          error: vi.fn()
+        };
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: invalidPluginDatabaseDir
+          } as never,
+          logger: contextLogger as never,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          services,
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
+          enabledFor: vi.fn().mockResolvedValue(true),
+          pollVoteReadbackFor: vi.fn().mockResolvedValue({
+            pollWaMsgId: 'poll-calendar-failure',
+            coverage: 'complete',
+            source: 'mock',
+            votes: [pollVote('poll-calendar-failure', 'bob@c.us', "I'm going", 1, 'going')]
+          }),
+          communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+          ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] })
+        };
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const closeJob = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date('2026-07-10T00:30:00.000Z'),
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId },
+          runAt: new Date('2026-07-10T00:30:00.000Z')
+        } as const;
+
+        const closeActions = await hooks.onPluginJob?.(closeJob);
+
+        expect(createSubgroupServiceCall).toHaveBeenCalledTimes(1);
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us'
+        });
+        expect(getEvent(db, eventId)?.error).toBeUndefined();
+        expect(closeActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId, attempt: 0 }
+        }));
+        expect(closeActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.calendar.publication.failed'
+        }));
+        expect(closeActions).not.toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.close.failed'
+        }));
+        expect(contextLogger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ eventId, scopeId: 'scope-1' }),
+          'Event calendar publication failed after poll closure was persisted'
+        );
+        expect(db.all<{ action: string }>(
+          'SELECT action FROM event_logs WHERE event_id = ? ORDER BY created_at ASC',
+          eventId
+        )).toContainEqual({ action: 'events.calendar.publication.failed' });
+
+        await hooks.onGroupDismantled?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'event-group@g.us',
+          managementMode: 'MANAGE',
+          receivedAt: new Date('2026-07-10T01:00:00.000Z'),
+          chatId: 'event-group@g.us',
+          source: { kind: 'native_control', controlId: 'group.dismantle' },
+          result: {
+            chatId: 'event-group@g.us',
+            alreadyAbsent: false,
+            steps: [],
+            removedParticipantWids: [],
+            failedParticipantRemovals: [],
+            communityUnlinked: false,
+            left: true,
+            chatDeleted: true,
+            managementMarkedLeft: true
+          }
+        });
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'completed',
+          groupLifecycleStatus: 'cleaned',
+          subgroupChatId: 'event-group@g.us'
+        });
+        expect(getEvent(db, eventId)?.error).toBeUndefined();
+
+        const cleanupActions = await hooks.onPluginJob?.({
+          ...closeJob,
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId, attempt: 0 },
+          runAt: new Date('2026-07-13T08:30:00.000Z')
+        });
+        expect(cleanupActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.job.skipped'
+        }));
+        expect(cleanupActions).not.toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob'
+        }));
       } finally {
         registry.closeAll();
       }
