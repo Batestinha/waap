@@ -12,6 +12,19 @@ export function isTransportProviderUnavailableError(error: unknown): error is Tr
   return error instanceof TransportProviderUnavailableError;
 }
 
+export class TransportGroupNotFoundError extends Error {
+  readonly code = 'group_not_found';
+
+  constructor(message = 'WhatsApp group was not found.') {
+    super(message);
+    this.name = 'TransportGroupNotFoundError';
+  }
+}
+
+export function isTransportGroupNotFoundError(error: unknown): error is TransportGroupNotFoundError {
+  return error instanceof TransportGroupNotFoundError;
+}
+
 export class TransportPairingCodeNotAcknowledgedError extends Error {
   constructor(
     readonly providerId: string,

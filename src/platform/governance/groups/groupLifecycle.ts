@@ -1,4 +1,5 @@
 import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, TransportAdapter } from '../../transport/transportTypes';
+import { isTransportGroupNotFoundError } from '../../transport/transportErrors';
 
 export type DismantleManagedGroupStepName =
   | 'listCommunityChildren'
@@ -28,6 +29,7 @@ export interface DismantleManagedGroupStep {
 
 export interface DismantleManagedGroupResult {
   chatId: string;
+  alreadyAbsent: boolean;
   steps: DismantleManagedGroupStep[];
   removedParticipantWids: string[];
   failedParticipantRemovals: Array<{ wid: string; message: string }>;
@@ -61,13 +63,23 @@ export async function dismantleManagedGroup(input: {
 }): Promise<DismantleManagedGroupResult> {
   const steps: DismantleManagedGroupStep[] = [];
 
-  const metadata = await input.transport.getGroupMetadataSnapshot(input.chatId).then((snapshot) => {
-    steps.push({ name: 'readMetadata', status: 'succeeded', details: { source: snapshot.source } });
-    return snapshot;
-  }).catch((error) => {
+  let metadata: GroupMetadataSnapshot | null;
+  try {
+    metadata = await input.transport.getGroupMetadataSnapshot(input.chatId);
+    steps.push({ name: 'readMetadata', status: 'succeeded', details: { source: metadata.source } });
+  } catch (error) {
+    if (isTransportGroupNotFoundError(error)) {
+      steps.push({
+        name: 'readMetadata',
+        status: 'skipped',
+        message: 'WhatsApp group is already absent.',
+        details: { code: error.code }
+      });
+      return alreadyAbsentDismantleResult(input.chatId, steps);
+    }
     steps.push({ name: 'readMetadata', status: 'failed', message: errorMessage(error) });
-    return null;
-  });
+    metadata = null;
+  }
   const linkedParentChatId = metadata?.linkedParent && metadata.linkedParent !== input.chatId
     ? metadata.linkedParent
     : undefined;
@@ -209,6 +221,7 @@ export async function dismantleManagedGroup(input: {
   });
   return {
     chatId: input.chatId,
+    alreadyAbsent: false,
     steps,
     removedParticipantWids,
     failedParticipantRemovals,
@@ -253,13 +266,23 @@ export async function dismantleCommunity(input: {
   beforeGroupDismantle?: ((chatId: string) => Promise<void>) | undefined;
 }): Promise<DismantleManagedGroupResult> {
   const steps: DismantleManagedGroupStep[] = [];
-  const metadata = await input.transport.getGroupMetadataSnapshot(input.chatId).then((snapshot) => {
-    steps.push({ name: 'readMetadata', status: 'succeeded', details: { source: snapshot.source } });
-    return snapshot;
-  }).catch((error) => {
+  let metadata: GroupMetadataSnapshot;
+  try {
+    metadata = await input.transport.getGroupMetadataSnapshot(input.chatId);
+    steps.push({ name: 'readMetadata', status: 'succeeded', details: { source: metadata.source } });
+  } catch (error) {
+    if (isTransportGroupNotFoundError(error)) {
+      steps.push({
+        name: 'readMetadata',
+        status: 'skipped',
+        message: 'WhatsApp community is already absent.',
+        details: { code: error.code }
+      });
+      return alreadyAbsentDismantleResult(input.chatId, steps);
+    }
     steps.push({ name: 'readMetadata', status: 'failed', message: errorMessage(error) });
     throw new CommunityDismantlePreflightError(`Community metadata could not be read for ${input.chatId}: ${errorMessage(error)}`, steps);
-  });
+  }
 
   const children = await input.transport.getCommunityLinkedGroups(input.chatId).then((linkedGroups) => {
     const normalized = uniqueLinkedChildren(input.chatId, linkedGroups);
@@ -364,6 +387,10 @@ export async function markDismantledGroupsLeftForArchiveLineage(input: {
   transport: TransportAdapter;
   result: DismantleManagedGroupResult;
 }): Promise<void> {
+  await markAlreadyAbsentGroupsLeft(input.groups, input.result);
+  if (allDismantledGroupsAlreadyAbsent(input.result)) {
+    return;
+  }
   const liveGroups = await input.transport.getKnownGroups().catch((error) => {
     appendManagementCleanupFailure(input.result, `Live group listing failed after dismantle flow: ${errorMessage(error)}`);
     return null;
@@ -382,6 +409,9 @@ async function markDismantledGroupResultLeftForArchiveLineage(
 ): Promise<void> {
   for (const child of result.childResults ?? []) {
     await markDismantledGroupResultLeftForArchiveLineage(groups, child, liveChatIds);
+  }
+  if (result.alreadyAbsent) {
+    return;
   }
   const absentFromLiveGroups = !liveChatIds.has(result.chatId);
   if (absentFromLiveGroups || result.left) {
@@ -433,6 +463,9 @@ async function markDismantledGroupResultLeftForArchiveLineage(
 function appendManagementCleanupFailure(result: DismantleManagedGroupResult, message: string): void {
   for (const child of result.childResults ?? []) {
     appendManagementCleanupFailure(child, message);
+  }
+  if (result.alreadyAbsent) {
+    return;
   }
   result.managementMarkedLeft = false;
   result.managementMarkLeftFailed = message;
@@ -573,6 +606,7 @@ function emptyCommunityDismantleResult(
 ): DismantleManagedGroupResult {
   return {
     chatId,
+    alreadyAbsent: false,
     steps,
     removedParticipantWids: [],
     failedParticipantRemovals: [],
@@ -586,7 +620,68 @@ function emptyCommunityDismantleResult(
 }
 
 function groupDismantleCompleted(result: DismantleManagedGroupResult): boolean {
-  return result.left || result.chatDeleted || result.managementMarkedLeft === true;
+  return result.alreadyAbsent || result.left || result.chatDeleted || result.managementMarkedLeft === true;
+}
+
+function alreadyAbsentDismantleResult(
+  chatId: string,
+  steps: DismantleManagedGroupStep[]
+): DismantleManagedGroupResult {
+  return {
+    chatId,
+    alreadyAbsent: true,
+    steps,
+    removedParticipantWids: [],
+    failedParticipantRemovals: [],
+    communityUnlinked: false,
+    left: false,
+    chatDeleted: false
+  };
+}
+
+async function markAlreadyAbsentGroupsLeft(
+  groups: DismantleGroupManagementRegistry,
+  result: DismantleManagedGroupResult
+): Promise<void> {
+  for (const child of result.childResults ?? []) {
+    await markAlreadyAbsentGroupsLeft(groups, child);
+  }
+  if (!result.alreadyAbsent) {
+    return;
+  }
+  try {
+    const markedRows = await groups.markLeft(result.chatId);
+    const markedLeft = markedRows === undefined || markedRows > 0;
+    result.managementMarkedLeft = markedLeft;
+    result.steps.push({
+      name: 'managementCleanup',
+      status: markedLeft ? 'succeeded' : 'failed',
+      message: markedLeft
+        ? 'Already-absent group marked left in management.'
+        : 'Already-absent group was not marked left in management.',
+      details: {
+        reason: 'WhatsApp group already absent before dismantle',
+        retainedForArchiveLineage: markedLeft,
+        ...(markedRows !== undefined ? { markedRows } : {})
+      }
+    });
+    if (!markedLeft) {
+      result.managementMarkLeftFailed = 'Already-absent group was not marked left in management.';
+    }
+  } catch (error) {
+    result.managementMarkedLeft = false;
+    result.managementMarkLeftFailed = errorMessage(error);
+    result.steps.push({
+      name: 'managementCleanup',
+      status: 'failed',
+      message: result.managementMarkLeftFailed,
+      details: { reason: 'WhatsApp group already absent before dismantle' }
+    });
+  }
+}
+
+function allDismantledGroupsAlreadyAbsent(result: DismantleManagedGroupResult): boolean {
+  return result.alreadyAbsent && (result.childResults ?? []).every(allDismantledGroupsAlreadyAbsent);
 }
 
 function uniqueLinkedChildren(parentChatId: string, children: CommunityLinkedGroup[]): CommunityLinkedGroup[] {

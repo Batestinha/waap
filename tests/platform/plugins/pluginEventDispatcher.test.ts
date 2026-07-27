@@ -180,6 +180,7 @@ describe('PluginEventDispatcher', () => {
       source: { kind: 'native_control', controlId: 'group.dismantle' },
       result: {
         chatId: 'group@g.us',
+        alreadyAbsent: false,
         steps: [],
         removedParticipantWids: [],
         failedParticipantRemovals: [],

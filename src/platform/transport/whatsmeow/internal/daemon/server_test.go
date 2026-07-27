@@ -3,6 +3,8 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,6 +108,40 @@ func TestSupportedMethodsIncludesAccountDisplayName(t *testing.T) {
 		}
 	}
 	t.Fatalf("supportedMethods does not include setAccountDisplayName")
+}
+
+func TestWriteGroupInfoErrorMapsWrappedGroupNotFound(t *testing.T) {
+	recorder := httptest.NewRecorder()
+
+	writeGroupInfoError(recorder, errors.Join(errors.New("group lookup failed"), whatsmeow.ErrGroupNotFound))
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNotFound)
+	}
+	var response rpc.ErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	if response.Code != "group_not_found" {
+		t.Fatalf("response.Code = %q, want group_not_found", response.Code)
+	}
+}
+
+func TestWriteGroupInfoErrorKeepsUnknownErrorsInternal(t *testing.T) {
+	recorder := httptest.NewRecorder()
+
+	writeGroupInfoError(recorder, errors.New("network failed"))
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusInternalServerError)
+	}
+	var response rpc.ErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	if response.Code != "" {
+		t.Fatalf("response.Code = %q, want empty", response.Code)
+	}
 }
 
 func TestJIDAliasStringsIncludeNonDeviceForms(t *testing.T) {

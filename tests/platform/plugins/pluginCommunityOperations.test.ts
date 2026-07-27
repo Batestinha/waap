@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createPluginCommunityOperations } from '../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
+import { TransportGroupNotFoundError } from '../../../src/platform/transport/transportErrors';
 import { defaultCommunitySubgroupCreationPolicy } from '../../../src/plugins/official/community-subgroups/creationPolicy';
 
 describe('PluginCommunityOperations', () => {
@@ -747,6 +748,64 @@ describe('PluginCommunityOperations', () => {
     expect(transport.linkCommunityGroup).not.toHaveBeenCalled();
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
     expect(calls).toEqual(['create-attendee']);
+  });
+
+  it('marks an already-absent managed group left without replaying history or mutating WhatsApp', async () => {
+    const replayChatHistoryIfEligible = vi.fn();
+    const markLeft = vi.fn(async () => 1);
+    const transport = {
+      getGroupMetadataSnapshot: vi.fn(async () => {
+        throw new TransportGroupNotFoundError();
+      }),
+      getKnownGroups: vi.fn(),
+      getGroupCapabilities: vi.fn(),
+      getGroupParticipants: vi.fn(),
+      removeParticipant: vi.fn(),
+      unlinkCommunityGroup: vi.fn(),
+      leaveGroup: vi.fn(),
+      deleteChat: vi.fn()
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: { markLeft } as never,
+      transport: transport as never,
+      chatArchive: { replayChatHistoryIfEligible } as never
+    });
+
+    await expect(ops.dismantleManagedGroup({
+      scopeId: 'scope-1',
+      chatId: 'missing@g.us'
+    })).resolves.toMatchObject({
+      chatId: 'missing@g.us',
+      alreadyAbsent: true,
+      removedWids: [],
+      failedRemovals: [],
+      archiveReplay: {
+        notRunReason: 'group_not_found',
+        fetched: 0,
+        archived: 0
+      },
+      communityUnlinked: false,
+      left: false,
+      chatDeleted: false,
+      managementMarkedLeft: true
+    });
+
+    expect(replayChatHistoryIfEligible).not.toHaveBeenCalled();
+    expect(markLeft).toHaveBeenCalledWith('missing@g.us');
+    expect(transport.getKnownGroups).not.toHaveBeenCalled();
+    expect(transport.getGroupCapabilities).not.toHaveBeenCalled();
+    expect(transport.getGroupParticipants).not.toHaveBeenCalled();
+    expect(transport.removeParticipant).not.toHaveBeenCalled();
+    expect(transport.unlinkCommunityGroup).not.toHaveBeenCalled();
+    expect(transport.leaveGroup).not.toHaveBeenCalled();
+    expect(transport.deleteChat).not.toHaveBeenCalled();
   });
 
   it('archives recent chat history before deleting a group for all members', async () => {

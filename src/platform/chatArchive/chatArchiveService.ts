@@ -231,6 +231,7 @@ export interface ChatArchiveReplayOptions {
 
 export interface ChatArchiveReplayResult {
   chatId: string;
+  notRunReason?: 'group_not_found' | undefined;
   historyPreparation?: ChatHistoryPreparationResult | undefined;
   historySync?: ChatHistorySyncResult | undefined;
   error?: string | undefined;

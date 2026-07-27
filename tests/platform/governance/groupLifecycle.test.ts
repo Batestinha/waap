@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   CommunityDismantlePreflightError,
   GroupDismantlePreflightError,
@@ -7,9 +7,65 @@ import {
   markDismantledGroupsLeftForArchiveLineage
 } from '../../../src/platform/governance/groups/groupLifecycle';
 import { TransportCapabilityError } from '../../../src/platform/transport/router';
+import { TransportGroupNotFoundError } from '../../../src/platform/transport/transportErrors';
 import { MockTransportAdapter, type GroupCapabilities } from '../../../src/platform/transport/transportTypes';
 
 describe('dismantleManagedGroup', () => {
+  it('returns an explicit already-absent outcome without attempting mutations', async () => {
+    const transport = new MockTransportAdapter('bot@mock');
+    const beforeGroupDismantle = vi.fn();
+    const getKnownGroups = vi.spyOn(transport, 'getKnownGroups');
+    const getGroupCapabilities = vi.spyOn(transport, 'getGroupCapabilities');
+    const getGroupParticipants = vi.spyOn(transport, 'getGroupParticipants');
+    const removeParticipant = vi.spyOn(transport, 'removeParticipant');
+    const unlinkCommunityGroup = vi.spyOn(transport, 'unlinkCommunityGroup');
+    const leaveGroup = vi.spyOn(transport, 'leaveGroup');
+    const deleteChat = vi.spyOn(transport, 'deleteChat');
+    vi.spyOn(transport, 'getGroupMetadataSnapshot').mockRejectedValue(
+      new TransportGroupNotFoundError('opaque lookup failure')
+    );
+
+    const result = await dismantleManagedGroup({
+      transport,
+      chatId: 'missing@g.us',
+      beforeGroupDismantle
+    });
+    await markDismantledGroupsLeftForArchiveLineage({
+      groups: {
+        markLeft: vi.fn(async () => 1)
+      },
+      transport,
+      result
+    });
+
+    expect(result).toMatchObject({
+      chatId: 'missing@g.us',
+      alreadyAbsent: true,
+      left: false,
+      chatDeleted: false,
+      managementMarkedLeft: true,
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'readMetadata',
+          status: 'skipped',
+          details: { code: 'group_not_found' }
+        }),
+        expect.objectContaining({
+          name: 'managementCleanup',
+          status: 'succeeded'
+        })
+      ])
+    });
+    expect(beforeGroupDismantle).not.toHaveBeenCalled();
+    expect(getKnownGroups).not.toHaveBeenCalled();
+    expect(getGroupCapabilities).not.toHaveBeenCalled();
+    expect(getGroupParticipants).not.toHaveBeenCalled();
+    expect(removeParticipant).not.toHaveBeenCalled();
+    expect(unlinkCommunityGroup).not.toHaveBeenCalled();
+    expect(leaveGroup).not.toHaveBeenCalled();
+    expect(deleteChat).not.toHaveBeenCalled();
+  });
+
   it('leaves the group and deletes the chat from the bot client', async () => {
     const transport = new MockTransportAdapter('bot@mock', [
       { chatId: 'group@g.us', displayName: 'Managed Group' }
@@ -507,6 +563,7 @@ describe('dismantleManagedGroup', () => {
     ]);
     const result = {
       chatId: 'group@g.us',
+      alreadyAbsent: false,
       steps: [],
       removedParticipantWids: [],
       failedParticipantRemovals: [],

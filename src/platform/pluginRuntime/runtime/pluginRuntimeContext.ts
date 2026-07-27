@@ -209,6 +209,7 @@ export interface PluginRuntimeContext {
 
 export interface PluginGroupDismantleResult {
   chatId: string;
+  alreadyAbsent: boolean;
   removedWids: string[];
   failedRemovals: Array<{ wid: string; reason: string }>;
   archiveReplay: ChatArchiveReplayResult;

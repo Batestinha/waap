@@ -1297,6 +1297,7 @@ describe('official.community-events', () => {
         };
         const dismantleManagedGroup = vi.fn(async () => ({
           chatId: 'event-group@g.us',
+          alreadyAbsent: false,
           removedWids: ['bob@c.us'],
           failedRemovals: [],
           archiveReplay: {
@@ -1891,6 +1892,7 @@ describe('official.community-events', () => {
           source: { kind: 'native_control', controlId: 'group.dismantle' },
           result: {
             chatId: 'event-group@g.us',
+            alreadyAbsent: false,
             steps: [],
             removedParticipantWids: [],
             failedParticipantRemovals: [],

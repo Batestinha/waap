@@ -61,6 +61,7 @@ export interface PluginCommunityOperations {
     reason?: string | undefined;
   }): Promise<{
     chatId: string;
+    alreadyAbsent: boolean;
     removedWids: string[];
     failedRemovals: Array<{ wid: string; reason: string }>;
     archiveReplay: ChatArchiveReplayResult;
@@ -312,6 +313,7 @@ export function createPluginCommunityOperations(
       const managementMarkedLeft = lifecycle.managementMarkedLeft ?? false;
       return {
         chatId: input.chatId,
+        alreadyAbsent: lifecycle.alreadyAbsent,
         removedWids: lifecycle.removedParticipantWids,
         failedRemovals: lifecycle.failedParticipantRemovals.map((failure) => ({
           wid: failure.wid,

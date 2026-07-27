@@ -1401,6 +1401,10 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, rpc.ErrorResponse{Message: message})
 }
 
+func writeCodedError(w http.ResponseWriter, status int, code string, message string) {
+	writeJSON(w, status, rpc.ErrorResponse{Message: message, Code: code})
+}
+
 func decodeOptionalJSON(r *http.Request, out any) error {
 	if r.Body == nil || r.ContentLength == 0 {
 		return nil
@@ -1505,10 +1509,18 @@ func (s *Server) groupInfoResponse(w http.ResponseWriter, r *http.Request) (*typ
 	}
 	info, err := client.GetGroupInfo(r.Context(), jid)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeGroupInfoError(w, err)
 		return nil, nil, false
 	}
 	return info, client, true
+}
+
+func writeGroupInfoError(w http.ResponseWriter, err error) {
+	if errors.Is(err, whatsmeow.ErrGroupNotFound) {
+		writeCodedError(w, http.StatusNotFound, "group_not_found", err.Error())
+		return
+	}
+	writeError(w, http.StatusInternalServerError, err.Error())
 }
 
 func (s *Server) clientAndChat(w http.ResponseWriter, chatID string) (*whatsmeow.Client, types.JID, bool) {

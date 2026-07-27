@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../src/platform/config/runtimeConfig';
 import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
-import { TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
+import {
+  TransportGroupNotFoundError,
+  TransportProviderUnavailableError
+} from '../../src/platform/transport/transportErrors';
 import { MockTransportAdapter, requiredQuotePolicy, type NormalizedMessage } from '../../src/platform/transport/transportTypes';
 import { WhatsmeowRpcAdapter, whatsmeowStoreDsn } from '../../src/platform/transport/whatsmeowRpcAdapter';
 
@@ -33,6 +36,18 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups', expect.objectContaining({
       method: 'GET'
     }));
+  });
+
+  it('converts the structured group_not_found RPC code into a typed transport error', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
+      JSON.stringify({ code: 'group_not_found', message: 'opaque daemon detail' }),
+      { status: 404, headers: { 'content-type': 'application/json' } }
+    ));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getGroupMetadataSnapshot('missing@g.us')).rejects.toBeInstanceOf(
+      TransportGroupNotFoundError
+    );
   });
 
   it('saves contacts through the daemon RPC API', async () => {

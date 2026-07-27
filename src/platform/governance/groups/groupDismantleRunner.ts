@@ -117,7 +117,8 @@ function attachArchiveReplays(
   result: DismantleManagedGroupResult,
   archiveReplays: Map<string, ChatArchiveReplayResult>
 ): DismantleManagedGroupWithArchiveReplayResult {
-  const archiveReplay = archiveReplays.get(result.chatId);
+  const archiveReplay = archiveReplays.get(result.chatId) ??
+    (result.alreadyAbsent ? zeroWorkArchiveReplay(result.chatId) : undefined);
   if (!archiveReplay) {
     throw new Error(`Archive replay did not run before dismantling ${result.chatId}.`);
   }
@@ -127,6 +128,18 @@ function attachArchiveReplays(
     ...rest,
     archiveReplay,
     ...(childResults?.length ? { childResults } : {})
+  };
+}
+
+function zeroWorkArchiveReplay(chatId: string): ChatArchiveReplayResult {
+  return {
+    chatId,
+    notRunReason: 'group_not_found',
+    fetched: 0,
+    considered: 0,
+    archived: 0,
+    skipped: 0,
+    skippedReasons: {}
   };
 }
 

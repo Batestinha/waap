@@ -876,6 +876,7 @@ describe('PluginActionExecutor', () => {
     const audit = auditMock();
     const dismantleManagedGroup = vi.fn(async () => ({
       chatId: 'group@g.us',
+      alreadyAbsent: false,
       steps: [],
       removedParticipantWids: [],
       failedParticipantRemovals: [],
@@ -913,6 +914,7 @@ describe('PluginActionExecutor', () => {
     const audit = auditMock();
     const dismantleCommunity = vi.fn(async () => ({
       chatId: 'community@g.us',
+      alreadyAbsent: false,
       steps: [],
       removedParticipantWids: [],
       failedParticipantRemovals: [],

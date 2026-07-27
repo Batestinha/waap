@@ -55,7 +55,11 @@ import {
   quotedMessageIdFromQuotePolicy,
   quotePolicyFromQuotedMessageId
 } from './transportTypes';
-import { isTransportProviderUnavailableError, TransportProviderUnavailableError } from './transportErrors';
+import {
+  isTransportProviderUnavailableError,
+  TransportGroupNotFoundError,
+  TransportProviderUnavailableError
+} from './transportErrors';
 import { splitTransportText } from './textChunking';
 
 interface WhatsmeowRpcAdapterOptions {
@@ -96,6 +100,7 @@ interface InviteCodeResponse {
 
 interface RpcErrorResponse {
   message?: string | undefined;
+  code?: string | undefined;
 }
 
 interface RpcEvent {
@@ -1068,6 +1073,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         const message = isRpcErrorResponse(parsed) && parsed.message
           ? parsed.message
           : `Whatsmeow daemon request ${method} ${path} failed with HTTP ${response.status}.`;
+        if (isRpcErrorResponse(parsed) && parsed.code === 'group_not_found') {
+          throw new TransportGroupNotFoundError(message);
+        }
         throw new Error(message);
       }
       return parsed as T;
