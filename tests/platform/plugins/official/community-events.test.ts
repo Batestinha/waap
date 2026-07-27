@@ -49,7 +49,7 @@ import {
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 import {
-  WEATHER_FORECAST_METHOD,
+  WEATHER_QUERY_METHOD,
   WEATHER_SERVICE_ID,
   type WeatherForecastOutput
 } from '../../../../src/plugins/official/weather/serviceApi';
@@ -1592,7 +1592,11 @@ describe('official.community-events', () => {
             }
           }]
         };
-        const weatherServiceCall = vi.fn(async (_request: PluginServiceCallInput) => forecast);
+        const weatherServiceCall = vi.fn(async (_request: PluginServiceCallInput) => ({
+          kind: 'forecast' as const,
+          selection: { startDay: 0, endDay: 0 },
+          report: forecast
+        }));
         const i18n = new I18nService();
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), weatherManifest.messageNamespace, weatherManifest.defaultMessages);
@@ -1648,10 +1652,11 @@ describe('official.community-events', () => {
 
         expect(weatherServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: WEATHER_SERVICE_ID,
-          method: WEATHER_FORECAST_METHOD,
+          method: WEATHER_QUERY_METHOD,
           scopeId: 'scope-1',
           input: {
-            days: 1,
+            selection: { startDay: 0, endDay: 0 },
+            includeMarine: true,
             location: {
               label: 'Sintra',
               latitude: 38.8029,
@@ -1751,7 +1756,11 @@ describe('official.community-events', () => {
             temperatureMax: { value: 28, unit: '°C' }
           }]
         };
-        const weatherServiceCall = vi.fn(async (_request: PluginServiceCallInput) => forecast);
+        const weatherServiceCall = vi.fn(async (_request: PluginServiceCallInput) => ({
+          kind: 'forecast' as const,
+          selection: { startDay: 0, endDay: 1 },
+          report: forecast
+        }));
         const i18n = new I18nService();
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
         const context: PluginRuntimeContext = {
@@ -1794,7 +1803,10 @@ describe('official.community-events', () => {
         });
 
         expect(weatherServiceCall).toHaveBeenCalledWith(expect.objectContaining({
-          input: expect.objectContaining({ days: 2 })
+          input: expect.objectContaining({
+            selection: { startDay: 0, endDay: 1 },
+            includeMarine: true
+          })
         }));
         expect(actions).toContainEqual(expect.objectContaining({
           type: 'message.sendText',

@@ -1,54 +1,182 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
+import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
+import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { I18nService } from '../../../../src/platform/i18n';
+import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
 import { weatherPlugin } from '../../../../src/plugins/official/weather';
+import { parseWeatherRequest } from '../../../../src/plugins/official/weather/commands';
 import { renderMarineForecast } from '../../../../src/plugins/official/weather/marineForecast';
 import {
-  WEATHER_CURRENT_METHOD,
-  WEATHER_FORECAST_METHOD,
+  WEATHER_QUERY_METHOD,
   WEATHER_SERVICE_ID,
-  type WeatherCurrentOutput,
-  type WeatherForecastOutput
+  type WeatherQueryOutput
 } from '../../../../src/plugins/official/weather/serviceApi';
+import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 
 describe('official.weather', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('exposes weather services without registering chat commands', () => {
-    expect(weatherPlugin.manifest.commands).toEqual([]);
-    expect(weatherPlugin.registerCommands).toBeUndefined();
+  it('exposes one command and one unified query service', () => {
+    expect(weatherPlugin.manifest.commands).toEqual(['/weather']);
+    expect(weatherPlugin.registerCommands).toBeTypeOf('function');
+    expect(weatherPlugin.manifest.services).toEqual([{
+      serviceId: WEATHER_SERVICE_ID,
+      methods: [{ name: WEATHER_QUERY_METHOD, access: 'read' }]
+    }]);
   });
 
-  it('fetches current and marine weather through the service and caches responses', async () => {
+  it.each([
+    ['/weather cascais', 'cascais', undefined],
+    ['/weather cascais 0', 'cascais', { startDay: 0, endDay: 0 }],
+    ['/weather sesimbra 2', 'sesimbra', { startDay: 2, endDay: 2 }],
+    ['/weather sintra 0-5', 'sintra', { startDay: 0, endDay: 5 }],
+    ['/weather "Area 51"', 'Area 51', undefined]
+  ])('parses %s', (_command, location, selection) => {
+    const rawArgs = _command.replace(/^\/weather\s*/, '');
+    expect(parseWeatherRequest(rawArgs)).toEqual({
+      ok: true,
+      location,
+      ...(selection ? { selection } : {})
+    });
+  });
+
+  it('rejects invalid, reversed, and out-of-range forecast selections', () => {
+    expect(parseWeatherRequest('sintra 5-0')).toEqual({ ok: false, reason: 'invalid_selection' });
+    expect(parseWeatherRequest('sintra 16')).toEqual({ ok: false, reason: 'invalid_selection' });
+    expect(parseWeatherRequest('sintra 0-16')).toEqual({ ok: false, reason: 'invalid_selection' });
+  });
+
+  it('routes current, single-day, and range commands through the same query service', async () => {
+    const callMock = vi.fn(async (input: PluginServiceCallInput): Promise<WeatherQueryOutput> =>
+      input.input && typeof input.input === 'object' && 'selection' in input.input
+        ? forecastQueryOutput(input.input.selection as { startDay: number; endDay: number })
+        : currentQueryOutput()
+    );
+    const harness = commandHarness({
+      call: <Output = unknown>(input: PluginServiceCallInput): Promise<Output> =>
+        callMock(input) as Promise<Output>
+    });
+
+    expect((await harness.run('/weather cascais')).response).toMatchObject({
+      kind: 'text',
+      text: expect.stringContaining('Weather for Cascais, Portugal')
+    });
+    await harness.run('/weather sesimbra 2');
+    await harness.run('/weather sintra 0-5');
+
+    expect(callMock).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      serviceId: WEATHER_SERVICE_ID,
+      method: WEATHER_QUERY_METHOD,
+      input: expect.objectContaining({ location: 'cascais' })
+    }));
+    expect(callMock).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      input: expect.objectContaining({
+        location: 'sesimbra',
+        selection: { startDay: 2, endDay: 2 }
+      })
+    }));
+    expect(callMock).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      input: expect.objectContaining({
+        location: 'sintra',
+        selection: { startDay: 0, endDay: 5 }
+      })
+    }));
+  });
+
+  it('resolves named locations through the geocoder before querying Open-Meteo', async () => {
+    const geocode = vi.fn(async (_input: PluginServiceCallInput) => ({
+      provider: 'nominatim',
+      fetchedAt: '2026-07-27T12:00:00.000Z',
+      results: [{
+        label: 'Sintra, Portugal',
+        name: 'Sintra',
+        point: { latitude: 38.8029, longitude: -9.3817 },
+        address: { country: 'Portugal', countryCode: 'PT' },
+        attribution: { text: 'OpenStreetMap contributors', url: 'https://www.openstreetmap.org/' }
+      }]
+    }));
     const fetchMock = vi.fn(async (url: string) => {
       const parsed = new URL(url);
-      if (parsed.hostname === 'marine-api.open-meteo.com') {
-        expect(parsed.searchParams.get('current')).toContain('sea_level_height_msl');
-        return jsonResponse({
-          current: {
-            time: '2026-07-18T12:15',
-            sea_level_height_msl: 1.2,
-            wave_height: 0.8,
-            wave_direction: 270,
-            wave_period: 8,
-            ocean_current_velocity: 2.4,
-            ocean_current_direction: 180,
-            sea_surface_temperature: 18.3
-          },
-          current_units: {
-            time: 'iso8601',
-            sea_level_height_msl: 'm',
-            wave_height: 'm',
-            wave_direction: '°',
-            wave_period: 's',
-            ocean_current_velocity: 'km/h',
-            ocean_current_direction: '°',
-            sea_surface_temperature: '°C'
-          }
-        });
+      expect(parsed.searchParams.get('latitude')).toBe('38.8029');
+      expect(parsed.searchParams.get('longitude')).toBe('-9.3817');
+      expect(parsed.searchParams.get('timezone')).toBe('auto');
+      return jsonResponse({
+        current: { time: '2026-07-27T12:00', temperature_2m: 25 },
+        current_units: { temperature_2m: '°C' }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const queryMethod = serviceMethod({}, {
+      call: <Output = unknown>(input: PluginServiceCallInput): Promise<Output> =>
+        geocode(input) as Promise<Output>
+    });
+
+    const result = await queryMethod.handler(
+      queryMethod.inputSchema.parse({ location: 'Sintra', language: 'pt-PT' }),
+      serviceContext()
+    ) as WeatherQueryOutput;
+
+    expect(result).toMatchObject({
+      kind: 'current',
+      report: {
+        location: {
+          label: 'Sintra, Portugal',
+          latitude: 38.8029,
+          longitude: -9.3817,
+          timezone: 'auto'
+        }
       }
+    });
+    expect(geocode).toHaveBeenCalledWith(expect.objectContaining({
+      input: { query: 'Sintra', language: 'pt-PT', limit: 1 }
+    }));
+  });
+
+  it('requests through the selected end offset and returns only the inclusive range', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      expect(new URL(url).searchParams.get('forecast_days')).toBe('6');
+      return jsonResponse({
+        daily: {
+          time: [
+            '2026-07-27',
+            '2026-07-28',
+            '2026-07-29',
+            '2026-07-30',
+            '2026-07-31',
+            '2026-08-01'
+          ],
+          temperature_2m_max: [20, 21, 22, 23, 24, 25]
+        },
+        daily_units: { temperature_2m_max: '°C' }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const queryMethod = serviceMethod({ cacheTtlSeconds: 0 });
+
+    const result = await queryMethod.handler(
+      queryMethod.inputSchema.parse({
+        location: lisbonLocation(),
+        selection: { startDay: 2, endDay: 5 }
+      }),
+      serviceContext()
+    ) as WeatherQueryOutput;
+
+    expect(result.kind).toBe('forecast');
+    expect(result.kind === 'forecast' && result.report.days.map((day) => day.date)).toEqual([
+      '2026-07-29',
+      '2026-07-30',
+      '2026-07-31',
+      '2026-08-01'
+    ]);
+  });
+
+  it('fetches current weather through the unified service and caches responses', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const parsed = new URL(url);
       expect(parsed.searchParams.get('current')).toContain('temperature_2m');
       expect(parsed.searchParams.get('wind_speed_unit')).toBe('mph');
       return jsonResponse({
@@ -75,20 +203,20 @@ describe('official.weather', () => {
       });
     });
     vi.stubGlobal('fetch', fetchMock);
-    const currentMethod = serviceMethod(WEATHER_CURRENT_METHOD, {
+    const queryMethod = serviceMethod({
       units: { temperatureUnit: 'fahrenheit', windSpeedUnit: 'mph', precipitationUnit: 'inch' },
-      metrics: { tide: true, wave: true, oceanCurrent: true, seaSurfaceTemperature: true },
       cacheTtlSeconds: 600
     });
 
-    const first = await currentMethod.handler(currentMethod.inputSchema.parse({}), serviceContext()) as WeatherCurrentOutput;
-    const second = await currentMethod.handler(currentMethod.inputSchema.parse({}), serviceContext()) as WeatherCurrentOutput;
+    const input = queryMethod.inputSchema.parse({ location: lisbonLocation() });
+    const first = await queryMethod.handler(input, serviceContext()) as WeatherQueryOutput;
+    const second = await queryMethod.handler(input, serviceContext()) as WeatherQueryOutput;
 
-    expect(first.current.temperature2m).toEqual({ value: 22.5, unit: '°F' });
-    expect(first.current.windSpeed10m).toEqual({ value: 12, unit: 'mph' });
-    expect(first.marine?.seaLevelHeightMsl).toEqual({ value: 1.2, unit: 'm' });
+    expect(first.kind).toBe('current');
+    expect(first.kind === 'current' && first.report.current.temperature2m).toEqual({ value: 22.5, unit: '°F' });
+    expect(first.kind === 'current' && first.report.current.windSpeed10m).toEqual({ value: 12, unit: 'mph' });
     expect(second).toEqual(first);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('fetches daily relative humidity aggregates from Open-Meteo', async () => {
@@ -113,7 +241,7 @@ describe('official.weather', () => {
       });
     });
     vi.stubGlobal('fetch', fetchMock);
-    const forecastMethod = serviceMethod(WEATHER_FORECAST_METHOD, {
+    const queryMethod = serviceMethod({
       cacheTtlSeconds: 0,
       metrics: {
         temperature: false,
@@ -129,12 +257,16 @@ describe('official.weather', () => {
       }
     });
 
-    const report = await forecastMethod.handler(
-      forecastMethod.inputSchema.parse({ days: 1 }),
+    const result = await queryMethod.handler(
+      queryMethod.inputSchema.parse({
+        location: lisbonLocation(),
+        selection: { startDay: 0, endDay: 0 }
+      }),
       serviceContext()
-    ) as WeatherForecastOutput;
+    ) as WeatherQueryOutput;
 
-    expect(report.days[0]).toMatchObject({
+    expect(result.kind).toBe('forecast');
+    expect(result.kind === 'forecast' && result.report.days[0]).toMatchObject({
       relativeHumidityMax: { value: 82, unit: '%' },
       relativeHumidityMin: { value: 47, unit: '%' },
       relativeHumidityMean: { value: 64, unit: '%' }
@@ -142,15 +274,15 @@ describe('official.weather', () => {
   });
 
   it('requires service location overrides to be complete and atomic', () => {
-    const forecastMethod = serviceMethod(WEATHER_FORECAST_METHOD);
+    const queryMethod = serviceMethod();
 
-    expect(() => forecastMethod.inputSchema.parse({
+    expect(() => queryMethod.inputSchema.parse({
       location: {
         label: 'Sintra',
         latitude: 38.8029
       }
     })).toThrow();
-    expect(forecastMethod.inputSchema.parse({
+    expect(queryMethod.inputSchema.parse({
       location: {
         label: 'Sintra',
         latitude: 38.8029,
@@ -237,7 +369,7 @@ describe('official.weather', () => {
       });
     });
     vi.stubGlobal('fetch', fetchMock);
-    const forecastMethod = serviceMethod(WEATHER_FORECAST_METHOD, {
+    const queryMethod = serviceMethod({
       cacheTtlSeconds: 0,
       metrics: {
         temperature: true,
@@ -253,10 +385,19 @@ describe('official.weather', () => {
       }
     });
 
-    const report = await forecastMethod.handler(
-      forecastMethod.inputSchema.parse({ days: 1 }),
+    const result = await queryMethod.handler(
+      queryMethod.inputSchema.parse({
+        location: lisbonLocation(),
+        selection: { startDay: 0, endDay: 0 },
+        includeMarine: true
+      }),
       serviceContext()
-    ) as WeatherForecastOutput;
+    ) as WeatherQueryOutput;
+    expect(result.kind).toBe('forecast');
+    if (result.kind !== 'forecast') {
+      throw new Error('Expected forecast weather query output.');
+    }
+    const report = result.report;
     const i18n = new I18nService();
     i18n.registerDefaultCatalog(
       i18n.getDefaultLocale(),
@@ -299,15 +440,24 @@ describe('official.weather', () => {
       });
     });
     vi.stubGlobal('fetch', fetchMock);
-    const forecastMethod = serviceMethod(WEATHER_FORECAST_METHOD, {
+    const queryMethod = serviceMethod({
       cacheTtlSeconds: 0,
       metrics: { tide: true }
     });
 
-    const report = await forecastMethod.handler(
-      forecastMethod.inputSchema.parse({ days: 1 }),
+    const result = await queryMethod.handler(
+      queryMethod.inputSchema.parse({
+        location: lisbonLocation(),
+        selection: { startDay: 0, endDay: 0 },
+        includeMarine: true
+      }),
       serviceContext()
-    ) as WeatherForecastOutput;
+    ) as WeatherQueryOutput;
+    expect(result.kind).toBe('forecast');
+    if (result.kind !== 'forecast') {
+      throw new Error('Expected forecast weather query output.');
+    }
+    const report = result.report;
 
     expect(report.days[0]?.marine).toMatchObject({
       requested: ['tide'],
@@ -318,7 +468,10 @@ describe('official.weather', () => {
 
 });
 
-function serviceMethod(methodName: string, config: Record<string, unknown> = {}) {
+function serviceMethod(
+  config: Record<string, unknown> = {},
+  services?: { call: <Output = unknown>(input: PluginServiceCallInput) => Promise<Output> }
+) {
   const registrations = weatherPlugin.registerServices?.({
     pluginId: weatherPlugin.manifest.pluginId,
     manifest: weatherPlugin.manifest,
@@ -329,13 +482,14 @@ function serviceMethod(methodName: string, config: Record<string, unknown> = {})
     ephemeralStore: new MemoryPluginEphemeralStore(weatherPlugin.manifest.pluginId),
     queue: {} as never,
     i18n: {} as never,
+    ...(services ? { services } : {}),
     configFor: vi.fn(async () => config),
     enabledFor: vi.fn(async () => true),
     platform: { transport: {} as never }
   });
-  const method = registrations?.[0]?.methods.find((candidate) => candidate.name === methodName);
+  const method = registrations?.[0]?.methods.find((candidate) => candidate.name === WEATHER_QUERY_METHOD);
   if (!method) {
-    throw new Error(`Expected weather service method ${methodName}.`);
+    throw new Error(`Expected weather service method ${WEATHER_QUERY_METHOD}.`);
   }
   return method;
 }
@@ -345,9 +499,120 @@ function serviceContext() {
     callerPluginId: weatherPlugin.manifest.pluginId,
     providerPluginId: weatherPlugin.manifest.pluginId,
     serviceId: WEATHER_SERVICE_ID,
-    method: WEATHER_CURRENT_METHOD,
+    method: WEATHER_QUERY_METHOD,
     scopeId: 'scope-1',
     actorWid: 'user@c.us'
+  };
+}
+
+function lisbonLocation() {
+  return {
+    label: 'Lisbon',
+    latitude: 38.7223,
+    longitude: -9.1393,
+    timezone: 'Europe/Lisbon'
+  };
+}
+
+function commandHarness(services: { call: <Output = unknown>(input: PluginServiceCallInput) => Promise<Output> }) {
+  const i18n = new I18nService();
+  i18n.registerDefaultCatalog(
+    i18n.getDefaultLocale(),
+    weatherPlugin.manifest.messageNamespace,
+    weatherPlugin.manifest.defaultMessages
+  );
+  const router = new CommandRouter({
+    authorize: vi.fn().mockResolvedValue({
+      allowed: true,
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'ASSIST'
+    })
+  } as never, undefined, false, i18n);
+  weatherPlugin.registerCommands?.({
+    router,
+    permissions: {} as never,
+    config: {} as never,
+    flowEngine: {} as never,
+    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    i18n,
+    pluginId: weatherPlugin.manifest.pluginId,
+    manifest: weatherPlugin.manifest,
+    dataStore: new MemoryPluginDataStore(),
+    ephemeralStore: new MemoryPluginEphemeralStore(weatherPlugin.manifest.pluginId),
+    services,
+    configFor: vi.fn(async () => ({ enabled: true })),
+    enabledFor: vi.fn(async () => true),
+    setConfig: vi.fn(),
+    enqueuePluginJob: vi.fn()
+  });
+  return {
+    async run(body: string) {
+      const message = normalizedMessage({
+        body,
+        chatId: 'group@g.us',
+        senderWid: 'user@c.us',
+        authorWid: 'user@c.us',
+        context: 'group'
+      });
+      const command = parseCommand(body, []);
+      if (!command) {
+        throw new Error(`Not a command: ${body}`);
+      }
+      return router.route({
+        message,
+        command,
+        transport: new MockTransportAdapter(),
+        actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false }
+      });
+    }
+  };
+}
+
+function currentQueryOutput(): WeatherQueryOutput {
+  return {
+    kind: 'current',
+    report: {
+      provider: 'open-meteo',
+      fetchedAt: '2026-07-27T12:00:00.000Z',
+      location: {
+        label: 'Cascais, Portugal',
+        latitude: 38.6979,
+        longitude: -9.4215,
+        timezone: 'auto'
+      },
+      units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
+      current: {
+        time: '2026-07-27T12:00',
+        weatherCode: 0,
+        temperature2m: { value: 24, unit: '°C' }
+      }
+    }
+  };
+}
+
+function forecastQueryOutput(selection: { startDay: number; endDay: number }): WeatherQueryOutput {
+  return {
+    kind: 'forecast',
+    selection,
+    report: {
+      provider: 'open-meteo',
+      fetchedAt: '2026-07-27T12:00:00.000Z',
+      location: {
+        label: 'Sintra, Portugal',
+        latitude: 38.8029,
+        longitude: -9.3817,
+        timezone: 'auto'
+      },
+      units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
+      days: [{
+        date: '2026-07-27',
+        weatherCode: 1,
+        temperatureMax: { value: 25, unit: '°C' },
+        temperatureMin: { value: 17, unit: '°C' }
+      }]
+    }
   };
 }
 

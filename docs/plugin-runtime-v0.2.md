@@ -11,7 +11,7 @@ Use `eventSubscriptions` to opt into runtime hooks:
 - `poll.vote`
 - `plugin.job`
 
-`commands` can be empty when at least one event subscription or service is declared. `services` declares versioned plugin-to-plugin APIs such as `official.weather.v1`; every runtime registration must match the manifest declaration. `backgroundJobs` lists plugin-local job names, and `dangerousActions` must list every mutating controlled action the plugin may request.
+`commands` can be empty when at least one event subscription or service is declared. `services` declares versioned plugin-to-plugin APIs such as `official.weather.v2`; every runtime registration must match the manifest declaration. `backgroundJobs` lists plugin-local job names, and `dangerousActions` must list every mutating controlled action the plugin may request.
 
 Third-party package manifests must include safe operator-console config metadata under `operatorConsole` when the plugin has config defaults. `configPaths` lists every leaf config path, `controls` lists plugin-scope config controls the console may render, `pages` lists optional plugin-contributed console pages, and `internalConfigPaths` classifies paths that intentionally have no console control. Plugin pages are limited to safe generic renderer IDs such as `controls`, `resource`, and `workbench`; packages cannot inject arbitrary JavaScript or React into the operator console. Package parsing rejects uncovered or unknown paths without importing plugin code; trusted runtime loading also verifies that declared paths match `manifest.configSchema.parse({})`.
 

@@ -277,21 +277,25 @@ Notes: `/stats moderation` currently reports that moderation audit aggregation i
 
 Distribution: official catalog, not bundled.
 
-Purpose: reusable scoped current-weather, forecast, wind, relative-humidity, tide, wave, and marine-condition API for other plugins.
+Purpose: location-based current weather and forecasts through one WhatsApp command and one reusable query service.
 
 Events: none
 
-Services: `official.weather.v1.current`, `official.weather.v1.forecast`, `official.weather.v1.marine`
+Services: `official.weather.v2.query`
 
 Dangerous actions: none
 
 Jobs: none
 
-Safety defaults: enabled, Open-Meteo provider, Lisbon default location, 10 minute response cache, weather metrics enabled for temperature, humidity, wind, precipitation, and weather code; marine metrics are opt-in.
+Safety defaults: enabled, Open-Meteo provider, 10 minute response cache, weather metrics enabled for temperature, humidity, wind, precipitation, and weather code; marine metrics are opt-in for service consumers.
 
-Commands: none
+Commands:
 
-Notes: operator-console controls own the default location, units, enabled metrics, cache TTL, and provider endpoints. Complete service-call location overrides may replace the default atomically; partial overrides are rejected. Forecast service consumers receive enabled marine metrics with the atmospheric forecast. High/low tide times are extrema derived from the provider’s sea-level forecast series and should not be treated as navigation-grade tide guidance. The default Open-Meteo provider does not require an API key.
+- `/weather {location}`
+- `/weather {location} {day}`
+- `/weather {location} {startDay}-{endDay}`
+
+Notes: without a day selector, `/weather` returns current conditions. Day `0` is today; day `15` is the furthest accepted offset because Open-Meteo exposes at most 16 forecast days. Ranges are inclusive, so `0-5` returns six daily forecasts. Named locations are resolved through `official.geocoder`; quote a location ending in a number, such as `/weather "Area 51"`, so the final number is not parsed as a day selector. Operator-console controls own units, enabled metrics, cache TTL, and provider endpoints. The unified service accepts either a named location or a complete resolved location. Forecast service consumers may explicitly request enabled marine metrics with the atmospheric forecast. High/low tide times are extrema derived from the provider’s sea-level forecast series and should not be treated as navigation-grade tide guidance. The default Open-Meteo provider does not require an API key.
 
 ## `official.geocoder`
 
