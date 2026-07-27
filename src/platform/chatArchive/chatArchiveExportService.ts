@@ -218,7 +218,7 @@ function renderTextExport(input: ArchiveRenderInput): string {
     const reply = message.reply
       ? `\n  Reply to ${message.reply.author?.name ?? 'message'}: ${replyText(message.reply)}`
       : '';
-    const media = message.media.map((entry) => `\n  Attachment: ${mediaSummaryText(entry)}`).join('');
+    const media = message.media.map((entry) => `\n  Attachment: ${mediaDisplayName(entry)}`).join('');
     const reactions = message.reactions.map((reaction) =>
       `\n  ${reaction.emoji} ${reaction.reactors.map((reactor) => reactor.name).join(', ')}`
     ).join('');
@@ -415,7 +415,7 @@ function renderHtmlMessageBody(message: ChatArchiveTranscriptMessage, embeddedMe
     blocks.push(`<div class="meta"><a href="https://maps.google.com/?q=${encodeURIComponent(`${lat},${lng}`)}">Open location</a></div>`);
   }
   for (const media of mediaForMessage(message)) {
-    blocks.push(renderHtmlMedia(media, embeddedMedia.get(media.id), false));
+    blocks.push(renderHtmlMedia(media, embeddedMedia.get(media.id)));
   }
   return blocks.join('\n');
 }
@@ -504,7 +504,7 @@ function replyText(reply: NonNullable<ChatArchiveTranscriptMessage['reply']>): s
     return reply.text;
   }
   if (reply.hasMedia) {
-    return reply.typeLabel ? `Attachment · ${reply.typeLabel}` : 'Attachment';
+    return reply.typeLabel ? `Attachment · ${sentenceCase(reply.typeLabel)}` : 'Attachment';
   }
   if (reply.typeLabel && !reply.unavailable) {
     return reply.typeLabel;
@@ -527,52 +527,58 @@ function identityName(identity: ChatArchiveTranscriptIdentity): string {
   return identity.name;
 }
 
+function sentenceCase(value: string): string {
+  const characters = Array.from(value);
+  return characters.length > 0
+    ? `${characters[0]?.toLocaleUpperCase() ?? ''}${characters.slice(1).join('')}`
+    : value;
+}
+
 function renderHtmlMedia(
   media: ChatArchiveMediaSummary,
-  embedded: EmbeddedArchiveMedia | undefined,
-  showTechnicalDetails = true
+  embedded: EmbeddedArchiveMedia | undefined
 ): string {
-  const details = mediaSummaryText(media);
+  const label = mediaDisplayName(media);
   if (!embedded) {
-    return `<div class="meta">${escapeHtml(details)}<div>Binary not retained</div></div>`;
+    return `<div class="meta">${escapeHtml(label)}<div>Attachment not retained</div></div>`;
   }
   if (embedded.mimeType.startsWith('image/')) {
     return `<figure class="media-preview">
-      <img src="${escapeHtml(embedded.dataUrl)}" alt="${escapeHtml(media.filename || embedded.filename || 'image')}">
-      ${showTechnicalDetails ? `<figcaption>${escapeHtml(details)}</figcaption>` : ''}
+      <img src="${escapeHtml(embedded.dataUrl)}" alt="${escapeHtml(label)}">
     </figure>`;
   }
   if (embedded.mimeType.startsWith('video/')) {
     return `<figure class="media-preview">
       <video controls src="${escapeHtml(embedded.dataUrl)}"></video>
-      <figcaption>${escapeHtml(details)}</figcaption>
     </figure>`;
   }
   if (embedded.mimeType.startsWith('audio/')) {
     return `<figure class="media-preview">
       <audio controls src="${escapeHtml(embedded.dataUrl)}"></audio>
-      <figcaption>${escapeHtml(details)}</figcaption>
     </figure>`;
   }
-  return `<div class="meta">${escapeHtml(details)}<div><a href="${escapeHtml(embedded.dataUrl)}" download="${escapeHtml(media.filename || embedded.filename || 'media')}">Download ${escapeHtml(media.filename || embedded.filename || 'media')}</a></div></div>`;
+  const downloadName = safeMediaFilename(media.filename ?? embedded.filename) ?? 'attachment';
+  return `<div class="meta"><a href="${escapeHtml(embedded.dataUrl)}" download="${escapeHtml(downloadName)}">Download ${escapeHtml(label)}</a></div>`;
 }
 
 function renderPdfMedia(media: ChatArchiveMediaSummary, embedded: EmbeddedArchiveMedia | undefined): string {
-  const details = mediaSummaryText(media);
+  const label = mediaDisplayName(media);
   if (embedded?.mimeType.startsWith('image/')) {
     return `<figure class="media-preview">
-      <img src="${escapeHtml(embedded.dataUrl)}" alt="${escapeHtml(media.filename || embedded.filename || 'image')}">
+      <img src="${escapeHtml(embedded.dataUrl)}" alt="${escapeHtml(label)}">
     </figure>`;
   }
-  const retained = media.hasBinary ? 'Binary retained; open the full archive export to access this attachment.' : 'Binary not retained.';
-  return `<div class="media-note">${escapeHtml(details)}<div>${escapeHtml(retained)}</div></div>`;
+  const retained = media.hasBinary
+    ? 'Attachment retained; open the HTML archive to access it.'
+    : 'Attachment not retained.';
+  return `<div class="media-note">${escapeHtml(label)}<div>${escapeHtml(retained)}</div></div>`;
 }
 
 function renderHtmlMediaItem(entry: ChatArchiveMediaItem, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
   const embedded = embeddedMedia.get(entry.media.id);
   return `<article class="media-item">
     <div class="message-head"><span class="author">${escapeHtml(entry.message.author.name)}</span><time>${escapeHtml(entry.message.timestamp.toISOString())}</time></div>
-    <div>${renderHtmlMedia(entry.media, embedded, true)}</div>
+    <div>${renderHtmlMedia(entry.media, embedded)}</div>
     ${entry.message.text ? `<div class="meta">Caption: ${escapeHtml(entry.message.text)}</div>` : ''}
   </article>`;
 }
@@ -590,15 +596,27 @@ function mediaForMessage(message: Pick<ChatArchiveSearchResult, 'media'> | Pick<
   return message.media ?? [];
 }
 
-function mediaSummaryText(media: ChatArchiveMediaSummary): string {
-  return [
-    media.filename || 'media',
-    media.mimeType ?? undefined,
-    media.sizeBytes !== null && media.sizeBytes !== undefined ? formatBytes(media.sizeBytes) : undefined,
-    media.sha256 ? `sha256:${media.sha256}` : undefined,
-    media.hasBinary ? `retention:${media.retentionClass}` : 'metadata only',
-    media.expiresAt ? `expires:${media.expiresAt.toISOString()}` : undefined
-  ].filter(Boolean).join(', ');
+function mediaDisplayName(media: ChatArchiveMediaSummary): string {
+  return safeMediaFilename(media.filename) ?? mediaTypeLabel(media.mimeType);
+}
+
+function safeMediaFilename(filename: string | null | undefined): string | undefined {
+  const normalized = filename?.trim();
+  if (!normalized || normalized.toLowerCase().endsWith('.bin')) {
+    return undefined;
+  }
+  return normalized;
+}
+
+function mediaTypeLabel(mimeType: string | null | undefined): string {
+  const category = mimeType?.split('/', 1)[0]?.toLowerCase();
+  switch (category) {
+    case 'image': return 'Image';
+    case 'video': return 'Video';
+    case 'audio': return 'Audio';
+    case 'text': return 'Text attachment';
+    default: return 'Attachment';
+  }
 }
 
 function groupMessagesByDay(messages: ChatArchiveTranscriptMessage[]): Array<[string, ChatArchiveTranscriptMessage[]]> {
@@ -710,12 +728,6 @@ const pdfRenderLimiter = new AsyncSemaphore(pdfRenderConcurrency());
 function safeFilename(value: string): string {
   const normalized = value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
   return normalized || 'chat';
-}
-
-function formatBytes(value: number): string {
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
-  return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 interface EmbeddedArchiveMedia {

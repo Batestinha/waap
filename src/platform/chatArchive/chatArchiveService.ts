@@ -253,6 +253,7 @@ const MAX_MESSAGE_LIST_LIMIT = 25_000;
 const MEDIA_BULKY_THRESHOLD_BYTES = 5 * 1024 * 1024;
 const MAX_ARCHIVE_AVATAR_BYTES = 2 * 1024 * 1024;
 const ARCHIVE_AVATAR_REFRESH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+const ARCHIVE_AVATAR_DOWNLOAD_CONCURRENCY = 4;
 const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
 const BULKY_MEDIA_RETENTION_DAYS = 90;
 
@@ -405,6 +406,13 @@ export class ChatArchiveService {
       } else {
         skippedReasons[result.reason] = (skippedReasons[result.reason] ?? 0) + 1;
       }
+    }
+
+    if (transport.downloadProfilePicture) {
+      await this.refreshArchivedChatAvatars(
+        chatId,
+        (wid) => transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null)
+      ).catch(() => undefined);
     }
 
     return {
@@ -1259,17 +1267,7 @@ export class ChatArchiveService {
   }
 
   async avatarDataUrlsForMessages(messages: ChatArchiveSearchResult[]): Promise<ChatArchiveAvatarDataUrls> {
-    const wids = uniqueStrings(messages.flatMap((message) => [
-      message.authorWid ?? '',
-      ...(message.authorIdentity?.aliases ?? []),
-      message.replyTo?.authorWid ?? '',
-      ...(message.replyTo?.authorIdentity?.aliases ?? []),
-      ...message.mentions.flatMap((mention) => [mention.wid, ...(mention.identity?.aliases ?? [])]),
-      ...message.reactions.flatMap((reaction) => [
-        reaction.reactorWid,
-        ...(reaction.reactorIdentity?.aliases ?? [])
-      ])
-    ]));
+    const wids = archiveIdentityWids(messages);
     if (wids.length === 0) {
       return new Map();
     }
@@ -1297,6 +1295,54 @@ export class ChatArchiveService {
       }
     }));
     return avatars;
+  }
+
+  private async refreshArchivedChatAvatars(
+    chatId: string,
+    downloadProfilePicture: (wid: string) => Promise<DownloadedMedia | null>
+  ): Promise<void> {
+    const rows = await this.db.waMessage.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId
+      },
+      select: {
+        authorWid: true,
+        reply: {
+          select: { targetAuthorWid: true }
+        },
+        reaction: {
+          select: { reactorWid: true }
+        },
+        searchDocument: {
+          select: {
+            mentions: {
+              select: { mentionedWid: true }
+            }
+          }
+        }
+      }
+    });
+    const observedWids = uniqueStrings(rows.flatMap((row) => [
+      row.authorWid ?? '',
+      row.reply?.targetAuthorWid ?? '',
+      row.reaction?.reactorWid ?? '',
+      ...(row.searchDocument?.mentions ?? []).map((mention) => mention.mentionedWid)
+    ]));
+    const identities = observedWids.length > 0
+      ? await this.authorIdentities(observedWids)
+      : new Map<string, ChatArchiveAuthorIdentity>();
+    const wids = uniqueStrings([
+      ...observedWids,
+      ...[...identities.values()].flatMap((identity) => identity.aliases)
+    ]);
+    for (let offset = 0; offset < wids.length; offset += ARCHIVE_AVATAR_DOWNLOAD_CONCURRENCY) {
+      await Promise.all(
+        wids
+          .slice(offset, offset + ARCHIVE_AVATAR_DOWNLOAD_CONCURRENCY)
+          .map((wid) => this.refreshAuthorAvatar(wid, downloadProfilePicture))
+      );
+    }
   }
 
   private async refreshAuthorAvatar(
@@ -2220,6 +2266,20 @@ const COLLAPSED_TRANSPORT_BODIES = new Set([
 
 function isCollapsedTransportBody(body: string): boolean {
   return COLLAPSED_TRANSPORT_BODIES.has(body.trim().toLowerCase());
+}
+
+function archiveIdentityWids(messages: ChatArchiveSearchResult[]): string[] {
+  return uniqueStrings(messages.flatMap((message) => [
+    message.authorWid ?? '',
+    ...(message.authorIdentity?.aliases ?? []),
+    message.replyTo?.authorWid ?? '',
+    ...(message.replyTo?.authorIdentity?.aliases ?? []),
+    ...message.mentions.flatMap((mention) => [mention.wid, ...(mention.identity?.aliases ?? [])]),
+    ...message.reactions.flatMap((reaction) => [
+      reaction.reactorWid,
+      ...(reaction.reactorIdentity?.aliases ?? [])
+    ])
+  ]));
 }
 
 function earlierDate(existing: Date | null | undefined, incoming: Date): Date {

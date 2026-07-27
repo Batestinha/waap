@@ -41,7 +41,7 @@ describe('ChatArchiveExportService', () => {
     expect(archive.listMessages.mock.calls[0]?.[0]).not.toHaveProperty('limit');
   });
 
-  it('retains system messages in exports while reporting their message types', async () => {
+  it('reports placeholder shell types without rendering literal transport tokens', async () => {
     const archive = {
       listChats: vi.fn(async (_input: unknown) => []),
       listMessages: vi.fn(async (_input: unknown) => [
@@ -67,7 +67,8 @@ describe('ChatArchiveExportService', () => {
       e2e_notification: 1
     });
     expect(document.placeholderMessageTypeCounts).toEqual({ text: 1 });
-    expect(document.buffer.toString('utf8')).toContain('[text]');
+    expect(document.buffer.toString('utf8')).toContain('<span class="message-kind">text</span>');
+    expect(document.buffer.toString('utf8')).not.toContain('[text]');
     expect(document.buffer.toString('utf8')).toContain('[e2e notification]');
   });
 
@@ -186,9 +187,19 @@ describe('ChatArchiveExportService', () => {
         hasBinary: true
       }]
     });
+    const legacyStickerReply = message('Isso explica tudo', {
+      waMsgId: 'legacy-sticker-reply',
+      replyTo: {
+        messageId: 'sticker-message',
+        authorWid: 'david@c.us',
+        messageType: 'sticker',
+        bodyText: '[sticker]',
+        hasMedia: true
+      }
+    });
     const archive = {
       listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Topo & Maré' }]),
-      listMessages: vi.fn(async () => [archived]),
+      listMessages: vi.fn(async () => [archived, legacyStickerReply]),
       avatarDataUrlsForMessages: vi.fn(async () => new Map([
         ['sender@c.us', 'data:image/jpeg;base64,c2VuZGVy'],
         ['david@c.us', 'data:image/jpeg;base64,ZGF2aWQ=']
@@ -224,10 +235,13 @@ describe('ChatArchiveExportService', () => {
     expect(html).not.toContain('[image] porque a rocha tem este aspeto image/jpeg');
     expect(html).not.toContain('87217984778477@lid');
     expect(html).not.toContain('118000720031768@lid');
-    expect(html.split('<section id="media-panel"')[0]).not.toContain('<figcaption>rocha.jpg, image/jpeg');
+    expect(html).toContain('Attachment · Sticker');
+    expect(html).not.toContain('[sticker]');
+    expect(html).not.toContain('sha256:abcd');
+    expect(html).not.toContain('retention:INDEFINITE');
   });
 
-  it('embeds retained media in self-contained HTML and marks metadata-only media', async () => {
+  it('embeds retained media without exposing storage metadata in the visual archive', async () => {
     const archive = {
       listChats: vi.fn(async (_input: unknown) => [{
         chatId: 'group@g.us',
@@ -243,7 +257,7 @@ describe('ChatArchiveExportService', () => {
         hasMedia: true,
         media: [{
           id: 'media-1',
-          filename: 'photo.jpg',
+          filename: 'false_group@g.us_message.bin',
           mimeType: 'image/jpeg',
           sizeBytes: 1024,
           sha256: 'abc123',
@@ -275,7 +289,7 @@ describe('ChatArchiveExportService', () => {
           return {
             media: {
               id: 'media-1',
-              filename: 'photo.jpg',
+              filename: 'false_group@g.us_message.bin',
               mimeType: 'image/jpeg',
               sizeBytes: 1024,
               sha256: 'abc123',
@@ -319,11 +333,15 @@ describe('ChatArchiveExportService', () => {
     expect(document.filename).toBe('launch-group-archive.html');
     expect(document.mimeType).toBe('text/html; charset=utf-8');
     expect(html).toContain('Media (3)');
-    expect(html).toContain('photo.jpg, image/jpeg, 1.0 KiB, sha256:abc123, retention:INDEFINITE');
     expect(html).toContain('src="data:image/jpeg;base64,cGhvdG8="');
+    expect(html).toContain('alt="Image"');
     expect(html).toContain('<audio controls src="data:audio/ogg;base64,dm9pY2U=">');
-    expect(html).toContain('missing.jpg, image/jpeg, 2.0 KiB, sha256:ghi789, metadata only');
-    expect(html).toContain('Binary not retained');
+    expect(html).toContain('Attachment not retained');
+    expect(html).not.toContain('false_group@g.us_message.bin');
+    expect(html).not.toContain('image/jpeg, 1.0 KiB');
+    expect(html).not.toContain('sha256:');
+    expect(html).not.toContain('retention:');
+    expect(html).not.toContain('metadata only');
     expect(html).not.toContain('/api/v1/chat/archive/media/media-1/download');
   });
 

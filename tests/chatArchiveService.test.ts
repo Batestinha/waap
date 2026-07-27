@@ -782,6 +782,73 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('refreshes profile pictures for identities in retained chat history even when replay fetches nothing', async () => {
+    const downloadProfilePicture = vi.fn(async (wid: string) => ({
+      buffer: Buffer.from(`avatar:${wid}`),
+      mimeType: 'image/jpeg'
+    }));
+    const avatarUpsert = vi.fn(async () => ({ id: 'avatar-row' }));
+    const service = new ChatArchiveService({
+      waMessage: {
+        findMany: vi.fn(async () => [{
+          authorWid: 'alice@lid',
+          reply: { targetAuthorWid: 'bob@c.us' },
+          reaction: { reactorWid: 'carol@lid' },
+          searchDocument: {
+            mentions: [{ mentionedWid: 'david@c.us' }]
+          }
+        }])
+      },
+      waIdentity: {
+        findMany: vi.fn(async () => [{
+          wid: 'alice@lid',
+          displayName: 'Alice',
+          aliases: [{ wid: 'alice@c.us' }]
+        }])
+      },
+      waContactSnapshot: {
+        findMany: vi.fn(async () => [])
+      },
+      waArchiveAvatar: {
+        findUnique: vi.fn(async () => null),
+        upsert: avatarUpsert
+      }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      mediaStore: {
+        write: vi.fn(async ({ mediaId }) => `test-bot/${mediaId}.bin`),
+        read: vi.fn(async () => null),
+        delete: vi.fn(async () => undefined)
+      }
+    });
+    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: 'group@g.us' }));
+    const getChatMessages = vi.fn(async () => []);
+
+    await expect(service.replayChatHistoryIfEligible(
+      {
+        prepareChatHistoryForArchive,
+        getChatMessages,
+        downloadProfilePicture
+      } as never,
+      'group@g.us',
+      {},
+      { limit: 25, syncHistory: false }
+    )).resolves.toMatchObject({
+      fetched: 0,
+      considered: 0,
+      archived: 0
+    });
+
+    expect(downloadProfilePicture.mock.calls.map(([wid]) => wid)).toEqual(expect.arrayContaining([
+      'alice@lid',
+      'alice@c.us',
+      'bob@c.us',
+      'carol@lid',
+      'david@c.us'
+    ]));
+    expect(avatarUpsert).toHaveBeenCalledTimes(5);
+  });
+
   it('seeds WhatsApp history sync from the oldest archived message for the chat', async () => {
     const tx = transactionHarness();
     const oldestTimestamp = new Date('2026-06-10T09:00:00.000Z');

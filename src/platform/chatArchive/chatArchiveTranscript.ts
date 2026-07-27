@@ -114,7 +114,7 @@ function transcriptMessage(
     author: transcriptIdentity(message.authorWid, message.authorIdentity, message.fromMe, avatarDataUrls),
     type: message.messageType,
     typeLabel: chatArchiveMessageTypeLabel(message.messageType),
-    text: displayMentions(message.bodyText, message.mentions),
+    text: displayMentions(visibleArchiveText(message.bodyText), message.mentions),
     ...(message.replyTo
       ? {
           reply: {
@@ -129,7 +129,7 @@ function transcriptMessage(
                   )
                 }
               : {}),
-            text: displayMentions(message.replyTo.bodyText ?? '', []),
+            text: displayMentions(visibleArchiveText(message.replyTo.bodyText ?? ''), []),
             ...(message.replyTo.messageType
               ? { typeLabel: chatArchiveMessageTypeLabel(message.replyTo.messageType) }
               : {}),
@@ -199,6 +199,18 @@ function displayMentions(
     rendered = rendered.split(mention.token).join(label);
   }
   return rendered;
+}
+
+const COLLAPSED_ARCHIVE_TEXT = new Set([
+  '[media]',
+  '[protocol]',
+  '[sticker]',
+  '[text]',
+  '[unknown]'
+]);
+
+function visibleArchiveText(value: string): string {
+  return COLLAPSED_ARCHIVE_TEXT.has(value.trim().toLowerCase()) ? '' : value;
 }
 
 function groupReactions(message: ChatArchiveSearchResult): ChatArchiveTranscriptMessage['reactions'] {
