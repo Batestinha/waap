@@ -1635,7 +1635,7 @@ function SendGroupHistoryPreparePanel(props: {
               <div className="archive-replay-summary">
                 <Statistic title="Groups" value={groups.length} />
                 <Statistic title="Archived" value={groups.reduce((sum, group) => sum + numberValue(group.archivedMessageCount), 0)} />
-                <Statistic title="Empty" value={groups.filter((group) => group.empty === true).length} />
+                <Statistic title="Not sendable" value={groups.filter((group) => group.empty === true).length} />
               </div>
               <Descriptions bordered size="small" column={1}>
                 <Descriptions.Item label="Policy source">{stringValue(policy.source, 'inactive')}</Descriptions.Item>
@@ -1705,7 +1705,7 @@ function SendGroupHistoryGroupStatusList(props: { groups: JsonRecord[] }): React
                 <Typography.Text type="secondary">{chatId}</Typography.Text>
               </div>
               <Space size={[6, 6]} wrap>
-                {group.empty === true ? <Tag color="warning">empty</Tag> : <Tag color="success">ready</Tag>}
+                {group.empty === true ? <Tag color="warning">not sendable</Tag> : <Tag color="success">ready</Tag>}
                 {group.inheritedFromCommunity === true ? <Tag>inherited</Tag> : null}
               </Space>
             </div>

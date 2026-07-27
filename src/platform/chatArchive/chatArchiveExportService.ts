@@ -28,6 +28,7 @@ export interface ChatArchiveExportDocument {
   mimeType: string;
   buffer: Buffer;
   messageCount: number;
+  messageTypeCounts?: Record<string, number> | undefined;
   chatTitle: string;
   format: ChatArchiveExportFormat;
 }
@@ -92,6 +93,7 @@ export class ChatArchiveExportService {
       mimeType: mimeTypeForFormat(format),
       buffer,
       messageCount: messages.length,
+      messageTypeCounts: countMessageTypes(messages),
       chatTitle,
       format
     };
@@ -131,6 +133,15 @@ export class ChatArchiveExportService {
     }));
     return embedded;
   }
+}
+
+function countMessageTypes(messages: ChatArchiveSearchResult[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const message of messages) {
+    const messageType = message.messageType.trim() || 'unknown';
+    counts[messageType] = (counts[messageType] ?? 0) + 1;
+  }
+  return counts;
 }
 
 function renderExport(input: {

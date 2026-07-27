@@ -32,16 +32,6 @@ describe('ChatArchiveService', () => {
       { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
     ))
       .resolves.toMatchObject({ archived: false, reason: 'undecoded-placeholder' });
-    await expect(service.archiveMessageIfEligible(
-      message({
-        type: 'e2e_notification',
-        body: '',
-        displayText: '[e2e notification]'
-      }),
-      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
-    ))
-      .resolves.toMatchObject({ archived: false, reason: 'system-message' });
-
     const unmanagedService = new ChatArchiveService({
       groupRegistry: {
         findUnique: vi.fn(async () => null)
@@ -49,6 +39,47 @@ describe('ChatArchiveService', () => {
     } as never);
     await expect(unmanagedService.archiveMessageIfEligible(message({ body: 'hello' }), { scopeIds: ['scope-1'] }))
       .resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
+  });
+
+  it('retains system messages in the archive', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const policy = {
+      scopeIds: ['scope-1'],
+      scopePolicies: {
+        'scope-1': {
+          includeBotMessages: true
+        }
+      }
+    };
+
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'e2e-msg',
+      type: 'e2e_notification',
+      body: '',
+      displayText: '[e2e notification]'
+    }), policy)).resolves.toMatchObject({ archived: true });
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'protocol-msg',
+      type: 'protocol',
+      fromMe: true,
+      body: '',
+      displayText: '[protocol]'
+    }), policy)).resolves.toMatchObject({ archived: true });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(2);
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledTimes(2);
   });
 
   it('archives private chats by default without manual scope bindings', async () => {
@@ -465,9 +496,9 @@ describe('ChatArchiveService', () => {
       chatId: 'group@g.us',
       fetched: 6,
       considered: 4,
-      archived: 1,
-      skipped: 3,
-      skippedReasons: { 'command-message': 1, 'system-message': 1, 'undecoded-placeholder': 1 }
+      archived: 2,
+      skipped: 2,
+      skippedReasons: { 'command-message': 1, 'undecoded-placeholder': 1 }
     });
     expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
       syncHistory: undefined,
@@ -475,7 +506,7 @@ describe('ChatArchiveService', () => {
       syncMessageCount: 25
     });
     expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
-    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(2);
   });
 
   it('uses replay chat display name when archiving private chat history', async () => {
@@ -941,6 +972,39 @@ describe('ChatArchiveService', () => {
     ]));
     expect(findMany).not.toHaveBeenCalled();
     expect(identityFindMany).not.toHaveBeenCalled();
+  });
+
+  it('counts archived messages by type without omitting system rows', async () => {
+    const groupBy = vi.fn(async (_args: unknown) => [
+      { messageType: 'chat', _count: { _all: 2 } },
+      { messageType: 'protocol', _count: { _all: 3 } },
+      { messageType: 'e2e_notification', _count: { _all: 1 } }
+    ]);
+    const since = new Date('2026-06-12T00:00:00.000Z');
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { groupBy }
+    } as never);
+
+    await expect(service.countMessagesByType({
+      chatId: 'group@g.us',
+      since
+    })).resolves.toEqual({
+      chat: 2,
+      protocol: 3,
+      e2e_notification: 1
+    });
+
+    expect(groupBy).toHaveBeenCalledWith(expect.objectContaining({
+      by: ['messageType'],
+      where: expect.objectContaining({
+        redactedAt: null,
+        AND: expect.arrayContaining([
+          { chatId: { in: ['group@g.us'] } },
+          { timestamp: { gte: since } }
+        ])
+      }),
+      _count: { _all: true }
+    }));
   });
 
   it('lists retired archived chats with the remembered display name', async () => {

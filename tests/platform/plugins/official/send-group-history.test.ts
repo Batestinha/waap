@@ -5,6 +5,10 @@ import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRunti
 import { createSendGroupHistoryHooks } from '../../../../src/plugins/official/send-group-history/hooks';
 import { sendGroupHistoryManifest } from '../../../../src/plugins/official/send-group-history/manifest';
 import { parseSendGroupHistoryConfig } from '../../../../src/plugins/official/send-group-history/config';
+import {
+  isSendGroupHistorySystemMessageType,
+  sendableGroupHistoryMessageCount
+} from '../../../../src/plugins/official/send-group-history/systemMessages';
 import { runtimeContext } from './testUtils';
 
 describe('official.send-group-history', () => {
@@ -22,6 +26,29 @@ describe('official.send-group-history', () => {
 
   it('rejects unknown intro text template variables', () => {
     expect(() => parseSendGroupHistoryConfig({ introText: 'History for {roomTitle}.' })).toThrow(/unknown template variable/);
+  });
+
+  it.each([
+    'e2e_notification',
+    'group_notification',
+    'broadcast_notification',
+    'notification',
+    'protocol',
+    'protocolMessage',
+    'ciphertext',
+    'gp2',
+    'revoked',
+    'call_log',
+    'message_history_bundle',
+    'senderKeyDistributionMessage'
+  ])('classifies %s as a system message for history delivery', (messageType) => {
+    expect(isSendGroupHistorySystemMessageType(messageType)).toBe(true);
+  });
+
+  it('does not classify real user-visible message types as system messages', () => {
+    for (const messageType of ['chat', 'image', 'reaction', 'poll_creation', 'notification_template']) {
+      expect(isSendGroupHistorySystemMessageType(messageType)).toBe(false);
+    }
   });
 
   it('does nothing when disabled', async () => {
@@ -188,7 +215,10 @@ describe('official.send-group-history', () => {
   });
 
   it('skips empty archives', async () => {
-    const exportChatArchive = vi.fn(async () => archiveDocument({ messageCount: 0 }));
+    const exportChatArchive = vi.fn(async () => archiveDocument({
+      messageCount: 0,
+      messageTypeCounts: {}
+    }));
     const hooks = createSendGroupHistoryHooks(runtimeContext({
       pluginId: sendGroupHistoryManifest.pluginId,
       manifest: sendGroupHistoryManifest,
@@ -207,6 +237,76 @@ describe('official.send-group-history', () => {
         recommendation: 'prepare-history'
       })
     })]);
+  });
+
+  it('skips archives containing only system messages', async () => {
+    const exportChatArchive = vi.fn(async () => archiveDocument({
+      messageCount: 3,
+      messageTypeCounts: {
+        e2e_notification: 1,
+        group_notification: 1,
+        protocol: 1
+      }
+    }));
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true },
+      exportChatArchive
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+
+    expect(actions).toEqual([expect.objectContaining({
+      type: 'audit.record',
+      action: 'send-group-history.skipped',
+      metadataJson: expect.objectContaining({
+        reason: 'system-only-archive',
+        messageCount: 3,
+        sendableMessageCount: 0,
+        messageTypeCounts: {
+          e2e_notification: 1,
+          group_notification: 1,
+          protocol: 1
+        }
+      })
+    })]);
+  });
+
+  it('sends mixed archives containing at least one non-system message', async () => {
+    const exportChatArchive = vi.fn(async () => archiveDocument({
+      messageCount: 3,
+      messageTypeCounts: {
+        protocol: 2,
+        chat: 1
+      }
+    }));
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, introText: '' },
+      exportChatArchive
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendTextAndDocument',
+      successAudit: expect.objectContaining({
+        metadataJson: expect.objectContaining({
+          messageCount: 3,
+          sendableMessageCount: 1
+        })
+      })
+    }));
+  });
+
+  it('fails open when an exporter does not provide complete message type counts', () => {
+    expect(sendableGroupHistoryMessageCount({
+      messageCount: 3,
+      messageTypeCounts: { protocol: 1 }
+    })).toBe(2);
+    expect(sendableGroupHistoryMessageCount({ messageCount: 3 })).toBe(3);
   });
 
   it('skips delivery to the current bot identity', async () => {
@@ -419,6 +519,7 @@ function archiveDocument(overrides: Partial<{
   mimeType: string;
   buffer: Buffer;
   messageCount: number;
+  messageTypeCounts: Record<string, number>;
   chatTitle: string;
 }> = {}) {
   return {
@@ -426,6 +527,7 @@ function archiveDocument(overrides: Partial<{
     mimeType: overrides.mimeType ?? 'application/pdf',
     buffer: overrides.buffer ?? Buffer.from('%PDF-archive'),
     messageCount: overrides.messageCount ?? 3,
+    messageTypeCounts: overrides.messageTypeCounts ?? { chat: overrides.messageCount ?? 3 },
     chatTitle: overrides.chatTitle ?? 'Group',
     format: 'pdf' as const
   };

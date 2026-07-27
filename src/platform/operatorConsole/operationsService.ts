@@ -108,6 +108,7 @@ import {
   type StoredEventVote
 } from '../../plugins/official/community-events/store';
 import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
+import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 
 const REQUIRED_OPERATOR_CONSOLE_TABLES = [
@@ -2868,13 +2869,17 @@ export class OperatorConsoleOperationsService {
     for (const group of groups) {
       const archiveSummary = archiveSummaries.get(group.chatId);
       const archivedMessageCount = archiveSummary?.archivedMessageCount ?? 0;
-      const deliveryMessageCount = archivedMessageCount > 0 && historySince
-        ? await archive.countMessages({
+      const deliveryMessageTypeCounts = archivedMessageCount > 0
+        ? await archive.countMessagesByType({
           chatId: group.chatId,
-          since: historySince,
+          ...(historySince ? { since: historySince } : {}),
           includeExpired: false
         })
-        : archivedMessageCount;
+        : {};
+      const deliveryMessageCount = sendableGroupHistoryMessageCount({
+        messageCount: Object.values(deliveryMessageTypeCounts).reduce((sum, count) => sum + count, 0),
+        messageTypeCounts: deliveryMessageTypeCounts
+      });
 
       groupRows.push({
         chatId: group.chatId,
@@ -2891,6 +2896,7 @@ export class OperatorConsoleOperationsService {
         ),
         archivedMessageCount,
         deliveryMessageCount,
+        deliveryMessageTypeCounts,
         firstMessageAt: archiveSummary?.firstMessageAt ?? null,
         lastMessageAt: archiveSummary?.lastMessageAt ?? null,
         empty: deliveryMessageCount === 0

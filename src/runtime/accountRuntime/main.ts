@@ -123,6 +123,7 @@ import {
   DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
   parseSendGroupHistoryConfig
 } from '../../plugins/official/send-group-history/config';
+import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
 import { addressBookSyncManifest } from '../../plugins/official/address-book-sync/manifest';
 import { parseAddressBookSyncConfig, type AddressBookSyncConfig } from '../../plugins/official/address-book-sync/config';
 import { ADDRESS_BOOK_SYNC_PLUGIN_ID, planAddressBookSync } from '../../plugins/official/address-book-sync/sync';
@@ -2938,14 +2939,18 @@ async function sendConfiguredGroupHistoryManually(
       skipAuthorization: true
     });
 
-    if (document.messageCount === 0) {
+    const sendableMessageCount = sendableGroupHistoryMessageCount(document);
+    if (sendableMessageCount === 0) {
+      const reason = document.messageCount === 0 ? 'empty-archive' : 'system-only-archive';
       await input.audit.record({
         scopeId: parsed.scopeId,
         action: 'send-group-history.manual_skipped',
         targetJson: sendGroupHistoryManualTarget(parsed, recipient),
         metadataJson: {
-          reason: 'empty-archive',
-          messageCount: document.messageCount
+          reason,
+          messageCount: document.messageCount,
+          sendableMessageCount,
+          ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {})
         }
       });
       results.push({
@@ -2953,7 +2958,7 @@ async function sendConfiguredGroupHistoryManually(
         deliveryChatId: recipient.chatId,
         canonicalWid: recipient.canonicalWid,
         skipped: true,
-        reason: 'empty-archive'
+        reason
       });
       continue;
     }
@@ -2986,6 +2991,8 @@ async function sendConfiguredGroupHistoryManually(
           filename: document.filename,
           sizeBytes: document.buffer.length,
           messageCount: document.messageCount,
+          sendableMessageCount,
+          ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
           deliveryChatId: sent.deliveryChatId,
           ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
           ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
@@ -2999,6 +3006,8 @@ async function sendConfiguredGroupHistoryManually(
         filename: document.filename,
         sizeBytes: document.buffer.length,
         messageCount: document.messageCount,
+        sendableMessageCount,
+        ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
         ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
         ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
         ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
@@ -3013,6 +3022,8 @@ async function sendConfiguredGroupHistoryManually(
         filename: document.filename,
         sizeBytes: document.buffer.length,
         messageCount: document.messageCount,
+        sendableMessageCount,
+        ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
         privateFailureReason: errorMessage(error)
       });
     }
@@ -3042,6 +3053,8 @@ interface PendingManualGroupHistoryFallback {
   filename: string;
   sizeBytes: number;
   messageCount: number;
+  sendableMessageCount: number;
+  messageTypeCounts?: Record<string, number> | undefined;
   privateFailureReason: string;
 }
 
@@ -3081,6 +3094,8 @@ async function flushManualGroupHistoryFallbacks(
             filename: item.filename,
             sizeBytes: item.sizeBytes,
             messageCount: item.messageCount,
+            sendableMessageCount: item.sendableMessageCount,
+            ...(item.messageTypeCounts ? { messageTypeCounts: item.messageTypeCounts } : {}),
             deliveryMode: 'group-fallback',
             privateDeliveryFailed: true,
             privateFailureReason: item.privateFailureReason,
@@ -3099,6 +3114,8 @@ async function flushManualGroupHistoryFallbacks(
           filename: item.filename,
           sizeBytes: item.sizeBytes,
           messageCount: item.messageCount,
+          sendableMessageCount: item.sendableMessageCount,
+          ...(item.messageTypeCounts ? { messageTypeCounts: item.messageTypeCounts } : {}),
           deliveryMode: 'group-fallback',
           privateDeliveryFailed: true,
           privateFailureReason: item.privateFailureReason,

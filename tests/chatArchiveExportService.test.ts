@@ -26,6 +26,7 @@ describe('ChatArchiveExportService', () => {
       filename: 'launch-group-archive.pdf',
       mimeType: 'application/pdf',
       messageCount: 2,
+      messageTypeCounts: { chat: 2 },
       chatTitle: 'Launch Group',
       format: 'pdf'
     });
@@ -36,6 +37,35 @@ describe('ChatArchiveExportService', () => {
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('two'));
     expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
     expect(archive.listMessages.mock.calls[0]?.[0]).not.toHaveProperty('limit');
+  });
+
+  it('retains system messages in exports while reporting their message types', async () => {
+    const archive = {
+      listChats: vi.fn(async (_input: unknown) => []),
+      listMessages: vi.fn(async (_input: unknown) => [
+        message('[protocol]', { messageType: 'protocol' }),
+        message('[e2e notification]', { messageType: 'e2e_notification' })
+      ])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never,
+      async (html) => Buffer.from(html)
+    );
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'pdf'
+    });
+
+    expect(document.messageCount).toBe(2);
+    expect(document.messageTypeCounts).toEqual({
+      protocol: 1,
+      e2e_notification: 1
+    });
+    expect(document.buffer.toString('utf8')).toContain('[protocol]');
+    expect(document.buffer.toString('utf8')).toContain('[e2e notification]');
   });
 
   it('exports the full retained chat as readable HTML when requested', async () => {

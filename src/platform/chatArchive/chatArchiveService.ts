@@ -13,7 +13,6 @@ export type ChatArchiveSkipReason =
   | 'bot-message'
   | 'command-message'
   | 'undecoded-placeholder'
-  | 'system-message'
   | 'community-root-group'
   | 'unmanaged-group'
   | 'unbound-scope';
@@ -236,9 +235,6 @@ export class ChatArchiveService {
     policy: ChatArchivePolicy = {},
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveEligibleWriteResult> {
-    if (isNonArchivableSystemMessage(message)) {
-      return skipped(message, 'system-message');
-    }
     if (isTransportUndecodedPlaceholder(message)) {
       return skipped(message, 'undecoded-placeholder');
     }
@@ -438,9 +434,6 @@ export class ChatArchiveService {
     message: NormalizedMessage,
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveWriteResult> {
-    if (isNonArchivableSystemMessage(message)) {
-      return skipped(message, 'system-message');
-    }
     if (isTransportUndecodedPlaceholder(message)) {
       return skipped(message, 'undecoded-placeholder');
     }
@@ -709,6 +702,42 @@ export class ChatArchiveService {
     };
 
     return this.db.waMessageSearchDocument.count({ where });
+  }
+
+  async countMessagesByType(input: ChatArchiveListMessagesInput = {}): Promise<Record<string, number>> {
+    const chatIdFilter = await this.resolveSearchChatIds({
+      query: '*',
+      chatIds: [
+        ...(input.chatId ? [input.chatId] : []),
+        ...(input.chatIds ?? [])
+      ],
+      includeCommunityRootGroups: input.includeCommunityRootGroups
+    });
+    if (chatIdFilter.kind === 'none') {
+      return {};
+    }
+    const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
+
+    const where: Prisma.WaMessageSearchDocumentWhereInput = {
+      runtimeBindingId: this.runtimeBindingId,
+      redactedAt: null,
+      AND: [
+        communityRootExclusion,
+        expirationPredicate(input),
+        ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
+        ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
+        ...(input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
+        ...(input.since ? [{ timestamp: { gte: input.since } }] : []),
+        ...(input.until ? [{ timestamp: { lt: input.until } }] : [])
+      ]
+    };
+
+    const rows = await this.db.waMessageSearchDocument.groupBy({
+      by: ['messageType'],
+      where,
+      _count: { _all: true }
+    });
+    return Object.fromEntries(rows.map((row) => [row.messageType, row._count._all]));
   }
 
   async listChats(input: {
@@ -1794,10 +1823,6 @@ function messageTypeLabel(type: string): string {
     case 'template_button_reply': return 'template button response';
     default: return type.replace(/_/g, ' ');
   }
-}
-
-function isNonArchivableSystemMessage(message: NormalizedMessage): boolean {
-  return message.type.trim().toLowerCase() === 'e2e_notification';
 }
 
 function normalizeBodyText(value: string): string {
