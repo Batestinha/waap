@@ -95,6 +95,8 @@ import {
   createChatArchiveTransport,
   LocalChatArchiveMediaStore,
   type ChatArchiveEligibleWriteResult,
+  type ChatArchiveExportDocument,
+  type ChatArchiveExportFormat,
   type ChatArchiveReplayResult
 } from '../../platform/chatArchive';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
@@ -2955,28 +2957,30 @@ async function sendConfiguredGroupHistoryManually(
 
   for (const requestedWid of parsed.recipientWids) {
     const recipient = await input.privateRecipientResolver.resolve(requestedWid);
-    const document = await input.chatArchiveExporter.exportChat({
+    const firstFormat = pluginConfig.formats[0] ?? 'pdf';
+    const remainingFormats = pluginConfig.formats.slice(1);
+    const firstDocument = await input.chatArchiveExporter.exportChat({
       actorWid: recipient.canonicalWid,
       chatId: parsed.chatId,
-      format: 'pdf',
+      format: firstFormat,
       ...(since ? { since } : {}),
       skipAuthorization: true
     });
 
-    const sendableMessageCount = sendableGroupHistoryMessageCount(document);
+    const sendableMessageCount = sendableGroupHistoryMessageCount(firstDocument);
     if (sendableMessageCount === 0) {
-      const reason = document.messageCount === 0 ? 'empty-archive' : 'system-only-archive';
+      const reason = firstDocument.messageCount === 0 ? 'empty-archive' : 'system-only-archive';
       await input.audit.record({
         scopeId: parsed.scopeId,
         action: 'send-group-history.manual_skipped',
         targetJson: sendGroupHistoryManualTarget(parsed, recipient),
         metadataJson: {
           reason,
-          messageCount: document.messageCount,
+          messageCount: firstDocument.messageCount,
           sendableMessageCount,
-          ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
-          ...(document.placeholderMessageTypeCounts
-            ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
+          ...(firstDocument.messageTypeCounts ? { messageTypeCounts: firstDocument.messageTypeCounts } : {}),
+          ...(firstDocument.placeholderMessageTypeCounts
+            ? { placeholderMessageTypeCounts: firstDocument.placeholderMessageTypeCounts }
             : {})
         }
       });
@@ -2990,31 +2994,64 @@ async function sendConfiguredGroupHistoryManually(
       continue;
     }
 
+    const documents: ChatArchiveExportDocument[] = [
+      firstDocument,
+      ...await Promise.all(remainingFormats.map((format) => input.chatArchiveExporter.exportChat({
+        actorWid: recipient.canonicalWid,
+        chatId: parsed.chatId,
+        format,
+        ...(since ? { since } : {}),
+        skipAuthorization: true
+      })))
+    ];
     const introText = pluginConfig.introText.trim();
-    let text: string | undefined;
+    let firstDocumentText: string | undefined;
     if (introText.length > 0) {
       const t = await input.i18n.translatorForIdentity(recipient.canonicalWid, parsed.scopeId);
-      text = renderSendGroupHistoryIntroText(
+      firstDocumentText = renderSendGroupHistoryIntroText(
         introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
           ? t('official.send-group-history.introText')
           : introText,
-        document.chatTitle || parsed.chatId
+        firstDocument.chatTitle || parsed.chatId
       );
     }
-    const file = {
-      filename: document.filename,
-      mimeType: document.mimeType,
-      buffer: document.buffer
-    };
 
-    try {
-      const sent = await sendManualGroupHistoryBundle(input.transport, recipient, file, text);
+    for (const [index, document] of documents.entries()) {
+      const text = index === 0 ? firstDocumentText : undefined;
+      const file = {
+        filename: document.filename,
+        mimeType: document.mimeType,
+        buffer: document.buffer
+      };
 
-      await input.audit.record({
-        scopeId: parsed.scopeId,
-        action: 'send-group-history.manual_sent',
-        targetJson: sendGroupHistoryManualTarget(parsed, recipient),
-        metadataJson: {
+      try {
+        const sent = await sendManualGroupHistoryBundle(input.transport, recipient, file, text);
+
+        await input.audit.record({
+          scopeId: parsed.scopeId,
+          action: 'send-group-history.manual_sent',
+          targetJson: sendGroupHistoryManualTarget(parsed, recipient),
+          metadataJson: {
+            format: document.format,
+            filename: document.filename,
+            sizeBytes: document.buffer.length,
+            messageCount: document.messageCount,
+            sendableMessageCount,
+            ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
+            ...(document.placeholderMessageTypeCounts
+              ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
+              : {}),
+            deliveryChatId: sent.deliveryChatId,
+            ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
+            ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
+            ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
+          }
+        });
+        results.push({
+          requestedWid,
+          deliveryChatId: sent.deliveryChatId,
+          canonicalWid: recipient.canonicalWid,
+          format: document.format,
           filename: document.filename,
           sizeBytes: document.buffer.length,
           messageCount: document.messageCount,
@@ -3023,45 +3060,29 @@ async function sendConfiguredGroupHistoryManually(
           ...(document.placeholderMessageTypeCounts
             ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
             : {}),
-          deliveryChatId: sent.deliveryChatId,
           ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
           ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
           ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
-        }
-      });
-      results.push({
-        requestedWid,
-        deliveryChatId: sent.deliveryChatId,
-        canonicalWid: recipient.canonicalWid,
-        filename: document.filename,
-        sizeBytes: document.buffer.length,
-        messageCount: document.messageCount,
-        sendableMessageCount,
-        ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
-        ...(document.placeholderMessageTypeCounts
-          ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
-          : {}),
-        ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
-        ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
-        ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
-      });
-    } catch (error) {
-      fallbackBatch.push({
-        parsed,
-        requestedWid,
-        recipient,
-        text,
-        file,
-        filename: document.filename,
-        sizeBytes: document.buffer.length,
-        messageCount: document.messageCount,
-        sendableMessageCount,
-        ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
-        ...(document.placeholderMessageTypeCounts
-          ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
-          : {}),
-        privateFailureReason: errorMessage(error)
-      });
+        });
+      } catch (error) {
+        fallbackBatch.push({
+          parsed,
+          requestedWid,
+          recipient,
+          text,
+          file,
+          format: document.format,
+          filename: document.filename,
+          sizeBytes: document.buffer.length,
+          messageCount: document.messageCount,
+          sendableMessageCount,
+          ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
+          ...(document.placeholderMessageTypeCounts
+            ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
+            : {}),
+          privateFailureReason: errorMessage(error)
+        });
+      }
     }
   }
 
@@ -3071,6 +3092,7 @@ async function sendConfiguredGroupHistoryManually(
     scopeId: parsed.scopeId,
     chatId: parsed.chatId,
     historySince: since?.toISOString() ?? null,
+    formats: pluginConfig.formats,
     results
   };
 }
@@ -3086,6 +3108,7 @@ interface PendingManualGroupHistoryFallback {
   recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>;
   text?: string | undefined;
   file: TransportFile;
+  format: ChatArchiveExportFormat;
   filename: string;
   sizeBytes: number;
   messageCount: number;
@@ -3128,6 +3151,7 @@ async function flushManualGroupHistoryFallbacks(
           action: 'send-group-history.manual_sent',
           targetJson: sendGroupHistoryManualTarget(item.parsed, item.recipient),
           metadataJson: {
+            format: item.format,
             filename: item.filename,
             sizeBytes: item.sizeBytes,
             messageCount: item.messageCount,
@@ -3151,6 +3175,7 @@ async function flushManualGroupHistoryFallbacks(
           requestedWid: item.requestedWid,
           deliveryChatId,
           canonicalWid: item.recipient.canonicalWid,
+          format: item.format,
           filename: item.filename,
           sizeBytes: item.sizeBytes,
           messageCount: item.messageCount,
@@ -3178,6 +3203,7 @@ async function flushManualGroupHistoryFallbacks(
           targetJson: sendGroupHistoryManualTarget(item.parsed, item.recipient),
           metadataJson: {
             reason,
+            format: item.format,
             privateFailureReason: item.privateFailureReason,
             fallbackChatId: bucket.chatId,
             fallbackMentionedWids: bucket.mentionedWids
@@ -3189,6 +3215,7 @@ async function flushManualGroupHistoryFallbacks(
           canonicalWid: item.recipient.canonicalWid,
           failed: true,
           reason,
+          format: item.format,
           privateFailureReason: item.privateFailureReason
         });
       }

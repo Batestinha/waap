@@ -193,7 +193,7 @@
     {
       "pluginId": "official.send-group-history",
       "name": "Send Group History",
-      "description": "Send existing archived group history to new members as a private PDF document.",
+      "description": "Send existing archived group history to new members as private archive documents.",
       "trust": "official",
       "category": "community",
       "tags": [
@@ -206,7 +206,7 @@
       ],
       "versions": [
         {
-          "version": "0.2.0",
+          "version": "0.3.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -233,6 +233,7 @@
               "sendOnAdd",
               "sendOnApproval",
               "ensureArchivePolicy",
+              "formats",
               "exemptGroupChatIds",
               "historyDays",
               "introText",
@@ -321,6 +322,44 @@
                 }
               },
               {
+                "id": "plugin.official.send-group-history.formats",
+                "path": "formats",
+                "label": "Archive formats",
+                "description": "One or more archive document formats to send to each new member.",
+                "section": "Send Group History",
+                "order": 55,
+                "schema": {
+                  "type": "array",
+                  "min": 1,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      {
+                        "value": "pdf",
+                        "label": "PDF"
+                      },
+                      {
+                        "value": "html",
+                        "label": "HTML"
+                      },
+                      {
+                        "value": "txt",
+                        "label": "TXT"
+                      },
+                      {
+                        "value": "json",
+                        "label": "JSON"
+                      }
+                    ]
+                  }
+                },
+                "ui": {
+                  "widget": "builder",
+                  "builderId": "official.send-group-history.prepare-history.v1",
+                  "helpText": "One or more archive document formats to send to each new member."
+                }
+              },
+              {
                 "id": "plugin.official.send-group-history.exemptGroupChatIds",
                 "path": "exemptGroupChatIds",
                 "label": "Exempt groups",
@@ -361,8 +400,8 @@
               {
                 "id": "plugin.official.send-group-history.introText",
                 "path": "introText",
-                "label": "PDF caption",
-                "description": "Caption sent with the archive document. Leave blank to send only the document file.",
+                "label": "Archive caption",
+                "description": "Caption sent with the first selected archive document. Leave blank to send only the documents.",
                 "section": "Send Group History",
                 "order": 60,
                 "schema": {
@@ -371,7 +410,7 @@
                 "ui": {
                   "widget": "builder",
                   "builderId": "official.send-group-history.prepare-history.v1",
-                  "helpText": "Caption sent with the archive document. Leave blank to send only the document file."
+                  "helpText": "Caption sent with the first selected archive document. Leave blank to send only the documents."
                 }
               },
               {

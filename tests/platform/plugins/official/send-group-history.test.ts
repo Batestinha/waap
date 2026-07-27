@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { ChatArchiveExportFormat } from '../../../../src/platform/chatArchive/chatArchiveExportService';
 import type { PluginAction } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -19,9 +20,17 @@ describe('official.send-group-history', () => {
       sendOnJoin: true,
       sendOnAdd: true,
       sendOnApproval: true,
+      formats: ['pdf'],
       exemptGroupChatIds: [],
       historyDays: null
     });
+  });
+
+  it('validates and deduplicates configured archive formats', () => {
+    expect(parseSendGroupHistoryConfig({ formats: ['html', 'pdf', 'html', 'json'] }).formats)
+      .toEqual(['html', 'pdf', 'json']);
+    expect(() => parseSendGroupHistoryConfig({ formats: [] })).toThrow(/select at least one archive export format/);
+    expect(() => parseSendGroupHistoryConfig({ formats: ['docx'] })).toThrow();
   });
 
   it('rejects unknown intro text template variables', () => {
@@ -118,10 +127,45 @@ describe('official.send-group-history', () => {
         }),
         failureAudit: {
           action: 'send-group-history.failed',
-          targetJson: expect.any(Object)
+          targetJson: expect.any(Object),
+          metadataJson: { format: 'pdf' }
         }
       }
     ]);
+  });
+
+  it('sends every selected archive format and captions only the first document', async () => {
+    const exportChatArchive = vi.fn(async (input: { format: ChatArchiveExportFormat }) => archiveDocument({
+      format: input.format
+    }));
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: {
+        enabled: true,
+        introText: 'Catch up here.',
+        formats: ['html', 'pdf', 'txt', 'json']
+      },
+      exportChatArchive
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent({ action: 'join' })));
+
+    expect(exportChatArchive.mock.calls.map(([input]) => input.format)).toEqual(['html', 'pdf', 'txt', 'json']);
+    expect(actions).toHaveLength(4);
+    expect(actions).toEqual([
+      expect.objectContaining({
+        type: 'message.sendTextAndDocument',
+        text: 'Catch up here.',
+        file: expect.objectContaining({ filename: 'group-archive.html', mimeType: 'text/html; charset=utf-8' }),
+        successAudit: expect.objectContaining({ metadataJson: expect.objectContaining({ format: 'html' }) })
+      }),
+      expect.not.objectContaining({ text: expect.anything() }),
+      expect.not.objectContaining({ text: expect.anything() }),
+      expect.not.objectContaining({ text: expect.anything() })
+    ]);
+    expect(actions.slice(1).map((action) => action.type === 'message.sendTextAndDocument' ? action.file.filename : ''))
+      .toEqual(['group-archive.pdf', 'group-archive.txt', 'group-archive.json']);
   });
 
   it('sends on approved membership requests without sending on request events', async () => {
@@ -544,6 +588,7 @@ function participantEvent(overrides: Partial<PluginParticipantChangeEvent> = {})
 }
 
 function archiveDocument(overrides: Partial<{
+  format: ChatArchiveExportFormat;
   filename: string;
   mimeType: string;
   buffer: Buffer;
@@ -552,14 +597,28 @@ function archiveDocument(overrides: Partial<{
   placeholderMessageTypeCounts: Record<string, number>;
   chatTitle: string;
 }> = {}) {
+  const format = overrides.format ?? 'pdf';
   return {
-    filename: overrides.filename ?? 'group-archive.pdf',
-    mimeType: overrides.mimeType ?? 'application/pdf',
-    buffer: overrides.buffer ?? Buffer.from('%PDF-archive'),
+    filename: overrides.filename ?? `group-archive.${format}`,
+    mimeType: overrides.mimeType ?? archiveMimeType(format),
+    buffer: overrides.buffer ?? (format === 'pdf' ? Buffer.from('%PDF-archive') : Buffer.from(`${format}-archive`)),
     messageCount: overrides.messageCount ?? 3,
     messageTypeCounts: overrides.messageTypeCounts ?? { chat: overrides.messageCount ?? 3 },
     placeholderMessageTypeCounts: overrides.placeholderMessageTypeCounts ?? {},
     chatTitle: overrides.chatTitle ?? 'Group',
-    format: 'pdf' as const
+    format
   };
+}
+
+function archiveMimeType(format: ChatArchiveExportFormat): string {
+  switch (format) {
+    case 'html':
+      return 'text/html; charset=utf-8';
+    case 'txt':
+      return 'text/plain; charset=utf-8';
+    case 'json':
+      return 'application/json';
+    case 'pdf':
+      return 'application/pdf';
+  }
 }

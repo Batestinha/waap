@@ -30,6 +30,13 @@ const ASSISTANT_PERMISSION_ALL_VALUE = '__assistant_permission_all__';
 const SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES = [
   { token: 'groupDisplayName', label: 'Group display name' }
 ];
+const SEND_GROUP_HISTORY_FORMAT_OPTIONS: StringListInputOption[] = [
+  { value: 'pdf', label: 'PDF' },
+  { value: 'html', label: 'HTML' },
+  { value: 'txt', label: 'TXT' },
+  { value: 'json', label: 'JSON' }
+];
+const SEND_GROUP_HISTORY_FORMAT_VALUES = new Set(SEND_GROUP_HISTORY_FORMAT_OPTIONS.map((option) => option.value));
 const EVENTS_PROFILE_TEMPLATE_TOKENS = [
   { token: 'profileId', label: 'Profile ID' },
   { token: 'profileLabel', label: 'Profile label' },
@@ -1432,6 +1439,7 @@ function SendGroupHistoryPreparePanel(props: {
   const { message, modal } = App.useApp();
   const [selectedChatIds, setSelectedChatIds] = useState<string[]>([]);
   const [enabled, setEnabled] = useState(() => props.config.enabled === true);
+  const [formats, setFormats] = useState<string[]>(() => sendGroupHistoryFormats(props.config.formats));
   const [introText, setIntroText] = useState(() => stringValue(props.config.introText, 'Here is the archived history for this group.'));
   const [exemptGroupChatIds, setExemptGroupChatIds] = useState<string[]>(() => configStringArray(props.config.exemptGroupChatIds));
   const [historyDays, setHistoryDays] = useState<number | null>(() => configPositiveNumberOrNull(props.config.historyDays));
@@ -1458,10 +1466,11 @@ function SendGroupHistoryPreparePanel(props: {
 
   useEffect(() => {
     setEnabled(props.config.enabled === true);
+    setFormats(sendGroupHistoryFormats(props.config.formats));
     setIntroText(stringValue(props.config.introText, 'Here is the archived history for this group.'));
     setExemptGroupChatIds(configStringArray(props.config.exemptGroupChatIds));
     setHistoryDays(configPositiveNumberOrNull(props.config.historyDays));
-  }, [props.config.enabled, props.config.introText, props.config.exemptGroupChatIds, props.config.historyDays]);
+  }, [props.config.enabled, props.config.formats, props.config.introText, props.config.exemptGroupChatIds, props.config.historyDays]);
 
   const allChatIds = groups.map((group) => stringValue(group.chatId)).filter(Boolean);
   const policy = asRecord(state.data?.archivePolicy);
@@ -1487,12 +1496,23 @@ function SendGroupHistoryPreparePanel(props: {
   const saveIntroText = (nextText: string) => {
     const invalidToken = firstUnknownSendGroupHistoryTemplateToken(nextText);
     if (invalidToken) {
-      message.error(`PDF caption references unknown token {${invalidToken}}.`);
+      message.error(`Archive caption references unknown token {${invalidToken}}.`);
       setIntroText(stringValue(props.config.introText, 'Here is the archived history for this group.'));
       return;
     }
     setIntroText(nextText);
-    void saveSettings({ introText: nextText }, 'PDF caption saved.');
+    void saveSettings({ introText: nextText }, 'Archive caption saved.');
+  };
+
+  const saveFormats = (nextFormats: string[]) => {
+    const selectedFormats = uniqueStrings(nextFormats).filter((format) => SEND_GROUP_HISTORY_FORMAT_VALUES.has(format));
+    if (selectedFormats.length === 0) {
+      message.error('Select at least one archive format.');
+      setFormats(sendGroupHistoryFormats(props.config.formats));
+      return;
+    }
+    setFormats(selectedFormats);
+    void saveSettings({ formats: selectedFormats }, 'Archive formats saved.');
   };
 
   const saveExemptGroups = (nextChatIds: string[]) => {
@@ -1575,7 +1595,7 @@ function SendGroupHistoryPreparePanel(props: {
               {warnings.map((warning) => <Alert key={warning} type="warning" showIcon message={warning} />)}
               <BuilderSection
                 title="Delivery Settings"
-                description="Controls whether group history delivery is enabled, which caption is used for exported PDFs, which groups are exempt, and how many days of history are included."
+                description="Controls whether group history delivery is enabled, which archive formats and caption are sent, which groups are exempt, and how many days of history are included."
               >
                 <Checkbox checked={enabled} disabled={savingSettings} onChange={(event) => saveEnabled(event.target.checked)}>
                   Enabled
@@ -1583,7 +1603,7 @@ function SendGroupHistoryPreparePanel(props: {
                 <BuilderItemList>
                   <BuilderItemCard>
                     <BuilderTokenTemplateInput
-                      label="PDF caption"
+                      label="Archive caption"
                       value={introText}
                       variables={SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES}
                       preview={introTextPreview}
@@ -1594,6 +1614,19 @@ function SendGroupHistoryPreparePanel(props: {
                   </BuilderItemCard>
                 </BuilderItemList>
                 <div className="page-grid two-column">
+                  <label className="events-field">
+                    <span>Archive formats</span>
+                    <StringListInput
+                      mode="multiple"
+                      className="full-width"
+                      disabled={savingSettings}
+                      placeholder="Select archive formats"
+                      value={formats}
+                      options={SEND_GROUP_HISTORY_FORMAT_OPTIONS}
+                      onChange={saveFormats}
+                    />
+                    <Typography.Text type="secondary">The caption is attached only to the first selected document.</Typography.Text>
+                  </label>
                   <label className="events-field">
                     <span>Exempt groups</span>
                     <StringListInput
@@ -3220,6 +3253,11 @@ interface SendGroupHistoryGroupOption {
 
 function configStringArray(value: unknown): string[] {
   return uniqueStrings(asArray(value).map((item) => stringValue(item).trim()).filter(Boolean));
+}
+
+function sendGroupHistoryFormats(value: unknown): string[] {
+  const formats = configStringArray(value).filter((format) => SEND_GROUP_HISTORY_FORMAT_VALUES.has(format));
+  return formats.length > 0 ? formats : ['pdf'];
 }
 
 function configPositiveNumberOrNull(value: unknown): number | null {

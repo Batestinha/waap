@@ -2932,7 +2932,9 @@ describe('operator console', () => {
     expect(app).toContain('Conversation History Backfill');
     expect(app).toContain('Prepare History');
     expect(app).toContain('Delivery Settings');
-    expect(app).toContain('PDF caption');
+    expect(app).toContain('Archive caption');
+    expect(app).toContain('Archive formats');
+    expect(app).toContain('SEND_GROUP_HISTORY_FORMAT_OPTIONS');
     expect(app).toContain('Exempt groups');
     expect(app).toContain('History days');
     expect(app).toContain('Sendable');
@@ -2975,6 +2977,7 @@ describe('operator console', () => {
     expect(controls).toContain("control('exemptGroupChatIds'");
     expect(controls).toContain("control('historyDays'");
     expect(controls).toContain("control('introText'");
+    expect(controls).toContain("control('formats'");
     expect(controls).toContain("control('ensureArchivePolicy'");
     expect(modules).toContain('/api/v1/plugins/official.send-group-history/:scopeId/preparation');
     expect(app).not.toContain('historyDisplayNameTemplate');
