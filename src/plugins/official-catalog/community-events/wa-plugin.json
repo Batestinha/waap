@@ -4,7 +4,7 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
@@ -112,7 +112,7 @@
       "migrations": "migrations/events"
     }
   ],
-  "dataVersion": "2",
+  "dataVersion": "3",
   "assistant": {
     "summary": "Guided event creation with scoped polls, unplanned attendee subgroups, and calendar export.",
     "useCases": [
@@ -149,7 +149,7 @@
       },
       {
         "intent": "event_cancel",
-        "description": "Cancel a scheduled or open event lifecycle.",
+        "description": "Cancel an active event lifecycle.",
         "commands": [
           "/event cancel"
         ]

@@ -465,7 +465,7 @@ describe('official.community-events command flow startup', () => {
         const event = listCalendarEvents(eventsDatabase(registry), 'scope-1')[0]!;
         expect(event).toMatchObject({
           origin: 'unplanned',
-          eventStatus: 'scheduled',
+          eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
           subgroupChatId: 'event-group@g.us',
           announcementGroupWid: 'announce@g.us',
@@ -674,7 +674,7 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('lets the event creator cancel a scheduled event after confirmation', async () => {
+  it('lets the event creator cancel an active event after confirmation', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
       const harness = await createCancellationHarness(rootDir);
@@ -741,7 +741,7 @@ describe('official.community-events command flow startup', () => {
           text: eventsManifest.defaultMessages['official.community-events.cancel.permissionDenied']
         });
         expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
-        expect(getEvent(harness.db, eventId)?.eventStatus).toBe('scheduled');
+        expect(getEvent(harness.db, eventId)?.eventStatus).toBe('active');
       } finally {
         harness.registry.closeAll();
       }
@@ -1278,7 +1278,7 @@ function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Pa
     groupWid: 'group@g.us',
     profileId: 'climbing',
     profileLabel: 'Climbing',
-    eventStatus: 'scheduled',
+    eventStatus: 'active',
     groupLifecycleStatus: 'poll_open',
     calendarStatus: 'included',
     actorWid: 'creator@c.us',

@@ -1314,7 +1314,8 @@ function OfficialEventsCardsPanel(props: {
               {warnings.map((warning) => <Alert key={warning} type="warning" showIcon message={warning} />)}
               <div className="events-cards-summary">
                 <Statistic title="Events" value={events.length} />
-                <Statistic title="Scheduled" value={events.filter((event) => stringValue(event.eventStatus) === 'scheduled').length} />
+                <Statistic title="Active" value={events.filter((event) => stringValue(event.eventStatus) === 'active').length} />
+                <Statistic title="Completed" value={events.filter((event) => stringValue(event.eventStatus) === 'completed').length} />
                 <Statistic title="Open polls" value={events.filter((event) => stringValue(event.groupLifecycleStatus) === 'poll_open').length} />
                 <Statistic title="Event groups" value={events.filter((event) => stringValue(event.subgroupChatId)).length} />
               </div>
@@ -1357,7 +1358,7 @@ function OfficialEventsCard(props: { event: JsonRecord }): ReactElement {
           <Typography.Text type="secondary" copyable={id ? { text: id } : false}>{id || 'No event ID'}</Typography.Text>
         </div>
         <Space size={[6, 6]} wrap className="tag-list">
-          <StatusTag value={eventStatus} positive={['scheduled']} negative={['cancelled', 'failed']} />
+          <EventStatusTag value={eventStatus} />
           <StatusTag value={lifecycle} positive={['poll_open', 'poll_closed', 'cleaned']} negative={['cleanup_failed', 'missed']} />
           <Tag>{calendarStatus}</Tag>
         </Space>
@@ -1384,6 +1385,16 @@ function OfficialEventsCard(props: { event: JsonRecord }): ReactElement {
       {stringValue(event.cancelReason) ? <Typography.Text type="secondary">Cancelled: {stringValue(event.cancelReason)}</Typography.Text> : null}
     </article>
   );
+}
+
+function EventStatusTag(props: { value: string }): ReactElement {
+  const colors: Record<string, string> = {
+    active: 'blue',
+    completed: 'green',
+    cancelled: 'gold',
+    failed: 'red'
+  };
+  return <Tag color={colors[props.value] ?? 'default'}>{props.value}</Tag>;
 }
 
 function eventMatchesEventQuery(event: JsonRecord, normalizedQuery: string): boolean {

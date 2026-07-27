@@ -689,7 +689,7 @@ describe('official.community-events', () => {
     ]);
   });
 
-  it('exports scheduled and cancelled calendar events based on calendar status', async () => {
+  it('exports active and cancelled calendar events based on calendar status', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -708,12 +708,12 @@ describe('official.community-events', () => {
       try {
         const db = eventsDatabase(registry);
         insertEvent(db, eventFixture({
-          id: 'evt-scheduled',
-          pollWaMsgId: 'poll-scheduled',
-          eventStatus: 'scheduled',
+          id: 'evt-active',
+          pollWaMsgId: 'poll-active',
+          eventStatus: 'active',
           groupLifecycleStatus: 'poll_open',
           calendarStatus: 'included',
-          groupTitle: 'Scheduled climb'
+          groupTitle: 'Active climb'
         }));
         insertEvent(db, eventFixture({
           id: 'evt-cancelled',
@@ -736,12 +736,12 @@ describe('official.community-events', () => {
         }));
 
         const calendarEvents = listCalendarEvents(db, 'scope-1');
-        expect(calendarEvents.map((event) => event.id)).toEqual(['evt-cancelled', 'evt-scheduled']);
+        expect(calendarEvents.map((event) => event.id)).toEqual(['evt-active', 'evt-cancelled']);
 
         const ics = renderIcs(calendarEvents, new Date('2026-07-01T00:00:00.000Z'));
         expect(ics).toContain('X-WR-CALNAME:Events');
         expect(ics).toContain('NAME:Events');
-        expect(ics).toContain('SUMMARY:Scheduled climb');
+        expect(ics).toContain('SUMMARY:Active climb');
         expect(ics).toContain('SUMMARY:Cancelled climb');
         expect(ics).toContain('STATUS:CONFIRMED');
         expect(ics).toContain('STATUS:CANCELLED');
@@ -1243,7 +1243,7 @@ describe('official.community-events', () => {
           profileId: 'climbing',
           profileLabel: 'Climbing',
           origin: 'created',
-          eventStatus: 'scheduled',
+          eventStatus: 'active',
           groupLifecycleStatus: 'poll_open',
           calendarStatus: 'included',
           actorWid: 'alice@c.us',
@@ -1422,7 +1422,7 @@ describe('official.community-events', () => {
           payload: { eventId }
         }));
         expect(getEvent(db, eventId)).toMatchObject({
-          eventStatus: 'scheduled',
+          eventStatus: 'active',
           groupLifecycleStatus: 'poll_open'
         });
         expect(listVotes(db, eventId)).toEqual([
@@ -1459,7 +1459,7 @@ describe('official.community-events', () => {
         }));
         expect(ensureChatArchivePolicyForScope).toHaveBeenCalledWith('scope-1');
         expect(getEvent(db, eventId)).toMatchObject({
-          eventStatus: 'scheduled',
+          eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'included',
           subgroupChatId: 'event-group@g.us',
@@ -1499,7 +1499,10 @@ describe('official.community-events', () => {
           chatId: 'event-group@g.us',
           reason: 'event cleanup'
         });
-        expect(getEvent(registry.open(EVENTS_DATABASE), eventId)?.groupLifecycleStatus).toBe('cleaned');
+        expect(getEvent(registry.open(EVENTS_DATABASE), eventId)).toMatchObject({
+          eventStatus: 'completed',
+          groupLifecycleStatus: 'cleaned'
+        });
         expect(setConfig).toHaveBeenCalledWith('scope-1', {
           cleanup: {
             retryDelaysMinutes: [15, 60, 360, 1440],
@@ -1904,7 +1907,7 @@ describe('official.community-events', () => {
         });
 
         expect(getEvent(db, eventId)).toMatchObject({
-          eventStatus: 'scheduled',
+          eventStatus: 'completed',
           groupLifecycleStatus: 'cleaned',
           cleanedAt: '2026-07-12T00:00:00.000Z',
           subgroupChatId: 'event-group@g.us'
@@ -1974,6 +1977,7 @@ describe('official.community-events', () => {
         insertEvent(db, eventFixture({
           id: 'evt-already-cleaned',
           pollWaMsgId: 'poll-already-cleaned',
+          eventStatus: 'completed',
           groupLifecycleStatus: 'cleaned',
           subgroupChatId: 'cleaned-group@g.us',
           cleanedAt: '2026-07-13T08:31:00.000Z'
@@ -2176,7 +2180,7 @@ describe('official.community-events', () => {
 
         expect(enqueued).toBe(1);
         expect(getEvent(db, 'evt-due-open-poll')).toMatchObject({
-          eventStatus: 'scheduled',
+          eventStatus: 'active',
           groupLifecycleStatus: 'poll_open',
           closeAt: '2026-07-10T08:30:00.000Z'
         });
@@ -2342,7 +2346,7 @@ describe('official.community-events', () => {
         expect(result.snapshotVoteCount).toBe(1);
         expect(result.event).toMatchObject({
           origin: 'adopted_poll',
-          eventStatus: 'scheduled',
+          eventStatus: 'active',
           groupLifecycleStatus: 'poll_open',
           calendarStatus: 'included',
           pollWaMsgId: 'poll-adopt',
@@ -2629,7 +2633,7 @@ describe('official.community-events', () => {
           profileId: 'climbing',
           profileLabel: 'Climbing',
           origin: 'created',
-          eventStatus: 'scheduled',
+          eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'included',
           actorWid: 'alice@c.us',
@@ -2699,7 +2703,7 @@ describe('official.community-events', () => {
           reason: 'event cleanup'
         });
         expect(getEvent(db, eventId)).toMatchObject({
-          eventStatus: 'scheduled',
+          eventStatus: 'active',
           groupLifecycleStatus: 'cleanup_failed',
           calendarStatus: 'included',
           subgroupChatId: 'event-group@g.us',
@@ -2810,7 +2814,7 @@ describe('official.community-events', () => {
         });
 
         expect(getEvent(db, eventId)).toMatchObject({
-          eventStatus: 'scheduled',
+          eventStatus: 'completed',
           groupLifecycleStatus: 'cleaned',
           calendarStatus: 'included',
           subgroupChatId: 'event-group@g.us'
@@ -3086,7 +3090,7 @@ function eventFixture(overrides: Partial<StoredEventRecord> = {}): StoredEventRe
     groupWid: 'source@g.us',
     profileId: 'climbing',
     profileLabel: 'Climbing',
-    eventStatus: 'scheduled',
+    eventStatus: 'active',
     groupLifecycleStatus: 'poll_open',
     calendarStatus: 'included',
     actorWid: 'alice@c.us',
