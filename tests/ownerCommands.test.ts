@@ -109,7 +109,7 @@ function messageFor(wid: string, rawData: { notifyName?: string } = {}): Normali
     body: '/om new-owner',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'private',
     raw: { _data: rawData }
   };

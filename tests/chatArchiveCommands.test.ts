@@ -253,7 +253,7 @@ function message(body: string, overrides: Partial<NormalizedMessage> = {}): Norm
     body,
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'private',
     ...overrides
   };

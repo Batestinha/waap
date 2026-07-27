@@ -1146,7 +1146,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     options: QuotedMessageChainOptions = {}
   ): Promise<NormalizedMessage[]> {
     const maxDepth = Math.max(0, Math.floor(options.maxDepth ?? 6));
-    if (!message.quotedMsgId || maxDepth === 0) {
+    if (!message.replyTo?.messageId || maxDepth === 0) {
       return [];
     }
 
@@ -2408,7 +2408,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       this.cacheMessage(quoted.id, quotedRaw);
       chain.push(quoted);
       raw = quotedRaw;
-      if (!quoted.quotedMsgId) {
+      if (!quoted.replyTo?.messageId) {
         break;
       }
     }
@@ -2421,7 +2421,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     options: QuotedMessageChainOptions
   ): Promise<NormalizedMessage[]> {
     const maxDepth = Math.max(0, Math.floor(options.maxDepth ?? 6));
-    if (!message.quotedMsgId || maxDepth === 0) {
+    if (!message.replyTo?.messageId || maxDepth === 0) {
       return [];
     }
 
@@ -2438,7 +2438,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const byId = new Map(messages.map((candidate) => [candidate.id, candidate]));
     const chain: NormalizedMessage[] = [];
     const seen = new Set<string>([message.id]);
-    let nextId: string | undefined = message.quotedMsgId;
+    let nextId: string | undefined = message.replyTo.messageId;
     for (let depth = 0; nextId && depth < maxDepth; depth += 1) {
       if (seen.has(nextId)) {
         break;
@@ -2449,7 +2449,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         break;
       }
       chain.push(quoted);
-      nextId = quoted.quotedMsgId;
+      nextId = quoted.replyTo?.messageId;
     }
     return chain.reverse();
   }

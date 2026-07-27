@@ -145,7 +145,7 @@ export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, 
     },
     async run(body: string, messageOverrides: Partial<NormalizedMessage> = {}) {
       const message = normalizedMessage({ body, ...messageOverrides });
-      const command = parseCommand(body, message.mentionedWids);
+      const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
       if (!command) {
         throw new Error(`Not a command: ${body}`);
       }
@@ -171,7 +171,7 @@ export function normalizedMessage(overrides: Partial<NormalizedMessage> = {}): N
     body: 'hello',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'group',
     ...overrides
   };

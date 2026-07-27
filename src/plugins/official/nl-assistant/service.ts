@@ -195,7 +195,7 @@ async function askAssistantWithSignal(
   const translate = responseLocale && input.runtime.translateResolvedLocale
     ? input.runtime.translateResolvedLocale(responseLocale)
     : undefined;
-  const quoteThread = input.invocation === 'quote' && input.message.quotedMsgId && input.runtime.resolveQuoteThread
+  const quoteThread = input.invocation === 'quote' && input.message.replyTo && input.runtime.resolveQuoteThread
     ? await input.runtime.resolveQuoteThread({
         scopeId: input.scopeId,
         message: input.message,

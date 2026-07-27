@@ -8,6 +8,7 @@ import {
   type AssistantQuotaStore
 } from '../../../platform/nlAssistant';
 import { askAssistant } from './service';
+import { mentionWids } from '../../../platform/transport/transportTypes';
 
 const pluginId = 'official.nl-assistant';
 const assistantAllowedPermission = 'assistant.allowed';
@@ -140,7 +141,7 @@ export function createAssistantHooks(
 
 function isBotMention(event: PluginMessageEvent): boolean {
   const botWids = uniqueWids([event.botWid, ...(event.botWids ?? [])]);
-  return botWids.length > 0 && event.message.mentionedWids.some((wid) => botWids.includes(wid));
+  return botWids.length > 0 && mentionWids(event.message).some((wid) => botWids.includes(wid));
 }
 
 function groupAssistantInvocation(event: PluginMessageEvent): AssistantInvocationKind | undefined {

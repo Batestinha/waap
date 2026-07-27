@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import type { ChatContext, ChatHistoryPreparationResult, ChatHistorySyncResult, ChatHistorySyncSeedMessage, DownloadedMedia, JsonValue, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
+import type { ChatContext, ChatHistoryPreparationResult, ChatHistorySyncResult, ChatHistorySyncSeedMessage, DownloadedMedia, JsonValue, NormalizedMessage, NormalizedMessageMention, TransportAdapter } from '../transport/transportTypes';
 import { isTransportUndecodedPlaceholder } from '../transport/messageSemantics';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
@@ -54,7 +54,7 @@ export type ChatArchiveWriteResult =
   | {
       archived: true;
       waMessageId: string;
-      searchDocumentId: string;
+      searchDocumentId?: string | undefined;
       chatId: string;
       expiresAt?: Date | undefined;
     }
@@ -138,10 +138,37 @@ export interface ChatArchiveSearchResult {
   messageType: string;
   bodyText: string;
   payload?: JsonValue | null | undefined;
-  mentionedWids: string[];
-  quotedMsgId?: string | null | undefined;
+  mentions: ChatArchiveMention[];
+  replyTo?: ChatArchiveReply | undefined;
+  reactions: ChatArchiveReaction[];
   hasMedia: boolean;
   media?: ChatArchiveMediaSummary[] | undefined;
+}
+
+export interface ChatArchiveMention {
+  wid: string;
+  token: string;
+  start?: number | null | undefined;
+  length?: number | null | undefined;
+  identity?: ChatArchiveAuthorIdentity | undefined;
+}
+
+export interface ChatArchiveReply {
+  messageId: string;
+  authorWid?: string | null | undefined;
+  authorIdentity?: ChatArchiveAuthorIdentity | undefined;
+  messageType?: string | null | undefined;
+  bodyText?: string | null | undefined;
+  hasMedia?: boolean | null | undefined;
+}
+
+export interface ChatArchiveReaction {
+  sourceMessageId: string;
+  reactorWid: string;
+  reactorIdentity?: ChatArchiveAuthorIdentity | undefined;
+  emoji: string;
+  removed: boolean;
+  timestamp: Date;
 }
 
 export interface ChatArchiveAuthorIdentity {
@@ -443,13 +470,13 @@ export class ChatArchiveService {
     if (isTransportUndecodedPlaceholder(message)) {
       return skipped(message, 'undecoded-placeholder');
     }
-    const bodyText = archiveDisplayText(message);
+    const bodyText = archiveBodyText(message);
 
     const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);
     const groupId = options.groupId ?? (message.context === 'group' ? await this.resolveGroupId(message.chatId) : undefined);
     const context = toPrismaChatContext(message.context);
-    const mentionedWids = uniqueStrings(message.mentionedWids);
-    const mediaPlan = await this.prepareMediaArchive(message, options.downloadMedia);
+    const mentions = normalizedArchiveMentions(message.mentions);
+    const mediaPlan = message.reaction ? null : await this.prepareMediaArchive(message, options.downloadMedia);
     const shouldReconcileMedia = Boolean(mediaPlan || message.hasMedia || message.media || message.mediaMimeType);
     let writtenStorageKey: string | undefined;
     const oldStorageKeys: string[] = [];
@@ -487,11 +514,9 @@ export class ChatArchiveService {
           fromMe: message.fromMe,
           timestamp: message.timestamp,
           messageType: message.type,
-          displayText: bodyText,
           payloadJson: message.payload === undefined ? Prisma.JsonNull : message.payload as Prisma.InputJsonValue,
           bodyHash: message.body ? hashBody(message.body) : null,
           hasMedia: message.hasMedia,
-          quotedMsgId: message.quotedMsgId ?? null,
           processedAt: new Date()
         },
         update: {
@@ -500,16 +525,49 @@ export class ChatArchiveService {
           fromMe: message.fromMe,
           timestamp: message.timestamp,
           messageType: message.type,
-          displayText: bodyText,
           payloadJson: message.payload === undefined ? Prisma.JsonNull : message.payload as Prisma.InputJsonValue,
           bodyHash: message.body ? hashBody(message.body) : null,
           hasMedia: message.hasMedia,
-          quotedMsgId: message.quotedMsgId ?? null,
           processedAt: new Date()
         },
         select: { id: true }
       });
 
+      if (message.reaction) {
+        await tx.waMessageSearchDocument.deleteMany({ where: { waMessageId: waMessage.id } });
+        await tx.waMessageReply.deleteMany({ where: { waMessageId: waMessage.id } });
+        await tx.waMessageReaction.deleteMany({
+          where: {
+            OR: [
+              { sourceWaMessageId: waMessage.id },
+              {
+                runtimeBindingId: this.runtimeBindingId,
+                targetWaMsgId: message.reaction.targetMessageId,
+                reactorWid: message.senderWid
+              }
+            ]
+          }
+        });
+        await tx.waMessageReaction.create({
+          data: {
+            runtimeBindingId: this.runtimeBindingId,
+            sourceWaMessageId: waMessage.id,
+            targetWaMsgId: message.reaction.targetMessageId,
+            reactorWid: message.senderWid,
+            emoji: message.reaction.emoji,
+            removed: message.reaction.removed,
+            reactedAt: message.reaction.senderTimestamp ?? message.timestamp
+          }
+        });
+        return {
+          archived: true as const,
+          waMessageId: waMessage.id,
+          chatId: message.chatId,
+          ...(expiresAt ? { expiresAt } : {})
+        };
+      }
+
+      await tx.waMessageReaction.deleteMany({ where: { sourceWaMessageId: waMessage.id } });
       const document = await tx.waMessageSearchDocument.upsert({
         where: { waMessageId: waMessage.id },
         create: {
@@ -545,14 +603,42 @@ export class ChatArchiveService {
       await tx.waMessageMention.deleteMany({
         where: { searchDocumentId: document.id }
       });
-      if (mentionedWids.length > 0) {
+      if (mentions.length > 0) {
         await tx.waMessageMention.createMany({
-          data: mentionedWids.map((mentionedWid) => ({
+          data: mentions.map((mention, ordinal) => ({
             searchDocumentId: document.id,
-            mentionedWid
+            mentionedWid: mention.wid,
+            token: mention.token,
+            startOffset: mention.start ?? null,
+            length: mention.length ?? null,
+            ordinal
           })),
-          skipDuplicates: true
+          skipDuplicates: false
         });
+      }
+
+      if (message.replyTo) {
+        const snapshot = message.replyTo.snapshot;
+        await tx.waMessageReply.upsert({
+          where: { waMessageId: waMessage.id },
+          create: {
+            waMessageId: waMessage.id,
+            targetWaMsgId: message.replyTo.messageId,
+            targetAuthorWid: snapshot?.authorWid ?? null,
+            targetMessageType: snapshot?.type ?? null,
+            targetBodyText: snapshot ? archiveBodyText(snapshot) : null,
+            targetHasMedia: snapshot?.hasMedia ?? null
+          },
+          update: {
+            targetWaMsgId: message.replyTo.messageId,
+            targetAuthorWid: snapshot?.authorWid ?? null,
+            targetMessageType: snapshot?.type ?? null,
+            targetBodyText: snapshot ? archiveBodyText(snapshot) : null,
+            targetHasMedia: snapshot?.hasMedia ?? null
+          }
+        });
+      } else {
+        await tx.waMessageReply.deleteMany({ where: { waMessageId: waMessage.id } });
       }
 
       if (shouldReconcileMedia) {
@@ -560,23 +646,26 @@ export class ChatArchiveService {
           where: { waMessageId: waMessage.id },
           select: { storageKey: true }
         });
-        oldStorageKeys.push(...existingMedia.flatMap((row) => row.storageKey ? [row.storageKey] : []));
-        await tx.waMessageMedia.deleteMany({ where: { waMessageId: waMessage.id } });
-        if (mediaPlan) {
-          await tx.waMessageMedia.create({
-            data: {
-              id: mediaPlan.id,
-              runtimeBindingId: this.runtimeBindingId,
-              waMessageId: waMessage.id,
-              filename: mediaPlan.filename ?? null,
-              mimeType: mediaPlan.mimeType ?? null,
-              sizeBytes: mediaPlan.sizeBytes ?? null,
-              sha256: mediaPlan.sha256 ?? null,
-              storageKey: writtenStorageKey ?? null,
-              retentionClass: mediaPlan.retentionClass,
-              expiresAt: mediaPlan.expiresAt ?? null
-            }
-          });
+        const retainedBinary = existingMedia.some((row) => Boolean(row.storageKey));
+        if (!retainedBinary || writtenStorageKey) {
+          oldStorageKeys.push(...existingMedia.flatMap((row) => row.storageKey ? [row.storageKey] : []));
+          await tx.waMessageMedia.deleteMany({ where: { waMessageId: waMessage.id } });
+          if (mediaPlan) {
+            await tx.waMessageMedia.create({
+              data: {
+                id: mediaPlan.id,
+                runtimeBindingId: this.runtimeBindingId,
+                waMessageId: waMessage.id,
+                filename: mediaPlan.filename ?? null,
+                mimeType: mediaPlan.mimeType ?? null,
+                sizeBytes: mediaPlan.sizeBytes ?? null,
+                sha256: mediaPlan.sha256 ?? null,
+                storageKey: writtenStorageKey ?? null,
+                retentionClass: mediaPlan.retentionClass,
+                expiresAt: mediaPlan.expiresAt ?? null
+              }
+            });
+          }
         }
       }
 
@@ -954,9 +1043,14 @@ export class ChatArchiveService {
       this.db.waMessage.update({
         where: { id: message.id },
         data: {
-          displayText: '',
           payloadJson: Prisma.JsonNull
         }
+      }),
+      this.db.waMessageReply.deleteMany({
+        where: { waMessageId: message.id }
+      }),
+      this.db.waMessageReaction.deleteMany({
+        where: { sourceWaMessageId: message.id }
       }),
       this.db.waMessageMedia.updateMany({
         where: { waMessageId: message.id },
@@ -1452,15 +1546,75 @@ export class ChatArchiveService {
   }
 
   private async withAuthorIdentities(results: ChatArchiveSearchResult[]): Promise<ChatArchiveSearchResult[]> {
-    const authorWids = uniqueStrings(results.map((result) => result.authorWid ?? ''));
-    if (authorWids.length === 0) {
-      return results;
+    const targetMessageIds = uniqueStrings(results.map((result) => result.waMsgId));
+    const reactions = targetMessageIds.length > 0
+      ? await this.db.waMessageReaction.findMany({
+          where: {
+            runtimeBindingId: this.runtimeBindingId,
+            targetWaMsgId: { in: targetMessageIds },
+            removed: false,
+            emoji: { not: '' }
+          },
+          select: {
+            targetWaMsgId: true,
+            reactorWid: true,
+            emoji: true,
+            removed: true,
+            reactedAt: true,
+            message: {
+              select: { waMsgId: true }
+            }
+          },
+          orderBy: [
+            { reactedAt: 'asc' },
+            { id: 'asc' }
+          ]
+        })
+      : [];
+    const reactionWids = reactions.map((reaction) => reaction.reactorWid);
+    const identityWids = uniqueStrings(results.flatMap((result) => [
+      result.authorWid ?? '',
+      result.replyTo?.authorWid ?? '',
+      ...result.mentions.map((mention) => mention.wid)
+    ]).concat(reactionWids));
+    const identitiesByWid = identityWids.length > 0
+      ? await this.authorIdentities(identityWids)
+      : new Map<string, ChatArchiveAuthorIdentity>();
+    const reactionsByTarget = new Map<string, ChatArchiveReaction[]>();
+    for (const reaction of reactions) {
+      const item: ChatArchiveReaction = {
+        sourceMessageId: reaction.message.waMsgId,
+        reactorWid: reaction.reactorWid,
+        reactorIdentity: identitiesByWid.get(reaction.reactorWid) ?? authorIdentityFromAliases([reaction.reactorWid]),
+        emoji: reaction.emoji,
+        removed: reaction.removed,
+        timestamp: reaction.reactedAt
+      };
+      reactionsByTarget.set(reaction.targetWaMsgId, [
+        ...(reactionsByTarget.get(reaction.targetWaMsgId) ?? []),
+        item
+      ]);
     }
-
-    const identitiesByWid = await this.authorIdentities(authorWids);
-    return results.map((result) => result.authorWid
-      ? { ...result, authorIdentity: identitiesByWid.get(result.authorWid) ?? authorIdentityFromAliases([result.authorWid]) }
-      : result);
+    return results.map((result) => ({
+      ...result,
+      ...(result.authorWid
+        ? { authorIdentity: identitiesByWid.get(result.authorWid) ?? authorIdentityFromAliases([result.authorWid]) }
+        : {}),
+      ...(result.replyTo?.authorWid
+        ? {
+            replyTo: {
+              ...result.replyTo,
+              authorIdentity: identitiesByWid.get(result.replyTo.authorWid)
+                ?? authorIdentityFromAliases([result.replyTo.authorWid])
+            }
+          }
+        : {}),
+      mentions: result.mentions.map((mention) => ({
+        ...mention,
+        identity: identitiesByWid.get(mention.wid) ?? authorIdentityFromAliases([mention.wid])
+      })),
+      reactions: reactionsByTarget.get(result.waMsgId) ?? []
+    }));
   }
 
   private async authorIdentities(authorWids: string[]): Promise<Map<string, ChatArchiveAuthorIdentity>> {
@@ -1715,9 +1869,17 @@ function archiveRowInclude() {
     message: {
       select: {
         waMsgId: true,
-        quotedMsgId: true,
         hasMedia: true,
         payloadJson: true,
+        reply: {
+          select: {
+            targetWaMsgId: true,
+            targetAuthorWid: true,
+            targetMessageType: true,
+            targetBodyText: true,
+            targetHasMedia: true
+          }
+        },
         media: {
           select: {
             id: true,
@@ -1742,10 +1904,14 @@ function archiveRowInclude() {
     },
     mentions: {
       select: {
-        mentionedWid: true
+        mentionedWid: true,
+        token: true,
+        startOffset: true,
+        length: true,
+        ordinal: true
       },
       orderBy: {
-        mentionedWid: 'asc'
+        ordinal: 'asc'
       }
     }
   } satisfies Prisma.WaMessageSearchDocumentInclude;
@@ -1766,8 +1932,24 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
     timestamp: row.timestamp,
     messageType: row.messageType,
     bodyText: row.bodyText,
-    mentionedWids: row.mentions.map((mention) => mention.mentionedWid),
-    quotedMsgId: row.message.quotedMsgId,
+    mentions: row.mentions.map((mention) => ({
+      wid: mention.mentionedWid,
+      token: mention.token,
+      start: mention.startOffset,
+      length: mention.length
+    })),
+    ...(row.message.reply
+      ? {
+          replyTo: {
+            messageId: row.message.reply.targetWaMsgId,
+            authorWid: row.message.reply.targetAuthorWid,
+            messageType: row.message.reply.targetMessageType,
+            bodyText: row.message.reply.targetBodyText,
+            hasMedia: row.message.reply.targetHasMedia
+          }
+        }
+      : {}),
+    reactions: [],
     hasMedia: row.message.hasMedia,
     ...(payload !== null && payload !== undefined ? { payload } : {}),
     ...(media.length > 0 ? { media } : {})
@@ -1814,16 +1996,29 @@ function expirationPredicate(input: { includeExpired?: boolean | undefined; now?
   };
 }
 
-function archiveDisplayText(message: NormalizedMessage): string {
-  const explicit = normalizeBodyText(message.displayText ?? '');
-  if (explicit) {
-    return explicit;
+function archiveBodyText(message: Pick<NormalizedMessage, 'body' | 'type' | 'hasMedia'>): string {
+  return message.body;
+}
+
+function normalizedArchiveMentions(mentions: readonly NormalizedMessageMention[]): NormalizedMessageMention[] {
+  const normalized: NormalizedMessageMention[] = [];
+  const seen = new Set<string>();
+  for (const mention of mentions) {
+    const wid = mention.wid.trim();
+    const token = mention.token.trim();
+    const occurrenceKey = `${wid}\u0000${token}\u0000${mention.start ?? ''}\u0000${mention.length ?? ''}`;
+    if (!wid || !token || seen.has(occurrenceKey)) {
+      continue;
+    }
+    seen.add(occurrenceKey);
+    normalized.push({
+      wid,
+      token,
+      ...(mention.start !== undefined ? { start: mention.start } : {}),
+      ...(mention.length !== undefined ? { length: mention.length } : {})
+    });
   }
-  const body = normalizeBodyText(message.body);
-  if (body) {
-    return message.type === 'chat' ? body : `[${messageTypeLabel(message.type)}] ${body}`;
-  }
-  return `[${messageTypeLabel(message.type)}]`;
+  return normalized;
 }
 
 function metadataOnlyMediaPlan(metadata: NonNullable<NormalizedMessage['media']>): ArchiveMediaPlan {
@@ -1849,7 +2044,7 @@ function sanitizeFilename(value: string): string {
   return value.trim().replace(/[/\\\0]+/g, '_').replace(/^\.+/, '') || 'media.bin';
 }
 
-function messageTypeLabel(type: string): string {
+export function chatArchiveMessageTypeLabel(type: string): string {
   switch (type) {
     case 'ptt': return 'voice';
     case 'vcard': return 'contact';
@@ -1901,39 +2096,18 @@ function authorIdentityFromAliases(aliases: string[], displayName?: string | und
 export function formatChatArchiveAuthor(message: Pick<ChatArchiveSearchResult, 'authorWid' | 'fromMe' | 'authorIdentity'>): string {
   const identity = message.authorIdentity;
   const displayName = cleanDisplayName(identity?.displayName);
-  const labels = [
-    labeledAliases('wid', 'wids', identity?.wids ?? []),
-    labeledAliases('lid', 'lids', identity?.lids ?? []),
-    labeledAliases('alias', 'aliases', otherAliases(identity))
-  ].filter((label): label is string => Boolean(label));
-
-  if (labels.length > 0) {
-    const separator = labels.some((label) => label.startsWith('wids:') || label.startsWith('lids:') || label.startsWith('aliases:'))
-      ? '; '
-      : ', ';
-    const aliases = labels.join(separator);
-    return displayName ? `${displayName} (${aliases})` : aliases;
+  if (displayName) {
+    return displayName;
   }
-
-  const fallback = message.authorWid || (message.fromMe ? 'bot' : 'unknown');
-  return displayName && displayName !== fallback ? `${displayName} (${fallback})` : fallback;
-}
-
-function labeledAliases(singular: string, plural: string, aliases: string[]): string | undefined {
-  if (aliases.length === 0) {
-    return undefined;
+  const phoneWid = identity?.wids[0] ?? (message.authorWid?.endsWith('@c.us') ? message.authorWid : undefined);
+  if (phoneWid) {
+    const digits = phoneWid.split('@')[0]?.split(':')[0] ?? phoneWid;
+    return digits ? `+${digits}` : phoneWid;
   }
-  return aliases.length === 1
-    ? `${singular}: ${aliases[0]}`
-    : `${plural}: ${aliases.join(', ')}`;
-}
-
-function otherAliases(identity: ChatArchiveAuthorIdentity | undefined): string[] {
-  if (!identity) {
-    return [];
+  if (message.fromMe) {
+    return 'You';
   }
-  const categorized = new Set([...identity.wids, ...identity.lids]);
-  return identity.aliases.filter((alias) => !categorized.has(alias));
+  return 'Unknown participant';
 }
 
 function isCommandBody(value: string): boolean {

@@ -186,7 +186,7 @@ describe('PluginActionExecutor', () => {
         body: '/insights',
         hasMedia: false,
         links: [],
-        mentionedWids: [],
+        mentions: [],
         context: 'group'
       },
       actions: [

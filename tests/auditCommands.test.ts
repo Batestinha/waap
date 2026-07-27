@@ -229,7 +229,7 @@ function message(body: string, mentionedWids: string[] = []): NormalizedMessage 
     body,
     hasMedia: false,
     links: [],
-    mentionedWids,
+    mentions: mentionedWids.map((wid) => ({ wid, token: `@${wid.split('@')[0]}` })),
     context: 'private'
   };
 }

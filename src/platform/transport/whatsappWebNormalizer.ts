@@ -124,8 +124,10 @@ export function normalizeWhatsappWebMessage(
   const media = mediaMetadata(raw, mediaMimeType);
   const history = messageHistoryMetadata(raw);
   const payload = messagePayload(raw, type, body, media, history, chatId, options.currentBotWid);
-  const displayText = displayTextForMessage(type, body, payload, media);
-  const quotedMsgId = normalizeQuotedMessageKey(raw, chatId, options.currentBotWid);
+  const quotedMessageId = normalizeQuotedMessageKey(raw, chatId, options.currentBotWid);
+  const reaction = type.toLowerCase() === 'reaction'
+    ? normalizeReaction(raw, body, chatId, options.currentBotWid)
+    : undefined;
 
   return {
     id,
@@ -137,7 +139,6 @@ export function normalizeWhatsappWebMessage(
     timestamp: new Date(timestampSeconds * 1000),
     type,
     body,
-    displayText,
     ...(payload ? { payload } : {}),
     hasMedia: Boolean(raw.hasMedia),
     ...(media ? { media } : {}),
@@ -148,8 +149,9 @@ export function normalizeWhatsappWebMessage(
     ...(history.historyBundleSenderWid ? { historyBundleSenderWid: history.historyBundleSenderWid } : {}),
     ...(history.isEditedAfterReceivedAsHistory !== undefined ? { isEditedAfterReceivedAsHistory: history.isEditedAfterReceivedAsHistory } : {}),
     ...(mediaMimeType ? { mediaMimeType } : {}),
-    ...(quotedMsgId ? { quotedMsgId } : {}),
-    mentionedWids: normalizeMentionedWids(raw.mentionedIds),
+    ...(quotedMessageId ? { replyTo: { messageId: quotedMessageId } } : {}),
+    mentions: normalizeMentions(body, raw.mentionedIds),
+    ...(reaction ? { reaction } : {}),
     context: inferChatContext(chatId),
     transportProviderId: 'web',
     decodeStatus: 'decoded',
@@ -189,15 +191,40 @@ function forwardedFromScore(score: number | undefined): boolean | undefined {
   return typeof score === 'number' ? score > 0 : undefined;
 }
 
-function normalizeMentionedWids(mentionedIds: unknown[] | undefined): string[] {
+function normalizeMentions(body: string, mentionedIds: unknown[] | undefined): NormalizedMessage['mentions'] {
   if (!Array.isArray(mentionedIds)) {
     return [];
   }
-  const wids = mentionedIds.flatMap((value) => {
+  const wids = [...new Set(mentionedIds.flatMap((value) => {
     const wid = jidString(value);
     return wid ? [wid] : [];
-  });
-  return [...new Set(wids)];
+  }))];
+  return wids.flatMap((wid) => mentionOccurrences(body, wid))
+    .sort((left, right) => (left.start ?? Number.MAX_SAFE_INTEGER) - (right.start ?? Number.MAX_SAFE_INTEGER));
+}
+
+function mentionOccurrences(body: string, wid: string): NormalizedMessage['mentions'] {
+  const local = wid.split('@', 1)[0]?.split(':', 1)[0]?.trim() ?? '';
+  const token = local ? `@${local}` : '';
+  if (!token) {
+    return [{ wid, token: '' }];
+  }
+  const mentions: NormalizedMessage['mentions'] = [];
+  let offset = 0;
+  while (offset <= body.length) {
+    const start = body.indexOf(token, offset);
+    if (start < 0) {
+      break;
+    }
+    mentions.push({
+      wid,
+      token,
+      start: Array.from(body.slice(0, start)).length,
+      length: Array.from(token).length
+    });
+    offset = start + token.length;
+  }
+  return mentions.length > 0 ? mentions : [{ wid, token }];
 }
 
 function normalizeMessageKey(input: {
@@ -345,50 +372,6 @@ function historyPayload(history: MessageHistoryMetadata): Record<string, unknown
   };
 }
 
-function displayTextForMessage(
-  type: string,
-  body: string,
-  payload: JsonValue | undefined,
-  media: NormalizedMessageMediaMetadata | undefined
-): string {
-  const bodyText = body.replace(/\s+/g, ' ').trim();
-  const normalizedType = type.toLowerCase();
-  if (normalizedType === 'chat') {
-    return bodyText;
-  }
-
-  const label = messageTypeLabel(normalizedType);
-  if (normalizedType === 'location') {
-    const location = objectValue(payload)?.location;
-    const name = stringValue(objectValue(location)?.name) ?? stringValue(objectValue(location)?.address);
-    const lat = numberValue(objectValue(location)?.latitude);
-    const lng = numberValue(objectValue(location)?.longitude);
-    return compactDisplay([`[${label}]`, name, lat !== undefined && lng !== undefined ? `${lat},${lng}` : undefined]);
-  }
-  if (normalizedType === 'vcard' || normalizedType === 'multi_vcard') {
-    const contacts = arrayValue(objectValue(payload)?.contacts);
-    const firstName = contacts.map((entry) => stringValue(objectValue(entry)?.displayName)).find(Boolean);
-    return compactDisplay([`[${label}]`, firstName, contacts.length > 1 ? `+${contacts.length - 1} more` : undefined]);
-  }
-  if (normalizedType === 'reaction') {
-    const reaction = objectValue(objectValue(payload)?.reaction);
-    return compactDisplay([`[${label}]`, stringValue(reaction?.emoji), stringValue(reaction?.targetMessageId) ? `to ${stringValue(reaction?.targetMessageId)}` : undefined]);
-  }
-  if (normalizedType === 'poll_creation') {
-    const poll = objectValue(objectValue(payload)?.poll);
-    return compactDisplay([`[${label}]`, stringValue(poll?.question)]);
-  }
-  if (normalizedType === 'scheduled_event_creation') {
-    const event = objectValue(objectValue(payload)?.scheduledEvent);
-    return compactDisplay([`[${label}]`, stringValue(event?.title)]);
-  }
-  if (media) {
-    const payloadObject = objectValue(payload);
-    return compactDisplay([`[${label}]`, stringValue(payloadObject?.caption) ?? media.filename, media.mimeType]);
-  }
-  return compactDisplay([`[${label}]`, bodyText]);
-}
-
 function locationPayload(raw: RawMessageLike): Record<string, unknown> {
   return {
     latitude: raw.location?.latitude ?? raw._data?.latitude ?? raw._data?.lat ?? raw._data?.degreesLatitude,
@@ -438,6 +421,25 @@ function reactionPayload(
   };
 }
 
+function normalizeReaction(
+  raw: RawMessageLike,
+  body: string,
+  chatId: string,
+  currentBotWid: string | undefined
+): NonNullable<NormalizedMessage['reaction']> | undefined {
+  const payload = reactionPayload(raw, body, chatId, currentBotWid);
+  const targetMessageId = stringValue(payload.targetMessageId);
+  if (!targetMessageId) {
+    return undefined;
+  }
+  const emoji = stringValue(payload.emoji) ?? '';
+  return {
+    targetMessageId,
+    emoji,
+    removed: emoji === ''
+  };
+}
+
 function pollPayload(raw: RawMessageLike): Record<string, unknown> {
   const rawOptions = raw.pollOptions ?? raw._data?.pollOptions ?? [];
   return {
@@ -479,27 +481,6 @@ function timestampToIso(value: unknown): string | undefined {
   return new Date(Number(value) * 1000).toISOString();
 }
 
-function messageTypeLabel(type: string): string {
-  switch (type) {
-    case 'ptt': return 'voice';
-    case 'vcard': return 'contact';
-    case 'multi_vcard': return 'contacts';
-    case 'groups_v4_invite': return 'group invite';
-    case 'poll_creation': return 'poll';
-    case 'scheduled_event_creation': return 'event';
-    case 'call_log': return 'call log';
-    case 'group_notification': return 'group update';
-    case 'buttons_response': return 'button response';
-    case 'list_response': return 'list response';
-    case 'template_button_reply': return 'template button response';
-    default: return type.replace(/_/g, ' ');
-  }
-}
-
-function compactDisplay(parts: Array<string | undefined>): string {
-  return parts.map((part) => part?.trim()).filter(Boolean).join(' ');
-}
-
 function pruneJsonValue(value: unknown): JsonValue | undefined {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
@@ -515,20 +496,12 @@ function pruneJsonValue(value: unknown): JsonValue | undefined {
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-function arrayValue(value: unknown): JsonValue[] {
-  return Array.isArray(value) ? value : [];
-}
-
 function objectValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function numberValue(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 function finitePositive(value: unknown): boolean {

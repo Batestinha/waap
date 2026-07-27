@@ -73,10 +73,10 @@ export async function routeReplyOrCommand(input: {
     return flowReplyTranslator;
   };
 
-  if (message.quotedMsgId) {
+  if (message.replyTo) {
     const t = await resolveFlowReplyTranslator();
     const prompt = await input.flowLookup?.observeQuotedReply({
-      quotedMessageId: message.quotedMsgId,
+      quotedMessageId: message.replyTo.messageId,
       voterWid: message.senderWid,
       body: message.body,
       fromMe: message.fromMe,

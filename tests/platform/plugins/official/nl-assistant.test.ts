@@ -285,7 +285,7 @@ describe('official.nl-assistant', () => {
     ambientStore.remember(normalizedMessage({
       id: 'prompt-1',
       body: '@bot which day seems better?',
-      mentionedWids: ['bot@mock'],
+      mentions: [{ wid: 'bot@mock', token: '@bot' }],
       timestamp: new Date('2026-06-12T12:00:00Z')
     }));
     const enabled = createAssistantHooks({
@@ -679,7 +679,6 @@ describe('official.nl-assistant', () => {
       senderWid: 'admin@c.us',
       authorWid: 'admin@c.us',
       body: 'How should we handle spam?',
-      displayText: 'How should we handle spam?',
       timestamp: new Date('2026-06-12T12:00:00Z')
     });
     const assistantReply = normalizedMessage({
@@ -689,8 +688,7 @@ describe('official.nl-assistant', () => {
       authorWid: 'bot@mock',
       fromMe: true,
       body: 'Use observe, then assist, then manage.',
-      displayText: 'Use observe, then assist, then manage.',
-      quotedMsgId: 'user-1',
+      replyTo: { messageId: 'user-1' },
       timestamp: new Date('2026-06-12T12:00:10Z')
     });
     await threadStore.remember({
@@ -732,7 +730,7 @@ describe('official.nl-assistant', () => {
       id: 'user-2',
       body: 'what was step 2?',
       mentionedWids: [],
-      quotedMsgId: 'assistant-1',
+      replyToMessageId: 'assistant-1',
       isQuoteReplyToBot: true
     }));
 
@@ -751,13 +749,13 @@ describe('official.nl-assistant', () => {
             expect.objectContaining({
               role: 'assistant',
               waMsgId: 'assistant-1',
-              quotedMsgId: 'user-1',
+              replyToMessageId: 'user-1',
               text: 'Use observe, then assist, then manage.'
             }),
             expect.objectContaining({
               role: 'user',
               waMsgId: 'user-2',
-              quotedMsgId: 'assistant-1',
+              replyToMessageId: 'assistant-1',
               text: 'what was step 2?'
             })
           ]
@@ -777,7 +775,6 @@ describe('official.nl-assistant', () => {
       senderWid: 'admin@c.us',
       authorWid: 'admin@c.us',
       body: 'Should we use observe mode?',
-      displayText: 'Should we use observe mode?',
       timestamp: new Date('2026-06-12T12:00:00Z')
     });
     const assistantReply = normalizedMessage({
@@ -787,8 +784,7 @@ describe('official.nl-assistant', () => {
       authorWid: 'bot@mock',
       fromMe: true,
       body: 'Observe mode is the cautious first step.',
-      displayText: 'Observe mode is the cautious first step.',
-      quotedMsgId: 'user-1',
+      replyTo: { messageId: 'user-1' },
       timestamp: new Date('2026-06-12T12:00:10Z')
     });
     await threadStore.remember({
@@ -835,7 +831,7 @@ describe('official.nl-assistant', () => {
       id: 'user-2',
       body: 'what was your recommendation?',
       mentionedWids: [],
-      quotedMsgId: 'assistant-1',
+      replyToMessageId: 'assistant-1',
       isQuoteReplyToBot: true
     }));
 
@@ -865,7 +861,6 @@ describe('official.nl-assistant', () => {
       senderWid: 'admin@c.us',
       authorWid: 'admin@c.us',
       body: 'Start from policy A.',
-      displayText: 'Start from policy A.',
       timestamp: new Date('2026-06-12T12:00:00Z')
     });
     const assistant1 = normalizedMessage({
@@ -875,8 +870,7 @@ describe('official.nl-assistant', () => {
       authorWid: 'bot@mock',
       fromMe: true,
       body: 'Policy A means observe first.',
-      displayText: 'Policy A means observe first.',
-      quotedMsgId: 'user-1',
+      replyTo: { messageId: 'user-1' },
       timestamp: new Date('2026-06-12T12:00:10Z')
     });
     const user2 = normalizedMessage({
@@ -885,8 +879,7 @@ describe('official.nl-assistant', () => {
       senderWid: 'admin@c.us',
       authorWid: 'admin@c.us',
       body: 'Continue with later context.',
-      displayText: 'Continue with later context.',
-      quotedMsgId: 'assistant-1',
+      replyTo: { messageId: 'assistant-1' },
       timestamp: new Date('2026-06-12T12:01:00Z')
     });
     const assistant2 = normalizedMessage({
@@ -896,8 +889,7 @@ describe('official.nl-assistant', () => {
       authorWid: 'bot@mock',
       fromMe: true,
       body: 'Later context that should not leak into the branch.',
-      displayText: 'Later context that should not leak into the branch.',
-      quotedMsgId: 'user-2',
+      replyTo: { messageId: 'user-2' },
       timestamp: new Date('2026-06-12T12:01:10Z')
     });
     await threadStore.remember({
@@ -932,7 +924,7 @@ describe('official.nl-assistant', () => {
       id: 'user-3',
       body: 'branch from here instead',
       mentionedWids: [],
-      quotedMsgId: 'assistant-1',
+      replyToMessageId: 'assistant-1',
       isQuoteReplyToBot: true
     }));
 
@@ -2134,9 +2126,9 @@ function assistantHarness(input: {
         chatId: options.context === 'private' ? actorWid : 'group@g.us',
         senderWid: actorWid,
         authorWid: actorWid,
-        mentionedWids: options.mentionedWids ?? []
+        mentions: (options.mentionedWids ?? []).map((wid) => ({ wid, token: `@${wid.split('@')[0]}` }))
       });
-      const command = parseCommand(body, message.mentionedWids);
+      const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
       if (!command) {
         throw new Error(`Not a command: ${body}`);
       }
@@ -2161,7 +2153,7 @@ function assistantHarness(input: {
         chatId: actorWid,
         senderWid: actorWid,
         authorWid: actorWid,
-        mentionedWids: []
+        mentions: []
       });
       const resolvedConfig = parseAssistantConfig(await (input.configFor ?? (async () => config))('scope-1', actorWid));
       const result = await askAssistant({
@@ -2249,7 +2241,7 @@ function messageEvent(overrides: {
   id?: string | undefined;
   body: string;
   mentionedWids: string[];
-  quotedMsgId?: string | undefined;
+  replyToMessageId?: string | undefined;
   isQuoteReplyToBot?: boolean | undefined;
   botWid?: string | undefined;
   botWids?: string[] | undefined;
@@ -2264,8 +2256,8 @@ function messageEvent(overrides: {
 	    message: normalizedMessage({
 	      ...(overrides.id ? { id: overrides.id } : {}),
 	      body: overrides.body,
-	      ...(overrides.quotedMsgId ? { quotedMsgId: overrides.quotedMsgId } : {}),
-	      mentionedWids: overrides.mentionedWids
+	      ...(overrides.replyToMessageId ? { replyTo: { messageId: overrides.replyToMessageId } } : {}),
+	      mentions: overrides.mentionedWids.map((wid) => ({ wid, token: `@${wid.split('@')[0]}` }))
 	    }),
     actorWid: 'admin@c.us',
     isCommandLike: false,

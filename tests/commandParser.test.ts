@@ -14,7 +14,7 @@ function message(body: string): NormalizedMessage {
     body,
     hasMedia: false,
     links: [],
-    mentionedWids: ['target@c.us'],
+    mentions: [{ wid: 'target@c.us', token: '@target' }],
     context: 'group'
   };
 }

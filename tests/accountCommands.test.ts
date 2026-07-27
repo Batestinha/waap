@@ -55,7 +55,7 @@ function message(body: string): NormalizedMessage {
     body,
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'private'
   };
 }

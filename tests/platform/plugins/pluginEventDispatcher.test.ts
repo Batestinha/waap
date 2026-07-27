@@ -467,7 +467,7 @@ function message(): NormalizedMessage {
     body: 'hello',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'group'
   };
 }

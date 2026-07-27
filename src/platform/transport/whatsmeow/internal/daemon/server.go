@@ -13,10 +13,12 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lib/pq"
 	"go.mau.fi/whatsmeow"
@@ -2031,7 +2033,6 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string,
 	if timestamp.IsZero() {
 		timestamp = time.Now()
 	}
-	displayText := displayTextForMessage(messageType, body, media, mediaMimeType)
 	return rpc.NormalizedMessage{
 		ID:                serializeMessageID(event.Info.IsFromMe, chatID, string(event.Info.ID), senderWid),
 		ChatID:            chatID,
@@ -2042,14 +2043,14 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string,
 		Timestamp:         timestamp.UTC().Format(time.RFC3339Nano),
 		Type:              messageType,
 		Body:              body,
-		DisplayText:       displayText,
 		HasMedia:          media != nil,
 		Media:             media,
 		Links:             extractMessageLinks(body),
 		IsHistoryMessage:  history,
 		MediaMimeType:     mediaMimeType,
-		QuotedMsgID:       quotedMessageID(contextInfo, chatID, currentBotWids),
-		MentionedWIDs:     mentionedWIDs(contextInfo, currentBotWids, event.IsBotInvoke),
+		ReplyTo:           normalizedMessageReply(contextInfo, chatID, currentBotWids),
+		Mentions:          normalizedMessageMentions(body, contextInfo, currentBotWids, event.IsBotInvoke),
+		Reaction:          normalizedMessageReaction(event, chatID),
 		Context:           context,
 	}
 }
@@ -2386,6 +2387,78 @@ func quotedMessageID(contextInfo *waE2E.ContextInfo, chatID string, currentBotWi
 	return serializeMessageID(fromMe, remoteChatID, contextInfo.GetStanzaID(), participant)
 }
 
+func normalizedMessageReply(
+	contextInfo *waE2E.ContextInfo,
+	chatID string,
+	currentBotWids []string,
+) *rpc.NormalizedMessageReply {
+	messageID := quotedMessageID(contextInfo, chatID, currentBotWids)
+	if messageID == "" {
+		return nil
+	}
+	reply := &rpc.NormalizedMessageReply{MessageID: messageID}
+	quoted := contextInfo.GetQuotedMessage()
+	if quoted == nil {
+		return reply
+	}
+	media, _ := messageMedia(quoted)
+	reply.Snapshot = &rpc.NormalizedMessageSnapshot{
+		AuthorWID: strings.TrimSpace(contextInfo.GetParticipant()),
+		Type:      messageTypeForMessage(quoted),
+		Body:      messageBody(quoted),
+		HasMedia:  media != nil,
+		Media:     media,
+	}
+	return reply
+}
+
+func normalizedMessageReaction(event *events.Message, chatID string) *rpc.NormalizedMessageReaction {
+	if event == nil {
+		return nil
+	}
+	var reaction *waE2E.ReactionMessage
+	for _, message := range []*waE2E.Message{event.Message, event.RawMessage, event.SourceWebMsg.GetMessage()} {
+		if reaction = reactionMessage(message); reaction != nil {
+			break
+		}
+	}
+	if reaction == nil || reaction.GetKey() == nil {
+		return nil
+	}
+	key := reaction.GetKey()
+	targetMessageID := serializeMessageID(
+		key.GetFromMe(),
+		firstNonEmpty(key.GetRemoteJID(), chatID),
+		key.GetID(),
+		key.GetParticipant(),
+	)
+	if targetMessageID == "" {
+		return nil
+	}
+	emoji := strings.TrimSpace(reaction.GetText())
+	normalized := &rpc.NormalizedMessageReaction{
+		TargetMessageID: targetMessageID,
+		Emoji:           emoji,
+		Removed:         emoji == "",
+	}
+	if timestampMS := reaction.GetSenderTimestampMS(); timestampMS > 0 {
+		normalized.SenderTimestamp = time.UnixMilli(timestampMS).UTC().Format(time.RFC3339Nano)
+	}
+	return normalized
+}
+
+func reactionMessage(message *waE2E.Message) *waE2E.ReactionMessage {
+	if message == nil {
+		return nil
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if reaction := reactionMessage(wrapped); reaction != nil {
+			return reaction
+		}
+	}
+	return message.GetReactionMessage()
+}
+
 func serializeMessageID(fromMe bool, chatID string, stanzaID string, participantWid string) string {
 	chatID = strings.TrimSpace(chatID)
 	stanzaID = strings.TrimSpace(stanzaID)
@@ -2411,6 +2484,68 @@ func mentionedWIDs(contextInfo *waE2E.ContextInfo, currentBotWids []string, isBo
 		mentioned = append(mentioned, currentBotWids...)
 	}
 	return uniqueNonEmpty(mentioned)
+}
+
+func normalizedMessageMentions(
+	body string,
+	contextInfo *waE2E.ContextInfo,
+	currentBotWids []string,
+	isBotInvoke bool,
+) []rpc.NormalizedMessageMention {
+	mentions := []rpc.NormalizedMessageMention{}
+	for _, wid := range mentionedWIDs(contextInfo, currentBotWids, isBotInvoke) {
+		token := mentionToken(wid)
+		found := false
+		searchFrom := 0
+		for token != "" && searchFrom <= len(body) {
+			relative := strings.Index(body[searchFrom:], token)
+			if relative < 0 {
+				break
+			}
+			byteStart := searchFrom + relative
+			runeStart := utf8.RuneCountInString(body[:byteStart])
+			runeLength := utf8.RuneCountInString(token)
+			mentions = append(mentions, rpc.NormalizedMessageMention{
+				WID:    wid,
+				Token:  token,
+				Start:  intPointer(runeStart),
+				Length: intPointer(runeLength),
+			})
+			found = true
+			searchFrom = byteStart + len(token)
+		}
+		if !found {
+			mentions = append(mentions, rpc.NormalizedMessageMention{
+				WID:   wid,
+				Token: token,
+			})
+		}
+	}
+	sort.SliceStable(mentions, func(left, right int) bool {
+		if mentions[left].Start == nil {
+			return false
+		}
+		if mentions[right].Start == nil {
+			return true
+		}
+		return *mentions[left].Start < *mentions[right].Start
+	})
+	return mentions
+}
+
+func mentionToken(wid string) string {
+	local := strings.TrimSpace(strings.SplitN(wid, "@", 2)[0])
+	if separator := strings.Index(local, ":"); separator >= 0 {
+		local = local[:separator]
+	}
+	if local == "" {
+		return ""
+	}
+	return "@" + local
+}
+
+func intPointer(value int) *int {
+	return &value
 }
 
 func extractMessageLinks(body string) []rpc.NormalizedMessageLink {
@@ -2442,26 +2577,6 @@ func extractMessageLinks(body string) []rpc.NormalizedMessageLink {
 		})
 	}
 	return links
-}
-
-func displayTextForMessage(messageType string, body string, media *rpc.NormalizedMessageMediaMetadata, mediaMimeType string) string {
-	body = strings.Join(strings.Fields(body), " ")
-	if messageType == "chat" {
-		return body
-	}
-	parts := []string{"[" + strings.ReplaceAll(messageType, "_", " ") + "]"}
-	if body != "" {
-		parts = append(parts, body)
-	}
-	if media != nil {
-		if media.Filename != "" {
-			parts = append(parts, media.Filename)
-		}
-		if mediaMimeType != "" {
-			parts = append(parts, mediaMimeType)
-		}
-	}
-	return strings.Join(parts, " ")
 }
 
 func positiveIntQuery(r *http.Request, key string, fallback int) int {

@@ -1,4 +1,4 @@
-import type { NormalizedMessage } from '../../platform/transport/transportTypes';
+import { mentionWids, type NormalizedMessage } from '../../platform/transport/transportTypes';
 
 export interface ParsedCommand {
   namespace: string;
@@ -29,7 +29,7 @@ export function parseIncomingMessage(message: NormalizedMessage, options: ParseI
     return { type: 'flow_input', message, input: body };
   }
 
-  const command = parseCommand(body, message.mentionedWids);
+  const command = parseCommand(body, mentionWids(message));
   if (command) {
     return { type: 'command', message, command };
   }

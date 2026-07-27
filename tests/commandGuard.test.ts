@@ -985,7 +985,7 @@ function message(): NormalizedMessage {
     body: '/test principal',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'private'
   };
 }

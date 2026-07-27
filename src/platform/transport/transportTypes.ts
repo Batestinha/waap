@@ -432,6 +432,57 @@ export interface NormalizedMessageLink {
   hostname?: string | undefined;
 }
 
+export interface NormalizedMessageSnapshot {
+  authorWid?: string | undefined;
+  type: string;
+  body: string;
+  hasMedia: boolean;
+  media?: NormalizedMessageMediaMetadata | undefined;
+}
+
+export interface NormalizedMessageReply {
+  messageId: string;
+  snapshot?: NormalizedMessageSnapshot | undefined;
+}
+
+export interface NormalizedMessageMention {
+  wid: string;
+  token: string;
+  start?: number | undefined;
+  length?: number | undefined;
+}
+
+export function mentionWids(
+  message: Pick<NormalizedMessage, 'mentions'> | { mentions?: readonly NormalizedMessageMention[] | undefined }
+): string[] {
+  return [...new Set((message.mentions ?? []).map((mention) => mention.wid.trim()).filter(Boolean))];
+}
+
+export function mentionsFromWids(
+  wids: readonly string[],
+  body = ''
+): NormalizedMessageMention[] {
+  const mentions: NormalizedMessageMention[] = [];
+  for (const wid of [...new Set(wids.map((value) => value.trim()).filter(Boolean))]) {
+    const local = wid.split('@')[0]?.split(':')[0] ?? wid;
+    const token = `@${local}`;
+    const start = body.indexOf(token);
+    mentions.push({
+      wid,
+      token,
+      ...(start >= 0 ? { start, length: token.length } : {})
+    });
+  }
+  return mentions;
+}
+
+export interface NormalizedMessageReaction {
+  targetMessageId: string;
+  emoji: string;
+  removed: boolean;
+  senderTimestamp?: Date | undefined;
+}
+
 export interface NormalizedMessage {
   id: string;
   chatId: string;
@@ -442,7 +493,6 @@ export interface NormalizedMessage {
   timestamp: Date;
   type: string;
   body: string;
-  displayText?: string | undefined;
   payload?: JsonValue | undefined;
   hasMedia: boolean;
   media?: NormalizedMessageMediaMetadata | undefined;
@@ -453,8 +503,9 @@ export interface NormalizedMessage {
   historyBundleSenderWid?: string | undefined;
   isEditedAfterReceivedAsHistory?: boolean | undefined;
   mediaMimeType?: string | undefined;
-  quotedMsgId?: string | undefined;
-  mentionedWids: string[];
+  replyTo?: NormalizedMessageReply | undefined;
+  mentions: NormalizedMessageMention[];
+  reaction?: NormalizedMessageReaction | undefined;
   context: ChatContext;
   transportProviderId?: TransportProviderRuntimeId | undefined;
   decodeStatus?: TransportMessageDecodeStatus | undefined;
@@ -765,7 +816,7 @@ export class MockTransportAdapter implements TransportAdapter {
     options: QuotedMessageChainOptions = {}
   ): Promise<NormalizedMessage[]> {
     const maxDepth = Math.max(0, Math.floor(options.maxDepth ?? 6));
-    if (!message.quotedMsgId || maxDepth === 0) {
+    if (!message.replyTo?.messageId || maxDepth === 0) {
       return [];
     }
 
@@ -779,7 +830,7 @@ export class MockTransportAdapter implements TransportAdapter {
 
     const chain: NormalizedMessage[] = [];
     const seen = new Set<string>([message.id]);
-    let nextId: string | undefined = message.quotedMsgId;
+    let nextId: string | undefined = message.replyTo.messageId;
     for (let depth = 0; nextId && depth < maxDepth; depth += 1) {
       if (seen.has(nextId)) {
         break;
@@ -790,7 +841,7 @@ export class MockTransportAdapter implements TransportAdapter {
         break;
       }
       chain.push(quoted);
-      nextId = quoted.quotedMsgId;
+      nextId = quoted.replyTo?.messageId;
     }
 
     return chain.reverse().map((candidate) => ({

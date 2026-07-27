@@ -99,7 +99,7 @@ function normalizedMessage(input: {
     body: input.body,
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'private'
   };
 }

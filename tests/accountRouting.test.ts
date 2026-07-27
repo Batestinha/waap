@@ -105,6 +105,6 @@ function message(input: Partial<NormalizedMessage>): NormalizedMessage {
     hasMedia: input.hasMedia ?? false,
     context: input.context ?? 'group',
     links: input.links ?? [],
-    mentionedWids: input.mentionedWids ?? []
+    mentions: input.mentions ?? []
   };
 }

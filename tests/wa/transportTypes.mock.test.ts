@@ -150,7 +150,7 @@ function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage 
     body: 'hello',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'group',
     ...overrides
   };

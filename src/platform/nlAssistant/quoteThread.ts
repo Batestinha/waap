@@ -18,7 +18,7 @@ export interface AssistantThreadRecord {
   scopeId: string;
   chatId: string;
   waMsgId: string;
-  quotedMsgId?: string | undefined;
+  replyToMessageId?: string | undefined;
   role: 'user' | 'assistant';
   actorWid?: string | undefined;
   fromMe: boolean;
@@ -92,7 +92,7 @@ export class MemoryAssistantThreadStore implements AssistantThreadStore {
       scopeId: parent?.scopeId ?? input.scopeId,
       chatId: input.message.chatId,
       waMsgId: input.message.id,
-      ...(input.message.quotedMsgId ? { quotedMsgId: input.message.quotedMsgId } : {}),
+      ...(input.message.replyTo ? { replyToMessageId: input.message.replyTo.messageId } : {}),
       role: input.role,
       ...(input.actor?.wid ? { actorWid: input.actor.wid } : input.message.authorWid ? { actorWid: input.message.authorWid } : {}),
       fromMe: input.message.fromMe,
@@ -133,7 +133,7 @@ export class MemoryAssistantThreadStore implements AssistantThreadStore {
       }
       const parent = this.recordsById.get(current.parentId);
       if (!parent) {
-        missingQuotedMessageId = current.quotedMsgId ?? current.parentId;
+        missingQuotedMessageId = current.replyToMessageId ?? current.parentId;
         break;
       }
       current = parent;
@@ -375,7 +375,7 @@ export class PrismaAssistantThreadStore implements AssistantThreadStore {
       scopeId,
       role: input.role,
       providerMessageId: input.message.id,
-      quotedProviderMessageId: input.message.quotedMsgId ?? null,
+      quotedProviderMessageId: input.message.replyTo?.messageId ?? null,
       chatId: input.message.chatId,
       actorWid: input.actor?.wid ?? input.message.authorWid ?? null,
       fromMe: input.message.fromMe,
@@ -395,7 +395,7 @@ export class PrismaAssistantThreadStore implements AssistantThreadStore {
       scopeId: row.scopeId,
       chatId: row.chatId,
       waMsgId: row.providerMessageId,
-      ...(row.quotedProviderMessageId ? { quotedMsgId: row.quotedProviderMessageId } : {}),
+      ...(row.quotedProviderMessageId ? { replyToMessageId: row.quotedProviderMessageId } : {}),
       role: row.role === 'assistant' ? 'assistant' : 'user',
       ...(row.actorWid ? { actorWid: row.actorWid } : {}),
       fromMe: row.fromMe,
@@ -423,11 +423,11 @@ export class PrismaAssistantThreadStore implements AssistantThreadStore {
 export async function resolveAssistantQuoteThread(
   input: ResolveAssistantQuoteThreadInput
 ): Promise<AssistantConversationContext | undefined> {
-  if (!input.message.quotedMsgId) {
+  if (!input.message.replyTo) {
     return undefined;
   }
 
-  const quoted = await input.store.get(input.message.chatId, input.message.quotedMsgId);
+  const quoted = await input.store.get(input.message.chatId, input.message.replyTo.messageId);
   if (!quoted || quoted.role !== 'assistant' || quoted.scopeId !== input.scopeId) {
     return undefined;
   }
@@ -453,10 +453,10 @@ export async function rememberOutboundAssistantThreadMessage(input: {
   message: NormalizedMessage;
   source: string;
 }): Promise<void> {
-  if (!input.message.fromMe || !input.message.quotedMsgId) {
+  if (!input.message.fromMe || !input.message.replyTo) {
     return;
   }
-  const quoted = await input.store.get(input.message.chatId, input.message.quotedMsgId);
+  const quoted = await input.store.get(input.message.chatId, input.message.replyTo.messageId);
   if (!quoted || quoted.role !== 'user') {
     return;
   }
@@ -473,10 +473,10 @@ async function parentRecordForRemember(
   store: Pick<AssistantThreadStore, 'get'>,
   input: RememberAssistantThreadMessageInput
 ): Promise<AssistantThreadRecord | undefined> {
-  if (!input.message.quotedMsgId) {
+  if (!input.message.replyTo) {
     return undefined;
   }
-  const quoted = await store.get(input.message.chatId, input.message.quotedMsgId);
+  const quoted = await store.get(input.message.chatId, input.message.replyTo.messageId);
   if (input.role === 'assistant') {
     return quoted?.role === 'user' ? quoted : undefined;
   }
@@ -487,7 +487,7 @@ function conversationMessageFromRecord(record: AssistantThreadRecord): Assistant
   return {
     role: record.role,
     waMsgId: record.waMsgId,
-    ...(record.quotedMsgId ? { quotedMsgId: record.quotedMsgId } : {}),
+    ...(record.replyToMessageId ? { replyToMessageId: record.replyToMessageId } : {}),
     chatId: record.chatId,
     ...(record.actorWid ? { authorWid: record.actorWid } : {}),
     fromMe: record.fromMe,
@@ -506,7 +506,7 @@ function currentConversationMessage(
   return {
     role: 'user',
     waMsgId: message.id,
-    ...(message.quotedMsgId ? { quotedMsgId: message.quotedMsgId } : {}),
+    ...(message.replyTo ? { replyToMessageId: message.replyTo.messageId } : {}),
     chatId: message.chatId,
     authorWid: actor.wid,
     fromMe: message.fromMe,
@@ -538,7 +538,7 @@ function isAssistantChatSurface(value: string | undefined): value is AssistantCh
 }
 
 function messageText(message: NormalizedMessage): string {
-  return (message.displayText ?? message.body ?? '').trim();
+  return message.body.trim();
 }
 
 function truncateThreadText(text: string): string {

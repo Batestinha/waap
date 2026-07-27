@@ -65,7 +65,7 @@ describe('official.community-events command flow startup', () => {
       authorWid: 'creator@c.us',
       context: 'private'
     });
-    const command = parseCommand('/event', message.mentionedWids);
+    const command = parseCommand('/event', message.mentions.map((mention) => mention.wid));
     if (!command) {
       throw new Error('Expected /event to parse as a command.');
     }
@@ -135,7 +135,7 @@ describe('official.community-events command flow startup', () => {
       authorWid: '118000720031768@lid',
       context: 'group'
     });
-    const command = parseCommand('/event', message.mentionedWids);
+    const command = parseCommand('/event', message.mentions.map((mention) => mention.wid));
     if (!command) {
       throw new Error('Expected /event to parse as a command.');
     }
@@ -274,7 +274,7 @@ describe('official.community-events command flow startup', () => {
       authorWid: 'creator@c.us',
       context: 'group'
     });
-    const command = parseCommand('/event', message.mentionedWids);
+    const command = parseCommand('/event', message.mentions.map((mention) => mention.wid));
     if (!command) {
       throw new Error('Expected /event to parse as a command.');
     }
@@ -393,7 +393,7 @@ describe('official.community-events command flow startup', () => {
           senderDisplayName: 'Alice',
           context: 'group'
         });
-        const command = parseCommand(body, message.mentionedWids);
+        const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
         if (!command) {
           throw new Error('Expected /event to parse as a command.');
         }
@@ -1014,7 +1014,7 @@ async function createCreationHarness(rootDir: string, config: ReturnType<typeof 
         senderDisplayName: 'Alice',
         context: 'group'
       });
-      const command = parseCommand(body, message.mentionedWids);
+      const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
       if (!command) {
         throw new Error('Expected /event to parse as a command.');
       }
@@ -1126,7 +1126,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
     activeTransport,
     async run(body: string, messageOverrides: Parameters<typeof normalizedMessage>[0] = {}) {
       const message = normalizedMessage({ body, ...messageOverrides });
-      const command = parseCommand(body, message.mentionedWids);
+      const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
       if (!command) {
         throw new Error(`Expected ${body} to parse as a command.`);
       }

@@ -2,7 +2,7 @@ import type { RegisteredCommand } from '../../adminBot/router/commandRouter';
 import type { CommandAssistantMetadata, CommandHelpMetadata } from '../../adminBot/router/commandMetadata';
 import type { PluginAssistantMetadata, PluginManifest } from '../pluginRuntime/manifest';
 import type { ControlDescriptor } from '../operatorConsole/controlCatalog/types';
-import type { NormalizedMessage } from '../transport/transportTypes';
+import { mentionWids, type NormalizedMessage } from '../transport/transportTypes';
 import type { ResolvedLocale } from '../i18n/types';
 import type {
   PluginGroupCapabilities,
@@ -64,7 +64,7 @@ export interface AssistantAmbientConversationContext {
 export interface AssistantConversationMessage {
   role: 'user' | 'assistant' | 'other';
   waMsgId: string;
-  quotedMsgId?: string | undefined;
+  replyToMessageId?: string | undefined;
   chatId: string;
   authorWid?: string | undefined;
   fromMe: boolean;
@@ -326,7 +326,7 @@ function summarizeMessage(
     type: message.type,
     hasMedia: message.hasMedia,
     ...(message.mediaMimeType ? { mediaMimeType: message.mediaMimeType } : {}),
-    mentionedBot: knownBotWids.length > 0 && message.mentionedWids.some((wid) => knownBotWids.includes(wid)),
+    mentionedBot: knownBotWids.length > 0 && mentionWids(message).some((wid) => knownBotWids.includes(wid)),
     isQuoteReplyToBot: Boolean(isQuoteReplyToBot),
     linkHostnames: message.links.map((link) => link.hostname).filter((hostname): hostname is string => Boolean(hostname))
   };

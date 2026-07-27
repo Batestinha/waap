@@ -8,6 +8,7 @@ import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, ty
 import { OutboxService } from '../../platform/outbox/outboxService';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import {
+  mentionsFromWids,
   type NormalizedMessage,
   type NormalizedParticipantChangeEvent,
   type OutboundSendResult,
@@ -415,7 +416,7 @@ async function main(): Promise<void> {
       type: 'chat',
       hasMedia: false,
       links: [],
-      mentionedWids: command.mentions
+      mentions: mentionsFromWids(command.mentions, input.body)
     };
     const result = await executeParsedCommand({
       message,
@@ -1161,11 +1162,10 @@ async function main(): Promise<void> {
           timestamp: new Date(),
           type: 'chat',
           body: result.text,
-          displayText: result.text,
           hasMedia: false,
           links: [],
-          quotedMsgId: input.message.id,
-          mentionedWids: [],
+          replyTo: { messageId: input.message.id },
+          mentions: [],
           context: input.message.context
         }
       });
@@ -1193,10 +1193,10 @@ async function main(): Promise<void> {
     message: NormalizedMessage,
     actor: MessageActor
   ): Promise<Extract<PrivateAssistantTargetResolution, { kind: 'target' | false }> | undefined> => {
-    if (!message.quotedMsgId) {
+    if (!message.replyTo) {
       return undefined;
     }
-    const quoted = await assistantThreadStore.get(message.chatId, message.quotedMsgId);
+    const quoted = await assistantThreadStore.get(message.chatId, message.replyTo.messageId);
     if (!quoted || quoted.role !== 'assistant') {
       return undefined;
     }
@@ -1373,9 +1373,9 @@ async function main(): Promise<void> {
   };
 
   const observeFlowPromptReply = async (message: NormalizedMessage): Promise<boolean> => {
-    const prompt = message.quotedMsgId
+    const prompt = message.replyTo
       ? await flowEngine.observeQuotedReply({
-          quotedMessageId: message.quotedMsgId,
+          quotedMessageId: message.replyTo.messageId,
           voterWid: message.senderWid,
           body: message.body,
           fromMe: message.fromMe,
@@ -1937,9 +1937,9 @@ async function main(): Promise<void> {
             displayName: actorMessage.senderDisplayName,
             chatId: actorMessage.chatId
           });
-          const isQuoteReplyToBot = actorMessage.quotedMsgId
+          const isQuoteReplyToBot = actorMessage.replyTo
             ? await messageLedger.isKnownBotMessage({
-                waMsgId: actorMessage.quotedMsgId,
+                waMsgId: actorMessage.replyTo.messageId,
                 chatId: actorMessage.chatId
               })
             : false;

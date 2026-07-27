@@ -310,7 +310,7 @@ function privateMessage(body = ''): NormalizedMessage {
     body,
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'private'
   };
 }

@@ -33,7 +33,7 @@ function normalizedMessage(overrides: Partial<NormalizedMessage> = {}): Normaliz
     body: '',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'group',
     ...overrides
   };

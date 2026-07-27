@@ -417,7 +417,7 @@ function actionInputFor(
   if (actionName === 'delete') {
     const text = args.join(' ').trim();
     return {
-      ...(ctx.message.quotedMsgId ? { messageId: ctx.message.quotedMsgId } : {}),
+      ...(ctx.message.replyTo ? { messageId: ctx.message.replyTo.messageId } : {}),
       ...(text ? { text } : {})
     };
   }
@@ -426,7 +426,7 @@ function actionInputFor(
     const durationSeconds = parsedDuration.durationSeconds ?? 604800;
     const reason = args.slice(parsedDuration.consumedArgs).join(' ').trim();
     return {
-      ...(ctx.message.quotedMsgId ? { messageId: ctx.message.quotedMsgId } : {}),
+      ...(ctx.message.replyTo ? { messageId: ctx.message.replyTo.messageId } : {}),
       durationSeconds,
       ...(reason ? { text: reason } : {})
     };
@@ -434,7 +434,7 @@ function actionInputFor(
   if (actionName === 'unpin') {
     const text = args.join(' ').trim();
     return {
-      ...(ctx.message.quotedMsgId ? { messageId: ctx.message.quotedMsgId } : {}),
+      ...(ctx.message.replyTo ? { messageId: ctx.message.replyTo.messageId } : {}),
       ...(text ? { text } : {})
     };
   }

@@ -22,7 +22,7 @@ describe('normalizeWhatsappWebMessage', () => {
       body: 'hello',
       context: 'group',
       hasMedia: false,
-      mentionedWids: ['other@c.us'],
+      mentions: [{ wid: 'other@c.us', token: '@other' }],
       links: []
     });
   });
@@ -45,7 +45,7 @@ describe('normalizeWhatsappWebMessage', () => {
     });
 
     expect(message.id).toBe('false_120363425587996803@g.us_ACD8DD3DC36FEBC7D5D989D260083F40_118000720031768@lid');
-    expect(message.quotedMsgId).toBe('false_120363425587996803@g.us_3EB0CA2AFE00A035A3411F_219606660714619@lid');
+    expect(message.replyTo?.messageId).toBe('false_120363425587996803@g.us_3EB0CA2AFE00A035A3411F_219606660714619@lid');
   });
 
   it('normalizes object-shaped from and to WIDs from fetched Web models', () => {
@@ -87,7 +87,7 @@ describe('normalizeWhatsappWebMessage', () => {
       ]
     });
 
-    expect(message.mentionedWids).toEqual(['alice@c.us', 'bob@lid', 'carol@c.us']);
+    expect(message.mentions.map((mention) => mention.wid)).toEqual(['alice@c.us', 'bob@lid', 'carol@c.us']);
   });
 
   it('extracts links and lowercases hostnames', () => {
@@ -127,7 +127,7 @@ describe('normalizeWhatsappWebMessage', () => {
     expect(message.mediaMimeType).toBe('image/png');
   });
 
-  it('builds display text and safe payloads for structured non-text messages', () => {
+  it('keeps structured non-text data in the payload without flattening it into text', () => {
     const location = normalizeWhatsappWebMessage({
       from: 'group@g.us',
       author: 'user@c.us',
@@ -139,7 +139,7 @@ describe('normalizeWhatsappWebMessage', () => {
       }
     });
 
-    expect(location.displayText).toBe('[location] Cafe Central 38.7223,-9.1393');
+    expect(location.body).toBe('');
     expect(location.payload).toMatchObject({
       kind: 'location',
       location: {

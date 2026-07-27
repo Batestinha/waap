@@ -29,7 +29,6 @@ export class MessageLedger {
         messageType: message.type,
         bodyHash: message.body ? hashBody(message.body) : null,
         hasMedia: message.hasMedia,
-        quotedMsgId: message.quotedMsgId ?? null,
         processedAt: new Date()
       },
       update: {
@@ -40,7 +39,6 @@ export class MessageLedger {
         messageType: message.type,
         bodyHash: message.body ? hashBody(message.body) : null,
         hasMedia: message.hasMedia,
-        quotedMsgId: message.quotedMsgId ?? null,
         processedAt: new Date()
       }
     });

@@ -67,15 +67,13 @@ describe('ChatArchiveService', () => {
     await expect(service.archiveMessageIfEligible(message({
       id: 'e2e-msg',
       type: 'e2e_notification',
-      body: '',
-      displayText: '[e2e notification]'
+      body: ''
     }), policy)).resolves.toMatchObject({ archived: true });
     await expect(service.archiveMessageIfEligible(message({
       id: 'protocol-msg',
       type: 'protocol',
       fromMe: true,
-      body: '',
-      displayText: '[protocol]'
+      body: ''
     }), policy)).resolves.toMatchObject({ archived: true });
 
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(2);
@@ -259,7 +257,11 @@ describe('ChatArchiveService', () => {
     const result = await service.archiveMessageIfEligible(
       message({
         body: '  hello   archive  ',
-        mentionedWids: ['alice@c.us', 'alice@c.us', 'bob@c.us']
+        mentions: [
+          { wid: 'alice@c.us', token: '@alice' },
+          { wid: 'alice@c.us', token: '@alice' },
+          { wid: 'bob@c.us', token: '@bob' }
+        ]
       }),
       { scopeIds: ['scope-1'], retentionDays: 7 }
     );
@@ -292,19 +294,132 @@ describe('ChatArchiveService', () => {
       create: expect.objectContaining({
         waMessageId: 'wa-message-row-1',
         runtimeBindingId: 'test-bot',
-        bodyText: 'hello archive',
-        bodyLength: 13,
+        bodyText: '  hello   archive  ',
+        bodyLength: 19,
         expiresAt: new Date('2026-06-19T10:00:00.000Z')
       })
     }));
     expect(tx.waMessageMention.createMany).toHaveBeenCalledWith({
       data: [
-        { searchDocumentId: 'search-doc-1', mentionedWid: 'alice@c.us' },
-        { searchDocumentId: 'search-doc-1', mentionedWid: 'bob@c.us' }
+        {
+          searchDocumentId: 'search-doc-1',
+          mentionedWid: 'alice@c.us',
+          token: '@alice',
+          startOffset: null,
+          length: null,
+          ordinal: 0
+        },
+        {
+          searchDocumentId: 'search-doc-1',
+          mentionedWid: 'bob@c.us',
+          token: '@bob',
+          startOffset: null,
+          length: null,
+          ordinal: 1
+        }
       ],
-      skipDuplicates: true
+      skipDuplicates: false
     });
     expect(tx.waMessageMedia.findMany).not.toHaveBeenCalled();
+    expect(tx.waMessageMedia.deleteMany).not.toHaveBeenCalled();
+    expect(tx.waMessageMedia.create).not.toHaveBeenCalled();
+  });
+
+  it('stores replies and reactions as transcript semantics instead of pseudo-message text', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessageIfEligible(message({
+      id: 'reply-1',
+      body: 'Praia da Califórnia em Sesimbra',
+      replyTo: {
+        messageId: 'question-1',
+        snapshot: {
+          authorWid: 'diogo@c.us',
+          type: 'chat',
+          body: 'Isso é em que praia mesmo?',
+          hasMedia: false
+        }
+      }
+    }), { scopeIds: ['scope-1'] });
+
+    expect(tx.waMessageReply.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        targetWaMsgId: 'question-1',
+        targetAuthorWid: 'diogo@c.us',
+        targetBodyText: 'Isso é em que praia mesmo?'
+      })
+    }));
+
+    const reaction = await service.archiveMessageIfEligible(message({
+      id: 'reaction-1',
+      type: 'reaction',
+      body: '',
+      reaction: {
+        targetMessageId: 'reply-1',
+        emoji: '👍',
+        removed: false
+      }
+    }), { scopeIds: ['scope-1'] });
+
+    expect(reaction).toMatchObject({ archived: true, waMessageId: 'wa-message-row-1' });
+    expect(reaction).not.toHaveProperty('searchDocumentId');
+    expect(tx.waMessageReaction.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        targetWaMsgId: 'reply-1',
+        reactorWid: 'alice@c.us',
+        emoji: '👍'
+      })
+    }));
+    expect(tx.waMessageSearchDocument.deleteMany).toHaveBeenCalledWith({
+      where: { waMessageId: 'wa-message-row-1' }
+    });
+  });
+
+  it('does not downgrade retained media when replay can recover only metadata', async () => {
+    const tx = transactionHarness();
+    tx.waMessageMedia.findMany.mockResolvedValueOnce([{ storageKey: 'test-bot/existing.bin' }] as never);
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      mediaStore: {
+        write: vi.fn(),
+        read: vi.fn(),
+        delete: vi.fn()
+      }
+    });
+
+    await service.archiveMessageIfEligible(message({
+      id: 'image-1',
+      type: 'image',
+      body: 'porque a rocha tem este aspeto',
+      hasMedia: true,
+      media: { mimeType: 'image/jpeg' }
+    }), { scopeIds: ['scope-1'] }, {
+      downloadMedia: vi.fn(async () => null)
+    });
+
     expect(tx.waMessageMedia.deleteMany).not.toHaveBeenCalled();
     expect(tx.waMessageMedia.create).not.toHaveBeenCalled();
   });
@@ -477,8 +592,8 @@ describe('ChatArchiveService', () => {
       message({ id: 'old-msg', body: 'old', timestamp: new Date('2026-06-11T09:00:00.000Z') }),
       message({ id: 'recent-msg', body: 'recent archive', timestamp: new Date('2026-06-12T09:30:00.000Z') }),
       message({ id: 'command-msg', body: '/skip', timestamp: new Date('2026-06-12T09:45:00.000Z') }),
-      message({ id: 'e2e-msg', type: 'e2e_notification', body: '', displayText: '[e2e notification]', timestamp: new Date('2026-06-12T09:45:30.000Z') }),
-      message({ id: 'placeholder-msg', body: '[text]', displayText: '[text]', timestamp: new Date('2026-06-12T09:46:00.000Z') }),
+      message({ id: 'e2e-msg', type: 'e2e_notification', body: '', timestamp: new Date('2026-06-12T09:45:30.000Z') }),
+      message({ id: 'placeholder-msg', body: '[text]', timestamp: new Date('2026-06-12T09:46:00.000Z') }),
       message({ id: 'other-chat-msg', chatId: 'other@g.us', body: 'other', timestamp: new Date('2026-06-12T09:50:00.000Z') })
     ]);
     const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: 'group@g.us' }));
@@ -813,17 +928,26 @@ describe('ChatArchiveService', () => {
         },
         message: {
           waMsgId: 'msg-1',
-          quotedMsgId: null,
-          hasMedia: false
+          reply: null,
+          hasMedia: false,
+          payloadJson: null,
+          media: []
         },
-        mentions: [{ mentionedWid: 'bob@c.us' }]
+        mentions: [{
+          mentionedWid: 'bob@c.us',
+          token: '@bob',
+          startOffset: null,
+          length: null,
+          ordinal: 0
+        }]
       }
     ]);
     const service = new ChatArchiveService({
       scopeGroup: {
         findMany: vi.fn(async () => [{ group: { chatId: 'group@g.us' } }])
       },
-      waMessageSearchDocument: { findMany }
+      waMessageSearchDocument: { findMany },
+      waMessageReaction: { findMany: vi.fn(async () => []) }
     } as never);
 
     await expect(service.search({
@@ -853,8 +977,18 @@ describe('ChatArchiveService', () => {
         timestamp: new Date('2026-06-12T10:00:00.000Z'),
         messageType: 'chat',
         bodyText: 'needle in haystack',
-        mentionedWids: ['bob@c.us'],
-        quotedMsgId: null,
+        mentions: [{
+          wid: 'bob@c.us',
+          token: '@bob',
+          start: null,
+          length: null,
+          identity: {
+            wids: ['bob@c.us'],
+            lids: [],
+            aliases: ['bob@c.us']
+          }
+        }],
+        reactions: [],
         hasMedia: false
       }
     ]);
@@ -889,8 +1023,10 @@ describe('ChatArchiveService', () => {
         },
         message: {
           waMsgId: 'msg-1',
-          quotedMsgId: null,
-          hasMedia: false
+          reply: null,
+          hasMedia: false,
+          payloadJson: null,
+          media: []
         },
         mentions: []
       }
@@ -904,6 +1040,7 @@ describe('ChatArchiveService', () => {
     ]);
     const service = new ChatArchiveService({
       waMessageSearchDocument: { findMany },
+      waMessageReaction: { findMany: vi.fn(async () => []) },
       waIdentity: { findMany: identityFindMany },
       waContactSnapshot: { findMany: vi.fn(async () => []) }
     } as never);
@@ -927,8 +1064,8 @@ describe('ChatArchiveService', () => {
         timestamp: new Date('2026-06-12T10:00:00.000Z'),
         messageType: 'chat',
         bodyText: 'hello from a linked identity',
-        mentionedWids: [],
-        quotedMsgId: null,
+        mentions: [],
+        reactions: [],
         hasMedia: false
       }
     ]);
@@ -1288,6 +1425,12 @@ describe('ChatArchiveService', () => {
       waMessageMention: {
         deleteMany: deleteManyMentions
       },
+      waMessageReply: {
+        deleteMany: vi.fn(async () => ({ count: 0 }))
+      },
+      waMessageReaction: {
+        deleteMany: vi.fn(async () => ({ count: 0 }))
+      },
       waMessageSearchDocument: {
         update: updateDocument,
         findMany: vi.fn(async () => [{ id: 'search-doc-1' }, { id: 'search-doc-2' }]),
@@ -1327,7 +1470,8 @@ function transactionHarness() {
       upsert: vi.fn(async () => ({ id: 'wa-message-row-1' }))
     },
     waMessageSearchDocument: {
-      upsert: vi.fn(async () => ({ id: 'search-doc-1' }))
+      upsert: vi.fn(async () => ({ id: 'search-doc-1' })),
+      deleteMany: vi.fn(async () => ({ count: 0 }))
     },
     waMessageMedia: {
       findMany: vi.fn(async () => []),
@@ -1337,6 +1481,14 @@ function transactionHarness() {
     waMessageMention: {
       deleteMany: vi.fn(async () => ({ count: 0 })),
       createMany: vi.fn(async () => ({ count: 2 }))
+    },
+    waMessageReply: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      upsert: vi.fn(async () => ({ id: 'reply-row-1' }))
+    },
+    waMessageReaction: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      create: vi.fn(async () => ({ id: 'reaction-row-1' }))
     }
   };
 }
@@ -1359,7 +1511,7 @@ function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage 
     body: 'hello',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'group',
     ...overrides
   };

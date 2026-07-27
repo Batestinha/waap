@@ -403,7 +403,7 @@ function message(senderWid: string, chatId = senderWid, context: 'private' | 'gr
     body: '/help',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context
   };
 }

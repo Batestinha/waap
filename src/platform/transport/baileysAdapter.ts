@@ -1067,8 +1067,9 @@ function normalizeBaileysMessage(message: WAMessage, currentBotWid: string | und
   const type = content ? Object.keys(content)[0] ?? 'unknown' : 'unknown';
   const body = messageBody(content);
   const media = mediaMetadata(content);
-  const quotedMsgId = quotedMessageId(content, chatId, currentBotWid);
+  const replyTo = normalizedReply(content, chatId, currentBotWid);
   const mentionedWids = mentionedJids(content).map(platformWid).filter(Boolean);
+  const reaction = normalizedReaction(content);
   return {
     id,
     chatId,
@@ -1078,12 +1079,12 @@ function normalizeBaileysMessage(message: WAMessage, currentBotWid: string | und
     timestamp: new Date(messageTimestampMs(message)),
     type,
     body,
-    displayText: body,
     hasMedia: Boolean(media),
     ...(media ? { media, mediaMimeType: media.mimeType } : {}),
     links: extractMessageLinks(body),
-    ...(quotedMsgId ? { quotedMsgId } : {}),
-    mentionedWids,
+    ...(replyTo ? { replyTo } : {}),
+    mentions: normalizedMentions(body, mentionedWids),
+    ...(reaction ? { reaction } : {}),
     context: inferChatContext(chatId),
     transportProviderId: 'baileys',
     decodeStatus: 'decoded',
@@ -1180,18 +1181,33 @@ function mediaRecord(
 }
 
 function mentionedJids(message: proto.IMessage | undefined): string[] {
-  const context = message?.extendedTextMessage?.contextInfo ??
-    message?.imageMessage?.contextInfo ??
-    message?.videoMessage?.contextInfo ??
-    message?.documentMessage?.contextInfo;
+  const context = messageContextInfo(message);
   return context?.mentionedJid ?? [];
 }
 
+function normalizedMentions(body: string, wids: string[]): NormalizedMessage['mentions'] {
+  return [...new Set(wids)].flatMap((wid) => {
+    const local = wid.split('@', 1)[0]?.split(':', 1)[0]?.trim() ?? '';
+    const token = local ? `@${local}` : '';
+    const mentions: NormalizedMessage['mentions'] = [];
+    let offset = 0;
+    while (token && offset <= body.length) {
+      const start = body.indexOf(token, offset);
+      if (start < 0) break;
+      mentions.push({
+        wid,
+        token,
+        start: Array.from(body.slice(0, start)).length,
+        length: Array.from(token).length
+      });
+      offset = start + token.length;
+    }
+    return mentions.length > 0 ? mentions : [{ wid, token }];
+  }).sort((left, right) => (left.start ?? Number.MAX_SAFE_INTEGER) - (right.start ?? Number.MAX_SAFE_INTEGER));
+}
+
 function quotedMessageId(message: proto.IMessage | undefined, chatId: string, currentBotWid: string | undefined): string | undefined {
-  const context = message?.extendedTextMessage?.contextInfo ??
-    message?.imageMessage?.contextInfo ??
-    message?.videoMessage?.contextInfo ??
-    message?.documentMessage?.contextInfo;
+  const context = messageContextInfo(message);
   const stanzaId = context?.stanzaId;
   if (!stanzaId) {
     return undefined;
@@ -1202,6 +1218,58 @@ function quotedMessageId(message: proto.IMessage | undefined, chatId: string, cu
     stanzaId,
     ...(context?.participant ? { participantWid: platformWid(context.participant) } : {})
   });
+}
+
+function normalizedReply(
+  message: proto.IMessage | undefined,
+  chatId: string,
+  currentBotWid: string | undefined
+): NormalizedMessage['replyTo'] | undefined {
+  const messageId = quotedMessageId(message, chatId, currentBotWid);
+  if (!messageId) {
+    return undefined;
+  }
+  const context = messageContextInfo(message);
+  const quoted = context?.quotedMessage ?? undefined;
+  if (!quoted) {
+    return { messageId };
+  }
+  const media = mediaMetadata(quoted);
+  return {
+    messageId,
+    snapshot: {
+      ...(context?.participant ? { authorWid: platformWid(context.participant) } : {}),
+      type: Object.keys(quoted)[0] ?? 'unknown',
+      body: messageBody(quoted),
+      hasMedia: Boolean(media),
+      ...(media ? { media } : {})
+    }
+  };
+}
+
+function normalizedReaction(message: proto.IMessage | undefined): NormalizedMessage['reaction'] | undefined {
+  const reaction = message?.reactionMessage;
+  const targetMessageId = serializedIdFromMessageKey(reaction?.key);
+  if (!reaction || !targetMessageId) {
+    return undefined;
+  }
+  const emoji = reaction.text?.trim() ?? '';
+  const senderTimestamp = longToNumber(reaction.senderTimestampMs);
+  return {
+    targetMessageId,
+    emoji,
+    removed: emoji === '',
+    ...(senderTimestamp !== undefined ? { senderTimestamp: new Date(senderTimestamp) } : {})
+  };
+}
+
+function messageContextInfo(message: proto.IMessage | undefined) {
+  return message?.extendedTextMessage?.contextInfo ??
+    message?.imageMessage?.contextInfo ??
+    message?.videoMessage?.contextInfo ??
+    message?.documentMessage?.contextInfo ??
+    message?.audioMessage?.contextInfo ??
+    message?.stickerMessage?.contextInfo;
 }
 
 function outboundResultFromMessage(message: WAMessage): OutboundSendResult {

@@ -130,7 +130,7 @@ describe('official.doas', () => {
         file: { filename: 'notice.pdf', mimeType: 'application/pdf', path: '/tmp/notice.pdf' }
       }]
     });
-    await expect(harness.run('/doas pin 24h important', { quotedMsgId: 'quoted-1' })).resolves.toMatchObject({
+    await expect(harness.run('/doas pin 24h important', { replyTo: { messageId: 'quoted-1' } })).resolves.toMatchObject({
       pluginActions: [{
         type: 'message.pin',
         messageId: 'quoted-1',
@@ -138,7 +138,7 @@ describe('official.doas', () => {
         reason: 'important'
       }]
     });
-    await expect(harness.run('/doas unpin', { quotedMsgId: 'quoted-1' })).resolves.toMatchObject({
+    await expect(harness.run('/doas unpin', { replyTo: { messageId: 'quoted-1' } })).resolves.toMatchObject({
       pluginActions: [{
         type: 'message.unpin',
         messageId: 'quoted-1',

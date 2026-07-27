@@ -1926,8 +1926,7 @@ export class OperatorConsoleOperationsService {
         message: {
           select: {
             waMsgId: true,
-            payloadJson: true,
-            displayText: true
+            payloadJson: true
           }
         }
       },
@@ -1936,7 +1935,7 @@ export class OperatorConsoleOperationsService {
     });
     return rows.map((row) => ({
       value: row.message.waMsgId,
-      label: pollTitleFromArchive(row.message.payloadJson, row.bodyText || row.message.displayText, row.message.waMsgId),
+      label: pollTitleFromArchive(row.message.payloadJson, row.bodyText, row.message.waMsgId),
       chatId: row.chatId,
       timestamp: row.timestamp.toISOString()
     }));

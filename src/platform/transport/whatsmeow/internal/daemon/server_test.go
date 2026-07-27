@@ -433,39 +433,38 @@ func TestNormalizeMessageRecoversBotInvokeTextAndMention(t *testing.T) {
 	if got.Body != "tudo ok?" {
 		t.Fatalf("Body = %q, want tudo ok?", got.Body)
 	}
-	if got.DisplayText != "tudo ok?" {
-		t.Fatalf("DisplayText = %q, want tudo ok?", got.DisplayText)
-	}
 	if got.Type != "chat" {
 		t.Fatalf("Type = %q, want chat", got.Type)
 	}
-	if strings.Join(got.MentionedWIDs, ",") != "219606660714619@lid,351920121402@s.whatsapp.net" {
-		t.Fatalf("MentionedWIDs = %#v", got.MentionedWIDs)
+	mentionWIDs := make([]string, 0, len(got.Mentions))
+	for _, mention := range got.Mentions {
+		mentionWIDs = append(mentionWIDs, mention.WID)
+	}
+	if strings.Join(mentionWIDs, ",") != "219606660714619@lid,351920121402@s.whatsapp.net" {
+		t.Fatalf("Mentions = %#v", got.Mentions)
 	}
 }
 
 func TestPlaceholderRerequestCandidateSuppressesIncomingTextShells(t *testing.T) {
 	event := &events.Message{}
 	message := rpc.NormalizedMessage{
-		ID:            "message-1",
-		ChatID:        "120363425587996803@g.us",
-		Type:          "chat",
-		Body:          "[text]",
-		DisplayText:   "[text]",
-		MentionedWIDs: []string{},
-		Context:       "group",
+		ID:      "message-1",
+		ChatID:  "120363425587996803@g.us",
+		Type:    "chat",
+		Body:    "[text]",
+		Context: "group",
 	}
 
 	if !isPlaceholderRerequestCandidate(event, message, false) {
 		t.Fatalf("isPlaceholderRerequestCandidate() = false, want true")
 	}
 
-	message.MentionedWIDs = []string{"219606660714619@lid"}
+	message.Mentions = []rpc.NormalizedMessageMention{{WID: "219606660714619@lid", Token: "@219606660714619"}}
 	if !isPlaceholderRerequestCandidate(event, message, false) {
 		t.Fatalf("isPlaceholderRerequestCandidate() with mention = false, want true")
 	}
 
-	message.MentionedWIDs = nil
+	message.Mentions = nil
 	message.Body = "tudo ok?"
 	if isPlaceholderRerequestCandidate(event, message, false) {
 		t.Fatalf("isPlaceholderRerequestCandidate() with real text = true, want false")

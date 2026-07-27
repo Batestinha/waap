@@ -63,7 +63,7 @@ function message(): NormalizedMessage {
     body: '/help',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'group'
   };
 }

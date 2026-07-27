@@ -261,7 +261,7 @@ function commandHarness(services: { call: <Output = unknown>(input: PluginServic
         authorWid: 'user@c.us',
         context: 'group'
       });
-      const command = parseCommand(body, message.mentionedWids);
+      const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
       if (!command) {
         throw new Error(`Not a command: ${body}`);
       }

@@ -245,6 +245,33 @@ type NormalizedMessageMediaMetadata struct {
 	DurationSeconds uint32 `json:"durationSeconds,omitempty"`
 }
 
+type NormalizedMessageSnapshot struct {
+	AuthorWID string                          `json:"authorWid,omitempty"`
+	Type      string                          `json:"type"`
+	Body      string                          `json:"body"`
+	HasMedia  bool                            `json:"hasMedia"`
+	Media     *NormalizedMessageMediaMetadata `json:"media,omitempty"`
+}
+
+type NormalizedMessageReply struct {
+	MessageID string                     `json:"messageId"`
+	Snapshot  *NormalizedMessageSnapshot `json:"snapshot,omitempty"`
+}
+
+type NormalizedMessageMention struct {
+	WID    string `json:"wid"`
+	Token  string `json:"token"`
+	Start  *int   `json:"start,omitempty"`
+	Length *int   `json:"length,omitempty"`
+}
+
+type NormalizedMessageReaction struct {
+	TargetMessageID string `json:"targetMessageId"`
+	Emoji           string `json:"emoji"`
+	Removed         bool   `json:"removed"`
+	SenderTimestamp string `json:"senderTimestamp,omitempty"`
+}
+
 type NormalizedMessage struct {
 	ID                string                          `json:"id"`
 	ChatID            string                          `json:"chatId"`
@@ -255,14 +282,14 @@ type NormalizedMessage struct {
 	Timestamp         string                          `json:"timestamp"`
 	Type              string                          `json:"type"`
 	Body              string                          `json:"body"`
-	DisplayText       string                          `json:"displayText,omitempty"`
 	HasMedia          bool                            `json:"hasMedia"`
 	Media             *NormalizedMessageMediaMetadata `json:"media,omitempty"`
 	Links             []NormalizedMessageLink         `json:"links"`
 	IsHistoryMessage  bool                            `json:"isHistoryMessage,omitempty"`
 	MediaMimeType     string                          `json:"mediaMimeType,omitempty"`
-	QuotedMsgID       string                          `json:"quotedMsgId,omitempty"`
-	MentionedWIDs     []string                        `json:"mentionedWids"`
+	ReplyTo           *NormalizedMessageReply         `json:"replyTo,omitempty"`
+	Mentions          []NormalizedMessageMention      `json:"mentions"`
+	Reaction          *NormalizedMessageReaction      `json:"reaction,omitempty"`
 	Context           string                          `json:"context"`
 }
 

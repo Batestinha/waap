@@ -359,7 +359,7 @@ describe('WhatsmeowRpcAdapter', () => {
           body: 'newer',
           hasMedia: false,
           links: [],
-          mentionedWids: [],
+          mentions: [],
           context: 'group'
         },
         {
@@ -373,7 +373,7 @@ describe('WhatsmeowRpcAdapter', () => {
           body: 'older',
           hasMedia: false,
           links: [],
-          mentionedWids: [],
+          mentions: [],
           context: 'group'
         }
       ]
@@ -401,7 +401,7 @@ describe('WhatsmeowRpcAdapter', () => {
         rpcMessage({
           id: 'false_group@g.us_quoted_member@lid',
           body: 'quoted',
-          quotedMsgId: 'false_group@g.us_parent_member@lid',
+          replyTo: { messageId: 'false_group@g.us_parent_member@lid' },
           timestamp: '2026-07-15T10:00:00.000Z'
         })
       ]
@@ -410,7 +410,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const message = normalizedMessage({
       id: 'false_group@g.us_reply_member@lid',
       body: 'reply',
-      quotedMsgId: 'false_group@g.us_quoted_member@lid',
+      replyTo: { messageId: 'false_group@g.us_quoted_member@lid' },
       timestamp: new Date('2026-07-15T11:00:00.000Z')
     });
 
@@ -535,7 +535,7 @@ describe('WhatsmeowRpcAdapter', () => {
         body: 'hello',
         hasMedia: false,
         links: [],
-        mentionedWids: [],
+        mentions: [],
         context: 'group'
       }
     });
@@ -786,7 +786,7 @@ function normalizedMessage(overrides: Partial<NormalizedMessage>): NormalizedMes
     body: 'message',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'group',
     ...overrides
   };

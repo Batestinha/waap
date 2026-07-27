@@ -112,8 +112,11 @@ interface RpcEvent {
   participantChange?: RpcParticipantChangeEvent | undefined;
 }
 
-interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp'> {
+interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp' | 'reaction'> {
   timestamp: string;
+  reaction?: Omit<NonNullable<NormalizedMessage['reaction']>, 'senderTimestamp'> & {
+    senderTimestamp?: string | undefined;
+  };
 }
 
 interface RpcPollVoteUpdate extends Omit<PollVoteUpdate, 'interactedAt'> {
@@ -413,7 +416,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   async getQuotedMessageChain(message: NormalizedMessage, options: QuotedMessageChainOptions = {}): Promise<NormalizedMessage[]> {
     const maxDepth = Math.max(0, Math.floor(options.maxDepth ?? 6));
-    if (!message.quotedMsgId || maxDepth === 0) {
+    if (!message.replyTo?.messageId || maxDepth === 0) {
       return [];
     }
     let messages = await this.getChatMessages(message.chatId, {
@@ -1185,14 +1188,28 @@ async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
   const chatId = message.chatId || fallbackChatId;
+  const { reaction, ...rpcFields } = message;
+  const messageWithoutReaction = rpcFields as Omit<NormalizedMessage, 'timestamp' | 'reaction'>;
   const normalized: NormalizedMessage = {
-    ...message,
+    ...messageWithoutReaction,
     chatId,
     timestamp: new Date(message.timestamp),
     context: message.context === 'group' || chatId.endsWith('@g.us') ? 'group' : 'private',
     links: Array.isArray(message.links) ? message.links : [],
-    mentionedWids: Array.isArray(message.mentionedWids) ? message.mentionedWids : [],
+    mentions: Array.isArray(message.mentions) ? message.mentions : [],
     hasMedia: Boolean(message.hasMedia),
+    ...(reaction
+      ? {
+          reaction: {
+            targetMessageId: reaction.targetMessageId,
+            emoji: reaction.emoji,
+            removed: reaction.removed,
+            ...(reaction.senderTimestamp
+              ? { senderTimestamp: new Date(reaction.senderTimestamp) }
+              : {})
+          }
+        }
+      : {}),
     transportProviderId: 'whatsmeow'
   };
   return {
@@ -1232,7 +1249,7 @@ function quotedMessageChainFromMessages(
   }
   const chain: NormalizedMessage[] = [];
   const seen = new Set<string>([message.id]);
-  let nextId: string | undefined = message.quotedMsgId;
+  let nextId: string | undefined = message.replyTo?.messageId;
   for (let depth = 0; nextId && depth < maxDepth; depth += 1) {
     if (seen.has(nextId)) {
       break;
@@ -1243,7 +1260,7 @@ function quotedMessageChainFromMessages(
       break;
     }
     chain.push(quoted);
-    nextId = quoted.quotedMsgId;
+    nextId = quoted.replyTo?.messageId;
   }
   return chain.reverse();
 }

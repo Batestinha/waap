@@ -154,7 +154,7 @@ function compareAmbientRecords(left: AssistantAmbientMessageRecord, right: Assis
 }
 
 function messageText(message: NormalizedMessage): string {
-  return (message.displayText ?? message.body ?? '').replace(/\s+/g, ' ').trim();
+  return message.body.replace(/\s+/g, ' ').trim();
 }
 
 function truncateAmbientText(text: string, maxCharacters: number): string {

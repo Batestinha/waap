@@ -233,7 +233,7 @@ function normalizedMessage(overrides: Partial<NormalizedMessage> = {}): Normaliz
     body: '/help',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'private',
     ...overrides
   };

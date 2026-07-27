@@ -33,7 +33,8 @@ describe('ChatArchiveExportService', () => {
     });
     expect(document.buffer.toString('utf8')).toContain('%PDF-FAKE');
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('<h1>Launch Group</h1>'));
-    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('Alice Display (wid: alice@c.us, lid: alice-device@lid)'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('Alice Display'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('background: #0b141a'));
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('one'));
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('two'));
     expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
@@ -97,7 +98,9 @@ describe('ChatArchiveExportService', () => {
       format: 'html'
     });
     expect(document.buffer.toString('utf8')).toContain('<h1>Launch Group</h1>');
-    expect(document.buffer.toString('utf8')).toContain('Alice Display (wid: alice@c.us, lid: alice-device@lid)');
+    expect(document.buffer.toString('utf8')).toContain('Alice Display');
+    expect(document.buffer.toString('utf8')).toContain('--incoming: #202c33');
+    expect(document.buffer.toString('utf8')).not.toContain('alice-device@lid');
     expect(document.buffer.toString('utf8')).toContain('one');
     expect(document.buffer.toString('utf8')).toContain('two');
     expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
@@ -118,8 +121,100 @@ describe('ChatArchiveExportService', () => {
 
     expect(document.filename).toBe('group-g.us-archive.txt');
     expect(document.buffer.toString('utf8')).toContain('Since: 2026-06-01T00:00:00.000Z');
-    expect(document.buffer.toString('utf8')).toContain('Alice Display (wid: alice@c.us, lid: alice-device@lid): excerpt');
+    expect(document.buffer.toString('utf8')).toContain('Alice Display: excerpt');
     expect(archive.listMessages).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'group@g.us', since, until }));
+  });
+
+  it('renders WhatsApp-style replies, readable mentions, reactions, and image captions', async () => {
+    const archived = message('@87217984778477 porque a rocha tem este aspeto', {
+      waMsgId: 'image-message',
+      authorWid: 'sender@c.us',
+      authorIdentity: {
+        displayName: 'Diogo Batista',
+        wids: ['sender@c.us'],
+        lids: ['118000720031768@lid'],
+        aliases: ['sender@c.us', '118000720031768@lid']
+      },
+      mentions: [{
+        wid: 'david@c.us',
+        token: '@87217984778477',
+        start: 0,
+        length: 15,
+        identity: {
+          displayName: 'David Vieira',
+          wids: ['david@c.us'],
+          lids: ['87217984778477@lid'],
+          aliases: ['david@c.us', '87217984778477@lid']
+        }
+      }],
+      replyTo: {
+        messageId: 'question-message',
+        authorWid: 'diogo@c.us',
+        authorIdentity: {
+          displayName: 'Diogo Felicíssimo',
+          wids: ['diogo@c.us'],
+          lids: [],
+          aliases: ['diogo@c.us']
+        },
+        messageType: 'chat',
+        bodyText: 'Como é que é a rocha?',
+        hasMedia: false
+      },
+      reactions: [{
+        sourceMessageId: 'reaction-message',
+        reactorWid: 'david@c.us',
+        reactorIdentity: {
+          displayName: 'David Vieira',
+          wids: ['david@c.us'],
+          lids: ['87217984778477@lid'],
+          aliases: ['david@c.us', '87217984778477@lid']
+        },
+        emoji: '👍',
+        removed: false,
+        timestamp: messageAt(1)
+      }],
+      messageType: 'image',
+      hasMedia: true,
+      media: [{
+        id: 'media-image',
+        filename: 'rocha.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 4,
+        sha256: 'abcd',
+        retentionClass: 'INDEFINITE',
+        storedAt: messageAt(1),
+        hasBinary: true
+      }]
+    });
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Topo & Maré' }]),
+      listMessages: vi.fn(async () => [archived]),
+      getMediaDownload: vi.fn(async () => ({
+        media: archived.media?.[0],
+        chatId: 'group@g.us',
+        buffer: Buffer.from('rock')
+      }))
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('Diogo Felicíssimo');
+    expect(html).toContain('Como é que é a rocha?');
+    expect(html).toContain('title="David Vieira"');
+    expect(html).toContain('data:image/jpeg;base64,');
+    expect(html).toContain('porque a rocha tem este aspeto');
+    expect(html).not.toContain('[reaction]');
+    expect(html).not.toContain('[image] porque a rocha tem este aspeto image/jpeg');
+    expect(html).not.toContain('87217984778477@lid');
+    expect(html).not.toContain('118000720031768@lid');
   });
 
   it('embeds retained media in self-contained HTML and marks metadata-only media', async () => {
@@ -255,8 +350,8 @@ function message(bodyText: string, overrides: Partial<ChatArchiveSearchResult> =
     timestamp: messageAt(bodyText === 'one' ? 0 : 1),
     messageType: 'chat',
     bodyText,
-    mentionedWids: [],
-    quotedMsgId: null,
+    mentions: [],
+    reactions: [],
     hasMedia: false,
     ...overrides
   };

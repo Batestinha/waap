@@ -338,6 +338,7 @@ model RuntimeBinding {
   groupDiscoverySuppressions GroupDiscoverySuppression[]
   waMessages                 WaMessage[]
   waMessageMedia             WaMessageMedia[]
+  waMessageReactions         WaMessageReaction[]
   waChats                    WaChat[]
   flowSessions               FlowSession[]
   assistantThreads           AssistantThread[]
@@ -1050,16 +1051,16 @@ model WaMessage {
   fromMe           Boolean                  @default(false)
   timestamp        DateTime
   messageType      String
-  displayText      String                   @default("")
   payloadJson      Json?
   bodyHash         String?
   hasMedia         Boolean                  @default(false)
-  quotedMsgId      String?
   pollId           String?
   processedAt      DateTime?
   binding          RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   searchDocument   WaMessageSearchDocument?
   media            WaMessageMedia[]
+  reply             WaMessageReply?
+  reaction          WaMessageReaction?
 
   @@unique([runtimeBindingId, waMsgId])
   @@index([runtimeBindingId, chatId, timestamp])
@@ -1068,6 +1069,36 @@ model WaMessage {
   @@index([chatId, timestamp])
   @@index([authorWid, timestamp])
   @@index([processedAt])
+}
+
+model WaMessageReply {
+  id                String    @id @default(cuid())
+  waMessageId       String    @unique
+  targetWaMsgId     String
+  targetAuthorWid   String?
+  targetMessageType String?
+  targetBodyText    String?
+  targetHasMedia    Boolean?
+  message           WaMessage @relation(fields: [waMessageId], references: [id], onDelete: Cascade)
+
+  @@index([targetWaMsgId])
+}
+
+model WaMessageReaction {
+  id                String         @id @default(cuid())
+  runtimeBindingId  String
+  sourceWaMessageId String         @unique
+  targetWaMsgId     String
+  reactorWid        String
+  emoji             String
+  removed           Boolean        @default(false)
+  reactedAt         DateTime
+  message           WaMessage      @relation(fields: [sourceWaMessageId], references: [id], onDelete: Cascade)
+  binding           RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+
+  @@index([runtimeBindingId, targetWaMsgId, reactedAt])
+  @@index([runtimeBindingId, reactorWid, reactedAt])
+  @@unique([runtimeBindingId, targetWaMsgId, reactorWid])
 }
 
 model WhatsAppAccountArchiveReceipt {
@@ -1198,9 +1229,13 @@ model WaMessageMention {
   id               String                  @id @default(cuid())
   searchDocumentId String
   mentionedWid     String
+  token             String
+  startOffset       Int?
+  length            Int?
+  ordinal           Int
   document         WaMessageSearchDocument @relation(fields: [searchDocumentId], references: [id], onDelete: Cascade)
 
-  @@unique([searchDocumentId, mentionedWid])
+  @@unique([searchDocumentId, ordinal])
   @@index([mentionedWid])
 }
 
@@ -1355,7 +1390,7 @@ model OperatorConsoleNotification {
   updatedAt    DateTime  @updatedAt
 
   @@unique([sourceKind, sourceId])
-  @@index([dismissedAt, resolvedAt, readAt, lastSeenAt])
+  @@index([dismissedAt, resolvedAt, readAt, lastSeenAt], map: "OperatorConsoleNotification_dismissedAt_resolvedAt_readAt_lastS")
   @@index([severity, lastSeenAt])
   @@index([domain, lastSeenAt])
 }

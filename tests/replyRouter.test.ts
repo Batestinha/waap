@@ -44,7 +44,7 @@ describe('routeReplyOrCommand flow prompt replies', () => {
         context: 'private',
         chatId: 'owner@c.us',
         senderWid: 'owner@c.us',
-        quotedMsgId: 'question-message'
+        replyToMessageId: 'question-message'
       }),
       commandRouter: commandRouterStub(),
       flowLookup: flowLookup({ observeQuotedReply, observePlainReply, dispatchPromptLock }),
@@ -90,7 +90,7 @@ describe('routeReplyOrCommand flow prompt replies', () => {
         context: 'group',
         chatId: 'group@g.us',
         senderWid: 'owner@c.us',
-        quotedMsgId: 'entries-message'
+        replyToMessageId: 'entries-message'
       }),
       commandRouter: commandRouterStub(),
       flowLookup: flowLookup({ observeQuotedReply, observePlainReply, dispatchPromptLock }),
@@ -193,7 +193,7 @@ function message(input: {
   context: ChatContext;
   chatId: string;
   senderWid: string;
-  quotedMsgId?: string | undefined;
+  replyToMessageId?: string | undefined;
 }): NormalizedMessage {
   return {
     id: 'message-1',
@@ -206,8 +206,8 @@ function message(input: {
     body: input.body,
     hasMedia: false,
     links: [],
-    quotedMsgId: input.quotedMsgId,
-    mentionedWids: [],
+    ...(input.replyToMessageId ? { replyTo: { messageId: input.replyToMessageId } } : {}),
+    mentions: [],
     context: input.context
   };
 }

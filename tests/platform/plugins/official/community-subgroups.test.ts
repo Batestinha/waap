@@ -81,7 +81,7 @@ describe('official.community-subgroups', () => {
 
     const missingQuote = await harness.run('/unpin');
     expect(missingQuote.pluginActions).toBeUndefined();
-    await expect(harness.run('/unpin', { quotedMsgId: 'quoted-message-1' })).resolves.toMatchObject({
+    await expect(harness.run('/unpin', { replyTo: { messageId: 'quoted-message-1' } })).resolves.toMatchObject({
       pluginActions: [{
         type: 'message.unpin',
         messageId: 'quoted-message-1'
@@ -91,7 +91,7 @@ describe('official.community-subgroups', () => {
 
   it('starts quoted pin as a text-only duration flow and applies the selected duration', async () => {
     const harness = createHarness();
-    const started = await harness.run('/pin', { id: 'pin-command-1', quotedMsgId: 'message-to-pin' });
+    const started = await harness.run('/pin', { id: 'pin-command-1', replyTo: { messageId: 'message-to-pin' } });
     expect(started.pluginActions).toBeUndefined();
     expect(started.response).toBeUndefined();
     expect(harness.flowEngine.startFlow).toHaveBeenCalledTimes(1);
@@ -144,7 +144,7 @@ describe('official.community-subgroups', () => {
 
   it('uses localized pin failure reasons instead of raw transport errors', async () => {
     const harness = createHarness();
-    await harness.run('/pin', { quotedMsgId: 'message-to-pin' });
+    await harness.run('/pin', { replyTo: { messageId: 'message-to-pin' } });
     const definition = startedDefinition(harness.flowEngine);
     harness.flowEngine.getSessionSnapshot.mockResolvedValue({
       id: 'flow-1',
@@ -385,7 +385,7 @@ function createHarness(input: {
         context: 'group',
         ...messageOverrides
       });
-      const command = parseCommand(body, message.mentionedWids);
+      const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
       if (!command) {
         throw new Error(`Not a command: ${body}`);
       }

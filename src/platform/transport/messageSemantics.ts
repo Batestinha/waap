@@ -7,7 +7,6 @@ type PlaceholderMessageInput = Pick<NormalizedMessage,
   'fromMe' |
   'type' |
   'body' |
-  'displayText' |
   'hasMedia' |
   'decodeStatus'
 >;
@@ -28,8 +27,7 @@ export function isTransportUndecodedPlaceholder(message: PlaceholderMessageInput
     return false;
   }
   const body = normalizeTransportText(message.body);
-  const displayText = normalizeTransportText(message.displayText);
-  return PLACEHOLDER_TEXT.has(body) || PLACEHOLDER_TEXT.has(displayText);
+  return PLACEHOLDER_TEXT.has(body);
 }
 
 export function transportDecodeStatus(message: PlaceholderMessageInput): NormalizedMessage['decodeStatus'] {

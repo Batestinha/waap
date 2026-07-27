@@ -1206,11 +1206,11 @@ async function routePiwigoCommand(
     body,
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'group',
     ...messagePatch
   } satisfies NormalizedMessage;
-  const command = parseCommand(body, message.mentionedWids);
+  const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
   if (!command) {
     throw new Error(`Not a command: ${body}`);
   }
@@ -1245,7 +1245,7 @@ function piwigoDocumentEvent(messageId: string): PluginMessageEvent {
       hasMedia: true,
       mediaMimeType: 'image/jpeg',
       links: [],
-      mentionedWids: [],
+      mentions: [],
       context: 'group'
     }
   };
@@ -1283,7 +1283,7 @@ function piwigoMediaEvent(
       hasMedia: true,
       ...(mediaMimeType ? { mediaMimeType } : {}),
       links: [],
-      mentionedWids: [],
+      mentions: [],
       context: 'group',
       ...messagePatch
     }

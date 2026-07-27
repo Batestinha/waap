@@ -139,7 +139,7 @@ function privateMessage(): NormalizedMessage {
     body: '/test',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'private'
   };
 }

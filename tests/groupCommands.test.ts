@@ -266,7 +266,7 @@ function message(input: { body: string; chatId: string; context: 'private' | 'gr
     body: input.body,
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: input.context
   };
 }

@@ -563,7 +563,7 @@ function privateMessage(): NormalizedMessage {
     body: '',
     hasMedia: false,
     links: [],
-    mentionedWids: [],
+    mentions: [],
     context: 'private'
   };
 }
