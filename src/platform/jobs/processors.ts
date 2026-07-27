@@ -34,7 +34,7 @@ import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import { I18nService } from '../i18n';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
-import { ChatArchiveService, LocalChatArchiveMediaStore } from '../chatArchive';
+import { ChatArchiveService, createChatArchiveTransport, LocalChatArchiveMediaStore } from '../chatArchive';
 import { PrismaPluginDataStore } from '../pluginRuntime/manager/pluginDataStore';
 import type { PluginServiceRegistrationContext } from '../pluginRuntime/types';
 
@@ -42,7 +42,18 @@ async function main(): Promise<void> {
   assertContainerRuntime('Standalone worker', 'docker compose --profile worker up worker');
   const config = await loadConfigWithDbOverrides();
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
-  const transport: TransportAdapter = createRuntimeTransport(config, { mockBotWid: 'bot@mock' });
+  const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
+    mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
+    runtimeBindingId: config.RUNTIME_BINDING_ID
+  });
+  const transport: TransportAdapter = createChatArchiveTransport(
+    createRuntimeTransport(config, { mockBotWid: 'bot@mock' }),
+    {
+      archive: chatArchive,
+      policy: () => runtimeConfig.cachedChatArchivePolicy(config)
+    }
+  );
 
   const ownerManager = new OwnerManager(config);
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
@@ -92,11 +103,6 @@ async function main(): Promise<void> {
   );
   const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID);
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
-    mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
-    runtimeBindingId: config.RUNTIME_BINDING_ID
-  });
   const pluginCommunityOperations = createPluginCommunityOperations({
     db: prisma,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,

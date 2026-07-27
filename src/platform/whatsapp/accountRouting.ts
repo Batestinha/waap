@@ -34,29 +34,6 @@ export class WhatsAppAccountRoutingService {
     private readonly options: WhatsAppAccountRoutingOptions = {}
   ) {}
 
-  async shouldArchiveMessage(message: NormalizedMessage): Promise<boolean> {
-    const session = await this.cachedRuntimeSessionContext();
-    if (!session.accountId) {
-      return true;
-    }
-    try {
-      await this.db.whatsAppAccountArchiveReceipt.create({
-        data: {
-          whatsAppAccountId: session.accountId,
-          waMsgId: message.id,
-          chatId: message.chatId,
-          firstRuntimeBindingId: this.runtimeBindingId || null
-        }
-      });
-      return true;
-    } catch (error) {
-      if (isUniqueConstraint(error)) {
-        return false;
-      }
-      throw error;
-    }
-  }
-
   async shouldProcessMessage(message: NormalizedMessage): Promise<AccountRouteDecision> {
     const session = await this.cachedRuntimeSessionContext();
     if (!session.accountId) {

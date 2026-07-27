@@ -213,7 +213,6 @@ model WhatsAppAccount {
   pluginIdentityConfigs     PluginIdentityConfig[]
   languagePackInstallations LanguagePackInstallation[]
   localePreferences         LocalePreference[]
-  archiveReceipts           WhatsAppAccountArchiveReceipt[]
   processingReceipts        WhatsAppAccountProcessingReceipt[]
   runtimeLeases             RuntimeLease[]
 
@@ -343,7 +342,6 @@ model RuntimeBinding {
   flowSessions               FlowSession[]
   assistantThreads           AssistantThread[]
   assistantThreadMessages    AssistantThreadMessage[]
-  archiveReceipts            WhatsAppAccountArchiveReceipt[]
   processingReceipts         WhatsAppAccountProcessingReceipt[]
   runtimeLeases              RuntimeLease[]
 
@@ -1099,21 +1097,6 @@ model WaMessageReaction {
   @@index([runtimeBindingId, targetWaMsgId, reactedAt])
   @@index([runtimeBindingId, reactorWid, reactedAt])
   @@unique([runtimeBindingId, targetWaMsgId, reactorWid])
-}
-
-model WhatsAppAccountArchiveReceipt {
-  id                    String          @id @default(cuid())
-  whatsAppAccountId     String
-  waMsgId               String
-  chatId                String
-  firstRuntimeBindingId String?
-  firstSeenAt           DateTime        @default(now())
-  account               WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  firstRuntimeBinding   RuntimeBinding? @relation(fields: [firstRuntimeBindingId], references: [id], onDelete: SetNull)
-
-  @@unique([whatsAppAccountId, waMsgId])
-  @@index([whatsAppAccountId, chatId, firstSeenAt])
-  @@index([firstRuntimeBindingId])
 }
 
 model WhatsAppAccountProcessingReceipt {

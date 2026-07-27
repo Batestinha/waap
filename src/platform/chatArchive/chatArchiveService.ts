@@ -13,6 +13,7 @@ export type ChatArchiveSkipReason =
   | 'bot-message'
   | 'command-message'
   | 'undecoded-placeholder'
+  | 'empty-content'
   | 'community-root-group'
   | 'unmanaged-group'
   | 'unbound-scope';
@@ -271,6 +272,9 @@ export class ChatArchiveService {
     if (isTransportUndecodedPlaceholder(message)) {
       return skipped(message, 'undecoded-placeholder');
     }
+    if (isProvisionalEmptyTextMessage(message)) {
+      return skipped(message, 'empty-content');
+    }
     const archiveAllManagedGroups = policy.archiveAllManagedGroups !== false;
     const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
     if (message.context === 'group' && boundScopeIds.length === 0 && !archiveAllManagedGroups) {
@@ -470,6 +474,9 @@ export class ChatArchiveService {
     if (isTransportUndecodedPlaceholder(message)) {
       return skipped(message, 'undecoded-placeholder');
     }
+    if (isProvisionalEmptyTextMessage(message)) {
+      return skipped(message, 'empty-content');
+    }
     const bodyText = archiveBodyText(message);
 
     const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);
@@ -489,193 +496,247 @@ export class ChatArchiveService {
           buffer: mediaPlan.buffer
         });
       }
-      const result = await this.db.$transaction(async (tx) => {
-      await rememberChat(tx, {
-        runtimeBindingId: this.runtimeBindingId,
-        chatId: message.chatId,
-        context,
-        timestamp: message.timestamp,
-        groupId,
-        displayName: options.chatDisplayName
-      });
-
-      const waMessage = await tx.waMessage.upsert({
-        where: {
-          runtimeBindingId_waMsgId: {
-            runtimeBindingId: this.runtimeBindingId,
-            waMsgId: message.id
-          }
-        },
-        create: {
-          runtimeBindingId: this.runtimeBindingId,
-          waMsgId: message.id,
-          chatId: message.chatId,
-          authorWid: message.authorWid,
-          fromMe: message.fromMe,
-          timestamp: message.timestamp,
-          messageType: message.type,
-          payloadJson: message.payload === undefined ? Prisma.JsonNull : message.payload as Prisma.InputJsonValue,
-          bodyHash: message.body ? hashBody(message.body) : null,
-          hasMedia: message.hasMedia,
-          processedAt: new Date()
-        },
-        update: {
-          chatId: message.chatId,
-          authorWid: message.authorWid,
-          fromMe: message.fromMe,
-          timestamp: message.timestamp,
-          messageType: message.type,
-          payloadJson: message.payload === undefined ? Prisma.JsonNull : message.payload as Prisma.InputJsonValue,
-          bodyHash: message.body ? hashBody(message.body) : null,
-          hasMedia: message.hasMedia,
-          processedAt: new Date()
-        },
-        select: { id: true }
-      });
-
-      if (message.reaction) {
-        await tx.waMessageSearchDocument.deleteMany({ where: { waMessageId: waMessage.id } });
-        await tx.waMessageReply.deleteMany({ where: { waMessageId: waMessage.id } });
-        await tx.waMessageReaction.deleteMany({
+      const result = await runSerializableArchiveTransaction(this.db, async (tx) => {
+        const existingMessage = await tx.waMessage.findUnique({
           where: {
-            OR: [
-              { sourceWaMessageId: waMessage.id },
-              {
-                runtimeBindingId: this.runtimeBindingId,
-                targetWaMsgId: message.reaction.targetMessageId,
-                reactorWid: message.senderWid
+            runtimeBindingId_waMsgId: {
+              runtimeBindingId: this.runtimeBindingId,
+              waMsgId: message.id
+            }
+          },
+          select: {
+            chatId: true,
+            authorWid: true,
+            fromMe: true,
+            timestamp: true,
+            messageType: true,
+            payloadJson: true,
+            hasMedia: true,
+            searchDocument: {
+              select: {
+                bodyText: true,
+                language: true,
+                expiresAt: true
               }
-            ]
+            },
+            reply: {
+              select: {
+                targetWaMsgId: true,
+                targetAuthorWid: true,
+                targetMessageType: true,
+                targetBodyText: true,
+                targetHasMedia: true
+              }
+            }
           }
         });
-        await tx.waMessageReaction.create({
-          data: {
+        const existingBodyText = existingMessage?.searchDocument?.bodyText ?? '';
+        const acceptsIncomingBody = Boolean(bodyText) || !existingBodyText;
+        const mergedBodyText = bodyText || existingBodyText;
+        const mergedMessageType = selectArchiveMessageType({
+          existingType: existingMessage?.messageType,
+          incomingType: message.type,
+          existingBodyText,
+          incomingBodyText: bodyText,
+          existingHasMedia: existingMessage?.hasMedia ?? false,
+          incomingHasMedia: message.hasMedia,
+          incomingReaction: Boolean(message.reaction)
+        });
+        const mergedTimestamp = earlierDate(existingMessage?.timestamp, message.timestamp);
+        const mergedAuthorWid = existingMessage?.authorWid?.trim() || message.authorWid;
+        const mergedHasMedia = Boolean(existingMessage?.hasMedia || message.hasMedia);
+        const mergedPayloadJson = selectArchivePayloadJson(
+          existingMessage?.payloadJson,
+          message.payload,
+          acceptsIncomingBody
+        );
+
+        await rememberChat(tx, {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId: message.chatId,
+          context,
+          timestamp: mergedTimestamp,
+          groupId,
+          displayName: options.chatDisplayName
+        });
+
+        const waMessage = await tx.waMessage.upsert({
+          where: {
+            runtimeBindingId_waMsgId: {
+              runtimeBindingId: this.runtimeBindingId,
+              waMsgId: message.id
+            }
+          },
+          create: {
             runtimeBindingId: this.runtimeBindingId,
-            sourceWaMessageId: waMessage.id,
-            targetWaMsgId: message.reaction.targetMessageId,
-            reactorWid: message.senderWid,
-            emoji: message.reaction.emoji,
-            removed: message.reaction.removed,
-            reactedAt: message.reaction.senderTimestamp ?? message.timestamp
-          }
+            waMsgId: message.id,
+            chatId: message.chatId,
+            authorWid: mergedAuthorWid,
+            fromMe: message.fromMe,
+            timestamp: mergedTimestamp,
+            messageType: mergedMessageType,
+            payloadJson: mergedPayloadJson,
+            bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
+            hasMedia: mergedHasMedia,
+            processedAt: new Date()
+          },
+          update: {
+            chatId: existingMessage?.chatId || message.chatId,
+            authorWid: mergedAuthorWid,
+            fromMe: existingMessage?.fromMe ?? message.fromMe,
+            timestamp: mergedTimestamp,
+            messageType: mergedMessageType,
+            payloadJson: mergedPayloadJson,
+            bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
+            hasMedia: mergedHasMedia,
+            processedAt: new Date()
+          },
+          select: { id: true }
         });
-        return {
-          archived: true as const,
-          waMessageId: waMessage.id,
-          chatId: message.chatId,
-          ...(expiresAt ? { expiresAt } : {})
-        };
-      }
 
-      await tx.waMessageReaction.deleteMany({ where: { sourceWaMessageId: waMessage.id } });
-      const document = await tx.waMessageSearchDocument.upsert({
-        where: { waMessageId: waMessage.id },
-        create: {
-          waMessageId: waMessage.id,
-          runtimeBindingId: this.runtimeBindingId,
-          chatId: message.chatId,
-          authorWid: message.authorWid,
-          fromMe: message.fromMe,
-          timestamp: message.timestamp,
-          messageType: message.type,
-          bodyText,
-          bodyLength: Array.from(bodyText).length,
-          ...(options.language ? { language: options.language } : {}),
-          ...(expiresAt ? { expiresAt } : {})
-        },
-        update: {
-          runtimeBindingId: this.runtimeBindingId,
-          chatId: message.chatId,
-          authorWid: message.authorWid,
-          fromMe: message.fromMe,
-          timestamp: message.timestamp,
-          messageType: message.type,
-          bodyText,
-          bodyLength: Array.from(bodyText).length,
-          language: options.language ?? null,
-          expiresAt: expiresAt ?? null,
-          redactedAt: null,
-          storedAt: new Date()
-        },
-        select: { id: true }
-      });
+        if (message.reaction) {
+          await tx.waMessageSearchDocument.deleteMany({ where: { waMessageId: waMessage.id } });
+          await tx.waMessageReply.deleteMany({ where: { waMessageId: waMessage.id } });
+          await tx.waMessageReaction.deleteMany({
+            where: {
+              OR: [
+                { sourceWaMessageId: waMessage.id },
+                {
+                  runtimeBindingId: this.runtimeBindingId,
+                  targetWaMsgId: message.reaction.targetMessageId,
+                  reactorWid: message.senderWid
+                }
+              ]
+            }
+          });
+          await tx.waMessageReaction.create({
+            data: {
+              runtimeBindingId: this.runtimeBindingId,
+              sourceWaMessageId: waMessage.id,
+              targetWaMsgId: message.reaction.targetMessageId,
+              reactorWid: message.senderWid,
+              emoji: message.reaction.emoji,
+              removed: message.reaction.removed,
+              reactedAt: message.reaction.senderTimestamp ?? message.timestamp
+            }
+          });
+          return {
+            archived: true as const,
+            waMessageId: waMessage.id,
+            chatId: message.chatId,
+            ...(expiresAt ? { expiresAt } : {})
+          };
+        }
 
-      await tx.waMessageMention.deleteMany({
-        where: { searchDocumentId: document.id }
-      });
-      if (mentions.length > 0) {
-        await tx.waMessageMention.createMany({
-          data: mentions.map((mention, ordinal) => ({
-            searchDocumentId: document.id,
-            mentionedWid: mention.wid,
-            token: mention.token,
-            startOffset: mention.start ?? null,
-            length: mention.length ?? null,
-            ordinal
-          })),
-          skipDuplicates: false
-        });
-      }
-
-      if (message.replyTo) {
-        const snapshot = message.replyTo.snapshot;
-        await tx.waMessageReply.upsert({
+        await tx.waMessageReaction.deleteMany({ where: { sourceWaMessageId: waMessage.id } });
+        const document = await tx.waMessageSearchDocument.upsert({
           where: { waMessageId: waMessage.id },
           create: {
             waMessageId: waMessage.id,
-            targetWaMsgId: message.replyTo.messageId,
-            targetAuthorWid: snapshot?.authorWid ?? null,
-            targetMessageType: snapshot?.type ?? null,
-            targetBodyText: snapshot ? archiveBodyText(snapshot) : null,
-            targetHasMedia: snapshot?.hasMedia ?? null
+            runtimeBindingId: this.runtimeBindingId,
+            chatId: message.chatId,
+            authorWid: mergedAuthorWid,
+            fromMe: message.fromMe,
+            timestamp: mergedTimestamp,
+            messageType: mergedMessageType,
+            bodyText: mergedBodyText,
+            bodyLength: Array.from(mergedBodyText).length,
+            ...(options.language ? { language: options.language } : {}),
+            ...(expiresAt ? { expiresAt } : {})
           },
           update: {
-            targetWaMsgId: message.replyTo.messageId,
-            targetAuthorWid: snapshot?.authorWid ?? null,
-            targetMessageType: snapshot?.type ?? null,
-            targetBodyText: snapshot ? archiveBodyText(snapshot) : null,
-            targetHasMedia: snapshot?.hasMedia ?? null
-          }
+            runtimeBindingId: this.runtimeBindingId,
+            chatId: existingMessage?.chatId || message.chatId,
+            authorWid: mergedAuthorWid,
+            fromMe: existingMessage?.fromMe ?? message.fromMe,
+            timestamp: mergedTimestamp,
+            messageType: mergedMessageType,
+            bodyText: mergedBodyText,
+            bodyLength: Array.from(mergedBodyText).length,
+            language: options.language ?? existingMessage?.searchDocument?.language ?? null,
+            expiresAt: expiresAt ?? existingMessage?.searchDocument?.expiresAt ?? null,
+            redactedAt: null,
+            storedAt: new Date()
+          },
+          select: { id: true }
         });
-      } else {
-        await tx.waMessageReply.deleteMany({ where: { waMessageId: waMessage.id } });
-      }
 
-      if (shouldReconcileMedia) {
-        const existingMedia = await tx.waMessageMedia.findMany({
-          where: { waMessageId: waMessage.id },
-          select: { storageKey: true }
-        });
-        const retainedBinary = existingMedia.some((row) => Boolean(row.storageKey));
-        if (!retainedBinary || writtenStorageKey) {
-          oldStorageKeys.push(...existingMedia.flatMap((row) => row.storageKey ? [row.storageKey] : []));
-          await tx.waMessageMedia.deleteMany({ where: { waMessageId: waMessage.id } });
-          if (mediaPlan) {
-            await tx.waMessageMedia.create({
-              data: {
-                id: mediaPlan.id,
-                runtimeBindingId: this.runtimeBindingId,
-                waMessageId: waMessage.id,
-                filename: mediaPlan.filename ?? null,
-                mimeType: mediaPlan.mimeType ?? null,
-                sizeBytes: mediaPlan.sizeBytes ?? null,
-                sha256: mediaPlan.sha256 ?? null,
-                storageKey: writtenStorageKey ?? null,
-                retentionClass: mediaPlan.retentionClass,
-                expiresAt: mediaPlan.expiresAt ?? null
-              }
+        if (!existingMessage || mentions.length > 0 || (acceptsIncomingBody && Boolean(bodyText))) {
+          await tx.waMessageMention.deleteMany({
+            where: { searchDocumentId: document.id }
+          });
+          if (mentions.length > 0) {
+            await tx.waMessageMention.createMany({
+              data: mentions.map((mention, ordinal) => ({
+                searchDocumentId: document.id,
+                mentionedWid: mention.wid,
+                token: mention.token,
+                startOffset: mention.start ?? null,
+                length: mention.length ?? null,
+                ordinal
+              })),
+              skipDuplicates: false
             });
           }
         }
-      }
 
-      return {
-        archived: true as const,
-        waMessageId: waMessage.id,
-        searchDocumentId: document.id,
-        chatId: message.chatId,
-        ...(expiresAt ? { expiresAt } : {})
-      };
+        if (message.replyTo) {
+          const snapshot = message.replyTo.snapshot;
+          await tx.waMessageReply.upsert({
+            where: { waMessageId: waMessage.id },
+            create: {
+              waMessageId: waMessage.id,
+              targetWaMsgId: message.replyTo.messageId,
+              targetAuthorWid: snapshot?.authorWid ?? existingMessage?.reply?.targetAuthorWid ?? null,
+              targetMessageType: snapshot?.type ?? existingMessage?.reply?.targetMessageType ?? null,
+              targetBodyText: snapshot ? archiveBodyText(snapshot) : existingMessage?.reply?.targetBodyText ?? null,
+              targetHasMedia: snapshot?.hasMedia ?? existingMessage?.reply?.targetHasMedia ?? null
+            },
+            update: {
+              targetWaMsgId: message.replyTo.messageId,
+              targetAuthorWid: snapshot?.authorWid ?? existingMessage?.reply?.targetAuthorWid ?? null,
+              targetMessageType: snapshot?.type ?? existingMessage?.reply?.targetMessageType ?? null,
+              targetBodyText: snapshot ? archiveBodyText(snapshot) : existingMessage?.reply?.targetBodyText ?? null,
+              targetHasMedia: snapshot?.hasMedia ?? existingMessage?.reply?.targetHasMedia ?? null
+            }
+          });
+        }
+
+        if (shouldReconcileMedia) {
+          const existingMedia = await tx.waMessageMedia.findMany({
+            where: { waMessageId: waMessage.id },
+            select: { storageKey: true }
+          });
+          const retainedBinary = existingMedia.some((row) => Boolean(row.storageKey));
+          if (!retainedBinary || writtenStorageKey) {
+            oldStorageKeys.push(...existingMedia.flatMap((row) => row.storageKey ? [row.storageKey] : []));
+            await tx.waMessageMedia.deleteMany({ where: { waMessageId: waMessage.id } });
+            if (mediaPlan) {
+              await tx.waMessageMedia.create({
+                data: {
+                  id: mediaPlan.id,
+                  runtimeBindingId: this.runtimeBindingId,
+                  waMessageId: waMessage.id,
+                  filename: mediaPlan.filename ?? null,
+                  mimeType: mediaPlan.mimeType ?? null,
+                  sizeBytes: mediaPlan.sizeBytes ?? null,
+                  sha256: mediaPlan.sha256 ?? null,
+                  storageKey: writtenStorageKey ?? null,
+                  retentionClass: mediaPlan.retentionClass,
+                  expiresAt: mediaPlan.expiresAt ?? null
+                }
+              });
+            }
+          }
+        }
+
+        return {
+          archived: true as const,
+          waMessageId: waMessage.id,
+          searchDocumentId: document.id,
+          chatId: message.chatId,
+          ...(expiresAt ? { expiresAt } : {})
+        };
       });
       await Promise.all(oldStorageKeys
         .filter((key) => key !== writtenStorageKey)
@@ -1998,6 +2059,106 @@ function expirationPredicate(input: { includeExpired?: boolean | undefined; now?
 
 function archiveBodyText(message: Pick<NormalizedMessage, 'body' | 'type' | 'hasMedia'>): string {
   return message.body;
+}
+
+const PROVISIONAL_EMPTY_TEXT_TYPES = new Set([
+  'chat',
+  'conversation',
+  'extended_text',
+  'extendedtextmessage',
+  'text',
+  'unknown'
+]);
+
+function isProvisionalEmptyTextMessage(message: NormalizedMessage): boolean {
+  return !message.reaction &&
+    !message.hasMedia &&
+    PROVISIONAL_EMPTY_TEXT_TYPES.has(message.type.trim().toLowerCase()) &&
+    !message.body.trim();
+}
+
+function earlierDate(existing: Date | null | undefined, incoming: Date): Date {
+  return existing && existing.getTime() <= incoming.getTime() ? existing : incoming;
+}
+
+function selectArchiveMessageType(input: {
+  existingType?: string | null | undefined;
+  incomingType: string;
+  existingBodyText: string;
+  incomingBodyText: string;
+  existingHasMedia: boolean;
+  incomingHasMedia: boolean;
+  incomingReaction: boolean;
+}): string {
+  if (!input.existingType) {
+    return input.incomingType;
+  }
+  if (input.incomingBodyText) {
+    return input.incomingType;
+  }
+  if (input.existingBodyText) {
+    return input.existingType;
+  }
+  if (input.incomingReaction || (input.incomingHasMedia && !input.existingHasMedia)) {
+    return input.incomingType;
+  }
+  return archiveMessageTypeRank(input.incomingType) > archiveMessageTypeRank(input.existingType)
+    ? input.incomingType
+    : input.existingType;
+}
+
+function archiveMessageTypeRank(type: string): number {
+  const normalized = type.trim().toLowerCase();
+  if (PROVISIONAL_EMPTY_TEXT_TYPES.has(normalized)) {
+    return 0;
+  }
+  if (normalized === 'protocol' || normalized === 'e2e_notification') {
+    return 1;
+  }
+  if (normalized === 'reaction') {
+    return 3;
+  }
+  return 2;
+}
+
+function selectArchivePayloadJson(
+  existing: unknown,
+  incoming: JsonValue | undefined,
+  acceptsIncomingBody: boolean
+): Prisma.InputJsonValue | typeof Prisma.JsonNull {
+  if (incoming !== undefined && (acceptsIncomingBody || existing === null || existing === undefined)) {
+    return incoming === null ? Prisma.JsonNull : incoming as Prisma.InputJsonValue;
+  }
+  if (existing !== null && existing !== undefined) {
+    return existing as Prisma.InputJsonValue;
+  }
+  if (incoming !== undefined) {
+    return incoming === null ? Prisma.JsonNull : incoming as Prisma.InputJsonValue;
+  }
+  return Prisma.JsonNull;
+}
+
+async function runSerializableArchiveTransaction<T>(
+  db: PrismaClient,
+  operation: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await db.$transaction(operation, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable
+      });
+    } catch (error) {
+      if (!isArchiveTransactionConflict(error) || attempt === maxAttempts) {
+        throw error;
+      }
+    }
+  }
+  throw new Error('Chat archive transaction retry exhausted.');
+}
+
+function isArchiveTransactionConflict(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
 }
 
 function normalizedArchiveMentions(mentions: readonly NormalizedMessageMention[]): NormalizedMessageMention[] {

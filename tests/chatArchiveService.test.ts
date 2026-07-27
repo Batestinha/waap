@@ -4,7 +4,7 @@ import { ChatArchiveService, type ChatArchiveMediaStore } from '../src/platform/
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('ChatArchiveService', () => {
-  it('skips plaintext archive for bot, command, placeholder, and unmanaged group messages by default', async () => {
+  it('skips plaintext archive for bot, command, placeholder, empty text, and unmanaged group messages by default', async () => {
     const service = new ChatArchiveService({
       groupRegistry: {
         findUnique: vi.fn(async () => ({
@@ -32,6 +32,11 @@ describe('ChatArchiveService', () => {
       { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
     ))
       .resolves.toMatchObject({ archived: false, reason: 'undecoded-placeholder' });
+    await expect(service.archiveMessageIfEligible(
+      message({ body: '' }),
+      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
+    ))
+      .resolves.toMatchObject({ archived: false, reason: 'empty-content' });
     const unmanagedService = new ChatArchiveService({
       groupRegistry: {
         findUnique: vi.fn(async () => null)
@@ -78,6 +83,99 @@ describe('ChatArchiveService', () => {
 
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(2);
     expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledTimes(2);
+  });
+
+  it('enriches an empty archived observation when decoded content arrives later', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'chat',
+      payloadJson: null,
+      hasMedia: false,
+      searchDocument: {
+        bodyText: '',
+        language: null,
+        expiresAt: null
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessage(message({
+      id: 'duplicate-1',
+      body: 'decoded message'
+    }), { groupId: 'group-1' })).resolves.toMatchObject({ archived: true });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        messageType: 'chat',
+        bodyHash: expect.any(String)
+      })
+    }));
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        bodyText: 'decoded message',
+        bodyLength: 15,
+        messageType: 'chat'
+      })
+    }));
+  });
+
+  it('does not let an empty protocol echo degrade decoded archive content', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'bot@c.us',
+      fromMe: true,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'chat',
+      payloadJson: { source: 'outbound' },
+      hasMedia: false,
+      searchDocument: {
+        bodyText: 'weather report',
+        language: 'pt-PT',
+        expiresAt: null
+      },
+      reply: {
+        targetWaMsgId: 'question-1',
+        targetAuthorWid: 'alice@c.us',
+        targetMessageType: 'chat',
+        targetBodyText: 'weather?',
+        targetHasMedia: false
+      }
+    });
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessage(message({
+      id: 'duplicate-2',
+      authorWid: 'bot@c.us',
+      senderWid: 'bot@c.us',
+      fromMe: true,
+      type: 'protocol',
+      body: ''
+    }), { groupId: 'group-1' })).resolves.toMatchObject({ archived: true });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        messageType: 'chat',
+        payloadJson: { source: 'outbound' }
+      })
+    }));
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        bodyText: 'weather report',
+        messageType: 'chat',
+        language: 'pt-PT'
+      })
+    }));
+    expect(tx.waMessageReply.deleteMany).not.toHaveBeenCalled();
   });
 
   it('archives private chats by default without manual scope bindings', async () => {
@@ -1467,6 +1565,7 @@ function transactionHarness() {
       upsert: vi.fn(async () => ({ id: 'chat-row-1' }))
     },
     waMessage: {
+      findUnique: vi.fn(async (): Promise<unknown> => null),
       upsert: vi.fn(async () => ({ id: 'wa-message-row-1' }))
     },
     waMessageSearchDocument: {

@@ -1,0 +1,280 @@
+import { logger } from '../logging/logger';
+import { formatPrivateDeliveryFallbackText } from '../transport/privateDeliveryFallback';
+import { splitTransportText } from '../transport/textChunking';
+import {
+  mentionsFromWids,
+  quotedMessageIdFromQuotePolicy,
+  type DownloadedMedia,
+  type JsonValue,
+  type NormalizedMessage,
+  type OutboundSendResult,
+  type ScheduledEventInput,
+  type SendDocumentOptions,
+  type SendMediaOptions,
+  type SendPollConfig,
+  type SendTextOptions,
+  type TransportAdapter,
+  type TransportFile
+} from '../transport/transportTypes';
+import type { ChatArchivePolicy, ChatArchiveService } from './chatArchiveService';
+
+export interface ChatArchiveTransportOptions {
+  archive: ChatArchiveService;
+  policy: () => Promise<ChatArchivePolicy>;
+  now?: (() => Date) | undefined;
+}
+
+type CapturableSendMethod =
+  | 'sendText'
+  | 'sendPoll'
+  | 'sendMedia'
+  | 'sendDocument'
+  | 'sendScheduledEvent';
+
+const CAPTURABLE_SEND_METHODS = new Set<CapturableSendMethod>([
+  'sendText',
+  'sendPoll',
+  'sendMedia',
+  'sendDocument',
+  'sendScheduledEvent'
+]);
+
+export function createChatArchiveTransport(
+  transport: TransportAdapter,
+  options: ChatArchiveTransportOptions
+): TransportAdapter {
+  const capture = new ChatArchiveTransportCapture(transport, options);
+  return new Proxy(transport, {
+    get(target, property) {
+      if (typeof property === 'string' && CAPTURABLE_SEND_METHODS.has(property as CapturableSendMethod)) {
+        return capture[property as CapturableSendMethod].bind(capture);
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    }
+  });
+}
+
+class ChatArchiveTransportCapture {
+  private botWid: string | undefined;
+
+  constructor(
+    private readonly transport: TransportAdapter,
+    private readonly options: ChatArchiveTransportOptions
+  ) {}
+
+  async sendText(chatId: string, text: string, sendOptions?: SendTextOptions): Promise<OutboundSendResult> {
+    let lastResult: OutboundSendResult = {};
+    for (const chunk of splitTransportText(text)) {
+      lastResult = await this.transport.sendText(chatId, chunk, sendOptions);
+      const delivery = outboundDelivery(lastResult, chatId, chunk, sendOptions?.mentionedWids);
+      await this.capture(lastResult, {
+        chatId: delivery.chatId,
+        type: 'chat',
+        body: delivery.body,
+        hasMedia: false,
+        mentions: mentionsFromWids(delivery.mentionedWids, delivery.body),
+        ...(quotedMessageId(sendOptions)
+          ? { replyTo: { messageId: quotedMessageId(sendOptions) as string } }
+          : {})
+      });
+    }
+    return lastResult;
+  }
+
+  async sendPoll(
+    chatId: string,
+    question: string,
+    pollOptions: string[],
+    config?: SendPollConfig
+  ): Promise<OutboundSendResult> {
+    const result = await this.transport.sendPoll(chatId, question, pollOptions, config);
+    await this.capture(result, {
+      chatId: outboundChatId(result, chatId),
+      type: 'poll_creation',
+      body: question,
+      payload: {
+        question,
+        options: pollOptions,
+        allowMultipleAnswers: Boolean(config?.allowMultipleAnswers)
+      },
+      hasMedia: false,
+      mentions: []
+    });
+    return result;
+  }
+
+  async sendMedia(
+    chatId: string,
+    file: TransportFile,
+    sendOptions?: SendMediaOptions
+  ): Promise<OutboundSendResult> {
+    const result = await this.transport.sendMedia(chatId, file, sendOptions);
+    await this.captureMedia(result, chatId, file, sendOptions, mediaMessageType(file.mimeType));
+    return result;
+  }
+
+  async sendDocument(
+    chatId: string,
+    file: TransportFile,
+    sendOptions?: SendDocumentOptions
+  ): Promise<OutboundSendResult> {
+    const result = await this.transport.sendDocument(chatId, file, sendOptions);
+    await this.captureMedia(result, chatId, file, sendOptions, 'document');
+    return result;
+  }
+
+  async sendScheduledEvent(
+    chatId: string,
+    event: ScheduledEventInput
+  ): Promise<OutboundSendResult | null> {
+    const result = await this.transport.sendScheduledEvent(chatId, event);
+    if (result) {
+      await this.capture(result, {
+        chatId: outboundChatId(result, chatId),
+        type: 'scheduled_event_creation',
+        body: event.title,
+        payload: scheduledEventPayload(event),
+        hasMedia: false,
+        mentions: []
+      });
+    }
+    return result;
+  }
+
+  private async captureMedia(
+    result: OutboundSendResult,
+    requestedChatId: string,
+    file: TransportFile,
+    sendOptions: SendMediaOptions | SendDocumentOptions | undefined,
+    type: string
+  ): Promise<void> {
+    const caption = sendOptions?.caption ?? '';
+    const delivery = outboundDelivery(result, requestedChatId, caption, sendOptions?.mentionedWids);
+    await this.capture(result, {
+      chatId: delivery.chatId,
+      type,
+      body: delivery.body,
+      hasMedia: true,
+      media: {
+        filename: file.filename,
+        mimeType: file.mimeType,
+        ...(file.buffer ? { sizeBytes: file.buffer.length } : {})
+      },
+      mediaMimeType: file.mimeType,
+      mentions: mentionsFromWids(delivery.mentionedWids, delivery.body),
+      ...(quotedMessageId(sendOptions)
+        ? { replyTo: { messageId: quotedMessageId(sendOptions) as string } }
+        : {})
+    }, async (messageId) => {
+      if (file.buffer) {
+        return {
+          filename: file.filename,
+          mimeType: file.mimeType,
+          buffer: file.buffer
+        };
+      }
+      return this.transport.downloadMedia(messageId);
+    });
+  }
+
+  private async capture(
+    result: OutboundSendResult,
+    observation: Omit<NormalizedMessage, 'id' | 'authorWid' | 'senderWid' | 'fromMe' | 'timestamp' | 'links' | 'context'>,
+    downloadMedia?: (messageId: string) => Promise<DownloadedMedia | null>
+  ): Promise<void> {
+    const messageId = result.messageId?.trim();
+    if (!messageId) {
+      logger.warn({ chatId: observation.chatId, type: observation.type }, 'Unable to archive outbound WhatsApp payload without a message id');
+      return;
+    }
+    try {
+      const botWid = await this.currentBotWid();
+      const message: NormalizedMessage = {
+        ...observation,
+        id: messageId,
+        authorWid: botWid,
+        senderWid: botWid,
+        fromMe: true,
+        timestamp: this.options.now?.() ?? new Date(),
+        links: [],
+        context: observation.chatId.endsWith('@g.us') ? 'group' : 'private',
+        decodeStatus: 'decoded'
+      };
+      await this.options.archive.archiveMessageIfEligible(
+        message,
+        await this.options.policy(),
+        downloadMedia ? { downloadMedia } : {}
+      );
+    } catch (error) {
+      logger.warn({
+        error,
+        messageId,
+        chatId: observation.chatId,
+        type: observation.type
+      }, 'Unable to archive successful outbound WhatsApp payload');
+    }
+  }
+
+  private async currentBotWid(): Promise<string> {
+    if (!this.botWid) {
+      this.botWid = await this.transport.getCurrentBotWid();
+    }
+    return this.botWid;
+  }
+}
+
+function outboundChatId(result: OutboundSendResult, requestedChatId: string): string {
+  return result.deliveryChatId ??
+    result.privateDeliveryFallback?.chatId ??
+    result.remoteChatId ??
+    requestedChatId;
+}
+
+function outboundDelivery(
+  result: OutboundSendResult,
+  requestedChatId: string,
+  body: string,
+  mentionedWids: readonly string[] = []
+): { chatId: string; body: string; mentionedWids: string[] } {
+  const fallback = result.privateDeliveryFallback;
+  return fallback
+    ? {
+        chatId: fallback.chatId,
+        body: formatPrivateDeliveryFallbackText(body, fallback.mentionedWids),
+        mentionedWids: fallback.mentionedWids
+      }
+    : {
+        chatId: outboundChatId(result, requestedChatId),
+        body,
+        mentionedWids: [...mentionedWids]
+      };
+}
+
+function quotedMessageId(options?: SendTextOptions | undefined): string | undefined {
+  return options?.quotedMessageId ?? quotedMessageIdFromQuotePolicy(options?.quotePolicy);
+}
+
+function mediaMessageType(mimeType: string): string {
+  if (mimeType.startsWith('image/')) {
+    return 'image';
+  }
+  if (mimeType.startsWith('video/')) {
+    return 'video';
+  }
+  if (mimeType.startsWith('audio/')) {
+    return 'audio';
+  }
+  return 'document';
+}
+
+function scheduledEventPayload(event: ScheduledEventInput): JsonValue {
+  return {
+    title: event.title,
+    ...(event.description ? { description: event.description } : {}),
+    ...(event.location ? { location: event.location } : {}),
+    startsAt: event.startsAt.toISOString(),
+    ...(event.endsAt ? { endsAt: event.endsAt.toISOString() } : {}),
+    timezone: event.timezone
+  };
+}

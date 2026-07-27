@@ -91,6 +91,7 @@ import {
   ChatArchiveAccessService,
   ChatArchiveExportService,
   ChatArchiveService,
+  createChatArchiveTransport,
   LocalChatArchiveMediaStore,
   type ChatArchiveEligibleWriteResult,
   type ChatArchiveReplayResult
@@ -160,10 +161,17 @@ async function main(): Promise<void> {
   const config = await loadConfigWithDbOverrides();
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  const transport: TransportAdapter = createRuntimeTransport(config, {
+  const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
+    mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
+    runtimeBindingId: config.RUNTIME_BINDING_ID
+  });
+  const transport: TransportAdapter = createChatArchiveTransport(createRuntimeTransport(config, {
     mockBotWid: 'bot@mock',
     mockGroups: [{ chatId: 'dev-group@g.us', displayName: 'Dev Group' }],
     methodPolicy: await runtimeConfig.providerMethodPolicy()
+  }), {
+    archive: chatArchive,
+    policy: () => runtimeConfig.cachedChatArchivePolicy(config)
   });
 
   const pluginMediaStore = new LocalPluginMediaStore({
@@ -176,10 +184,6 @@ async function main(): Promise<void> {
   logger.info(startupRecovery, 'Startup job recovery completed');
   const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID);
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
-  const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
-    mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
-    runtimeBindingId: config.RUNTIME_BINDING_ID
-  });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
   await migrateOfficialPluginIds(prisma, {
@@ -1019,9 +1023,6 @@ async function main(): Promise<void> {
   const archiveIncomingMessage = async (message: NormalizedMessage): Promise<ChatArchiveEligibleWriteResult | undefined> => {
     const chatArchivePolicy = await runtimeConfig.cachedChatArchivePolicy(config);
     try {
-      if (!(await accountRouting.shouldArchiveMessage(message))) {
-        return undefined;
-      }
       return await chatArchive.archiveMessageIfEligible(message, chatArchivePolicy, {
         downloadMedia: (messageId) => transport.downloadMedia(messageId)
       });
