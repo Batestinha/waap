@@ -281,7 +281,7 @@ describe('ScopeDuplicationService', () => {
     }));
 
     const archivePolicy = harness.tx.runtimeSetting.upsert.mock.calls[0]?.[0].create.valueJson;
-    expect(archivePolicy.scopeIds).toEqual(['unrelated']);
+    expect(archivePolicy?.scopeIds).toEqual(['unrelated']);
     expect(result.counts.archiveScopeEnrollments).toBe(0);
     expect(result.counts.archiveScopePolicies).toBe(1);
   });
@@ -324,8 +324,9 @@ describe('ScopeDuplicationService', () => {
   it('rate-limits the operator-console actor by source scope', async () => {
     const harness = createHarness({ rateLimitAllowed: false });
 
-    await expect(harness.service.duplicate(defaultInput(), defaultContext()))
-      .rejects.toMatchObject<Partial<ScopeDuplicationRateLimitError>>({
+    const attempt = harness.service.duplicate(defaultInput(), defaultContext());
+    await expect(attempt).rejects.toBeInstanceOf(ScopeDuplicationRateLimitError);
+    await expect(attempt).rejects.toMatchObject({
         name: 'ScopeDuplicationRateLimitError',
         retryAfterMs: 30_000
       });
@@ -408,7 +409,7 @@ function createHarness(options: HarnessOptions = {}) {
     roleAssignment: createMany(options.roleAssignments),
     permissionOverride: createMany(options.permissionOverrides),
     runtimeSetting: {
-      upsert: vi.fn(async ({ create }: { create: unknown }) => create)
+      upsert: vi.fn(async ({ create }: { create: { valueJson: ChatArchivePolicy } }) => create)
     },
     auditLog: {
       create: vi.fn(async () => {
