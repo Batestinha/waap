@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, List, Select, Space, Tabs, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { Eye, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
+import { Copy, Eye, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -19,7 +19,7 @@ import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, 
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
-type ScopeActionDrawer = 'create' | 'delete';
+type ScopeActionDrawer = 'create' | 'duplicate' | 'delete';
 type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'archive';
 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
@@ -42,7 +42,10 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   };
   const actions = useOperatorActionRunner(reloadAll, runtimeBindingId);
   const scopeRows = asArray(scopes.data).map(asRecord);
-  const selectedScope = selected ? asRecord(selected) : scopeRows[0] ?? {};
+  const selectedScopeId = stringValue(asRecord(selected).id);
+  const selectedScope = selectedScopeId
+    ? scopeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? asRecord(selected)
+    : scopeRows[0] ?? {};
   const roles = roleNames(permissions.data ?? {});
 
   useEffect(() => {
@@ -95,6 +98,15 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
             <EntityWorkspace
               title={scopeLabel(selectedScope) || 'Scope'}
               description={stringValue(selectedScope.id)}
+              extra={(
+                <Button
+                  icon={<Copy size={15} />}
+                  disabled={!selectedScope.id || stringValue(selectedScope.kind) === 'GLOBAL'}
+                  onClick={() => setScopeActionDrawer('duplicate')}
+                >
+                  Duplicate
+                </Button>
+              )}
               emptyDescription="Select a scope to manage plugins, language, archive policy, and roles."
             >
               {selectedScope.id ? (
@@ -117,6 +129,14 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
         />
       </Space>
       <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} />
+      <DuplicateScopeDrawer
+        open={scopeActionDrawer === 'duplicate'}
+        source={selectedScope}
+        archivePolicy={asRecord((archivePolicy.data ?? {}).policy ?? archivePolicy.data)}
+        onClose={() => setScopeActionDrawer(null)}
+        runAction={actions.runAction}
+        onCreated={setSelected}
+      />
       <DeleteScopeDrawer open={scopeActionDrawer === 'delete'} onClose={() => setScopeActionDrawer(null)} scopes={scopeRows} runAction={actions.runAction} />
       <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
     </>
@@ -145,6 +165,214 @@ function CreateScopeDrawer(props: { open: boolean; onClose: () => void; runActio
       </Form>
     </Drawer>
   );
+}
+
+interface DuplicateScopeFormValues {
+  name: string;
+  copyPlugins: boolean;
+  copyLanguage: boolean;
+  copyArchivePolicy: boolean;
+  copyGroups: boolean;
+  copyAccess: boolean;
+  copyIdentityPluginConfig: boolean;
+}
+
+const DEFAULT_DUPLICATE_SCOPE_OPTIONS: Omit<DuplicateScopeFormValues, 'name'> = {
+  copyPlugins: true,
+  copyLanguage: true,
+  copyArchivePolicy: true,
+  copyGroups: false,
+  copyAccess: false,
+  copyIdentityPluginConfig: false
+};
+
+function DuplicateScopeDrawer(props: {
+  open: boolean;
+  source: JsonRecord;
+  archivePolicy: JsonRecord;
+  onClose: () => void;
+  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
+  onCreated: (scope: unknown) => void;
+}): ReactElement {
+  const [form] = Form.useForm<DuplicateScopeFormValues>();
+  const [options, setOptions] = useState(DEFAULT_DUPLICATE_SCOPE_OPTIONS);
+  const sourceScopeId = stringValue(props.source.id);
+  const sourceName = stringValue(props.source.name, sourceScopeId || 'scope');
+  const sourceKind = stringValue(props.source.kind);
+  const parentLabel = [
+    stringValue(props.source.parentName),
+    stringValue(props.source.parentScopeId)
+  ].filter(Boolean).join(' / ') || 'None (top level)';
+  const summary = duplicateScopeSummary(props.source, props.archivePolicy, options);
+
+  useEffect(() => {
+    if (!props.open) {
+      return;
+    }
+    const nextValues: DuplicateScopeFormValues = {
+      name: `${sourceName} copy`,
+      ...DEFAULT_DUPLICATE_SCOPE_OPTIONS
+    };
+    form.setFieldsValue(nextValues);
+    setOptions(DEFAULT_DUPLICATE_SCOPE_OPTIONS);
+  }, [form, props.open, sourceName, sourceScopeId]);
+
+  const submit = (values: DuplicateScopeFormValues) => {
+    const selectedSummary = summary
+      .filter((entry) => entry.selected && entry.count > 0)
+      .map((entry) => `${entry.label}: ${entry.count}`)
+      .join(', ') || 'no matching configuration records';
+    void props.runAction<{ scope?: unknown }>({
+      actionId: 'scope.duplicate',
+      body: {
+        sourceScopeId,
+        ...values
+      },
+      confirm: true,
+      confirmTitle: 'Duplicate scope',
+      confirmContent: `Create "${values.name}" from ${scopeLabel(props.source)}? Selected copies: ${selectedSummary}.`,
+      successMessage: 'Scope duplicated.',
+      onSuccess: (result) => {
+        const createdScope = asRecord(result).scope;
+        if (createdScope) {
+          props.onCreated(createdScope);
+        }
+        form.resetFields();
+        props.onClose();
+      }
+    });
+  };
+
+  return (
+    <Drawer title="Duplicate Scope" open={props.open} onClose={props.onClose} width={680} destroyOnClose>
+      <Form<DuplicateScopeFormValues>
+        layout="vertical"
+        form={form}
+        onValuesChange={(_changed, values) => setOptions({
+          copyPlugins: values.copyPlugins === true,
+          copyLanguage: values.copyLanguage === true,
+          copyArchivePolicy: values.copyArchivePolicy === true,
+          copyGroups: values.copyGroups === true,
+          copyAccess: values.copyAccess === true,
+          copyIdentityPluginConfig: values.copyIdentityPluginConfig === true
+        })}
+        onFinish={submit}
+      >
+        <Form.Item name="name" label="New name" rules={[{ required: true, whitespace: true, message: 'Enter a name for the copied scope.' }]}>
+          <Input autoFocus />
+        </Form.Item>
+        <Form.Item label="Kind"><Input value={sourceKind} readOnly /></Form.Item>
+        <Form.Item label="Parent"><Input value={parentLabel} readOnly /></Form.Item>
+
+        <Typography.Title level={5}>Configuration to copy</Typography.Title>
+        <Form.Item name="copyPlugins" valuePropName="checked">
+          <Checkbox>Plugin enablement and scope configuration</Checkbox>
+        </Form.Item>
+        <Form.Item name="copyLanguage" valuePropName="checked">
+          <Checkbox>Language-pack installations and locale preference</Checkbox>
+        </Form.Item>
+        <Form.Item name="copyArchivePolicy" valuePropName="checked">
+          <Checkbox>Scope-specific archive policy and explicit enrollment</Checkbox>
+        </Form.Item>
+        <Form.Item name="copyIdentityPluginConfig" valuePropName="checked">
+          <Checkbox>Identity-specific plugin configuration</Checkbox>
+        </Form.Item>
+        <Form.Item name="copyGroups" valuePropName="checked">
+          <Checkbox>Direct group attachments</Checkbox>
+        </Form.Item>
+        <Form.Item name="copyAccess" valuePropName="checked">
+          <Checkbox>Active role assignments and permission overrides</Checkbox>
+        </Form.Item>
+
+        {options.copyIdentityPluginConfig ? (
+          <Alert
+            type="info"
+            showIcon
+            message="Identity-specific plugin settings will be copied"
+            description="Only configuration attributed directly to this source scope is copied."
+          />
+        ) : null}
+        {options.copyGroups ? (
+          <Alert
+            type="warning"
+            showIcon
+            message="Direct group attachments will be shared"
+            description="Groups are not cloned. The new scope will attach to the same directly linked groups; inherited community links are excluded."
+          />
+        ) : null}
+        {options.copyAccess ? (
+          <Alert
+            type="warning"
+            showIcon
+            message="Current access grants will be copied"
+            description="Only non-revoked, unexpired role assignments and permission overrides are copied."
+          />
+        ) : null}
+
+        <Card title="Copy summary" size="small">
+          <List
+            size="small"
+            dataSource={summary}
+            renderItem={(entry) => (
+              <List.Item extra={<Tag color={entry.selected ? 'blue' : 'default'}>{entry.selected ? entry.count : 'off'}</Tag>}>
+                <Typography.Text {...(!entry.selected ? { type: 'secondary' as const } : {})}>{entry.label}</Typography.Text>
+              </List.Item>
+            )}
+          />
+          <Typography.Text type="secondary">
+            Children, plugin data, quotas, flow sessions, assistant threads, rate limits, audits, and history are never copied.
+          </Typography.Text>
+        </Card>
+
+        <Button
+          type="primary"
+          htmlType="submit"
+          icon={<Copy size={16} />}
+          disabled={!sourceScopeId || sourceKind === 'GLOBAL'}
+        >
+          Duplicate scope
+        </Button>
+      </Form>
+    </Drawer>
+  );
+}
+
+function duplicateScopeSummary(
+  scope: JsonRecord,
+  archivePolicy: JsonRecord,
+  options: Omit<DuplicateScopeFormValues, 'name'>
+): Array<{ key: string; label: string; count: number; selected: boolean }> {
+  const now = Date.now();
+  const scopeId = stringValue(scope.id);
+  const activeAssignments = asArray(scope.roleAssignments).map(asRecord).filter((assignment) =>
+    !stringValue(assignment.revokedAt) && unexpiredAt(assignment.expiresAt, now));
+  const activeOverrides = asArray(scope.permissionOverrides).map(asRecord).filter((override) =>
+    unexpiredAt(override.expiresAt, now));
+  const directGroups = asArray(scope.groups).map(asRecord).filter((group) =>
+    group.directlyAttached === true && !stringValue(group.inheritedFromCommunityGroupId));
+  const sourceArchivePolicy = asRecord(asRecord(archivePolicy.scopePolicies)[scopeId]);
+  const archivePolicyCount = Object.keys(sourceArchivePolicy).length > 0 ? 1 : 0;
+  const archiveEnrollmentCount = asArray(archivePolicy.scopeIds).map(String).includes(scopeId) ? 1 : 0;
+  return [
+    { key: 'plugins', label: 'Plugin instances', count: asArray(scope.pluginInstances).length, selected: options.copyPlugins },
+    { key: 'identity-plugin-config', label: 'Identity plugin configurations', count: asArray(scope.pluginIdentityConfigs).length, selected: options.copyIdentityPluginConfig },
+    { key: 'language-packs', label: 'Language-pack installations', count: asArray(scope.languagePacks).length, selected: options.copyLanguage },
+    { key: 'locale-preferences', label: 'Locale preferences', count: asArray(scope.localePreferences).length, selected: options.copyLanguage },
+    { key: 'archive-policy', label: 'Archive scope-policy entries', count: archivePolicyCount, selected: options.copyArchivePolicy },
+    { key: 'archive-enrollment', label: 'Explicit archive enrollments', count: archiveEnrollmentCount, selected: options.copyArchivePolicy },
+    { key: 'groups', label: 'Direct group attachments', count: directGroups.length, selected: options.copyGroups },
+    { key: 'roles', label: 'Active role assignments', count: activeAssignments.length, selected: options.copyAccess },
+    { key: 'overrides', label: 'Active permission overrides', count: activeOverrides.length, selected: options.copyAccess }
+  ];
+}
+
+function unexpiredAt(value: unknown, now: number): boolean {
+  const raw = stringValue(value);
+  if (!raw) {
+    return true;
+  }
+  const timestamp = new Date(raw).getTime();
+  return Number.isFinite(timestamp) && timestamp > now;
 }
 
 function DeleteScopeDrawer(props: { open: boolean; onClose: () => void; scopes: JsonRecord[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
