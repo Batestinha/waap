@@ -2038,6 +2038,7 @@ async function main(): Promise<void> {
           if (prompt.locked) {
             await dispatchFlowPromptLock(prompt.lock);
           }
+          return;
         }
         if (vote.pollChatId) {
           await groupManager.ensureCommunityInheritanceForGroup(vote.pollChatId, transport);

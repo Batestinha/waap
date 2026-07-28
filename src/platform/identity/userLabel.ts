@@ -17,6 +17,12 @@ export interface UserRefToken {
 export type UserFacingTextPart = string | UserRefToken;
 export type UserFacingText = string | UserFacingTextPart[];
 
+interface LabelIdentity {
+  wid: string;
+  displayName: string | null;
+  aliases?: Array<{ wid: string }>;
+}
+
 export class UserLabelService {
   constructor(private readonly db: PrismaClient = prisma) {}
 
@@ -50,21 +56,35 @@ export class UserLabelService {
       return new Map();
     }
 
-    const identityModel = (this.db as PrismaClient & { waIdentity?: PrismaClient['waIdentity'] }).waIdentity;
     const [identities, contacts] = await Promise.all([
-      identityModel?.findMany ? identityModel.findMany({
-        where: { wid: { in: uniqueWids } },
-        select: { wid: true, displayName: true }
-      }).catch(() => []) : Promise.resolve([]),
+      this.findIdentitiesForWids(uniqueWids),
       transport ? transport.getKnownContacts() : Promise.resolve([])
     ]);
-    const identityNames = new Map(identities.map((identity) => [identity.wid, cleanDisplayName(identity.displayName)]));
     const contactNames = new Map(contacts.map((contact) => [contact.wid, cleanDisplayName(contact.displayName)]));
+    const identityNames = new Map<string, string>();
+    const identityContactNames = new Map<string, string>();
+    const requested = new Set(uniqueWids);
+    for (const identity of identities) {
+      const aliases = identityWids(identity);
+      const identityName = cleanDisplayName(identity.displayName);
+      const contactName = aliases.map((wid) => contactNames.get(wid)).find(Boolean);
+      for (const wid of aliases) {
+        if (!requested.has(wid)) {
+          continue;
+        }
+        if (identityName) {
+          identityNames.set(wid, identityName);
+        }
+        if (contactName) {
+          identityContactNames.set(wid, contactName);
+        }
+      }
+    }
 
     return new Map(
       uniqueWids.map((wid) => [
         wid,
-        formatUserLabel(wid, identityNames.get(wid) ?? contactNames.get(wid))
+        formatUserLabel(wid, identityNames.get(wid) ?? contactNames.get(wid) ?? identityContactNames.get(wid))
       ])
     );
   }
@@ -75,12 +95,8 @@ export class UserLabelService {
       return explicitDisplayName;
     }
 
-    const identityModel = (this.db as PrismaClient & { waIdentity?: PrismaClient['waIdentity'] }).waIdentity;
-    const identity = identityModel?.findUnique ? await identityModel.findUnique({
-      where: { wid: input.wid },
-      select: { displayName: true }
-    }).catch(() => null) : null;
-    const identityDisplayName = cleanDisplayName(identity?.displayName);
+    const identities = await this.findIdentitiesForWids([input.wid]);
+    const identityDisplayName = identities.map((identity) => cleanDisplayName(identity.displayName)).find(Boolean);
     if (identityDisplayName) {
       return identityDisplayName;
     }
@@ -88,8 +104,48 @@ export class UserLabelService {
     if (!input.transport) {
       return undefined;
     }
-    const contact = (await input.transport.getKnownContacts()).find((row) => row.wid === input.wid);
-    return cleanDisplayName(contact?.displayName);
+    const contacts = new Map((await input.transport.getKnownContacts()).map((row) => [row.wid, cleanDisplayName(row.displayName)]));
+    const candidateWids = unique([input.wid, ...identities.flatMap(identityWids)]);
+    return candidateWids.map((wid) => contacts.get(wid)).find(Boolean);
+  }
+
+  private async findIdentitiesForWids(wids: string[]): Promise<LabelIdentity[]> {
+    const uniqueWids = unique(wids.filter(Boolean));
+    if (uniqueWids.length === 0) {
+      return [];
+    }
+    const identityModel = (this.db as PrismaClient & {
+      waIdentity?: {
+        findMany?: (args: {
+          where: {
+            OR: Array<
+              | { wid: { in: string[] } }
+              | { aliases: { some: { wid: { in: string[] } } } }
+            >;
+          };
+          select: {
+            wid: true;
+            displayName: true;
+            aliases: { select: { wid: true } };
+          };
+        }) => Promise<LabelIdentity[]>;
+      };
+    }).waIdentity;
+    return identityModel?.findMany
+      ? identityModel.findMany({
+          where: {
+            OR: [
+              { wid: { in: uniqueWids } },
+              { aliases: { some: { wid: { in: uniqueWids } } } }
+            ]
+          },
+          select: {
+            wid: true,
+            displayName: true,
+            aliases: { select: { wid: true } }
+          }
+        }).catch(() => [])
+      : [];
   }
 }
 
@@ -119,10 +175,18 @@ function isUserRef(value: UserFacingTextPart): value is UserRefToken {
   return typeof value !== 'string' && value.kind === 'user_ref';
 }
 
+function identityWids(identity: LabelIdentity): string[] {
+  return unique([identity.wid, ...(identity.aliases ?? []).map((alias) => alias.wid)]);
+}
+
 function cleanDisplayName(value: unknown): string | undefined {
   if (typeof value !== 'string') {
     return undefined;
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed.replace(/"/g, "'") : undefined;
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
