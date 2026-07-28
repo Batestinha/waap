@@ -843,7 +843,19 @@ function isEligibleVoter(flowPrompt: FlowPrompt, voterWid: string): boolean {
   if (!Array.isArray(eligible) || eligible.length === 0) {
     return true;
   }
-  return eligible.includes(voterWid);
+  return eligible
+    .filter((wid): wid is string => typeof wid === 'string')
+    .some((eligibleWid) => sameWhatsAppIdentityWid(eligibleWid, voterWid));
+}
+
+function sameWhatsAppIdentityWid(left: string, right: string): boolean {
+  const normalizedLeft = canonicalDeviceScopedWid(left);
+  const normalizedRight = canonicalDeviceScopedWid(right);
+  return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight);
+}
+
+function canonicalDeviceScopedWid(value: string): string {
+  return value.trim().replace(/^([^@:]+):\d+@(.+)$/, '$1@$2');
 }
 
 function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOption[] {

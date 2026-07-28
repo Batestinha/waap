@@ -723,6 +723,43 @@ describe('FlowPromptManager', () => {
     });
   });
 
+  it('accepts canonical poll voters for device-scoped LID eligibility', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: [
+        { id: 'scope-a', label: 'Testing community' },
+        { id: 'scope-b', label: 'Topo & Maré' }
+      ],
+      recipientWids: ['118000720031768@lid'],
+      eligibleVoterWids: ['118000720031768:12@lid'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observeVote(
+      pollVote(
+        mockMessageId('118000720031768@lid', 'mock-poll-1'),
+        '118000720031768@lid',
+        '2) Topo & Maré',
+        2
+      ),
+      transport
+    );
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        voterWid: '118000720031768@lid',
+        selectedOptions: [{ id: 'scope-b', label: 'Topo & Maré', number: 2 }]
+      }
+    });
+  });
+
   it('rejects multiple choices for a single-choice flow prompt', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
