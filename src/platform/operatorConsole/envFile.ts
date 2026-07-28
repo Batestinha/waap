@@ -28,7 +28,6 @@ export const EDITABLE_ENV_KEYS = [
   'APP_BASE_URL',
   'WA_AUTH_STRATEGY',
   'WA_LOCAL_AUTH_PATH',
-  'ENABLE_WHATSAPP_RUNTIME',
   'WA_LINK_METHOD',
   'WA_PAIRING_PHONE_NUMBER',
   'WA_PAIRING_CODE_SHOW_NOTIFICATION',
@@ -173,7 +172,7 @@ export function resolveAccountRuntimeMetadata(input: {
 
 export function loadAccountRuntimeSettings(envMap: Record<string, string>, envPath: string): AccountRuntimeSettings {
   return {
-    enableWhatsappRuntime: parseBoolean(envMap.ENABLE_WHATSAPP_RUNTIME, false),
+    enableWhatsappRuntime: true,
     startOnOperatorConsoleBoot: parseBoolean(envMap.START_ON_OPERATOR_CONSOLE_BOOT, false),
     waPrimaryTransportProvider: normalizePrimaryTransportProvider(envMap.WA_PRIMARY_TRANSPORT_PROVIDER),
     waLinkMethod: envMap.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' : 'qr',
@@ -236,7 +235,7 @@ export function optionalDisplayName(value: unknown): string | undefined {
 export function normalizeSettings(input: unknown): Omit<AccountRuntimeSettings, 'envExists'> {
   const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
   const settings = {
-    enableWhatsappRuntime: Boolean(value.enableWhatsappRuntime),
+    enableWhatsappRuntime: true,
     startOnOperatorConsoleBoot: value.startOnOperatorConsoleBoot === true,
     waPrimaryTransportProvider: normalizePrimaryTransportProvider(value.waPrimaryTransportProvider),
     waLinkMethod: value.waLinkMethod === 'pairing_code' ? 'pairing_code' as const : 'qr' as const,
@@ -250,7 +249,6 @@ export function normalizeSettings(input: unknown): Omit<AccountRuntimeSettings, 
 
 export function settingsToEnvUpdates(settings: Omit<AccountRuntimeSettings, 'envExists'>): Record<string, string> {
   return {
-    ENABLE_WHATSAPP_RUNTIME: String(settings.enableWhatsappRuntime),
     WA_PRIMARY_TRANSPORT_PROVIDER: settings.waPrimaryTransportProvider,
     WA_LINK_METHOD: settings.waLinkMethod,
     WA_PAIRING_PHONE_NUMBER: settings.waPairingPhoneNumber,

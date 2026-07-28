@@ -619,7 +619,6 @@ export class OperatorConsoleWhatsAppLinkService {
         WA_LOCAL_AUTH_PATH: localAuthPath,
         WA_LINK_METHOD: 'qr',
         WA_PAIRING_CODE_INTERVAL_MS: String(PAIRING_CODE_INTERVAL_MS),
-        ENABLE_WHATSAPP_RUNTIME: 'true',
         SESSION_LINKER_MODE: mode,
         SESSION_LINKER_EXIT_ON_READY: options.exitOnReady === false ? 'false' : 'true',
         ...(options.providerId ? { SESSION_LINKER_PROVIDER_ID: options.providerId } : {})
@@ -1571,7 +1570,7 @@ function providerViewCapabilityCatalogs(
   for (const provider of orderedProvidersForSessionView(primaryProviderId, activeProviderId)) {
     const capabilities = [...provider.capabilities];
     const features = transportFeatureMethodNames(provider.capabilities);
-    if (provider.id === primaryProviderId || provider.kind === 'mock') {
+    if (provider.id === primaryProviderId) {
       catalogs.set(provider.id, { capabilities, features, effectiveFeatures: features });
     } else {
       const effectiveFeatures = features.filter((methodName) => !coveredFeatures.has(methodName));

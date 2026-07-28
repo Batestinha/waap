@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import type { AuditRecordInput } from '../src/platform/audit/auditLog';
 
 describe('CommandRouter', () => {

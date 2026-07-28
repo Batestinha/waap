@@ -1,7 +1,7 @@
 import { PollSelectionRule } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { FlowEngine, type FlowPromptLock } from '../src/adminBot/flows/flowEngine';
-import { MockTransportAdapter } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter } from './support/transportTypes';
 
 describe('FlowEngine prompt lock dispatch', () => {
   it('dispatches locks to handlers registered for the lock purpose', async () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { transportCapabilitySet } from '../../src/platform/transport/capabilities';
 import { createBaileysFeatureTransportProvider, createWebFeatureTransportProvider } from '../../src/platform/transport/factory';
 import { createTransportRouter } from '../../src/platform/transport/router';
-import { MockTransportAdapter, type PollVoteUpdate } from '../../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type PollVoteUpdate } from '../support/transportTypes';
 
 describe('Feature transport capabilities', () => {
   it('uses Web for poll readback while preferring Baileys for socket feature operations', async () => {

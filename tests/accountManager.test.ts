@@ -1,7 +1,7 @@
 import { EnrollmentStatus, KnownAccessPlane, KnownAccessSourceKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { AccountManager, normalizeAccessPlane, normalizeKnownType } from '../src/platform/governance/accounts/accountManager';
-import { MockTransportAdapter } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter } from './support/transportTypes';
 
 describe('account manager command parsing', () => {
   it('normalizes known-type filters', () => {

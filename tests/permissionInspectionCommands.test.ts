@@ -6,7 +6,7 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import type { TranslateFn } from '../src/platform/i18n';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 describe('permission inspection commands', () => {
   it('registers visible bot-admin help entries only for eligible callers', () => {

@@ -78,7 +78,6 @@ export const appConfigSchema = z.object({
   WA_REMOTE_AUTH_STORE_MODULE: z.string().optional().default(''),
   WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: z.coerce.number().int().positive().default(300000),
   WA_BAILEYS_PASSKEY_SIGNER_MODULE: z.string().optional().default(''),
-  ENABLE_WHATSAPP_RUNTIME: booleanValue(false),
   PUPPETEER_EXECUTABLE_PATH: z.string().optional(),
   PUPPETEER_ARGS: optionalCommaSeparatedList,
   APP_HOST: z.string().min(1).default('0.0.0.0'),
@@ -141,7 +140,6 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'WA_REMOTE_AUTH_STORE_MODULE',
   'WA_REMOTE_AUTH_BACKUP_INTERVAL_MS',
   'WA_BAILEYS_PASSKEY_SIGNER_MODULE',
-  'ENABLE_WHATSAPP_RUNTIME',
   'APP_HOST',
   'APP_PORT',
   'APP_BASE_URL',
@@ -175,8 +173,8 @@ export function parseAppConfigEnv(env: NodeJS.ProcessEnv): AppConfig {
 
 export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   const parsed = appConfigSchema.parse(input);
-  const runtimeBindingId = parsed.RUNTIME_BINDING_ID;
-  const whatsAppSessionId = parsed.WHATSAPP_SESSION_ID;
+  const whatsAppSessionId = parsed.WHATSAPP_SESSION_ID.trim() || parsed.WHATSAPP_ACCOUNT_ID;
+  const runtimeBindingId = parsed.RUNTIME_BINDING_ID.trim() || whatsAppSessionId;
   const piwigoDefaultBotSecret = parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET.trim()
     || readSecretFile(parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE);
   const botInternalAdminToken = parsed.BOT_INTERNAL_ADMIN_TOKEN.trim()

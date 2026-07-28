@@ -13,7 +13,7 @@ import {
   type TransportProviderRuntimeId,
   type TransportProviderState,
   type TransportStatusSnapshot
-} from '../../src/platform/transport/transportTypes';
+} from '../support/transportTypes';
 
 describe('createTransportRouter', () => {
   it('routes stable calls to the primary provider and Web-only features to the Web provider', async () => {

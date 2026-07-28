@@ -1,0 +1,667 @@
+import { serializeWhatsAppMessageKey } from '../../src/platform/transport/messageIds';
+import { splitTransportText } from '../../src/platform/transport/textChunking';
+import type {
+  AddParticipantsWithHistoryOptions,
+  AddParticipantsWithHistoryResult,
+  ChatHistoryPreparationResult,
+  ChatMessageFetchOptions,
+  CommunityLinkedGroup,
+  CreateCommunityOptions,
+  CreatedCommunity,
+  CreatedGroup,
+  CreateGroupOptions,
+  DownloadedMedia,
+  GroupCapabilities,
+  GroupMetadataSnapshot,
+  GroupParticipant,
+  KnownChat,
+  KnownContact,
+  KnownGroup,
+  NormalizedMessage,
+  NormalizedParticipantChangeEvent,
+  OutboundSendResult,
+  PollCharacterLimits,
+  PollContentValidation,
+  PollVoteReadback,
+  PollVoteUpdate,
+  ScheduledEventInput,
+  SendDocumentOptions,
+  SendMediaOptions,
+  SendPollConfig,
+  SendTextOptions,
+  TransportAdapter,
+  TransportEventHandlers,
+  TransportFile,
+  TransportPrivateProbeHealthReport,
+  TransportStatusSnapshot,
+  QuotedMessageChainOptions
+} from '../../src/platform/transport/transportTypes';
+
+export class MockTransportAdapter implements TransportAdapter {
+  private handlers: TransportEventHandlers = {};
+  private sent: Array<{ chatId: string; kind: string; payload: unknown }> = [];
+  private pollVotes = new Map<string, PollVoteUpdate[]>();
+  private chatMessages = new Map<string, NormalizedMessage[]>();
+  private createdGroupCounter = 0;
+
+  constructor(
+    private readonly botWid = 'bot@mock',
+    private readonly groups: KnownGroup[] = [],
+    private readonly contacts: KnownContact[] = [],
+    private readonly pollLimits: PollCharacterLimits = {},
+    private readonly contactAliases: Record<string, string[]> = {},
+    private readonly groupMetadataSnapshots: Record<string, GroupMetadataSnapshot> = {},
+    private readonly capabilities: GroupCapabilities = defaultMockGroupCapabilities()
+  ) {}
+
+  get sentMessages(): ReadonlyArray<{ chatId: string; kind: string; payload: unknown }> {
+    return this.sent;
+  }
+
+  async start(handlers: TransportEventHandlers): Promise<void> {
+    this.handlers = handlers;
+    await handlers.onReady?.(this.botWid);
+  }
+
+  async stop(): Promise<void> {
+    this.handlers = {};
+  }
+
+  async getTransportStatus(): Promise<TransportStatusSnapshot> {
+    return {
+      mode: 'hybrid',
+      activeProviderId: 'mock',
+      fallbackActive: false,
+      components: [
+        {
+          providerId: 'mock',
+          role: 'primary',
+          ready: true,
+          connected: true,
+          state: 'ready',
+          userWid: this.botWid
+        }
+      ]
+    };
+  }
+
+  async injectMessage(message: NormalizedMessage): Promise<void> {
+    await this.handlers.onMessage?.(message);
+  }
+
+  async injectPollVote(vote: PollVoteUpdate): Promise<void> {
+    const existing = this.pollVotes.get(vote.pollWaMsgId) ?? [];
+    this.pollVotes.set(vote.pollWaMsgId, [
+      ...existing.filter((row) => row.voterWid !== vote.voterWid),
+      vote
+    ]);
+    await this.handlers.onPollVote?.(vote);
+  }
+
+  async injectParticipantChange(event: NormalizedParticipantChangeEvent): Promise<void> {
+    await this.handlers.onParticipantChange?.(event);
+  }
+
+  async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
+    let messageId: string | undefined;
+    for (const chunk of splitTransportText(text)) {
+      const chunkOptions = mockSendTextOptions(options);
+      this.sent.push({
+        chatId,
+        kind: 'text',
+        payload: {
+          text: chunk,
+          ...(chunkOptions ? { options: chunkOptions } : {})
+        }
+      });
+      messageId = mockOutboundMessageId(chatId, `mock-text-${this.sent.length}`, this.botWid);
+    }
+    return messageId ? { messageId, ...(options?.waitForServerAck ? { ack: 1 } : {}) } : {};
+  }
+
+  async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
+    this.sent.push({ chatId, kind: 'poll', payload: { question, options, config } });
+    return { messageId: mockOutboundMessageId(chatId, `mock-poll-${this.sent.length}`, this.botWid) };
+  }
+
+  async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
+    return {
+      titleFits: fitsCharacterLimit(question, this.pollLimits.titleMaxCharacters),
+      optionsFit: options.every((option) => fitsCharacterLimit(option, this.pollLimits.optionMaxCharacters)),
+      limits: this.pollLimits
+    };
+  }
+
+  async getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
+    const generatedAt = new Date().toISOString();
+    return {
+      generatedAt,
+      sessionReadyState: 'mock',
+      whatsappWebJsVersion: 'mock',
+      whatsappWebBuild: 'mock',
+      probes: mockPrivateProbeIds().map((id) => ({
+        id,
+        risk: id.includes('unlink') || id.includes('invite.reset')
+          ? 'dangerous-mutation'
+          : id.includes('.set') || id.includes('.create') || id.includes('.request') || id.includes('.send')
+            ? 'mutation'
+            : 'read-only',
+        modules: ['mock'],
+        fallback: 'Mock transport probe.',
+        status: 'available',
+        lastCheckedAt: generatedAt
+      }))
+    };
+  }
+
+  async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
+    return {
+      pollWaMsgId,
+      coverage: 'complete',
+      source: 'mock',
+      votes: this.pollVotes.get(pollWaMsgId) ?? []
+    };
+  }
+
+  async syncChatHistory(): Promise<boolean> {
+    return false;
+  }
+
+  async prepareChatHistoryForArchive(chatId: string): Promise<ChatHistoryPreparationResult> {
+    return {
+      chatId,
+      historySync: {
+        requested: true,
+        started: false
+      },
+      historyBundles: {
+        chatId,
+        scanned: 0,
+        validBundleMessages: 0,
+        invalidBundleMessages: 0,
+        importedHistoryMessages: 0,
+        processedBundleMessages: 0,
+        failedBundleMessages: 0,
+        errors: []
+      }
+    };
+  }
+
+  seedChatMessages(chatId: string, messages: NormalizedMessage[]): void {
+    this.chatMessages.set(chatId, [...messages].sort(compareMessagesByTimestamp));
+  }
+
+  async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
+    let messages = [...(this.chatMessages.get(chatId) ?? [])].sort(compareMessagesByTimestamp);
+    if (options.fromMe !== undefined) {
+      messages = messages.filter((message) => message.fromMe === options.fromMe);
+    }
+    if (options.limit !== undefined) {
+      const limit = Math.max(0, Math.floor(options.limit));
+      messages = messages.slice(Math.max(0, messages.length - limit));
+    }
+    return messages.map((message) => ({ ...message, timestamp: new Date(message.timestamp) }));
+  }
+
+  async getQuotedMessageChain(
+    message: NormalizedMessage,
+    options: QuotedMessageChainOptions = {}
+  ): Promise<NormalizedMessage[]> {
+    const maxDepth = Math.max(0, Math.floor(options.maxDepth ?? 6));
+    if (!message.replyTo?.messageId || maxDepth === 0) {
+      return [];
+    }
+
+    const messages = await this.getChatMessages(message.chatId, {
+      limit: options.fetchLimit ?? 80
+    });
+    const byId = new Map<string, NormalizedMessage>();
+    for (const candidate of messages) {
+      byId.set(candidate.id, candidate);
+    }
+
+    const chain: NormalizedMessage[] = [];
+    const seen = new Set<string>([message.id]);
+    let nextId: string | undefined = message.replyTo.messageId;
+    for (let depth = 0; nextId && depth < maxDepth; depth += 1) {
+      if (seen.has(nextId)) {
+        break;
+      }
+      seen.add(nextId);
+      const quoted = byId.get(nextId);
+      if (!quoted || quoted.chatId !== message.chatId) {
+        break;
+      }
+      chain.push(quoted);
+      nextId = quoted.replyTo?.messageId;
+    }
+
+    return chain.reverse().map((candidate) => ({
+      ...candidate,
+      timestamp: new Date(candidate.timestamp)
+    }));
+  }
+
+  async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
+    const cleanOptions = cleanSendOptions(options);
+    this.sent.push({
+      chatId,
+      kind: 'document',
+      payload: {
+        filename: file.filename,
+        mimeType: file.mimeType,
+        ...(cleanOptions ? { options: cleanOptions } : {})
+      }
+    });
+    return {
+      messageId: mockOutboundMessageId(chatId, `mock-document-${this.sent.length}`, this.botWid),
+      ...(options?.waitForServerAck ? { ack: 1 } : {})
+    };
+  }
+
+  async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
+    this.sent.push({ chatId, kind: 'media', payload: { filename: file.filename, mimeType: file.mimeType, options } });
+    return {
+      messageId: mockOutboundMessageId(chatId, `mock-media-${this.sent.length}`, this.botWid),
+      ...(options?.waitForServerAck ? { ack: 1 } : {})
+    };
+  }
+
+  async downloadMedia(): Promise<DownloadedMedia | null> {
+    return null;
+  }
+
+  async deleteMessage(messageId: string): Promise<void> {
+    this.sent.push({ chatId: '', kind: 'deleteMessage', payload: { messageId } });
+  }
+
+  async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
+    this.sent.push({ chatId: '', kind: 'pinMessage', payload: { messageId, durationSeconds } });
+  }
+
+  async unpinMessage(messageId: string): Promise<void> {
+    this.sent.push({ chatId: '', kind: 'unpinMessage', payload: { messageId } });
+  }
+
+  async getCurrentBotWid(): Promise<string> {
+    return this.botWid;
+  }
+
+  async setAccountDisplayName(displayName: string): Promise<void> {
+    const normalizedDisplayName = displayName.trim();
+    if (!normalizedDisplayName) {
+      throw new Error('displayName is required');
+    }
+    this.sent.push({
+      chatId: this.botWid,
+      kind: 'setAccountDisplayName',
+      payload: { displayName: normalizedDisplayName }
+    });
+  }
+
+  async getContactAliases(wid: string): Promise<string[]> {
+    return unique([wid, ...(this.contactAliases[wid] ?? [])]);
+  }
+
+  async getKnownGroups(): Promise<KnownGroup[]> {
+    return this.groups;
+  }
+
+  async getKnownChats(): Promise<KnownChat[]> {
+    const groupNames = new Map(this.groups.map((group) => [group.chatId, group.displayName]));
+    return unique([
+      ...this.groups.map((group) => group.chatId),
+      ...this.chatMessages.keys()
+    ]).map((chatId) => {
+      const messages = [...(this.chatMessages.get(chatId) ?? [])].sort(compareMessagesByTimestamp);
+      const lastMessage = messages[messages.length - 1];
+      return {
+        chatId,
+        ...(groupNames.get(chatId) ? { displayName: groupNames.get(chatId) } : {}),
+        context: chatId.endsWith('@g.us') ? 'group' as const : 'private' as const,
+        ...(lastMessage ? { lastMessageAt: new Date(lastMessage.timestamp) } : {})
+      };
+    });
+  }
+
+  async getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
+    return this.groups
+      .filter((group) => this.groupMetadataSnapshots[group.chatId]?.linkedParent === parentCommunityJid)
+      .map((group) => {
+        const snapshot = this.groupMetadataSnapshots[group.chatId];
+        return {
+          ...group,
+          ...(snapshot?.isCommunityAnnounce !== undefined ? { isCommunityAnnounce: snapshot.isCommunityAnnounce } : {}),
+          ...(snapshot?.isCommunityAnnounce !== undefined ? { isDefaultSubgroup: snapshot.isCommunityAnnounce } : {})
+        };
+      });
+  }
+
+  async getKnownContacts(): Promise<KnownContact[]> {
+    return this.contacts;
+  }
+
+  async isKnownContact(wid: string): Promise<boolean> {
+    return wid === this.botWid || this.contacts.some((contact) => contact.wid === wid);
+  }
+
+  async saveContactToAddressBook(wid: string, displayName: string): Promise<void> {
+    const normalizedDisplayName = displayName.trim();
+    if (!wid.trim() || !normalizedDisplayName) {
+      throw new Error('wid and displayName are required');
+    }
+    const existing = this.contacts.find((contact) => contact.wid === wid);
+    if (existing) {
+      existing.displayName = normalizedDisplayName;
+    } else {
+      this.contacts.push({ wid, displayName: normalizedDisplayName });
+    }
+    this.sent.push({
+      chatId: wid,
+      kind: 'saveContactToAddressBook',
+      payload: { wid, displayName: normalizedDisplayName }
+    });
+  }
+
+  async createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup> {
+    this.createdGroupCounter += 1;
+    const chatId = `mock-created-group-${this.createdGroupCounter}@g.us`;
+    this.groups.push({ chatId, displayName: title });
+    this.sent.push({ chatId, kind: 'createGroup', payload: { title, participantWids, options } });
+    return {
+      chatId,
+      title,
+      participants: Object.fromEntries(participantWids.map((participantWid) => [
+        participantWid,
+        {
+          statusCode: 200,
+          message: 'The participant was added successfully',
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      ]))
+    };
+  }
+
+  async createCommunity(title: string, options: CreateCommunityOptions = {}): Promise<CreatedCommunity> {
+    this.createdGroupCounter += 1;
+    const chatId = `mock-created-community-${this.createdGroupCounter}@g.us`;
+    this.groups.push({ chatId, displayName: title });
+    this.groupMetadataSnapshots[chatId] = {
+      chatId,
+      isCommunity: true,
+      metadataKeys: ['mock'],
+      source: 'chat.groupMetadata'
+    };
+    this.sent.push({ chatId, kind: 'createCommunity', payload: { title, options } });
+    return {
+      chatId,
+      title,
+      ...(options.description ? { description: options.description } : {})
+    };
+  }
+
+  async deactivateCommunity(chatId: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'deactivateCommunity', payload: {} });
+  }
+
+  async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
+    return this.groupMetadataSnapshots[chatId] ?? {
+      chatId,
+      metadataKeys: [],
+      source: 'not-found'
+    };
+  }
+
+  async getGroupParticipants(): Promise<GroupParticipant[]> {
+    return [];
+  }
+
+  async getGroupCapabilities(): Promise<GroupCapabilities> {
+    return this.capabilities;
+  }
+
+  async canSendGroupHistoryBundle(): Promise<boolean> {
+    return true;
+  }
+
+  async addParticipant(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'addParticipant', payload: { participantWid } });
+  }
+
+  async addParticipantsWithHistory(chatId: string, participantWids: string[], options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
+    this.sent.push({ chatId, kind: 'addParticipantsWithHistory', payload: { participantWids, options } });
+    return {
+      chatId,
+      participants: participantWids.map((participantWid) => ({
+        participantWid,
+        code: 200,
+        message: 'The participant was added successfully',
+        isInviteV4Sent: false,
+        historyRequested: true
+      })),
+      history: {
+        selectedMessageCount: options.selectedMessageCount,
+        requestedParticipantWids: participantWids,
+        historyReceiverCount: participantWids.length,
+        nonHistoryReceiverCount: 0
+      }
+    };
+  }
+
+  async removeParticipant(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'removeParticipant', payload: { participantWid } });
+  }
+
+  async promoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'promoteParticipant', payload: { participantWid } });
+  }
+
+  async demoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'demoteParticipant', payload: { participantWid } });
+  }
+
+  async setGroupMemberTag(chatId: string, tag: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupMemberTag', payload: { tag } });
+  }
+
+  async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'approveMembershipRequest', payload: { participantWid } });
+  }
+
+  async rejectMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'rejectMembershipRequest', payload: { participantWid } });
+  }
+
+  async setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupMessagesAdminsOnly', payload: { enabled } });
+  }
+
+  async setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupInfoAdminsOnly', payload: { enabled } });
+  }
+
+  async setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupAddMembersAdminsOnly', payload: { enabled } });
+  }
+
+  async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupMembershipApprovalMode', payload: { enabled } });
+  }
+
+  async setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupDisappearingMessages', payload: { durationSeconds } });
+  }
+
+  async setGroupReportToAdminMode(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupReportToAdminMode', payload: { enabled } });
+  }
+
+  async setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setCommunityMemberAddEveryoneAllowed', payload: { enabled } });
+  }
+
+  async setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setCommunityGroupCreateEveryoneAllowed', payload: { enabled } });
+  }
+
+  async setGroupSubject(chatId: string, subject: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupSubject', payload: { subject } });
+  }
+
+  async setGroupDescription(chatId: string, description: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupDescription', payload: { description } });
+  }
+
+  async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupPicture', payload: { filename: file.filename, mimeType: file.mimeType } });
+  }
+
+  async deleteGroupPicture(chatId: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'deleteGroupPicture', payload: {} });
+  }
+
+  async getGroupInviteCode(chatId: string): Promise<string | null> {
+    this.sent.push({ chatId, kind: 'getGroupInviteCode', payload: {} });
+    return 'mock-invite-code';
+  }
+
+  async revokeGroupInvite(chatId: string): Promise<string | null> {
+    this.sent.push({ chatId, kind: 'revokeGroupInvite', payload: {} });
+    return 'mock-invite-code';
+  }
+
+  async linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    this.sent.push({ chatId: parentCommunityJid, kind: 'linkCommunityGroup', payload: { childGroupJid } });
+    const group = this.groups.find((knownGroup) => knownGroup.chatId === childGroupJid);
+    if (!group) {
+      this.groups.push({ chatId: childGroupJid, displayName: childGroupJid });
+    }
+    this.groupMetadataSnapshots[childGroupJid] = {
+      ...(this.groupMetadataSnapshots[childGroupJid] ?? { chatId: childGroupJid, metadataKeys: [], source: 'chat.groupMetadata' }),
+      chatId: childGroupJid,
+      linkedParent: parentCommunityJid,
+      metadataKeys: unique([...(this.groupMetadataSnapshots[childGroupJid]?.metadataKeys ?? []), 'linkedParent']),
+      source: 'chat.groupMetadata'
+    };
+  }
+
+  async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    this.sent.push({ chatId: parentCommunityJid, kind: 'unlinkCommunityGroup', payload: { childGroupJid } });
+    const snapshot = this.groupMetadataSnapshots[childGroupJid];
+    if (snapshot?.linkedParent === parentCommunityJid) {
+      const metadataKeys = snapshot.metadataKeys.filter((key) => key !== 'linkedParent');
+      const withoutLinkedParent = { ...snapshot };
+      delete withoutLinkedParent.linkedParent;
+      this.groupMetadataSnapshots[childGroupJid] = {
+        ...withoutLinkedParent,
+        metadataKeys
+      };
+    }
+  }
+
+  async leaveGroup(chatId: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'leaveGroup', payload: {} });
+  }
+
+  async deleteChat(chatId: string): Promise<boolean> {
+    this.sent.push({ chatId, kind: 'deleteChat', payload: {} });
+    const index = this.groups.findIndex((group) => group.chatId === chatId);
+    if (index >= 0) {
+      this.groups.splice(index, 1);
+    }
+    return true;
+  }
+
+  async sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {
+    this.sent.push({ chatId, kind: 'scheduledEvent', payload: event });
+    return { messageId: mockOutboundMessageId(chatId, `mock-event-${this.sent.length}`, this.botWid) };
+  }
+}
+
+function mockOutboundMessageId(chatId: string, stanzaId: string, botWid: string): string {
+  return serializeWhatsAppMessageKey({
+    fromMe: true,
+    remoteChatId: chatId,
+    stanzaId,
+    ...(chatId.endsWith('@g.us') ? { participantWid: botWid } : {})
+  }) ?? stanzaId;
+}
+
+function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
+  return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
+}
+
+function mockSendTextOptions(options: SendTextOptions | undefined): SendTextOptions | undefined {
+  const chunkOptions: SendTextOptions = {
+    ...(options?.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
+    ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+    ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
+    ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {}),
+    ...(options?.waitForServerAck ? { waitForServerAck: options.waitForServerAck } : {}),
+    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {}),
+    ...(options?.privateDeliveryFallback ? { privateDeliveryFallback: options.privateDeliveryFallback } : {})
+  };
+  return Object.keys(chunkOptions).length > 0 ? chunkOptions : undefined;
+}
+
+function cleanSendOptions(options: SendDocumentOptions | undefined): SendDocumentOptions | undefined {
+  const clean: SendDocumentOptions = {
+    ...(options?.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
+    ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+    ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
+    ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {}),
+    ...(options?.waitForServerAck ? { waitForServerAck: options.waitForServerAck } : {}),
+    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {}),
+    ...(options?.privateDeliveryFallback ? { privateDeliveryFallback: options.privateDeliveryFallback } : {}),
+    ...(options?.caption ? { caption: options.caption } : {})
+  };
+  return Object.keys(clean).length > 0 ? clean : undefined;
+}
+
+function compareMessagesByTimestamp(left: NormalizedMessage, right: NormalizedMessage): number {
+  return left.timestamp.getTime() - right.timestamp.getTime();
+}
+
+function defaultMockGroupCapabilities(): GroupCapabilities {
+  return {
+    botIsMember: true,
+    botIsAdmin: true,
+    botIsSuperAdmin: false,
+    canSend: true,
+    canChangeInfo: true,
+    canAddMembers: true,
+    canRemoveMembers: true,
+    canPromoteDemote: true,
+    canDeleteMessages: true,
+    canApproveMembers: true,
+    canManageInvite: true,
+    canSetSubject: true,
+    canSetDescription: true
+  };
+}
+
+function mockPrivateProbeIds(): string[] {
+  return [
+    'session.webVersion.read',
+    'session.pairingCode.request',
+    'poll.limits.detect',
+    'metadata.chatModel.read',
+    'metadata.groupCollection.read',
+    'community.linkedGroups.list',
+    'community.create',
+    'community.group.unlink',
+    'community.group.link',
+    'group.create',
+    'group.invite.reset',
+    'group.historyBundle.check',
+    'group.historyBundle.inspect',
+    'group.historyBundle.process',
+    'group.historyBundle.send',
+    'group.property.set'
+  ];
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values.filter(Boolean))];
+}

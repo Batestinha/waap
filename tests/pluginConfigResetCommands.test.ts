@@ -10,7 +10,7 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 const TEST_MANIFEST: PluginManifest = {
   pluginId: 'example.plugin',

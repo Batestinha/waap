@@ -4,7 +4,7 @@ import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
 import type { GroupManager } from '../src/platform/governance/groups/groupManager';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 const TARGET_GROUP_ID = '120363427548927966@g.us';
 

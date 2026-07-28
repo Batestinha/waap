@@ -8,7 +8,7 @@ import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
 import { publishDoasPoll } from '../../../../src/plugins/official/doas/service';
 import { resolveDoasFanoutTargets } from '../../../../src/plugins/official/doas/targetResolver';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
-import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
+import { MockTransportAdapter } from '../../../support/transportTypes';
 import { commandHarness } from './testUtils';
 
 describe('official.doas', () => {

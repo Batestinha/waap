@@ -7,7 +7,7 @@ import {
 } from '../src/adminBot/router/privateManagedTargetFlow';
 import type { FlowEngine, FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition } from '../src/adminBot/flows/flowTypes';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 describe('PrivateManagedTargetFlow', () => {
   it('persists the command and resumes it from a selected target after restart', async () => {

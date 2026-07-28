@@ -4,7 +4,7 @@ import { I18nService } from '../src/platform/i18n';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 describe('audit commands', () => {
   it('registers private audit help entries only for eligible audit readers', () => {

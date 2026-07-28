@@ -200,7 +200,6 @@ describe('runtime env loading', () => {
           configJson: {
             APP_PORT: 4444,
             APP_BASE_URL: 'http://localhost:4444',
-            ENABLE_WHATSAPP_RUNTIME: true,
             PUPPETEER_ARGS: ['--no-sandbox', '--disable-setuid-sandbox'],
             PLUGIN_ALLOW_LOCAL_DEV: true,
             PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
@@ -230,7 +229,6 @@ describe('runtime env loading', () => {
 
     expect(config.APP_PORT).toBe(3210);
     expect(config.APP_BASE_URL).toBe('http://localhost:3210');
-    expect(config.ENABLE_WHATSAPP_RUNTIME).toBe(true);
     expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
     expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(true);
     expect(config.PIWIGO_GALLERY_DEFAULT_BASE_URL).toBe('http://piwigo-gallery');
@@ -326,7 +324,6 @@ describe('runtime env loading', () => {
       runtimeBindingConfig: {
         findUnique: vi.fn(async () => ({
           configJson: {
-            ENABLE_WHATSAPP_RUNTIME: true
           }
         }))
       },
@@ -342,7 +339,6 @@ describe('runtime env loading', () => {
       PUPPETEER_ARGS: '--no-sandbox,--disable-setuid-sandbox,--disable-dev-shm-usage'
     }, db as never);
 
-    expect(config.ENABLE_WHATSAPP_RUNTIME).toBe(true);
     expect(config.PUPPETEER_EXECUTABLE_PATH).toBe('/usr/bin/chromium');
     expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']);
   });

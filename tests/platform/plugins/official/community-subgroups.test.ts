@@ -5,7 +5,7 @@ import type { FlowPromptLockHandler, FlowSessionSnapshot } from '../../../../src
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { I18nService } from '../../../../src/platform/i18n';
-import { MockTransportAdapter, type GroupMetadataSnapshot, type NormalizedMessage } from '../../../../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type GroupMetadataSnapshot, type NormalizedMessage } from '../../../support/transportTypes';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 import { communitySubgroupsPlugin } from '../../../../src/plugins/official/community-subgroups';
 import { defaultCommunitySubgroupCreationPolicy } from '../../../../src/plugins/official/community-subgroups/creationPolicy';

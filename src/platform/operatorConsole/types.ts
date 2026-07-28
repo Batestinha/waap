@@ -223,7 +223,7 @@ export interface ContainerRuntimeState {
 export interface TransportProviderMetadata {
   id: string;
   label: string;
-  kind: 'mock' | 'socket' | 'web' | 'feature';
+  kind: 'socket' | 'web' | 'feature';
   primaryEligible: boolean;
   linkable: boolean;
   defaultOrder: number;
@@ -354,10 +354,10 @@ export interface RuntimeQrCodeStatus {
   matrix: string[];
 }
 
-export type TransportRuntimeMode = 'mock' | 'hybrid';
+export type TransportRuntimeMode = 'hybrid';
 export type TransportProviderRuntimeId = string;
-export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
-export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected' | 'mock';
+export type TransportProviderRole = 'primary' | 'fallback' | 'feature';
+export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected';
 
 export interface TransportProviderStatus {
   providerId: TransportProviderRuntimeId;
@@ -383,14 +383,14 @@ export interface TransportStatusSnapshot {
 
 export interface BotRuntimeConnectionStatus {
   ok: boolean;
-  runtime: 'hybrid' | 'mock';
+  runtime: 'hybrid';
   transport: TransportStatusSnapshot;
   whatsAppSessionId: string;
   runtimeBindingId: string;
   whatsAppAccountId: string;
   whatsappEnabled: boolean;
   whatsappReady: boolean;
-  state: 'starting' | 'ready' | 'disconnected' | 'failed' | 'mock';
+  state: 'starting' | 'ready' | 'disconnected' | 'failed';
   botWid?: string | undefined;
   pairingCode?: RuntimePairingCodeStatus | undefined;
   qrCode?: RuntimeQrCodeStatus | undefined;

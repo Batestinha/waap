@@ -3,7 +3,7 @@ import { OtpPurpose, OwnerOtpSessionStatus, PollSelectionRule, type PrismaClient
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditLog';
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
-import { MockTransportAdapter } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter } from './support/transportTypes';
 
 const NOW = new Date('2026-06-09T12:00:00.000Z');
 
@@ -259,7 +259,7 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.blocks).toHaveLength(0);
   });
 
-  it('does not bind the account owner to the mock transport account', async () => {
+  it('binds the reported transport account without mock special-casing', async () => {
     const fixture = createBotReadyFixture();
 
     await fixture.manager.handleBotReady('bot@mock');
@@ -272,7 +272,7 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.runtimeEvents[0]).toBe('runtimeBinding.upsert:test-bot');
     expect(fixture.whatsAppSessions.find((row) => row.id === 'test-bot')).toMatchObject({
       id: 'test-bot',
-      wid: null,
+      wid: 'bot@mock',
       firstSeenAt: null,
       readyAt: NOW,
       state: 'READY'
@@ -282,32 +282,13 @@ describe('OwnerManager owner onboarding gate', () => {
       firstSeenAt: null,
       lastReadyAt: NOW
     });
-    expect(fixture.auditRecords.some((row) => row.action === 'owner.bound')).toBe(false);
-  });
-
-  it('keeps an unbound mock runtime startup non-fatal', async () => {
-    const fixture = createBotReadyFixture({
-      config: {
-        WHATSAPP_SESSION_ID: '',
-        RUNTIME_BINDING_ID: '',
-        ENABLE_WHATSAPP_RUNTIME: false
-      }
-    });
-
-    await expect(fixture.manager.handleBotReady('bot@mock')).resolves.toBeUndefined();
-
-    expect(fixture.runtimeEvents).toEqual([]);
-    expect(fixture.runtimeBindings).toEqual([]);
-    expect(fixture.accessRecords).toEqual([]);
-    expect(fixture.whatsAppSessions).toEqual([]);
-    expect(fixture.whatsAppAccounts).toEqual([]);
+    expect(fixture.auditRecords.some((row) => row.action === 'owner.bound')).toBe(true);
   });
 
   it('rejects live WhatsApp startup without a runtime binding', async () => {
     const fixture = createBotReadyFixture({
       config: {
-        RUNTIME_BINDING_ID: '',
-        ENABLE_WHATSAPP_RUNTIME: true
+        RUNTIME_BINDING_ID: ''
       }
     });
 
@@ -316,7 +297,6 @@ describe('OwnerManager owner onboarding gate', () => {
 
   it('replaces an old mock owner binding when real WhatsApp runtime is enabled', async () => {
     const fixture = createBotReadyFixture({
-      config: { ENABLE_WHATSAPP_RUNTIME: true },
       whatsAppSession: {
         id: 'test-bot',
         wid: 'bot@mock',
@@ -345,9 +325,7 @@ describe('OwnerManager owner onboarding gate', () => {
   });
 
   it('allows a live WhatsApp binding already claimed by another account', async () => {
-    const fixture = createBotReadyFixture({
-      config: { ENABLE_WHATSAPP_RUNTIME: true }
-    });
+    const fixture = createBotReadyFixture();
     fixture.whatsAppSessions.push({
       id: 'other-bot',
       wid: '351920121402@c.us',
@@ -367,7 +345,6 @@ describe('OwnerManager owner onboarding gate', () => {
 
   it('clears the account binding when unpairing', async () => {
     const fixture = createBotReadyFixture({
-      config: { ENABLE_WHATSAPP_RUNTIME: true },
       whatsAppSession: {
         id: 'test-bot',
         wid: '351920121402@c.us',
@@ -1016,7 +993,6 @@ function testConfig(): AppConfig {
     WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000,
     WA_REMOTE_AUTH_STORE_MODULE: '',
     WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: 300000,
-    ENABLE_WHATSAPP_RUNTIME: false,
     APP_HOST: '127.0.0.1',
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',

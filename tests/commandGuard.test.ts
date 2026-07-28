@@ -2,7 +2,7 @@ import { EnrollmentStatus, KnownAccessPlane, KnownAccessSourceKind, ManagementMo
 import { describe, expect, it, vi } from 'vitest';
 import { CommandGuard } from '../src/adminBot/router/commandGuard';
 import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 describe('CommandGuard principal authorization', () => {
   it('allows bound-owner principal through actor aliases', async () => {

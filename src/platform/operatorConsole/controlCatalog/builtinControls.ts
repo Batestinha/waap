@@ -227,7 +227,6 @@ export const BOOTSTRAP_ENV_KEYS = [
 ] as const;
 
 export const RUNTIME_BINDING_CONFIG_CONTROL_KEYS = [
-  'ENABLE_WHATSAPP_RUNTIME',
   'WA_AUTH_STRATEGY',
   'WA_LOCAL_AUTH_PATH',
   'WA_LINK_METHOD',
@@ -292,7 +291,6 @@ export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'OPERATOR_CONSOLE_ALLOW_BROAD_BIND', description: 'Permit 0.0.0.0 container binding. Host published port should still remain private.', order: 220, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   bootstrap({ key: 'LOG_LEVEL', description: 'Platform log level.', order: 270, schema: { type: 'enum', enum: enumOptions(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']) }, ui: { widget: 'select' }, defaultValue: 'info' }),
 
-  runtimeBindingConfigControl({ key: 'ENABLE_WHATSAPP_RUNTIME', description: 'Enable the live WhatsApp adapter in the bot container.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
   runtimeBindingConfigControl({ key: 'WA_AUTH_STRATEGY', description: 'WhatsApp Web feature-provider auth persistence strategy. Whatsmeow device state uses its SQL store.', order: 20, schema: { type: 'enum', enum: enumOptions(['local', 'remote']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
   runtimeBindingConfigControl({ key: 'WA_LOCAL_AUTH_PATH', description: 'WhatsApp Web feature-provider LocalAuth path inside the bot container volume. Blank uses the session-owned path; whatsmeow device state is not stored here.', order: 30, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '' }),
   runtimeBindingConfigControl({ key: 'WA_LINK_METHOD', description: 'Link the WhatsApp session by pairing code or QR.', order: 40, schema: { type: 'enum', enum: enumOptions(['pairing_code', 'qr']) }, ui: { widget: 'segmented' }, defaultValue: 'pairing_code' }),

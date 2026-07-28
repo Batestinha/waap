@@ -3,7 +3,7 @@ import { registerAccountCommands } from '../src/adminBot/commands/accountCommand
 import { ACCESS_INVENTORY_HEADER, type AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 describe('account manager commands', () => {
   it('lists the full access inventory when /am list has no arguments', async () => {

@@ -136,7 +136,7 @@ function overviewRuntime(
     bridgeReachable: connection?.bridge.healthReachable ?? false,
     bridgeActionsAvailable: connection?.bridge.bridgeActionAvailability === 'available',
     whatsappReady: connection?.runtimeStatus?.whatsappReady ?? false,
-    whatsappEnabled: connection?.runtimeStatus?.whatsappEnabled ?? runtime.settings.enableWhatsappRuntime,
+    whatsappEnabled: true,
     transportState: connection?.runtimeStatus?.state ?? null,
     activeProviderId: connection?.runtimeStatus?.transport.activeProviderId ?? null,
     lastError,
@@ -236,7 +236,7 @@ function runtimeIncidents(runtimes: OperatorConsoleOverviewRuntime[]): OperatorC
         severity: runtime.hasQrCode || runtime.hasPairingCode ? 'warning' : 'info',
         domain: 'whatsapp',
         title: runtime.hasQrCode || runtime.hasPairingCode ? 'WhatsApp login is waiting' : 'WhatsApp is not ready',
-        detail: runtime.lastError ?? `${runtime.label} has WhatsApp enabled but is not ready.`,
+        detail: runtime.lastError ?? `${runtime.label} has WhatsApp runtime started but is not ready.`,
         primaryLabel: runtime.label,
         referenceId: runtime.whatsAppSessionId,
         actions: [inspectAccountsAction()]

@@ -754,14 +754,6 @@ function defaultTransportProviders(): TransportProviderMetadata[] {
       primaryEligible: false,
       linkable: true,
       defaultOrder: 100
-    },
-    {
-      id: 'mock',
-      label: 'Mock',
-      kind: 'mock',
-      primaryEligible: false,
-      linkable: false,
-      defaultOrder: 1000
     }
   ];
 }
@@ -873,12 +865,13 @@ function orderedLinkableProviderMetadata(
 }
 
 function providerMetadataOrDefault(providerId: string, providers: TransportProviderMetadata[]): TransportProviderMetadata {
+  const testOnly = providerId === 'mock';
   return providers.find((provider) => provider.id === providerId) ?? {
     id: providerId,
     label: providerId,
-    kind: providerId === 'web' ? 'web' : 'socket',
-    primaryEligible: providerId !== 'mock' && providerId !== 'web',
-    linkable: providerId !== 'mock',
+    kind: providerId === 'web' || testOnly ? 'feature' : 'socket',
+    primaryEligible: !testOnly && providerId !== 'web',
+    linkable: !testOnly,
     defaultOrder: 500
   };
 }
@@ -913,7 +906,7 @@ function providerCapabilityViews(
   for (const provider of providers) {
     const capabilities = uniqueStrings(provider.capabilities ?? []);
     const features = uniqueTransportFeatures(provider.capabilities ?? []);
-    if (provider.id === primaryProviderId || provider.kind === 'mock') {
+    if (provider.id === primaryProviderId) {
       catalogs.set(provider.id, {
         capabilities,
         features,
@@ -1272,7 +1265,7 @@ function whatsAppSessionGroups(
     group.lastReadyAt = latestTimestamp(group.lastReadyAt, runtime.whatsAppSessionLastReadyAt);
     group.runtimeCount += 1;
     group.runningRuntimes += runtime.bot.running ? 1 : 0;
-    group.enabledRuntimes += runtime.settings.enableWhatsappRuntime ? 1 : 0;
+    group.enabledRuntimes += 1;
     group.runtimes.push(runtime);
     group.displayLabel = sessionGroupDisplayLabel(group);
     groups.set(groupId, group);

@@ -169,8 +169,6 @@ async function main(): Promise<void> {
     runtimeBindingId: config.RUNTIME_BINDING_ID
   });
   const transport: TransportAdapter = createChatArchiveTransport(createRuntimeTransport(config, {
-    mockBotWid: 'bot@mock',
-    mockGroups: [{ chatId: 'dev-group@g.us', displayName: 'Dev Group' }],
     methodPolicy: await runtimeConfig.providerMethodPolicy()
   }), {
     archive: chatArchive,
@@ -719,7 +717,7 @@ async function main(): Promise<void> {
 
   const verifyRuntimeAccountIdentity = async (botWid: string, source: string, info?: TransportReadyInfo | undefined): Promise<string> => {
     const normalizedBotWid = normalizedPlatformWid(botWid) ?? botWid.trim();
-    if (!normalizedBotWid || isMockWid(normalizedBotWid)) {
+    if (!normalizedBotWid) {
       return normalizedBotWid;
     }
     const account = await prisma.whatsAppAccount.findUnique({
@@ -787,15 +785,30 @@ async function main(): Promise<void> {
     }
     const now = new Date();
     const readyDisplayName = cleanWhatsAppAccountDisplayName(info?.displayName, match.phoneNumber, match.normalizedWid);
+    const existingIdentityAccount = await prisma.whatsAppAccount.findFirst({
+      where: {
+        id: { not: account.id },
+        OR: [
+          { wid: match.normalizedWid },
+          ...(match.phoneNumber ? [{ phoneNumber: match.phoneNumber }] : [])
+        ]
+      },
+      select: { id: true }
+    });
+    const accountReadyUpdate: Prisma.WhatsAppAccountUpdateInput = {
+      ...(existingIdentityAccount
+        ? {}
+        : {
+            wid: match.normalizedWid,
+            ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {})
+          }),
+      ...(!cleanWhatsAppAccountDisplayName(account.displayName, match.phoneNumber, match.normalizedWid) && readyDisplayName ? { displayName: readyDisplayName } : {}),
+      lastReadyAt: now
+    };
     await Promise.all([
       prisma.whatsAppAccount.update({
         where: { id: account.id },
-        data: {
-          wid: match.normalizedWid,
-          ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {}),
-          ...(!cleanWhatsAppAccountDisplayName(account.displayName, match.phoneNumber, match.normalizedWid) && readyDisplayName ? { displayName: readyDisplayName } : {}),
-          lastReadyAt: now
-        }
+        data: accountReadyUpdate
       }).catch(() => undefined),
       prisma.whatsAppSession.update({
         where: { id: config.WHATSAPP_SESSION_ID },
@@ -837,7 +850,7 @@ async function main(): Promise<void> {
   };
 
   const refreshPrimaryTransportProviderFromDb = async (reason: string): Promise<Partial<RuntimeStatus>> => {
-    if (!config.ENABLE_WHATSAPP_RUNTIME || !transport.setPrimaryProviderId) {
+    if (!transport.setPrimaryProviderId) {
       return {};
     }
     if (primaryProviderRefreshInFlight) {
@@ -923,7 +936,7 @@ async function main(): Promise<void> {
   };
 
   const startPrimaryProviderRefreshTimer = (): void => {
-    if (!config.ENABLE_WHATSAPP_RUNTIME || !transport.setPrimaryProviderId || primaryProviderRefreshTimer) {
+    if (!transport.setPrimaryProviderId || primaryProviderRefreshTimer) {
       return;
     }
     primaryProviderRefreshTimer = setInterval(() => {
@@ -3759,10 +3772,6 @@ async function scheduleCommunityMemberTagReconciliation(
 
 function uniqueNonEmptyStrings(values: Array<string | undefined>): string[] {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
-}
-
-function isMockWid(wid: string): boolean {
-  return wid === 'bot@mock' || wid.endsWith('@mock');
 }
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {

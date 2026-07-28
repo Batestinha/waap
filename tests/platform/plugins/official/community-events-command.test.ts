@@ -10,7 +10,7 @@ import { I18nService } from '../../../../src/platform/i18n';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
+import { MockTransportAdapter } from '../../../support/transportTypes';
 import { eventsPlugin } from '../../../../src/plugins/official/community-events';
 import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';

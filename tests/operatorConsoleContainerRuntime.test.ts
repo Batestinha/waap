@@ -25,23 +25,23 @@ describe('operator console container runtime catalog', () => {
 
   it('reads a RuntimeBindingConfig control with env fallback and DB override', async () => {
     const { service } = fixture({
-      envText: 'WHATSAPP_ACCOUNT_ID=docker-local\nENABLE_WHATSAPP_RUNTIME=false\n',
+      envText: 'WHATSAPP_ACCOUNT_ID=docker-local\nWA_LINK_METHOD=qr\n',
       db: fakeDb({
         runtimeBindingConfig: {
-          configJson: { ENABLE_WHATSAPP_RUNTIME: true },
+          configJson: { WA_LINK_METHOD: 'pairing_code' },
           updatedAt: new Date('2026-06-16T10:00:00Z'),
           importedFromEnvAt: null
         }
       })
     });
 
-    const value = await service.controlValue('runtimeBinding.ENABLE_WHATSAPP_RUNTIME', SELECTED_RUNTIME);
+    const value = await service.controlValue('runtimeBinding.WA_LINK_METHOD', SELECTED_RUNTIME);
 
     expect(value).toMatchObject({
-      effectiveValue: true,
+      effectiveValue: 'pairing_code',
       source: 'db',
-      envFallback: 'false',
-      dbOverride: true,
+      envFallback: 'qr',
+      dbOverride: 'pairing_code',
       restartRequirement: 'NO_RESTART'
     });
   });
@@ -540,8 +540,7 @@ describe('operator console container runtime catalog', () => {
       'WHATSAPP_ACCOUNT_ID=wa-account-a',
       'APP_PORT=3210',
       'APP_BASE_URL=http://host.docker.internal:3210',
-      'WA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/sessions/account-a',
-      'ENABLE_WHATSAPP_RUNTIME=true'
+      'WA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/sessions/account-a'
     ].join('\n'), 'utf8');
     const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
     const config = loadOperatorConsoleConfig({
@@ -597,8 +596,7 @@ describe('operator console container runtime catalog', () => {
       WHATSAPP_ACCOUNT_ID: 'wa-account-a',
       APP_PORT: '3210',
       APP_BASE_URL: 'http://host.docker.internal:3210',
-      WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth/sessions/account-a',
-      ENABLE_WHATSAPP_RUNTIME: 'true'
+      WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth/sessions/account-a'
     });
     expect(commands[0]?.env?.REDIS_URL).toContain('wabp-whatsapp-bot-platform-redis');
   });
@@ -606,7 +604,7 @@ describe('operator console container runtime catalog', () => {
   it('recreates runtime bot containers so env file changes apply', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
-    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nENABLE_WHATSAPP_RUNTIME=true\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n', 'utf8');
     const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -642,8 +640,7 @@ describe('operator console container runtime catalog', () => {
         COMPOSE_INFRA_MODE: 'external',
         WHATSAPP_SESSION_ID: 'account-a',
         RUNTIME_BINDING_ID: 'binding-a',
-        DATABASE_URL: 'postgresql://wa_bot:wa_bot@wabp-whatsapp-bot-platform-postgres:5432/wa_bot?schema=public',
-        ENABLE_WHATSAPP_RUNTIME: 'true'
+        DATABASE_URL: 'postgresql://wa_bot:wa_bot@wabp-whatsapp-bot-platform-postgres:5432/wa_bot?schema=public'
       })
     });
   });
@@ -724,7 +721,6 @@ describe('operator console container runtime catalog', () => {
       'WHATSAPP_ACCOUNT_ID=wa-account-a',
       'APP_PORT=3000',
       'APP_BASE_URL=http://bot:3000',
-      'ENABLE_WHATSAPP_RUNTIME=true',
       'START_ON_OPERATOR_CONSOLE_BOOT=true'
     ].join('\n'), 'utf8');
     const db = fakeDb();
@@ -811,7 +807,6 @@ describe('operator console container runtime catalog', () => {
     const db = fakeDb({
       runtimeBindingConfig: {
         configJson: {
-          ENABLE_WHATSAPP_RUNTIME: 'true',
           START_ON_OPERATOR_CONSOLE_BOOT: true,
           WA_LINK_METHOD: 'qr',
           WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth/sessions/account-a'
@@ -852,7 +847,6 @@ describe('operator console container runtime catalog', () => {
     expect(readFileSync(envPath, 'utf8')).toContain('wabp-whatsapp-bot-platform-postgres');
     expect(readFileSync(envPath, 'utf8')).toContain('REDIS_URL=redis://wabp-whatsapp-bot-platform-redis:6379');
     expect(readFileSync(envPath, 'utf8')).toContain('APP_PORT=3210');
-    expect(readFileSync(envPath, 'utf8')).toContain('ENABLE_WHATSAPP_RUNTIME=true');
     expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
     expect(readFileSync(envPath, 'utf8')).toContain('WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot');
     expect(readFileSync(envPath, 'utf8')).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
@@ -967,7 +961,6 @@ describe('operator console container runtime catalog', () => {
     expect(botEnv).toContain('WHATSAPP_SESSION_ID=account-a');
     expect(botEnv).toContain('RUNTIME_BINDING_ID=bot-account-a');
     expect(botEnv).toContain('WHATSAPP_ACCOUNT_ID=wa-15551234567-c-us');
-    expect(botEnv).toContain('ENABLE_WHATSAPP_RUNTIME=true');
     expect(botEnv).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
     expect(botEnv).toContain('WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot');
     expect(botEnv).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');

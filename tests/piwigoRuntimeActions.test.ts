@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PiwigoRuntimeActions } from '../src/runtime/accountRuntime/piwigoRuntimeActions';
-import { MockTransportAdapter } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter } from './support/transportTypes';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 
 describe('Piwigo runtime actions', () => {

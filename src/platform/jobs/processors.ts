@@ -48,7 +48,7 @@ async function main(): Promise<void> {
     runtimeBindingId: config.RUNTIME_BINDING_ID
   });
   const transport: TransportAdapter = createChatArchiveTransport(
-    createRuntimeTransport(config, { mockBotWid: 'bot@mock' }),
+    createRuntimeTransport(config),
     {
       archive: chatArchive,
       policy: () => runtimeConfig.cachedChatArchivePolicy(config)

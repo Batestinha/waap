@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FlowSessionStatus } from '@prisma/client';
 import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.cancelled') return 'Flow cancelled.';

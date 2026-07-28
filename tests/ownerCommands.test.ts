@@ -6,7 +6,7 @@ import {
   buildOwnerFlowPromptQuestion,
   registerOwnerCommands
 } from '../src/adminBot/commands/ownerCommands';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { formatUserLabel } from '../src/platform/identity/userLabel';
 import { I18nService } from '../src/platform/i18n';
 

@@ -3,7 +3,7 @@ import { PollSelectionRule } from '@prisma/client';
 import type { FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import type { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { routeReplyOrCommand } from '../src/adminBot/router/replyRouter';
-import { MockTransportAdapter, type ChatContext, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type ChatContext, type NormalizedMessage } from './support/transportTypes';
 
 describe('routeReplyOrCommand flow prompt replies', () => {
   it('accepts unquoted flow prompt replies in private chats', async () => {

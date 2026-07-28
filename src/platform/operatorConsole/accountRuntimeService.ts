@@ -664,7 +664,7 @@ export class OperatorConsoleAccountRuntimeService {
       const appPort = binding.appPort ?? positiveIntegerValue(dbConfig?.APP_PORT, 3000);
       const appBaseUrl = binding.appBaseUrl ?? stringValue(dbConfig?.APP_BASE_URL, `http://host.docker.internal:${appPort}`);
       const settings = {
-        enableWhatsappRuntime: parseDbBoolean(dbConfig?.ENABLE_WHATSAPP_RUNTIME, fallbackSettings.enableWhatsappRuntime),
+        enableWhatsappRuntime: true,
         startOnOperatorConsoleBoot: parseDbBoolean(dbConfig?.[START_ON_OPERATOR_CONSOLE_BOOT_KEY], fallbackSettings.startOnOperatorConsoleBoot),
         waPrimaryTransportProvider: normalizePrimaryTransportProvider(dbConfig?.WA_PRIMARY_TRANSPORT_PROVIDER),
         waLinkMethod: dbConfig?.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' as const : 'qr' as const,
@@ -1033,7 +1033,7 @@ export class OperatorConsoleAccountRuntimeService {
 
   private async detachDefaultRuntimeFromSession(state: AccountRuntimeState): Promise<void> {
     const settings = {
-      enableWhatsappRuntime: false,
+      enableWhatsappRuntime: true,
       startOnOperatorConsoleBoot: false,
       waPrimaryTransportProvider: state.settings.waPrimaryTransportProvider,
       waLinkMethod: state.settings.waLinkMethod,
@@ -1781,7 +1781,7 @@ export class OperatorConsoleAccountRuntimeService {
       return fallback;
     }
     return {
-      enableWhatsappRuntime: parseDbBoolean(dbConfig.ENABLE_WHATSAPP_RUNTIME, fallback.enableWhatsappRuntime),
+      enableWhatsappRuntime: true,
       startOnOperatorConsoleBoot: parseDbBoolean(
         dbConfig[START_ON_OPERATOR_CONSOLE_BOOT_KEY],
         fallback.startOnOperatorConsoleBoot
@@ -1807,7 +1807,7 @@ export class OperatorConsoleAccountRuntimeService {
       return fallback;
     }
     return {
-      enableWhatsappRuntime: parseDbBoolean(dbConfig.ENABLE_WHATSAPP_RUNTIME, fallback.enableWhatsappRuntime),
+      enableWhatsappRuntime: true,
       startOnOperatorConsoleBoot: parseDbBoolean(
         dbConfig[START_ON_OPERATOR_CONSOLE_BOOT_KEY],
         fallback.startOnOperatorConsoleBoot
@@ -2233,20 +2233,20 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
     return false;
   }
   return value.ok === true &&
-    ['whatsmeow', 'hybrid', 'mock'].includes(String(value.runtime)) &&
+    value.runtime === 'hybrid' &&
     isTransportStatusSnapshot(value.transport) &&
     typeof value.whatsAppSessionId === 'string' &&
     typeof value.whatsAppAccountId === 'string' &&
     typeof value.runtimeBindingId === 'string' &&
     typeof value.whatsappEnabled === 'boolean' &&
     typeof value.whatsappReady === 'boolean' &&
-    ['starting', 'ready', 'disconnected', 'failed', 'mock'].includes(String(value.state)) &&
+    ['starting', 'ready', 'disconnected', 'failed'].includes(String(value.state)) &&
     (value.qrCode === undefined || isRuntimeQrCodeStatus(value.qrCode));
 }
 
 function isTransportStatusSnapshot(value: unknown): boolean {
   return isRecord(value) &&
-    ['mock', 'whatsmeow', 'hybrid'].includes(String(value.mode)) &&
+    value.mode === 'hybrid' &&
     (value.activeProviderId === undefined || isRuntimeProviderId(value.activeProviderId)) &&
     typeof value.fallbackActive === 'boolean' &&
     (value.fallbackReason === undefined || typeof value.fallbackReason === 'string') &&
@@ -2258,10 +2258,10 @@ function isTransportStatusSnapshot(value: unknown): boolean {
 function isTransportProviderStatus(value: unknown): boolean {
   return isRecord(value) &&
     isRuntimeProviderId(value.providerId) &&
-    ['primary', 'fallback', 'feature', 'mock'].includes(String(value.role)) &&
+    ['primary', 'fallback', 'feature'].includes(String(value.role)) &&
     typeof value.ready === 'boolean' &&
     typeof value.connected === 'boolean' &&
-    ['ready', 'starting', 'idle', 'unavailable', 'disconnected', 'mock'].includes(String(value.state)) &&
+    ['ready', 'starting', 'idle', 'unavailable', 'disconnected'].includes(String(value.state)) &&
     (value.userWid === undefined || typeof value.userWid === 'string') &&
     (value.message === undefined || typeof value.message === 'string');
 }

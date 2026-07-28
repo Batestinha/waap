@@ -7,7 +7,7 @@ import {
   transportCapabilitySet
 } from './capabilities';
 import { createTransportRouter, type TransportProviderBinding } from './router';
-import { MockTransportAdapter, type KnownGroup, type TransportAdapter } from './transportTypes';
+import type { TransportAdapter } from './transportTypes';
 import { BaileysAdapter } from './baileysAdapter';
 import { WhatsappWebJsAdapter } from './whatsappAdapter';
 import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
@@ -16,20 +16,12 @@ import type { TransportProviderMethodPolicy } from './methodPolicy';
 import { IdentityResolver } from '../identity/identityResolver';
 
 export interface CreateRuntimeTransportOptions {
-  mockBotWid?: string | undefined;
-  mockGroups?: KnownGroup[] | undefined;
   webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
   providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
   methodPolicy?: TransportProviderMethodPolicy | undefined;
 }
 
 export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions = {}): TransportAdapter {
-  if (!config.ENABLE_WHATSAPP_RUNTIME) {
-    return new MockTransportAdapter(
-      options.mockBotWid ?? 'bot@mock',
-      options.mockGroups ?? []
-    );
-  }
   const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
   const identityResolver = new IdentityResolver();
   return createTransportRouter([

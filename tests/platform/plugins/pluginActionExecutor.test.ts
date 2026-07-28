@@ -4,7 +4,7 @@ import { EnrollmentStatus, ManagementMode } from '@prisma/client';
 import { AssistantCancelledError } from '../../../src/platform/nlAssistant/cancellation';
 import { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
-import { MockTransportAdapter, type GroupCapabilities } from '../../../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
 
 describe('PluginActionExecutor', () => {
   it('rejects destructive actions in OBSERVE mode', async () => {

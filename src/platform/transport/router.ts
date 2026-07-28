@@ -24,6 +24,7 @@ import {
 } from './capabilities';
 import {
   compareTransportProvidersForRuntimeOrder,
+  isLinkableTransportProviderId,
   isPrimaryEligibleTransportProviderId,
   transportProviderDefaultOrder,
   transportProviderKind,
@@ -804,7 +805,7 @@ class TransportRouterCore {
       const role = this.providerRole(provider, index);
       const capabilities = sortedTransportMethodNames(provider.capabilities);
       const features = transportFeatureMethodNames(capabilities);
-      if (role === 'primary' || role === 'mock') {
+      if (role === 'primary') {
         catalogs.set(provider, {
           capabilities,
           features,
@@ -829,9 +830,6 @@ class TransportRouterCore {
   }
 
   private providerRole(provider: TransportProviderBinding, index: number): TransportProviderRole {
-    if (provider.id === 'mock') {
-      return 'mock';
-    }
     if (this.mode === 'hybrid') {
       if (provider.id === this.primaryProviderId) {
         return 'primary';
@@ -1177,9 +1175,6 @@ function normalizeMethodProviderPreferences(
 }
 
 function inferTransportRuntimeMode(providers: readonly TransportProviderBinding[]): TransportRuntimeMode {
-  if (providers.some((provider) => provider.id === 'mock')) {
-    return 'mock';
-  }
   if (providers.some((provider) => providerPrimaryEligible(provider))) {
     return 'hybrid';
   }
@@ -1224,7 +1219,7 @@ function providerMetadataForBinding(provider: TransportProviderBinding): Transpo
     label: provider.label ?? transportProviderLabel(provider.id),
     kind,
     primaryEligible: providerPrimaryEligible(provider),
-    linkable: provider.linkable ?? provider.id !== 'mock',
+    linkable: provider.linkable ?? isLinkableTransportProviderId(provider.id),
     defaultOrder: provider.defaultOrder ?? transportProviderDefaultOrder(provider.id),
     capabilities: sortedTransportMethodNames(provider.capabilities)
   };

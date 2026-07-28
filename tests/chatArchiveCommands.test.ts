@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { registerChatArchiveCommands } from '../src/adminBot/commands/chatArchiveCommands';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 describe('chat archive commands', () => {
   it('sends export documents through the same readable-chat access path', async () => {

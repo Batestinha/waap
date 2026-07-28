@@ -65,12 +65,8 @@ export class OwnerManager {
       throw new Error('Cannot bootstrap owner without a current bot WhatsApp ID');
     }
 
-    const isMockRuntime = !this.config.ENABLE_WHATSAPP_RUNTIME;
     const runtimeBindingId = this.config.RUNTIME_BINDING_ID.trim();
     if (!runtimeBindingId) {
-      if (isMockRuntime) {
-        return;
-      }
       throw new Error('Cannot bootstrap owner without RUNTIME_BINDING_ID.');
     }
 
@@ -79,24 +75,6 @@ export class OwnerManager {
     await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });
     const now = new Date();
     const existing = await this.db.whatsAppSession.findUnique({ where: { id: this.config.WHATSAPP_SESSION_ID } });
-
-    if (isMockRuntime) {
-      await Promise.all([
-        this.db.whatsAppSession.update({
-          where: { id: this.config.WHATSAPP_SESSION_ID },
-          data: { readyAt: now, state: WhatsAppSessionState.READY }
-        }),
-        this.db.whatsAppAccount.update({
-          where: { id: this.config.WHATSAPP_ACCOUNT_ID },
-          data: { lastReadyAt: now }
-        }),
-        this.db.runtimeBinding.update({
-          where: { id: this.config.RUNTIME_BINDING_ID },
-          data: { lastReadyAt: now }
-        })
-      ]);
-      return;
-    }
 
     if (!existing) {
       await ensureWhatsAppSession(this.db, this.config.WHATSAPP_SESSION_ID);

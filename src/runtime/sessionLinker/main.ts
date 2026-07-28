@@ -65,7 +65,6 @@ async function main(): Promise<void> {
   const config = parseAppConfigInput({
     ...loaded.env,
     ...process.env,
-    ENABLE_WHATSAPP_RUNTIME: true,
     WA_AUTH_STRATEGY: process.env.WA_AUTH_STRATEGY || 'local',
     WA_LOCAL_AUTH_PATH: process.env.WA_LOCAL_AUTH_PATH || '',
     WA_LINK_METHOD: 'qr',

@@ -16,7 +16,7 @@ import type { BotPlugin } from '../../../../src/platform/pluginRuntime/types';
 import type { CommandRouter, RegisteredCommand } from '../../../../src/adminBot/router/commandRouter';
 import { CommandRouter as Router } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
-import { MockTransportAdapter, type NormalizedMessage } from '../../../../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from '../../../support/transportTypes';
 
 export class MemoryPluginDataStore implements PluginDataStore {
   private readonly records = new Map<string, unknown>();

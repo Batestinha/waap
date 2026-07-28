@@ -1,7 +1,7 @@
 import { PollSelectionRule } from '@prisma/client';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
-import type { GroupCapabilities, NormalizedMessage } from '../../../../src/platform/transport/transportTypes';
+import type { GroupCapabilities, NormalizedMessage } from '../../../support/transportTypes';
 import type { MessageActor } from '../../../../src/platform/identity/messageActor';
 import { I18nService } from '../../../../src/platform/i18n';
 import { BUNDLED_PLUGINS } from '../../../../src/platform/pluginRuntime/registry';
@@ -47,7 +47,7 @@ import { summarizeOfficialPluginConfig } from '../../../../src/plugins/official/
 import { cancelPendingAssistantToolApprovals } from '../../../../src/plugins/official/nl-assistant/execution';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
-import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
+import { MockTransportAdapter } from '../../../support/transportTypes';
 import { MemoryPluginDataStore, normalizedMessage, runtimeContext } from './testUtils';
 
 describe('official.nl-assistant', () => {

@@ -132,14 +132,14 @@ describe('operator console wrapper helpers', () => {
     lib.writeEnvFile(
       envPath,
       sourceText,
-      { ENABLE_WHATSAPP_RUNTIME: 'true' },
+      { WA_LINK_METHOD: 'qr' },
       [
         'WHATSAPP_ACCOUNT_ID',
         'APP_PORT',
         'APP_BASE_URL',
         'WA_AUTH_STRATEGY',
         'WA_LOCAL_AUTH_PATH',
-        'ENABLE_WHATSAPP_RUNTIME'
+        'WA_LINK_METHOD'
       ]
     );
 
@@ -147,7 +147,7 @@ describe('operator console wrapper helpers', () => {
       'WHATSAPP_ACCOUNT_ID=docker-local',
       'APP_PORT=3000',
       'APP_BASE_URL=http://localhost:3000',
-      'ENABLE_WHATSAPP_RUNTIME=true',
+      'WA_LINK_METHOD=qr',
       ''
     ].join('\n'));
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { dispatchCommandResponse, type CommandResponse } from '../src/adminBot/router/responseDispatcher';
 import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
 import type { OutboxService } from '../src/platform/outbox/outboxService';

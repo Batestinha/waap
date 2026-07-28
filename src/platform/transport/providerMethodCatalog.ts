@@ -474,7 +474,6 @@ function methodRisk(name: string): ProviderMethodRisk {
 
 export function providerCatalogMetadata(): Array<{ id: string; label: string; capabilities: string[] }> {
   return BUILTIN_TRANSPORT_PROVIDERS
-    .filter((provider) => provider.id !== 'mock')
     .map((provider) => ({
       id: provider.id,
       label: provider.label,

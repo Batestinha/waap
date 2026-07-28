@@ -4,7 +4,7 @@ import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { I18nService } from '../../../../src/platform/i18n';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
+import { MockTransportAdapter } from '../../../support/transportTypes';
 import { weatherPlugin } from '../../../../src/plugins/official/weather';
 import { parseWeatherRequest } from '../../../../src/plugins/official/weather/commands';
 import { renderMarineForecast } from '../../../../src/plugins/official/weather/marineForecast';

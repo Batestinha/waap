@@ -7,7 +7,7 @@ import { registerOpsCommands, OpsService, type OutboxStatusRecord } from '../src
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { buildHelpMessages } from '../src/adminBot/router/help';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 describe('ops commands', () => {
   it('registers visible bot-admin help entries only for eligible callers', () => {

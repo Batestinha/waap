@@ -20,8 +20,8 @@ export interface RuntimeAdminActionRegistry {
   execute(actionId: string, body: unknown): Promise<unknown>;
 }
 
-export type RuntimeKind = 'hybrid' | 'mock';
-export type RuntimeReadinessState = 'starting' | 'ready' | 'disconnected' | 'failed' | 'mock';
+export type RuntimeKind = 'hybrid';
+export type RuntimeReadinessState = 'starting' | 'ready' | 'disconnected' | 'failed';
 
 export interface RuntimeStatus {
   runtime: RuntimeKind;
@@ -69,7 +69,7 @@ export function createServer(input: {
 
   server.get('/ready', async (_request, reply) => {
     const status = await runtimeStatusFor(input.config, input.runtimeStatus);
-    const ok = !status.whatsappEnabled || status.whatsappReady;
+    const ok = status.whatsappReady;
     const { pairingCode: _pairingCode, qrCode: _qrCode, ...publicStatus } = status;
     return reply.code(ok ? 200 : 503).send({
       ok,
@@ -110,16 +110,15 @@ export function createServer(input: {
 }
 
 export function defaultRuntimeStatus(config: AppConfig): RuntimeStatus {
-  const whatsappEnabled = config.ENABLE_WHATSAPP_RUNTIME;
   return {
     runtime: runtimeKind(config),
     transport: defaultTransportStatus(config),
     whatsAppSessionId: config.WHATSAPP_SESSION_ID,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
-    whatsappEnabled,
-    whatsappReady: !whatsappEnabled,
-    state: whatsappEnabled ? 'starting' : 'mock'
+    whatsappEnabled: true,
+    whatsappReady: false,
+    state: 'starting'
   };
 }
 
@@ -130,53 +129,30 @@ async function runtimeStatusFor(
   return await (provider?.() ?? defaultRuntimeStatus(config));
 }
 
-export function runtimeKind(config: AppConfig): RuntimeKind {
-  if (!config.ENABLE_WHATSAPP_RUNTIME) {
-    return 'mock';
-  }
+export function runtimeKind(_config: AppConfig): RuntimeKind {
   return 'hybrid';
 }
 
 export function defaultTransportStatus(config: AppConfig): TransportStatusSnapshot {
-  const mode = config.ENABLE_WHATSAPP_RUNTIME ? 'hybrid' : 'mock';
-  if (mode === 'hybrid') {
-    const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
-    const providers = defaultProviderOrder(primaryProviderId);
-    const catalogs = defaultProviderStatusCatalogs(providers, primaryProviderId);
-    return {
-      mode,
-      fallbackActive: false,
-      components: providers.map((provider) => {
-        const primary = provider.id === primaryProviderId;
-        const catalog = catalogs.get(provider.id) ?? defaultProviderStatusCatalog(provider);
-        return {
-          providerId: provider.id,
-          role: primary ? 'primary' as const : 'feature' as const,
-          ready: false,
-          connected: false,
-          state: primary ? 'starting' as const : 'idle' as const,
-          ...catalog,
-          ...(primary ? {} : { message: `${transportProviderLabel(provider.id)} secondary provider is idle and starts on demand.` })
-        };
-      })
-    };
-  }
+  const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
+  const providers = defaultProviderOrder(primaryProviderId);
+  const catalogs = defaultProviderStatusCatalogs(providers, primaryProviderId);
   return {
-    mode,
-    activeProviderId: 'mock',
+    mode: 'hybrid',
     fallbackActive: false,
-    components: [
-      {
-        providerId: 'mock',
-        role: 'mock',
-        ready: true,
-        connected: true,
-        state: 'mock',
-        capabilities: [...transportProviderMetadataOrDefault('mock').capabilities],
-        features: transportFeatureMethodNames(transportProviderMetadataOrDefault('mock').capabilities),
-        effectiveFeatures: transportFeatureMethodNames(transportProviderMetadataOrDefault('mock').capabilities)
-      }
-    ]
+    components: providers.map((provider) => {
+      const primary = provider.id === primaryProviderId;
+      const catalog = catalogs.get(provider.id) ?? defaultProviderStatusCatalog(provider);
+      return {
+        providerId: provider.id,
+        role: primary ? 'primary' as const : 'feature' as const,
+        ready: false,
+        connected: false,
+        state: primary ? 'starting' as const : 'idle' as const,
+        ...catalog,
+        ...(primary ? {} : { message: `${transportProviderLabel(provider.id)} secondary provider is idle and starts on demand.` })
+      };
+    })
   };
 }
 
@@ -209,7 +185,7 @@ function defaultProviderStatusCatalogs(
   for (const provider of providers) {
     const capabilities = [...provider.capabilities];
     const features = transportFeatureMethodNames(provider.capabilities);
-    if (provider.id === primaryProviderId || provider.kind === 'mock') {
+    if (provider.id === primaryProviderId) {
       catalogs.set(provider.id, { capabilities, features, effectiveFeatures: features });
     } else {
       const effectiveFeatures = features.filter((methodName) => !coveredFeatures.has(methodName));

@@ -6,7 +6,7 @@ import {
   MockTransportAdapter,
   type PollVoteReadback,
   type PollVoteUpdate
-} from '../src/platform/transport/transportTypes';
+} from './support/transportTypes';
 
 const TEST_POLL_TITLE_CHARACTER_LIMIT = 16;
 const TEST_POLL_OPTION_CHARACTER_LIMIT = 12;

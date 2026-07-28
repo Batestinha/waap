@@ -7,7 +7,7 @@ import type { TranslateFn } from '../src/platform/i18n';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { buildHelpMessages } from '../src/adminBot/router/help';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 vi.mock('../src/platform/db/prisma', () => ({
   prisma: {

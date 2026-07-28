@@ -1,8 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MockTransportAdapter, type NormalizedMessage, type NormalizedParticipantChangeEvent } from '../../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage, type NormalizedParticipantChangeEvent } from '../support/transportTypes';
+import * as productionTransportTypes from '../../src/platform/transport/transportTypes';
 import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../../src/platform/transport/textChunking';
+import { BUILTIN_TRANSPORT_PROVIDERS } from '../../src/platform/transport/providerRegistry';
 
 describe('MockTransportAdapter plugin runtime support', () => {
+  it('is exposed only through test support', () => {
+    expect('MockTransportAdapter' in productionTransportTypes).toBe(false);
+    expect(BUILTIN_TRANSPORT_PROVIDERS.map((provider) => provider.id)).not.toContain('mock');
+  });
+
   it('records new group and message operations', async () => {
     const transport = new MockTransportAdapter();
 

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { registerLanguageCommands } from '../src/platform/i18n';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 describe('language commands', () => {
   it('uses validate-specific usage text when /language validate is missing a path', async () => {

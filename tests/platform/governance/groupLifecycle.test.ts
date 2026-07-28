@@ -8,7 +8,7 @@ import {
 } from '../../../src/platform/governance/groups/groupLifecycle';
 import { TransportCapabilityError } from '../../../src/platform/transport/router';
 import { TransportGroupNotFoundError } from '../../../src/platform/transport/transportErrors';
-import { MockTransportAdapter, type GroupCapabilities } from '../../../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
 
 describe('dismantleManagedGroup', () => {
   it('returns an explicit already-absent outcome without attempting mutations', async () => {

@@ -125,7 +125,7 @@ export interface ContainerRuntimeState {
 export interface TransportProviderMetadata {
   id: string;
   label: string;
-  kind: 'mock' | 'socket' | 'web' | 'feature';
+  kind: 'socket' | 'web' | 'feature';
   primaryEligible: boolean;
   linkable: boolean;
   defaultOrder: number;
@@ -384,11 +384,11 @@ export interface WhatsAppSessionProviderLinkState {
   message?: string | undefined;
 }
 
-export type TransportRuntimeMode = 'mock' | 'hybrid';
+export type TransportRuntimeMode = 'hybrid';
 export type TransportProviderRuntimeId = string;
 export type LinkableTransportProviderId = string;
-export type TransportProviderRole = 'primary' | 'fallback' | 'feature' | 'mock';
-export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected' | 'mock';
+export type TransportProviderRole = 'primary' | 'fallback' | 'feature';
+export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected';
 
 export interface TransportProviderStatus {
   providerId: TransportProviderRuntimeId;

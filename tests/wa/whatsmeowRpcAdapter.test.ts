@@ -5,7 +5,7 @@ import {
   TransportGroupNotFoundError,
   TransportProviderUnavailableError
 } from '../../src/platform/transport/transportErrors';
-import { MockTransportAdapter, requiredQuotePolicy, type NormalizedMessage } from '../../src/platform/transport/transportTypes';
+import { MockTransportAdapter, requiredQuotePolicy, type NormalizedMessage } from '../support/transportTypes';
 import { WhatsmeowRpcAdapter, whatsmeowStoreDsn } from '../../src/platform/transport/whatsmeowRpcAdapter';
 
 describe('WhatsmeowRpcAdapter', () => {
@@ -840,7 +840,6 @@ function config(): AppConfig {
     WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000,
     WA_REMOTE_AUTH_STORE_MODULE: '',
     WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: 300000,
-    ENABLE_WHATSAPP_RUNTIME: false,
     APP_HOST: '127.0.0.1',
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',

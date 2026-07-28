@@ -68,7 +68,7 @@ describe('app server runtime admin actions', () => {
 
   it('reports readiness without exposing the pairing code', async () => {
     const server = createServer({
-      config: config({ ENABLE_WHATSAPP_RUNTIME: true }),
+      config: config(),
       runtimeStatus: () => ({
         runtime: 'hybrid',
         transport: whatsmeowTransportStatus(false),
@@ -107,7 +107,7 @@ describe('app server runtime admin actions', () => {
 
   it('exposes pairing code status only on the internal runtime status endpoint', async () => {
     const server = createServer({
-      config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token', ENABLE_WHATSAPP_RUNTIME: true }),
+      config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token' }),
       runtimeStatus: () => ({
         runtime: 'hybrid',
         transport: whatsmeowTransportStatus(false),
@@ -154,9 +154,7 @@ describe('app server runtime admin actions', () => {
   });
 
   it('describes the hybrid default status as whatsmeow primary plus Baileys and Web feature coverage', () => {
-    const status = defaultRuntimeStatus(config({
-      ENABLE_WHATSAPP_RUNTIME: true
-    }));
+    const status = defaultRuntimeStatus(config());
 
     expect(status.transport.activeProviderId).toBeUndefined();
     expect(status).toMatchObject({
@@ -206,7 +204,6 @@ describe('app server runtime admin actions', () => {
 
   it('describes Baileys as primary when configured as the socket owner', () => {
     const status = defaultRuntimeStatus(config({
-      ENABLE_WHATSAPP_RUNTIME: true,
       WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys'
     }));
 
@@ -242,7 +239,6 @@ describe('app server runtime admin actions', () => {
 
   it('describes a custom provider id as primary when configured as the socket owner', () => {
     const status = defaultRuntimeStatus(config({
-      ENABLE_WHATSAPP_RUNTIME: true,
       WA_PRIMARY_TRANSPORT_PROVIDER: 'wppconnect'
     }));
 
@@ -317,7 +313,6 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000,
     WA_REMOTE_AUTH_STORE_MODULE: '',
     WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: 300000,
-    ENABLE_WHATSAPP_RUNTIME: false,
     APP_HOST: '127.0.0.1',
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',

@@ -1,12 +1,11 @@
 import {
   BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES,
-  TRANSPORT_METHOD_NAMES,
   WEB_FEATURE_TRANSPORT_METHOD_NAMES,
   WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES,
   type TransportMethodName
 } from './capabilities';
 
-export type TransportProviderKind = 'mock' | 'socket' | 'web' | 'feature';
+export type TransportProviderKind = 'socket' | 'web' | 'feature';
 
 export interface TransportProviderMetadata {
   id: string;
@@ -19,6 +18,7 @@ export interface TransportProviderMetadata {
 }
 
 export const DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID = 'whatsmeow';
+const TEST_ONLY_TRANSPORT_PROVIDER_IDS = new Set(['mock']);
 
 export const BUILTIN_TRANSPORT_PROVIDERS = [
   {
@@ -47,15 +47,6 @@ export const BUILTIN_TRANSPORT_PROVIDERS = [
     linkable: true,
     defaultOrder: 100,
     capabilities: WEB_FEATURE_TRANSPORT_METHOD_NAMES
-  },
-  {
-    id: 'mock',
-    label: 'Mock',
-    kind: 'mock',
-    primaryEligible: false,
-    linkable: false,
-    defaultOrder: 1000,
-    capabilities: TRANSPORT_METHOD_NAMES
   }
 ] as const satisfies readonly TransportProviderMetadata[];
 
@@ -64,12 +55,13 @@ export function transportProviderMetadata(providerId: string): TransportProvider
 }
 
 export function transportProviderMetadataOrDefault(providerId: string): TransportProviderMetadata {
+  const primaryEligible = isPrimaryEligibleTransportProviderId(providerId);
   return transportProviderMetadata(providerId) ?? {
     id: providerId,
     label: providerId,
-    kind: isPrimaryEligibleTransportProviderId(providerId) ? 'socket' : 'feature',
-    primaryEligible: isPrimaryEligibleTransportProviderId(providerId),
-    linkable: true,
+    kind: primaryEligible ? 'socket' : 'feature',
+    primaryEligible,
+    linkable: isLinkableTransportProviderId(providerId),
     defaultOrder: 500,
     capabilities: []
   };
@@ -84,7 +76,7 @@ export function transportProviderLabel(providerId: string): string {
 }
 
 export function transportProviderKind(providerId: string): TransportProviderKind {
-  return transportProviderMetadata(providerId)?.kind ?? 'socket';
+  return transportProviderMetadata(providerId)?.kind ?? (isPrimaryEligibleTransportProviderId(providerId) ? 'socket' : 'feature');
 }
 
 export function transportProviderDefaultOrder(providerId: string): number {
@@ -92,15 +84,15 @@ export function transportProviderDefaultOrder(providerId: string): number {
 }
 
 export function isPrimaryEligibleTransportProviderId(providerId: string): boolean {
-  const metadata = transportProviderMetadata(providerId);
-  if (metadata) {
-    return metadata.primaryEligible;
-  }
-  return providerId !== 'mock' && providerId !== 'web';
+  return transportProviderMetadata(providerId)?.primaryEligible ?? !isTestOnlyTransportProviderId(providerId);
 }
 
 export function isLinkableTransportProviderId(providerId: string): boolean {
-  return transportProviderMetadata(providerId)?.linkable ?? true;
+  return transportProviderMetadata(providerId)?.linkable ?? !isTestOnlyTransportProviderId(providerId);
+}
+
+function isTestOnlyTransportProviderId(providerId: string): boolean {
+  return TEST_ONLY_TRANSPORT_PROVIDER_IDS.has(providerId);
 }
 
 export function primaryEligibleTransportProviders(
@@ -149,10 +141,7 @@ function transportProviderRuntimeTier(primaryProviderId: string, provider: Trans
   if (provider.kind === 'web') {
     return 2;
   }
-  if (provider.kind === 'feature') {
-    return 3;
-  }
-  return 4;
+  return 3;
 }
 
 export function normalizeTransportProviderId(raw: unknown, fallback = DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID): string {
