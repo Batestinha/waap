@@ -190,6 +190,20 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   };
 }
 
+export function assertExplicitAccountRuntimeIdentity(env: NodeJS.ProcessEnv): void {
+  const missing = [
+    'WHATSAPP_ACCOUNT_ID',
+    'WHATSAPP_SESSION_ID',
+    'RUNTIME_BINDING_ID'
+  ].filter((key) => !env[key]?.trim());
+  if (missing.length === 0) {
+    return;
+  }
+  throw new Error(
+    `Account runtime requires explicit WHATSAPP_ACCOUNT_ID, WHATSAPP_SESSION_ID, and RUNTIME_BINDING_ID. Missing: ${missing.join(', ')}. Start managed account runtimes with their account-specific env file; the operator-console bootstrap identity is not a bot runtime.`
+  );
+}
+
 function readSecretFile(filePath: string): string {
   const trimmedPath = filePath.trim();
   if (!trimmedPath) {

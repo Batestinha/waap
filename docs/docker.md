@@ -2,7 +2,7 @@
 
 Docker Compose is the required runtime for long-running platform services:
 
-- `bot`: the WhatsApp account runtime.
+- `bot`: an explicit WhatsApp account runtime, started from an account-specific env file.
 - `operator-console`: the local/private management console.
 - `postgres`: durable platform state.
 - `redis`: BullMQ jobs and plugin ephemeral state.
@@ -21,7 +21,7 @@ docker compose --profile tools run --rm migrate
 docker compose up operator-console
 ```
 
-The bot runtime is published on `http://localhost:3000`, and the operator console is published on `http://localhost:3100`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
+The operator console is published on `http://localhost:3100`. The base Compose project does not start a default WhatsApp bot; account runtimes are started from account-specific env files with explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
 
 ## Development Runtime
 
@@ -33,7 +33,7 @@ npm run dev:console
 npm run dev:worker
 ```
 
-`npm run dev` starts the bot, operator-console backend, and Vite operator-console frontend. Open the dev frontend at `http://localhost:5173`; it proxies API calls to the backend on `3100`. `npm run dev:console` starts only the operator-console backend plus Vite frontend. `npm run dev:worker` starts the standalone worker with source bind mounts.
+`npm run dev` starts an account bot, operator-console backend, and Vite operator-console frontend, and it requires the selected Compose env to provide explicit account runtime ids. Open the dev frontend at `http://localhost:5173`; it proxies API calls to the backend on `3100`. `npm run dev:console` starts only the operator-console backend plus Vite frontend. `npm run dev:worker` starts the standalone worker with source bind mounts.
 
 Source bind mounts and watch commands belong only in `docker-compose.dev.yml`. Do not add them to the base `docker-compose.yml`. The dev services still use the image's installed dependencies and tools, so rebuild the image after dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes.
 
@@ -99,9 +99,9 @@ docker compose --profile worker up worker
 Run one-off app commands inside the image:
 
 ```bash
-docker compose run --rm bot npm test
-docker compose run --rm bot npm run typecheck
-docker compose run --rm bot npm run audit:export -- --since 2026-06-01
+docker compose run --rm operator-console npm test
+docker compose run --rm operator-console npm run typecheck
+docker compose run --rm operator-console npm run audit:export -- --since 2026-06-01
 ```
 
 `npm run operator-console` and `npm run worker` are image-backed Compose wrappers. `npm run dev`, `npm run dev:console`, and `npm run dev:worker` opt into `docker-compose.dev.yml` for source bind mounts and watch commands.

@@ -14,7 +14,7 @@ x-wa-bot-app: &wa-bot-app
     REDIS_URL: "${REDIS_URL:-redis://${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}:6379}"
     WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-}
     RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:-}
-    WHATSAPP_ACCOUNT_ID: ${WHATSAPP_ACCOUNT_ID:-operator-console}
+    WHATSAPP_ACCOUNT_ID: ${WHATSAPP_ACCOUNT_ID:-}
     WA_AUTH_STRATEGY: ${WA_AUTH_STRATEGY:-local}
     WA_LOCAL_AUTH_PATH: ${WA_LOCAL_AUTH_PATH:-}
     WA_LINK_METHOD: ${WA_LINK_METHOD:-qr}
@@ -121,6 +121,8 @@ services:
   bot:
     <<: *wa-bot-app
     command: ["node", "--expose-gc", "dist/src/runtime/accountRuntime/main.js"]
+    profiles:
+      - account-runtime
     networks:
       default:
       wabp-integration:

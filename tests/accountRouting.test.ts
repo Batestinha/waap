@@ -38,6 +38,27 @@ describe('WhatsAppAccountRoutingService', () => {
     expect(db.whatsAppAccountProcessingReceipt.create).toHaveBeenCalledOnce();
   });
 
+  it('skips a session whose observed WhatsApp WID is owned by another account', async () => {
+    const db = routingDbFixture({
+      session: {
+        id: 'operator-console',
+        whatsAppAccountId: 'operator-console',
+        role: WhatsAppSessionRole.ACTIVE_ROUTED,
+        wid: '351920121402@c.us',
+        account: { wid: null }
+      },
+      widOwnerAccountId: 'managed-magnelson'
+    });
+    const service = new WhatsAppAccountRoutingService(db as never, 'operator-console', 'operator-console', 'operator-console');
+
+    await expect(service.shouldProcessMessage(message({ body: '/event' }))).resolves.toMatchObject({
+      handle: false,
+      accountId: 'operator-console',
+      reason: 'session-wid-owned-by-different-account'
+    });
+    expect(db.whatsAppAccountProcessingReceipt.create).not.toHaveBeenCalled();
+  });
+
   it('reuses runtime session context for processing decisions inside the cache window', async () => {
     let now = 1_000;
     const db = routingDbFixture();
@@ -61,14 +82,32 @@ describe('WhatsAppAccountRoutingService', () => {
   });
 });
 
-function routingDbFixture(input: { duplicateReceipt?: boolean | undefined } = {}) {
+function routingDbFixture(input: {
+  duplicateReceipt?: boolean | undefined;
+  session?: {
+    id: string;
+    whatsAppAccountId: string;
+    role: WhatsAppSessionRole;
+    wid?: string | null | undefined;
+    account?: { wid?: string | null | undefined } | null | undefined;
+  } | undefined;
+  widOwnerAccountId?: string | null | undefined;
+} = {}) {
+  const session = input.session ?? {
+    id: 'session-a',
+    whatsAppAccountId: 'account-a',
+    role: WhatsAppSessionRole.ACTIVE_ROUTED,
+    wid: null,
+    account: { wid: null }
+  };
   return {
     whatsAppSession: {
-      findUnique: vi.fn(async () => ({
-        id: 'session-a',
-        whatsAppAccountId: 'account-a',
-        role: WhatsAppSessionRole.ACTIVE_ROUTED
-      }))
+      findUnique: vi.fn(async () => session)
+    },
+    whatsAppAccount: {
+      findFirst: vi.fn(async () => (
+        input.widOwnerAccountId ? { id: input.widOwnerAccountId } : null
+      ))
     },
     runtimeBinding: {
       findFirst: vi.fn(async () => ({ whatsAppAccountId: 'account-a' }))

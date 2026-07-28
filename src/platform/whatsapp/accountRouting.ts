@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient, WhatsAppSessionRole } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { NormalizedMessage, PollVoteUpdate } from '../transport/transportTypes';
 import { resolveWhatsAppAccountId, resolveRuntimeBindingId, resolveWhatsAppSessionId } from '../tenancy/accountTenant';
+import { normalizedPlatformWid } from './accountService';
 
 export interface AccountRouteDecision {
   handle: boolean;
@@ -13,6 +14,9 @@ interface RuntimeSessionContext {
   sessionId: string;
   accountId?: string | null | undefined;
   role?: WhatsAppSessionRole | undefined;
+  sessionWid?: string | null | undefined;
+  accountWid?: string | null | undefined;
+  widOwnerAccountId?: string | null | undefined;
 }
 
 const DEFAULT_SESSION_CONTEXT_CACHE_TTL_MS = 5_000;
@@ -42,6 +46,10 @@ export class WhatsAppAccountRoutingService {
     if (session.role === WhatsAppSessionRole.DISABLED || session.role === WhatsAppSessionRole.ARCHIVE_ONLY) {
       return { handle: false, accountId: session.accountId, reason: session.role.toLowerCase() };
     }
+    const widConflictReason = sessionWidConflictReason(session);
+    if (widConflictReason) {
+      return { handle: false, accountId: session.accountId, reason: widConflictReason };
+    }
     if (session.accountId !== this.whatsAppAccountId) {
       return {
         handle: false,
@@ -64,6 +72,10 @@ export class WhatsAppAccountRoutingService {
     }
     if (session.role === WhatsAppSessionRole.DISABLED || session.role === WhatsAppSessionRole.ARCHIVE_ONLY) {
       return { handle: false, accountId: session.accountId, reason: session.role.toLowerCase() };
+    }
+    const widConflictReason = sessionWidConflictReason(session);
+    if (widConflictReason) {
+      return { handle: false, accountId: session.accountId, reason: widConflictReason };
     }
     if (session.accountId !== this.whatsAppAccountId) {
       return {
@@ -157,13 +169,30 @@ export class WhatsAppAccountRoutingService {
       select: {
         id: true,
         whatsAppAccountId: true,
-        role: true
+        role: true,
+        wid: true,
+        account: {
+          select: { wid: true }
+        }
       }
     });
+    const sessionWid = session?.wid?.trim() || null;
+    const normalizedSessionWid = normalizedPlatformWid(sessionWid) ?? sessionWid;
+    const widOwner = normalizedSessionWid && this.db.whatsAppAccount?.findFirst
+      ? await this.db.whatsAppAccount.findFirst({
+          where: {
+            OR: uniqueStrings([sessionWid, normalizedSessionWid]).map((wid) => ({ wid }))
+          },
+          select: { id: true }
+        })
+      : null;
     return {
       sessionId: this.whatsAppSessionId,
       accountId: session?.whatsAppAccountId,
-      role: session?.role ?? WhatsAppSessionRole.ACTIVE_ROUTED
+      role: session?.role ?? WhatsAppSessionRole.ACTIVE_ROUTED,
+      sessionWid,
+      accountWid: session?.account?.wid ?? null,
+      widOwnerAccountId: widOwner?.id ?? null
     };
   }
 
@@ -178,4 +207,23 @@ export class WhatsAppAccountRoutingService {
 
 function isUniqueConstraint(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
+function sessionWidConflictReason(session: RuntimeSessionContext): string | undefined {
+  const sessionWid = normalizedPlatformWid(session.sessionWid) ?? session.sessionWid?.trim();
+  if (!sessionWid) {
+    return undefined;
+  }
+  const accountWid = normalizedPlatformWid(session.accountWid) ?? session.accountWid?.trim();
+  if (accountWid && accountWid !== sessionWid) {
+    return 'session-wid-mismatch';
+  }
+  if (session.widOwnerAccountId && session.accountId && session.widOwnerAccountId !== session.accountId) {
+    return 'session-wid-owned-by-different-account';
+  }
+  return undefined;
+}
+
+function uniqueStrings(values: Array<string | null | undefined>): string[] {
+  return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }

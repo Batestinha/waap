@@ -35,7 +35,7 @@ psql (PostgreSQL) 16.13
 Create a fresh backup archive:
 
 ```bash
-docker compose run --rm bot npm run backup -- --reason=restore-drill
+docker compose run --rm operator-console npm run backup -- --reason=restore-drill
 ```
 
 Result:

@@ -22,7 +22,7 @@
     "operator-console:lint-ui": "node scripts/check-operator-console-string-list-input.mjs",
     "operator-console:typecheck": "tsc -p tsconfig.operator-console.json --noEmit",
     "dev": "npm run dev:compose",
-    "dev:compose": "docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile dev up bot operator-console operator-console-client-dev",
+    "dev:compose": "docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile account-runtime --profile dev up bot operator-console operator-console-client-dev",
     "dev:console": "docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile dev up operator-console operator-console-client-dev",
     "dev:worker": "docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile worker up worker",
     "deps:update": "node scripts/update-dependencies.mjs",
@@ -41,7 +41,7 @@
     "test": "npm run operator-console:build && vitest run && npm run language-pack:completeness",
     "typecheck": "tsc --noEmit && npm run operator-console:typecheck",
     "worker": "docker compose --profile worker up worker",
-    "verify:image:bot": "docker compose up -d --build bot",
+    "verify:image:bot": "docker compose --profile account-runtime up -d --build bot",
     "verify:image:console": "docker compose up -d --build operator-console",
     "verify:image:worker": "docker compose --profile worker up -d --build worker",
     "language-pack:completeness": "tsx src/tools/checkLanguagePackCompleteness.ts"

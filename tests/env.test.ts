@@ -4,7 +4,7 @@ import path from 'node:path';
 import { ConfigRestartRequirement } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadRuntimeEnv, resolveBotEnvPath } from '../src/platform/config/env';
-import { loadConfig, resetConfigForTests } from '../src/platform/config/runtimeConfig';
+import { assertExplicitAccountRuntimeIdentity, loadConfig, resetConfigForTests } from '../src/platform/config/runtimeConfig';
 import {
   CHAT_ARCHIVE_POLICY_SETTING_KEY,
   RuntimeConfigService,
@@ -48,6 +48,20 @@ describe('runtime env loading', () => {
     expect(config.WHATSAPP_ACCOUNT_ID).toBe('bot-a');
     expect(config.APP_PORT).toBe(3210);
     expect(config.APP_BASE_URL).toBe('http://localhost:3210');
+  });
+
+  it('rejects account runtime startup without explicit account, session, and binding ids', () => {
+    expect(() => assertExplicitAccountRuntimeIdentity({
+      WHATSAPP_ACCOUNT_ID: 'operator-console',
+      WHATSAPP_SESSION_ID: '',
+      RUNTIME_BINDING_ID: ''
+    })).toThrow('Missing: WHATSAPP_SESSION_ID, RUNTIME_BINDING_ID');
+
+    expect(() => assertExplicitAccountRuntimeIdentity({
+      WHATSAPP_ACCOUNT_ID: 'bot-a',
+      WHATSAPP_SESSION_ID: 'session-a',
+      RUNTIME_BINDING_ID: 'binding-a'
+    })).not.toThrow();
   });
 
   it('defaults the primary WhatsApp socket provider to whatsmeow', () => {
