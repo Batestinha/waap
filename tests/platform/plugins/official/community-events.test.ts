@@ -350,6 +350,90 @@ describe('official.community-events', () => {
     expect(messages.marineText).toBeUndefined();
   });
 
+  it('uses the resolved locale for event weather date tokens and numbers', () => {
+    const t = (key: string) => {
+      const messages: Record<string, string> = {
+        'official.community-events.weather.section.temperature': 'Temperatura',
+        'official.community-events.weather.section.relativeHumidity': 'Humidade relativa',
+        'official.community-events.weather.section.precipitation': 'Precipitacao',
+        'official.community-events.weather.section.wind': 'Vento',
+        'official.community-events.weather.metric.temperatureMax': 'Maxima',
+        'official.community-events.weather.metric.temperatureMin': 'Minima',
+        'official.community-events.weather.metric.relativeHumidityMax': 'Maxima',
+        'official.community-events.weather.metric.relativeHumidityMin': 'Minima',
+        'official.community-events.weather.metric.relativeHumidityMean': 'Media',
+        'official.community-events.weather.metric.precipitationProbability': 'Probabilidade de precipitacao',
+        'official.community-events.weather.metric.windSpeed': 'Velocidade',
+        'official.community-events.weather.metric.windGust': 'Rajada',
+        'official.community-events.weather.metric.windDirection': 'Direcao',
+        'official.community-events.weather.none': 'Nao foram devolvidas metricas meteorologicas configuradas.'
+      };
+      return messages[key] ?? key;
+    };
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const profile = {
+      ...baseProfile,
+      weather: {
+        ...baseProfile.weather,
+        template: 'Previsao do tempo para {weatherLocation}: {weekday}, {dd}-{mm}-{yy}\n{weatherSummary}'
+      }
+    };
+    const forecastDay: WeatherForecastOutput['days'][number] = {
+      date: '2026-07-28',
+      temperatureMax: { value: 27.2, unit: '°C' },
+      temperatureMin: { value: 18.3, unit: '°C' },
+      relativeHumidityMax: { value: 97, unit: '%' },
+      relativeHumidityMin: { value: 54, unit: '%' },
+      relativeHumidityMean: { value: 75, unit: '%' },
+      precipitationSum: { value: 0, unit: 'mm' },
+      precipitationProbabilityMax: { value: 0, unit: '%' },
+      windSpeedMax: { value: 13.5, unit: 'km/h' },
+      windGustsMax: { value: 28.8, unit: 'km/h' },
+      windDirectionDominant: { value: 308, unit: '°' }
+    };
+
+    const messages = renderEventWeatherForecast({
+      event: eventFixture({
+        groupLifecycleStatus: 'poll_closed',
+        subgroupChatId: 'event-group@g.us',
+        subgroupTitle: 'Praia da California',
+        startsAt: '2026-07-28T08:30:00.000Z',
+        startsAtUtc: '2026-07-28T08:30:00.000Z',
+        localDate: '2026-07-28',
+        localTime: '09:30'
+      }),
+      profile,
+      report: {
+        provider: 'open-meteo',
+        fetchedAt: '2026-07-28T00:35:23.958Z',
+        location: {
+          label: 'Praia da California',
+          latitude: 38.4446,
+          longitude: -9.1015,
+          timezone: 'Europe/Lisbon'
+        },
+        units: {
+          temperatureUnit: 'celsius',
+          windSpeedUnit: 'kmh',
+          precipitationUnit: 'mm'
+        },
+        days: [forecastDay]
+      },
+      forecastDay,
+      t,
+      locale: 'pt-PT'
+    });
+
+    expect(messages.meteorologicalText).toBe([
+      'Previsao do tempo para Praia da California: terça-feira, 28-07-26',
+      '*Temperatura*: Maxima: 27,2 °C, Minima: 18,3 °C',
+      '*Humidade relativa*: Maxima: 97 %, Minima: 54 %, Media: 75 %',
+      '*Precipitacao*: 0 mm, Probabilidade de precipitacao: 0 %',
+      '*Vento*: Velocidade: 13,5 km/h, Rajada: 28,8 km/h, Direcao: 308 °'
+    ].join('\n'));
+    expect(messages.meteorologicalText).not.toContain('Tuesday');
+  });
+
   it('localizes the built-in climbing event profile before building the flow', () => {
     const t = (key: string, params?: Record<string, unknown>) => {
       const messages: Record<string, string> = {
