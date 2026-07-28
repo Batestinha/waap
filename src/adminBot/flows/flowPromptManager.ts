@@ -36,6 +36,12 @@ export interface FlowPromptOption {
   id: string;
   label: string;
   number: number;
+  isFreeText?: boolean | undefined;
+}
+
+export interface FlowPromptFreeTextOptionInput {
+  id: string;
+  label?: string | undefined;
 }
 
 export interface FlowPromptPromptInput {
@@ -46,6 +52,7 @@ export interface FlowPromptPromptInput {
   subjectId?: string | undefined;
   question: string;
   options: FlowPromptOptionInput[];
+  freeTextOption?: FlowPromptFreeTextOptionInput | undefined;
   recipientWids: string[];
   mentionedWids?: string[] | undefined;
   questionSendOptions?: SendTextOptions | undefined;
@@ -98,6 +105,7 @@ interface NormalizedFlowPromptPromptInput {
   subjectId?: string | undefined;
   question: string;
   options: FlowPromptOption[];
+  visibleOptions: FlowPromptOption[];
   recipientWids: string[];
   mentionedWids: string[];
   questionSendOptions?: SendTextOptions | undefined;
@@ -150,8 +158,8 @@ export class FlowPromptManager {
     const pollMessageIds: string[] = [];
     let privateDeliveryFallback: PrivateDeliveryFallbackResult | undefined;
     const presentationDecisions: FlowPromptPresentationDecision[] = [];
-    const optionChunks = chunkOptions(normalized.options, normalized.maxOptionsPerPoll);
-    const pollContent = await transport.validatePollContent(normalized.question, normalized.options.map(renderPollOption));
+    const optionChunks = chunkOptions(normalized.visibleOptions, normalized.maxOptionsPerPoll);
+    const pollContent = await transport.validatePollContent(normalized.question, normalized.visibleOptions.map(renderPollOption));
     for (const recipientWid of normalized.recipientWids) {
       const decision = resolveFlowPromptPresentation({
         recipientWid,
@@ -181,7 +189,7 @@ export class FlowPromptManager {
         }
       }
       if (useTextEntries) {
-        const sent = await transport.sendText(recipientWid, renderNumberedEntries(normalized.options), {
+        const sent = await transport.sendText(recipientWid, renderNumberedEntries(normalized.visibleOptions), {
           ...(normalized.privateDeliveryFallback ? { privateDeliveryFallback: normalized.privateDeliveryFallback } : {})
         });
         privateDeliveryFallback ??= sent.privateDeliveryFallback;
@@ -395,16 +403,19 @@ export class FlowPromptManager {
       return { handled: false };
     }
     const options = readOptions(message.flowPrompt);
-    const selectedOptions = parseFlowPromptReply(input.body, options);
+    const parsed = parseFlowPromptReply(input.body, options);
+    if (!parsed.handled) {
+      return { handled: false };
+    }
     return this.consumeSelectionForVoterAliases({
       flowPrompt: message.flowPrompt,
       message,
       voterWids: await this.resolveVoterWids(input),
-      selectedOptions,
+      selectedOptions: parsed.selectedOptions,
       rawSelection: {
-        ids: selectedOptions.map((option) => option.id),
-        names: selectedOptions.map((option) => option.label),
-        numbers: selectedOptions.map((option) => option.number)
+        ids: parsed.selectedOptions.map((option) => option.id),
+        names: parsed.selectedOptions.map((option) => option.label),
+        numbers: parsed.selectedOptions.map((option) => option.number)
       },
       source: 'quoted_reply',
       transport: input.transport,
@@ -420,12 +431,14 @@ export class FlowPromptManager {
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
-    if (!isFlowPromptReplyBody(input.body)) {
+    const flowPromptMessage = (this.db as unknown as {
+      flowPromptMessage?: Pick<PrismaClient['flowPromptMessage'], 'findMany'> | undefined;
+    }).flowPromptMessage;
+    if (!flowPromptMessage) {
       return { handled: false };
     }
-
     const chatIds = await this.resolvePlainReplyChatIds(input);
-    const messages = await this.db.flowPromptMessage.findMany({
+    const messages = await flowPromptMessage.findMany({
       where: {
         chatId: { in: chatIds },
         flowPrompt: {
@@ -446,16 +459,19 @@ export class FlowPromptManager {
         continue;
       }
       seenFlowPromptIds.add(message.flowPrompt.id);
-      const selectedOptions = parseFlowPromptReply(input.body, readOptions(message.flowPrompt));
+      const parsed = parseFlowPromptReply(input.body, readOptions(message.flowPrompt));
+      if (!parsed.handled) {
+        continue;
+      }
       return this.consumeSelectionForVoterAliases({
         flowPrompt: message.flowPrompt,
         message,
         voterWids: await this.resolveVoterWids(input),
-        selectedOptions,
+        selectedOptions: parsed.selectedOptions,
         rawSelection: {
-          ids: selectedOptions.map((option) => option.id),
-          names: selectedOptions.map((option) => option.label),
-          numbers: selectedOptions.map((option) => option.number)
+          ids: parsed.selectedOptions.map((option) => option.id),
+          names: parsed.selectedOptions.map((option) => option.label),
+          numbers: parsed.selectedOptions.map((option) => option.number)
         },
         source: 'plain_reply',
         transport: input.transport,
@@ -693,20 +709,23 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     throw new Error('FlowPrompt requires at least one recipient.');
   }
 
-  const options = normalizeOptions(input.options);
+  const visibleOptions = normalizeOptions(input.options);
+  const freeTextOption = normalizeFreeTextOption(input.freeTextOption, visibleOptions);
+  const options = freeTextOption ? [...visibleOptions, freeTextOption] : visibleOptions;
   const selectionRule = input.selectionRule ?? PollSelectionRule.SINGLE;
   const { minSelections, maxSelections } = normalizeSelectionConstraints({
     selectionRule,
-    optionCount: options.length,
+    optionCount: visibleOptions.length,
     minSelections: input.minSelections,
     maxSelections: input.maxSelections
   });
-  const maxOptionsPerPoll = normalizeMaxOptionsPerPoll(input.maxOptionsPerPoll, options.length);
+  const maxOptionsPerPoll = normalizeMaxOptionsPerPoll(input.maxOptionsPerPoll, visibleOptions.length);
 
   return {
     purpose,
     question,
     options,
+    visibleOptions,
     recipientWids,
     mentionedWids: unique(input.mentionedWids ?? []),
     ...(input.questionSendOptions ? { questionSendOptions: input.questionSendOptions } : {}),
@@ -744,6 +763,28 @@ function normalizeOptions(options: FlowPromptOptionInput[]): FlowPromptOption[] 
     seen.add(id);
     return { id, label, number: index + 1 };
   });
+}
+
+function normalizeFreeTextOption(
+  input: FlowPromptFreeTextOptionInput | undefined,
+  existingOptions: FlowPromptOption[]
+): FlowPromptOption | undefined {
+  if (!input) {
+    return undefined;
+  }
+  const id = input.id.trim();
+  if (!id) {
+    throw new Error('FlowPrompt free text option id is required.');
+  }
+  if (existingOptions.some((option) => option.id === id)) {
+    throw new Error(`Duplicate FlowPrompt option id: ${id}`);
+  }
+  return {
+    id,
+    label: input.label?.trim() || id,
+    number: 0,
+    isFreeText: true
+  };
 }
 
 function normalizeSelectionConstraints(input: {
@@ -814,12 +855,17 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
     if (!option || typeof option !== 'object') {
       return [];
     }
-    const row = option as { id?: unknown; label?: unknown; number?: unknown };
+    const row = option as { id?: unknown; label?: unknown; number?: unknown; isFreeText?: unknown };
     if (typeof row.id !== 'string' || typeof row.label !== 'string') {
       return [];
     }
     const number = typeof row.number === 'number' ? row.number : index + 1;
-    return [{ id: row.id, label: row.label, number }];
+    return [{
+      id: row.id,
+      label: row.label,
+      number,
+      ...(row.isFreeText === true ? { isFreeText: true } : {})
+    }];
   });
 }
 
@@ -848,25 +894,41 @@ function resolveSelectedOptionsFromRaw(
   for (const optionId of selection.ids) {
     const option = options.find((row) => row.id === optionId);
     if (option) {
-      selected.set(option.id, option);
+      selected.set(option.id, option.isFreeText ? {
+        ...option,
+        label: selection.names.find((name) => name.trim())?.trim() || option.label
+      } : option);
     }
   }
   return [...selected.values()].sort((left, right) => left.number - right.number);
 }
 
-function parseFlowPromptReply(body: string, options: FlowPromptOption[]): FlowPromptOption[] {
+function parseFlowPromptReply(body: string, options: FlowPromptOption[]): {
+  handled: boolean;
+  selectedOptions: FlowPromptOption[];
+} {
   if (!isFlowPromptReplyBody(body)) {
-    return [];
+    const freeTextOption = options.find((option) => option.isFreeText);
+    const label = body.trim();
+    return freeTextOption && label
+      ? {
+          handled: true,
+          selectedOptions: [{ ...freeTextOption, label }]
+        }
+      : { handled: false, selectedOptions: [] };
   }
   const numbers = body
     .match(/\d+/g)
     ?.map((value) => Number(value))
     .filter((value) => Number.isSafeInteger(value) && value > 0) ?? [];
-  return resolveSelectedOptionsFromRaw(options, {
-    ids: [],
-    names: [],
-    numbers
-  });
+  return {
+    handled: true,
+    selectedOptions: resolveSelectedOptionsFromRaw(options, {
+      ids: [],
+      names: [],
+      numbers
+    })
+  };
 }
 
 function isFlowPromptReplyBody(body: string): boolean {

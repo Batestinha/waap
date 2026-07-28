@@ -174,6 +174,103 @@ describe('FlowPromptManager', () => {
     });
   });
 
+  it('treats quoted free-text replies as selections only when the prompt opts in', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.location',
+      subjectId: 'subject-1',
+      question: 'Is the place in Sintra?',
+      options: [
+        { id: 'confirm', label: 'Yes' },
+        { id: 'search', label: 'Search another place' }
+      ],
+      freeTextOption: { id: 'location-query' },
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1'),
+      voterWid: 'owner@c.us',
+      body: 'Cascais',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{
+          id: 'location-query',
+          label: 'Cascais',
+          number: 0,
+          isFreeText: true
+        }]
+      }
+    });
+  });
+
+  it('treats private plain free-text replies as selections when the prompt opts in', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.location',
+      subjectId: 'subject-1',
+      question: 'Is the place in Sintra?',
+      options: [
+        { id: 'confirm', label: 'Yes' },
+        { id: 'search', label: 'Search another place' }
+      ],
+      freeTextOption: { id: 'location-query' },
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: 'Cascais',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{
+          id: 'location-query',
+          label: 'Cascais',
+          number: 0,
+          isFreeText: true
+        }]
+      }
+    });
+  });
+
+  it('does not consume quoted free-text replies for strict choice prompts', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    await expect(fixture.manager.observeQuotedReply({
+      quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1'),
+      voterWid: 'owner@c.us',
+      body: 'Cascais',
+      transport
+    })).resolves.toEqual({ handled: false });
+  });
+
   it('localizes locked choice announcements through the prompt translator', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();

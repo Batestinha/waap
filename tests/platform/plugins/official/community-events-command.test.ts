@@ -596,6 +596,61 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('keeps the event place open-ended while accepting a corrected geocoder query', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        await harness.completeEventFlow(24, {
+          place: 'Baía do Mexilhoeiro',
+          locationSelectedOptions: [{
+            id: 'location-query',
+            label: 'Cascais',
+            number: 0,
+            isFreeText: true
+          }]
+        });
+        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+        expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: GEOCODER_SERVICE_ID,
+          method: GEOCODER_GEOCODE_METHOD,
+          input: expect.objectContaining({
+            query: 'Cascais'
+          })
+        }));
+
+        await completeLocationSelection(harness.flowEngine, harness.activeTransport, undefined, {
+          place: 'Baía do Mexilhoeiro',
+          suggestedLocation: 'Cascais, Lisbon, Portugal'
+        });
+
+        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: DOAS_POLL_SERVICE_ID,
+          method: DOAS_POLL_PUBLISH_METHOD,
+          input: expect.objectContaining({
+            question: expect.stringContaining('Baía do Mexilhoeiro')
+          })
+        }));
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'creator@lid',
+            kind: 'text',
+            payload: {
+              text: eventsManifest.defaultMessages['official.community-events.pollPublished']
+            }
+          })
+        ]));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('prefers hosted calendar publication subscription URLs in event hints', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
@@ -1034,7 +1089,10 @@ async function createCreationHarness(
   }));
   const pluginServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
     if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_GEOCODE_METHOD) {
-      return sintraGeocodeOutput();
+      const query = String((request.input as { query?: unknown } | undefined)?.query ?? '');
+      return query.trim().toLowerCase() === 'cascais'
+        ? cascaisGeocodeOutput()
+        : sintraGeocodeOutput();
     }
     if (request.serviceId === DOAS_POLL_SERVICE_ID) {
       return doasPollServiceCall(request);
@@ -1081,10 +1139,21 @@ async function createCreationHarness(
 
   return {
     registry,
+    flowEngine,
     activeTransport,
+    pluginServiceCall,
     doasPollServiceCall,
     createSubgroupServiceCall,
-    async completeEventFlow(hours: number) {
+    async completeEventFlow(hours: number, options: {
+      place?: string | undefined;
+      locationSelectedOptions?: Array<{
+        id: string;
+        label: string;
+        number: number;
+        isFreeText?: boolean | undefined;
+      }> | undefined;
+      expectedSuggestedLocation?: string | undefined;
+    } = {}) {
       const body = '/event';
       const message = normalizedMessage({
         body,
@@ -1120,7 +1189,8 @@ async function createCreationHarness(
         history: [],
         data: startInput.initialData
       };
-      for (const answer of ['Sintra', ...eventInputDateHoursFromNow(hours), 'Bouldering', '1']) {
+      const place = options.place ?? 'Sintra';
+      for (const answer of [place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1']) {
         const resolution = resolveFlowStepInput(definition, state, answer);
         expect(['continue', 'complete']).toContain(resolution.status);
         state = resolution.state;
@@ -1133,7 +1203,10 @@ async function createCreationHarness(
       });
       const handler = flowCompletionHandler(flowEngine, definition.flowType);
       await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
-      await completeLocationSelection(flowEngine, activeTransport);
+      await completeLocationSelection(flowEngine, activeTransport, options.locationSelectedOptions, {
+        place,
+        ...(options.expectedSuggestedLocation ? { suggestedLocation: options.expectedSuggestedLocation } : {})
+      });
     }
   };
 }
@@ -1269,17 +1342,42 @@ async function completeLocationSelection(
     registerPromptHandler: ReturnType<typeof vi.fn>;
     promptChoice: ReturnType<typeof vi.fn>;
   },
-  activeTransport: MockTransportAdapter
+  activeTransport: MockTransportAdapter,
+  selectedOptions = [{
+    id: 'confirm',
+    label: eventsManifest.defaultMessages['official.community-events.location.confirm.yes'],
+    number: 1
+  }],
+  expected: {
+    place?: string | undefined;
+    suggestedLocation?: string | undefined;
+  } = {}
 ): Promise<void> {
   const promptInput = flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+  const place = expected.place ?? 'Sintra';
+  const suggestedLocation = expected.suggestedLocation ?? 'Sintra, Lisbon, Portugal';
+  const questionTemplate = eventsManifest.defaultMessages['official.community-events.location.confirm'] ?? '';
   expect(promptInput).toMatchObject({
     purpose: 'official.community-events.location.select',
     subjectType: 'CommunityEventLocation',
     subjectId: expect.any(String),
-    options: [{
-      id: '0',
-      label: 'Sintra, Lisbon, Portugal'
-    }]
+    question: questionTemplate
+      .replace('{place}', place)
+      .replace('{suggestedLocation}', suggestedLocation),
+    options: [
+      {
+        id: 'confirm',
+        label: eventsManifest.defaultMessages['official.community-events.location.confirm.yes']
+      },
+      {
+        id: 'retry',
+        label: eventsManifest.defaultMessages['official.community-events.location.confirm.retry']
+      }
+    ],
+    freeTextOption: {
+      id: 'location-query',
+      label: eventsManifest.defaultMessages['official.community-events.location.confirm.freeText']
+    }
   });
   const handlerCall = flowEngine.registerPromptHandler.mock.calls.find(([purpose]) =>
     purpose === 'official.community-events.location.select'
@@ -1292,11 +1390,7 @@ async function completeLocationSelection(
     subjectType: 'CommunityEventLocation',
     subjectId: promptInput.subjectId,
     voterWid: 'creator@lid',
-    selectedOptions: [{
-      id: '0',
-      label: 'Sintra, Lisbon, Portugal',
-      number: 1
-    }],
+    selectedOptions,
     selectionRule: PollSelectionRule.SINGLE
   }, activeTransport)).resolves.toBe(true);
 }
@@ -1319,6 +1413,32 @@ function sintraGeocodeOutput() {
         countryCode: 'PT'
       },
       providerRef: '12345',
+      attribution: {
+        text: 'OpenStreetMap contributors',
+        url: 'https://www.openstreetmap.org/copyright'
+      }
+    }]
+  };
+}
+
+function cascaisGeocodeOutput() {
+  return {
+    provider: 'nominatim',
+    fetchedAt: '2026-07-27T10:00:00.000Z',
+    results: [{
+      label: 'Cascais, Lisbon, Portugal',
+      name: 'Cascais',
+      point: {
+        latitude: 38.6968,
+        longitude: -9.4215
+      },
+      address: {
+        city: 'Cascais',
+        state: 'Lisbon',
+        country: 'Portugal',
+        countryCode: 'PT'
+      },
+      providerRef: '67890',
       attribution: {
         text: 'OpenStreetMap contributors',
         url: 'https://www.openstreetmap.org/copyright'
