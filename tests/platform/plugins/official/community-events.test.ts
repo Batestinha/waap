@@ -69,7 +69,7 @@ describe('official.community-events', () => {
     expect(() => validatePluginManifest(eventsManifest)).not.toThrow();
     const config = parseEventsConfig({});
     const profile = config.eventProfiles[0]!;
-    expect(profile.unplanned).toMatchObject({
+    expect(profile.eventGroupHint).toMatchObject({
       sendForUnplannedEvents: true,
       sendForPlannedEvents: false,
       sendForAdoptedEvents: false
@@ -94,7 +94,7 @@ describe('official.community-events', () => {
       creatorDisplayName: 'Alice'
     })).toBe('Bouldering in Sintra: Saturday, 11-07-26 By: Alice');
     expect(renderEventTemplate({
-      template: profile.unplanned.announcementTemplate,
+      template: profile.eventGroupHint.template,
       profile,
       answers: {
         place: 'Sintra',
@@ -456,7 +456,7 @@ describe('official.community-events', () => {
         'official.community-events.profile.climbing.question.style': 'Estilo de escalada',
         'official.community-events.profile.climbing.poll.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy} Por: {creatorDisplayName}',
         'official.community-events.profile.climbing.group.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}',
-        'official.community-events.profile.climbing.unplanned.announcementTemplate': '{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}',
+        'official.community-events.profile.climbing.eventGroupHint.template': '{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}',
         'official.community-events.profile.climbing.calendar.hint.template': 'Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}',
         'official.community-events.profile.climbing.weather.template': 'Meteorologia para {groupDisplayName} em {weatherDate}:\n{weatherSummary}',
         'official.community-events.profile.climbing.responseClass.event_group_member': 'Membro do grupo do evento',
@@ -479,7 +479,7 @@ describe('official.community-events', () => {
     expect(profile.label).toBe('Escalada');
     expect(profile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Data', 'Hora', 'Estilo de escalada']);
     expect(profile.poll.options.map((option) => option.label)).toEqual(['Vou', 'Preciso de boleia']);
-    expect(profile.unplanned.announcementTemplate).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
+    expect(profile.eventGroupHint.template).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
     expect(profile.calendar.hint.template).toBe('Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}');
     expect(profile.weather.template).toBe('Meteorologia para {groupDisplayName} em {weatherDate}:\n{weatherSummary}');
     expect(definition.steps.profile).toMatchObject({
@@ -508,7 +508,7 @@ describe('official.community-events', () => {
     expect(localizedSavedProfile.poll.closeOffsetHoursBeforeStart).toBe(12);
     expect(localizedSavedProfile.group.cleanupOffsetHoursAfterStart).toBe(72);
     expect(localizedSavedProfile.label).toBe('Escalada');
-    expect(localizedSavedProfile.unplanned.announcementTemplate).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
+    expect(localizedSavedProfile.eventGroupHint.template).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
     expect(localizedSavedProfile.calendar.hint.template).toBe('Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}');
     expect(localizedSavedProfile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Data', 'Hora', 'Estilo de escalada']);
 
@@ -550,8 +550,9 @@ describe('official.community-events', () => {
           ...baseProfile.group,
           titleTemplate: '{place}\n\n-\n'
         },
-        unplanned: {
-          announcementTemplate: '{creatorDisplayName}\n\n* {groupJoinUrl}\n'
+        eventGroupHint: {
+          ...baseProfile.eventGroupHint,
+          template: '{creatorDisplayName}\n\n* {groupJoinUrl}\n'
         },
         calendar: {
           ...baseProfile.calendar,
@@ -566,9 +567,36 @@ describe('official.community-events', () => {
 
     expect(profile.poll.titleTemplate).toBe('{style}\n\n*\n');
     expect(profile.group.titleTemplate).toBe('{place}\n\n-\n');
-    expect(profile.unplanned.announcementTemplate).toBe('{creatorDisplayName}\n\n* {groupJoinUrl}\n');
+    expect(profile.eventGroupHint.template).toBe('{creatorDisplayName}\n\n* {groupJoinUrl}\n');
     expect(profile.calendar.descriptionTemplate).toBe('{style}\n\n*');
     expect(profile.calendar.hint.template).toBe('{calendarDisplayName}\n\n* {calendarSubscriptionUrl}\n');
+  });
+
+  it('normalizes previous event group hint config into the current path', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const {
+      eventGroupHint: _currentEventGroupHint,
+      ...savedProfileBeforeRename
+    } = baseProfile;
+    const profile = parseEventsConfig({
+      eventProfiles: [{
+        ...savedProfileBeforeRename,
+        unplanned: {
+          announcementTemplate: '{creatorDisplayName} {groupDisplayName} {groupJoinUrl}',
+          sendForUnplannedEvents: false,
+          sendForPlannedEvents: true,
+          sendForAdoptedEvents: true
+        }
+      }]
+    }).eventProfiles[0]!;
+
+    expect(profile.eventGroupHint).toMatchObject({
+      template: '{creatorDisplayName} {groupDisplayName} {groupJoinUrl}',
+      sendForUnplannedEvents: false,
+      sendForPlannedEvents: true,
+      sendForAdoptedEvents: true
+    });
+    expect(profile).not.toHaveProperty('unplanned');
   });
 
   it('builds tokenized calendar subscription URLs for the operator console route', () => {
@@ -675,8 +703,9 @@ describe('official.community-events', () => {
     expect(() => parseEventsConfig({
       eventProfiles: [{
         ...profile,
-        unplanned: {
-          announcementTemplate: '{creatorDisplayName} {groupDisplayName} {groupJoinUrl}'
+        eventGroupHint: {
+          ...profile.eventGroupHint,
+          template: '{creatorDisplayName} {groupDisplayName} {groupJoinUrl}'
         },
         poll: {
           ...profile.poll,
@@ -688,8 +717,9 @@ describe('official.community-events', () => {
     expect(() => parseEventsConfig({
       eventProfiles: [{
         ...profile,
-        unplanned: {
-          announcementTemplate: '{creatorDisplayName} {missingLink}'
+        eventGroupHint: {
+          ...profile.eventGroupHint,
+          template: '{creatorDisplayName} {missingLink}'
         },
         poll: {
           ...profile.poll,
@@ -1433,8 +1463,8 @@ describe('official.community-events', () => {
               ...baseProfile.poll,
               closeOffsetHoursBeforeStart: 24
             },
-            unplanned: {
-              ...baseProfile.unplanned,
+            eventGroupHint: {
+              ...baseProfile.eventGroupHint,
               sendForPlannedEvents: true
             }
           }]
@@ -2845,8 +2875,8 @@ describe('official.community-events', () => {
               eventProfiles: [{
                 ...baseProfile,
                 announcementGroupWid: 'announce@g.us',
-                unplanned: {
-                  ...baseProfile.unplanned,
+                eventGroupHint: {
+                  ...baseProfile.eventGroupHint,
                   sendForAdoptedEvents: true
                 }
               }]

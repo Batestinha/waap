@@ -739,8 +739,8 @@ describe('official.community-events command flow startup', () => {
         ...baseConfig,
         eventProfiles: [{
           ...profile,
-          unplanned: {
-            ...profile.unplanned,
+          eventGroupHint: {
+            ...profile.eventGroupHint,
             sendForUnplannedEvents: false
           }
         }]

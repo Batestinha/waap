@@ -1078,8 +1078,8 @@ describe('operator console', () => {
         titleTemplate: '{profileLabel} {weekday}',
         cleanupOffsetHoursAfterStart: 48
       },
-      unplanned: {
-        announcementTemplate: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
+      eventGroupHint: {
+        template: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
         sendForUnplannedEvents: true,
         sendForPlannedEvents: false,
         sendForAdoptedEvents: false

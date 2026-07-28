@@ -146,8 +146,8 @@ interface EventsProfileDraft {
     titleTemplate: string;
     cleanupOffsetHoursAfterStart: number;
   };
-  unplanned: {
-    announcementTemplate: string;
+  eventGroupHint: {
+    template: string;
     sendForUnplannedEvents: boolean;
     sendForPlannedEvents: boolean;
     sendForAdoptedEvents: boolean;
@@ -2398,9 +2398,9 @@ function OfficialEventsProfileBuilder(props: {
     ...current,
     group: { ...current.group, ...patch }
   }));
-  const updateUnplanned = (patch: Partial<EventsProfileDraft['unplanned']>) => setDraft((current) => ({
+  const updateEventGroupHint = (patch: Partial<EventsProfileDraft['eventGroupHint']>) => setDraft((current) => ({
     ...current,
-    unplanned: { ...current.unplanned, ...patch }
+    eventGroupHint: { ...current.eventGroupHint, ...patch }
   }));
   const updateLocation = (patch: Partial<EventsProfileDraft['location']>) => setDraft((current) => ({
     ...current,
@@ -2847,32 +2847,32 @@ function OfficialEventsProfileBuilder(props: {
                 <EventsTemplateBuilder
                   profile={draft}
                   label="Hint template"
-                  value={draft.unplanned.announcementTemplate}
+                  value={draft.eventGroupHint.template}
                   multiline
                   extraVariables={EVENTS_GROUP_HINT_TEMPLATE_TOKENS}
-                  onChange={(announcementTemplate) => updateUnplanned({ announcementTemplate })}
+                  onChange={(template) => updateEventGroupHint({ template })}
                 />
                 <Space wrap>
                   <Tooltip title="Send when the platform creates an event group immediately instead of publishing a poll">
                     <Checkbox
-                      checked={draft.unplanned.sendForUnplannedEvents}
-                      onChange={(event) => updateUnplanned({ sendForUnplannedEvents: event.target.checked })}
+                      checked={draft.eventGroupHint.sendForUnplannedEvents}
+                      onChange={(event) => updateEventGroupHint({ sendForUnplannedEvents: event.target.checked })}
                     >
                       Unplanned events
                     </Checkbox>
                   </Tooltip>
                   <Tooltip title="Send when a poll closes and creates an event group">
                     <Checkbox
-                      checked={draft.unplanned.sendForPlannedEvents}
-                      onChange={(event) => updateUnplanned({ sendForPlannedEvents: event.target.checked })}
+                      checked={draft.eventGroupHint.sendForPlannedEvents}
+                      onChange={(event) => updateEventGroupHint({ sendForPlannedEvents: event.target.checked })}
                     >
                       Planned events
                     </Checkbox>
                   </Tooltip>
                   <Tooltip title="Send when an existing event group is adopted">
                     <Checkbox
-                      checked={draft.unplanned.sendForAdoptedEvents}
-                      onChange={(event) => updateUnplanned({ sendForAdoptedEvents: event.target.checked })}
+                      checked={draft.eventGroupHint.sendForAdoptedEvents}
+                      onChange={(event) => updateEventGroupHint({ sendForAdoptedEvents: event.target.checked })}
                     >
                       Adopted events
                     </Checkbox>
@@ -3869,7 +3869,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   const fallback = defaultEventProfileDraft(stringValue(profile.id, 'event'));
   const poll = asRecord(profile.poll);
   const group = asRecord(profile.group);
-  const unplanned = asRecord(profile.unplanned);
+  const eventGroupHint = asRecord(profile.eventGroupHint);
   const location = asRecord(profile.location);
   const calendar = asRecord(profile.calendar);
   const calendarHint = asRecord(calendar.hint);
@@ -3942,11 +3942,11 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
       titleTemplate: stringValue(group.titleTemplate, fallback.group.titleTemplate),
       cleanupOffsetHoursAfterStart: Number(group.cleanupOffsetHoursAfterStart ?? fallback.group.cleanupOffsetHoursAfterStart)
     },
-    unplanned: {
-      announcementTemplate: stringValue(unplanned.announcementTemplate, fallback.unplanned.announcementTemplate),
-      sendForUnplannedEvents: unplanned.sendForUnplannedEvents !== false,
-      sendForPlannedEvents: unplanned.sendForPlannedEvents === true,
-      sendForAdoptedEvents: unplanned.sendForAdoptedEvents === true
+    eventGroupHint: {
+      template: stringValue(eventGroupHint.template, fallback.eventGroupHint.template),
+      sendForUnplannedEvents: eventGroupHint.sendForUnplannedEvents !== false,
+      sendForPlannedEvents: eventGroupHint.sendForPlannedEvents === true,
+      sendForAdoptedEvents: eventGroupHint.sendForAdoptedEvents === true
     },
     calendar: {
       calendarId: stringValue(calendar.calendarId, fallback.calendar.calendarId),
@@ -3975,7 +3975,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const optionalPromptSuffix = authoredEventText(draft.optionalPromptSuffix);
   const pollTitleTemplate = authoredEventText(draft.poll.titleTemplate);
   const groupTitleTemplate = authoredEventText(draft.group.titleTemplate);
-  const unplannedAnnouncementTemplate = authoredEventText(draft.unplanned.announcementTemplate);
+  const eventGroupHintTemplate = authoredEventText(draft.eventGroupHint.template);
   const calendarDescriptionTemplate = authoredEventText(draft.calendar.descriptionTemplate);
   const calendarHintTemplate = authoredEventText(draft.calendar.hint.template);
   const weatherTemplate = authoredEventText(draft.weather.template);
@@ -4045,11 +4045,11 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       titleTemplate: groupTitleTemplate,
       cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
     },
-    unplanned: {
-      announcementTemplate: unplannedAnnouncementTemplate,
-      sendForUnplannedEvents: draft.unplanned.sendForUnplannedEvents,
-      sendForPlannedEvents: draft.unplanned.sendForPlannedEvents,
-      sendForAdoptedEvents: draft.unplanned.sendForAdoptedEvents
+    eventGroupHint: {
+      template: eventGroupHintTemplate,
+      sendForUnplannedEvents: draft.eventGroupHint.sendForUnplannedEvents,
+      sendForPlannedEvents: draft.eventGroupHint.sendForPlannedEvents,
+      sendForAdoptedEvents: draft.eventGroupHint.sendForAdoptedEvents
     },
     calendar: {
       calendarId: draft.calendar.calendarId.trim(),
@@ -4114,11 +4114,11 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       titleTemplate: groupTitleTemplate,
       cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
     },
-    unplanned: {
-      announcementTemplate: unplannedAnnouncementTemplate,
-      sendForUnplannedEvents: draft.unplanned.sendForUnplannedEvents,
-      sendForPlannedEvents: draft.unplanned.sendForPlannedEvents,
-      sendForAdoptedEvents: draft.unplanned.sendForAdoptedEvents
+    eventGroupHint: {
+      template: eventGroupHintTemplate,
+      sendForUnplannedEvents: draft.eventGroupHint.sendForUnplannedEvents,
+      sendForPlannedEvents: draft.eventGroupHint.sendForPlannedEvents,
+      sendForAdoptedEvents: draft.eventGroupHint.sendForAdoptedEvents
     },
     calendar
   };
@@ -4170,8 +4170,8 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
       titleTemplate: '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
       cleanupOffsetHoursAfterStart: 48
     },
-    unplanned: {
-      announcementTemplate: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
+    eventGroupHint: {
+      template: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
       sendForUnplannedEvents: true,
       sendForPlannedEvents: false,
       sendForAdoptedEvents: false
@@ -4792,7 +4792,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (!draft.group.titleTemplate.trim()) {
     throw new Error('Group title template is required.');
   }
-  if (!draft.unplanned.announcementTemplate.trim()) {
+  if (!draft.eventGroupHint.template.trim()) {
     throw new Error('Event group hint template is required.');
   }
   if (!draft.poll.responseClasses.length) {
@@ -4873,7 +4873,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
       }
     }
   }
-  for (const token of draft.unplanned.announcementTemplate.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+  for (const token of draft.eventGroupHint.template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
     const tokenName = token[1] ?? '';
     if (!groupHintTokens.has(tokenName)) {
       throw new Error(`Event group hint template references unknown token {${tokenName}}.`);
