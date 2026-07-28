@@ -176,7 +176,6 @@ function privateManagedTargetFlowDefinition(t: TranslateFn): FlowDefinition {
         })),
         minSelections: 1,
         maxSelections: 1,
-        presentation: 'text',
         privateOnly: true
       }
     }

@@ -177,6 +177,99 @@ describe('flow step resolution', () => {
     });
   });
 
+  it('presents a private multi-choice FlowEngine step as a multiple-answer poll', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const choiceDefinition: FlowDefinition = {
+      ...definition,
+      steps: {
+        menu: {
+          ...definition.steps.menu!,
+          options: [
+            { label: 'A', value: 'a' },
+            { label: 'B', value: 'b' },
+            { label: 'C', value: 'c' }
+          ],
+          minSelections: 1,
+          maxSelections: 2
+        }
+      }
+    };
+
+    await fixture.engine.startFlow({
+      definition: choiceDefinition,
+      message: message('/choose')
+    });
+
+    expect(fixture.transport.sentMessages).toMatchObject([{
+      chatId: 'owner@c.us',
+      kind: 'poll',
+      payload: {
+        question: 'Choose:',
+        options: ['1) A', '2) B', '3) C'],
+        config: { allowMultipleAnswers: true }
+      }
+    }]);
+  });
+
+  it('presents a group FlowEngine choice as numbered text regardless of its one eligible voter', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+
+    await fixture.engine.startFlow({
+      definition,
+      message: message('/choose', {
+        chatId: 'group@g.us',
+        authorWid: 'owner@c.us',
+        senderWid: 'owner@c.us',
+        context: 'group'
+      })
+    });
+
+    expect(fixture.transport.sentMessages).toMatchObject([
+      {
+        chatId: 'group@g.us',
+        kind: 'text',
+        payload: { text: 'Choose:' }
+      },
+      {
+        chatId: 'group@g.us',
+        kind: 'text',
+        payload: { text: '1) A\n2) B' }
+      }
+    ]);
+    expect(fixture.transport.sentMessages.some((sent) => sent.kind === 'poll')).toBe(false);
+
+    await expect(fixture.engine.observeQuotedReply({
+      quotedMessageId: mockMessageId('group@g.us', 'mock-text-2'),
+      voterWid: 'participant@c.us',
+      body: '1',
+      transport: fixture.transport
+    })).resolves.toEqual({
+      handled: true,
+      locked: false,
+      reason: 'ineligible_voter'
+    });
+  });
+
+  it('applies the same private-poll policy to direct promptChoice calls', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+
+    await fixture.engine.promptChoice({
+      purpose: 'test.direct-choice',
+      question: 'Choose directly:',
+      options: ['A', 'B'],
+      recipientWids: ['owner@c.us']
+    });
+
+    expect(fixture.transport.sentMessages).toMatchObject([{
+      chatId: 'owner@c.us',
+      kind: 'poll',
+      payload: {
+        question: 'Choose directly:',
+        options: ['1) A', '2) B']
+      }
+    }]);
+  });
+
   it('consumes expired active sessions and sends the catalog expiry text', async () => {
     const transport = new MockTransportAdapter();
     const session = {
@@ -584,4 +677,77 @@ function message(body: string, overrides: Partial<NormalizedMessage> = {}): Norm
     context: 'private',
     ...overrides
   };
+}
+
+function createChoiceFlowEngineFixture() {
+  const transport = new MockTransportAdapter();
+  const flowPrompts: any[] = [];
+  const flowPromptMessages: any[] = [];
+  const db: any = {
+    flowSession: {
+      create: async ({ data }: { data: any }) => ({
+        id: 'flow-session-1',
+        status: FlowSessionStatus.ACTIVE,
+        ...data
+      }),
+      update: async () => ({})
+    },
+    menuOption: {
+      deleteMany: async () => ({ count: 0 }),
+      createMany: async () => ({ count: 0 })
+    },
+    flowPrompt: {
+      create: async ({ data }: { data: any }) => {
+        const row = {
+          id: `flow-prompt-${flowPrompts.length + 1}`,
+          status: 'OPEN',
+          createdAt: new Date('2026-07-27T12:00:00.000Z'),
+          expiresAt: null,
+          lockedByWid: null,
+          lockedAt: null,
+          lockedOptionIdsJson: null,
+          lockedOptionLabelsJson: null,
+          ...data
+        };
+        flowPrompts.push(row);
+        return row;
+      }
+    },
+    flowPromptMessage: {
+      create: async ({ data }: { data: any }) => {
+        const row = {
+          id: `flow-prompt-message-${flowPromptMessages.length + 1}`,
+          createdAt: new Date('2026-07-27T12:00:00.000Z'),
+          ...data
+        };
+        flowPromptMessages.push(row);
+        return row;
+      },
+      findUnique: async ({ where, include }: { where: { pollWaMsgId: string }; include?: { flowPrompt?: boolean } }) => {
+        const row = flowPromptMessages.find((candidate) => candidate.pollWaMsgId === where.pollWaMsgId);
+        if (!row) {
+          return null;
+        }
+        return {
+          ...row,
+          ...(include?.flowPrompt
+            ? { flowPrompt: flowPrompts.find((candidate) => candidate.id === row.flowPromptId) }
+            : {})
+        };
+      }
+    }
+  };
+  const audit = {
+    record: vi.fn(async () => undefined)
+  };
+  return {
+    transport,
+    engine: new FlowEngine(transport, db, audit, undefined, 'runtime-1')
+  };
+}
+
+function mockMessageId(chatId: string, localId: string): string {
+  return chatId.endsWith('@g.us')
+    ? `true_${chatId}_${localId}_bot@mock`
+    : `true_${chatId}_${localId}`;
 }

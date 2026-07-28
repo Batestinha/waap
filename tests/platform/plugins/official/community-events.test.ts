@@ -395,8 +395,7 @@ describe('official.community-events', () => {
     expect(profile.weather.template).toBe('Meteorologia para {groupDisplayName} em {weatherDate}:\n{weatherSummary}');
     expect(definition.steps.profile).toMatchObject({
       prompt: 'Que tipo de evento?',
-      options: [{ label: 'Escalada', value: 'climbing' }],
-      presentation: 'text'
+      options: [{ label: 'Escalada', value: 'climbing' }]
     });
 
     const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
@@ -897,8 +896,11 @@ describe('official.community-events', () => {
         { label: 'Sport climbing', value: 'sport' }
       ]
     });
-    expect(definition.steps['q-climbing-style']?.presentation).toBe('text');
-    expect(definition.steps['confirm-climbing']?.presentation).toBe('text');
+    expect(definition.steps['confirm-climbing']).toMatchObject({
+      kind: 'choice',
+      minSelections: 1,
+      maxSelections: 1
+    });
 
     const selected = resolveFlowStepInput(definition, {
       currentStepId: definition.initialStepId,
@@ -1223,7 +1225,11 @@ describe('official.community-events', () => {
 
     expect(initialData).toMatchObject({ profile: 'climbing' });
     expect(definition.initialStepId).toBe('q-climbing-place');
-    expect(definition.steps.profile?.presentation).toBe('text');
+    expect(definition.steps.profile).toMatchObject({
+      kind: 'choice',
+      minSelections: 1,
+      maxSelections: 1
+    });
   });
 
   it('closes events from poll votes, creates subgroups, exports calendars, and cleans up', async () => {

@@ -62,6 +62,13 @@ describe('FlowPromptManager', () => {
         }
       }
     ]);
+    expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
+      presentationDecisions: [{
+        recipientWid: 'owner@c.us',
+        mode: 'poll',
+        reason: 'private_preferred'
+      }]
+    });
   });
 
   it('schedules delayed reconciliation for every flow prompt prompt when a queue is configured', async () => {
@@ -240,6 +247,13 @@ describe('FlowPromptManager', () => {
         }
       }
     ]);
+    expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
+      presentationDecisions: [{
+        recipientWid: 'owner@c.us',
+        mode: 'text_then_poll',
+        reason: 'title_too_long'
+      }]
+    });
   });
 
   it('sends long entries as a numbered text message that can receive quoted replies', async () => {
@@ -288,6 +302,13 @@ describe('FlowPromptManager', () => {
         messageKind: 'text'
       }
     ]);
+    expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
+      presentationDecisions: [{
+        recipientWid: 'owner@c.us',
+        mode: 'text',
+        reason: 'options_too_long'
+      }]
+    });
 
     const result = await fixture.manager.observeQuotedReply({
       quotedMessageId: entriesMessageId,
@@ -371,9 +392,16 @@ describe('FlowPromptManager', () => {
         }
       }
     ]);
+    expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
+      presentationDecisions: [{
+        recipientWid: 'owner@c.us',
+        mode: 'poll',
+        reason: 'private_preferred'
+      }]
+    });
   });
 
-  it('uses numbered text entries for auto flow prompts sent to group chats', async () => {
+  it('uses numbered text for a group even when only one voter is eligible', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
@@ -384,6 +412,7 @@ describe('FlowPromptManager', () => {
       options: numberedOptions(2),
       recipientWids: ['group@g.us'],
       questionSendOptions: { quotedMessageId: 'source-command-1' },
+      eligibleVoterWids: ['owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -417,6 +446,70 @@ describe('FlowPromptManager', () => {
         messageKind: 'text'
       }
     ]);
+    expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
+      presentationDecisions: [{
+        recipientWid: 'group@g.us',
+        mode: 'text',
+        reason: 'group_chat'
+      }]
+    });
+
+    await expect(fixture.manager.observeQuotedReply({
+      quotedMessageId: entriesMessageId,
+      voterWid: 'participant@c.us',
+      body: '1',
+      transport
+    })).resolves.toEqual({
+      handled: true,
+      locked: false,
+      reason: 'ineligible_voter'
+    });
+  });
+
+  it('uses centrally justified numbered text when private delivery fallback is required', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['owner@c.us']
+      },
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: {
+          text: 'Choose one',
+          options: {
+            privateDeliveryFallback: {
+              chatId: 'group@g.us',
+              mentionedWids: ['owner@c.us']
+            }
+          }
+        }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: '1) Option 1\n2) Option 2' }
+      }
+    ]);
+    expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
+      presentationDecisions: [{
+        recipientWid: 'owner@c.us',
+        mode: 'text',
+        reason: 'private_fallback_required'
+      }]
+    });
   });
 
   it('maps from-me private replies to the current bot WID for self-addressed flow prompts', async () => {

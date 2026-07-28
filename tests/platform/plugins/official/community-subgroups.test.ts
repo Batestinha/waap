@@ -89,7 +89,7 @@ describe('official.community-subgroups', () => {
     });
   });
 
-  it('starts quoted pin as a text-only duration flow and applies the selected duration', async () => {
+  it('starts quoted pin as a duration choice flow and applies the selected duration', async () => {
     const harness = createHarness();
     const started = await harness.run('/pin', { id: 'pin-command-1', replyTo: { messageId: 'message-to-pin' } });
     expect(started.pluginActions).toBeUndefined();
@@ -100,8 +100,12 @@ describe('official.community-subgroups', () => {
     if (!durationStep) {
       throw new Error('Expected duration flow step.');
     }
-    expect(durationStep.presentation).toBe('text');
-    expect(durationStep.prompt).toBe('Choose pin duration.');
+    expect(durationStep).toMatchObject({
+      kind: 'choice',
+      prompt: 'Choose pin duration.',
+      minSelections: 1,
+      maxSelections: 1
+    });
     expect(durationStep.mentionedWidsForState).toBeUndefined();
     expect(durationStep.promptSendOptionsForState?.({ currentStepId: 'duration', history: [], data: {} })).toEqual({
       quotedMessageId: 'pin-command-1'

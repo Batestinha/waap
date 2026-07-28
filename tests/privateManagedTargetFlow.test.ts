@@ -44,7 +44,6 @@ describe('PrivateManagedTargetFlow', () => {
         steps: {
           target: {
             kind: 'choice',
-            presentation: 'text',
             privateOnly: true
           }
         }

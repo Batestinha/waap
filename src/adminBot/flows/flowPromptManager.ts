@@ -16,14 +16,16 @@ import { resolveActorAliases } from '../../platform/identity/messageActor';
 import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
 import type { TranslateFn } from '../../platform/i18n/types';
 import { requireCompletePollVotes } from '../../platform/transport/pollVoteReadback';
+import {
+  resolveFlowPromptPresentation,
+  type FlowPromptPresentationDecision
+} from './flowPromptPresentation';
 
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
 const CONTINUATION_POLL_TITLE = '⬇️';
 export const FLOW_PROMPT_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
 const FLOW_PROMPT_MESSAGE_KIND_POLL = 'poll';
 const FLOW_PROMPT_MESSAGE_KIND_TEXT = 'text';
-
-export type FlowPromptPresentation = 'auto' | 'poll' | 'text';
 
 export type FlowPromptOptionInput = string | {
   id: string;
@@ -53,7 +55,6 @@ export interface FlowPromptPromptInput {
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
   maxOptionsPerPoll?: number | undefined;
-  presentation?: FlowPromptPresentation | undefined;
   expiresAt?: Date | undefined;
   t?: TranslateFn | undefined;
 }
@@ -106,7 +107,6 @@ interface NormalizedFlowPromptPromptInput {
   minSelections: number;
   maxSelections: number;
   maxOptionsPerPoll: number;
-  presentation: FlowPromptPresentation;
   expiresAt?: Date | undefined;
   t?: TranslateFn | undefined;
 }
@@ -149,14 +149,19 @@ export class FlowPromptManager {
     const messageIds: string[] = [];
     const pollMessageIds: string[] = [];
     let privateDeliveryFallback: PrivateDeliveryFallbackResult | undefined;
+    const presentationDecisions: FlowPromptPresentationDecision[] = [];
     const optionChunks = chunkOptions(normalized.options, normalized.maxOptionsPerPoll);
     const pollContent = await transport.validatePollContent(normalized.question, normalized.options.map(renderPollOption));
     for (const recipientWid of normalized.recipientWids) {
-      const fallbackRequiresText = Boolean(normalized.privateDeliveryFallback);
-      const autoUsesText = normalized.presentation === 'auto' && isGroupChatWid(recipientWid);
-      const promptRequiresText = fallbackRequiresText || normalized.presentation === 'text' || autoUsesText || !pollContent.titleFits;
-      const entriesRequireText = fallbackRequiresText || normalized.presentation === 'text' || autoUsesText || !pollContent.optionsFit;
-      const useTextEntries = entriesRequireText;
+      const decision = resolveFlowPromptPresentation({
+        recipientWid,
+        privateDeliveryFallbackRequired: Boolean(normalized.privateDeliveryFallback),
+        titleFits: pollContent.titleFits,
+        optionsFit: pollContent.optionsFit
+      });
+      presentationDecisions.push(decision);
+      const promptRequiresText = decision.mode !== 'poll';
+      const useTextEntries = decision.mode === 'text';
       if (promptRequiresText || useTextEntries) {
         const sent = await transport.sendText(recipientWid, normalized.question, {
           ...(normalized.questionSendOptions ? normalized.questionSendOptions : {}),
@@ -239,7 +244,7 @@ export class FlowPromptManager {
         minSelections: normalized.minSelections,
         maxSelections: normalized.maxSelections,
         maxOptionsPerPoll: normalized.maxOptionsPerPoll,
-        presentation: normalized.presentation,
+        presentationDecisions,
         messageIds
       }
     });
@@ -712,7 +717,6 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     minSelections,
     maxSelections,
     maxOptionsPerPoll,
-    presentation: input.presentation ?? 'auto',
     ...(input.t ? { t: input.t } : {}),
     ...(input.flowSessionId ? { flowSessionId: input.flowSessionId } : {}),
     ...(input.stepId ? { stepId: input.stepId } : {}),
@@ -932,10 +936,6 @@ function chunkOptions(options: FlowPromptOption[], maxOptionsPerPoll: number): F
     chunks.push(options.slice(index, index + maxOptionsPerPoll));
   }
   return chunks;
-}
-
-function isGroupChatWid(wid: string): boolean {
-  return wid.endsWith('@g.us');
 }
 
 function questionMessageByChat(messages: FlowPromptMessage[]): FlowPromptMessage[] {

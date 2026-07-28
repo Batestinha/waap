@@ -661,7 +661,6 @@ export class FlowEngine {
         selectionRule: (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
         minSelections: step.minSelections,
         maxSelections: step.maxSelections,
-        presentation: step.presentation,
         expiresAt: session.expiresAt,
         t: definition.t
       }, this.transport);

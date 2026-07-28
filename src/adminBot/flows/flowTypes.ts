@@ -1,6 +1,5 @@
 import type { NormalizedMessage, SendTextOptions } from '../../platform/transport/transportTypes';
 import type { TranslateFn } from '../../platform/i18n';
-import type { FlowPromptPresentation } from './flowPromptManager';
 
 export type FlowContextRequirement = 'private' | 'group' | 'either';
 
@@ -30,7 +29,6 @@ export interface FlowStep {
   options?: FlowOption[] | undefined;
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
-  presentation?: FlowPromptPresentation | undefined;
   nextStepId?: string | undefined;
   nextStepIdByValue?: Record<string, string> | undefined;
   privateOnly?: boolean | undefined;
