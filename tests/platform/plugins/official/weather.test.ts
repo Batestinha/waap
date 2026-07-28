@@ -71,20 +71,64 @@ describe('official.weather', () => {
     expect(callMock).toHaveBeenNthCalledWith(1, expect.objectContaining({
       serviceId: WEATHER_SERVICE_ID,
       method: WEATHER_QUERY_METHOD,
-      input: expect.objectContaining({ location: 'cascais' })
+      input: expect.objectContaining({
+        location: 'cascais',
+        includeMarine: false
+      })
     }));
     expect(callMock).toHaveBeenNthCalledWith(2, expect.objectContaining({
       input: expect.objectContaining({
-        location: 'sesimbra',
-        selection: { startDay: 2, endDay: 2 }
+        location: 'cascais',
+        selection: { startDay: 0, endDay: 0 },
+        includeMarine: 'auto',
+        metrics: expect.objectContaining({
+          temperature: false,
+          apparentTemperature: false,
+          relativeHumidity: false,
+          wind: false,
+          precipitation: false,
+          weatherCode: false
+        })
       })
     }));
     expect(callMock).toHaveBeenNthCalledWith(3, expect.objectContaining({
       input: expect.objectContaining({
-        location: 'sintra',
-        selection: { startDay: 0, endDay: 5 }
+        location: 'sesimbra',
+        selection: { startDay: 2, endDay: 2 },
+        includeMarine: 'auto'
       })
     }));
+    expect(callMock).toHaveBeenNthCalledWith(4, expect.objectContaining({
+      input: expect.objectContaining({
+        location: 'sintra',
+        selection: { startDay: 0, endDay: 5 },
+        includeMarine: 'auto'
+      })
+    }));
+  });
+
+  it('appends coastal marine output to current weather commands', async () => {
+    const callMock = vi.fn(async (input: PluginServiceCallInput): Promise<WeatherQueryOutput> =>
+      input.input && typeof input.input === 'object' && 'selection' in input.input
+        ? coastalMarineForecastQueryOutput()
+        : currentQueryOutput()
+    );
+    const harness = commandHarness({
+      call: <Output = unknown>(input: PluginServiceCallInput): Promise<Output> =>
+        callMock(input) as Promise<Output>
+    });
+
+    const result = await harness.run('/weather sesimbra');
+
+    expect(result.response).toMatchObject({
+      kind: 'text',
+      text: expect.stringContaining('Weather for Cascais, Portugal')
+    });
+    if (!result.response || result.response.kind !== 'text') {
+      throw new Error('Expected a text response.');
+    }
+    expect(result.response.text).toContain('Tide times for Sesimbra, 27-07-2026:');
+    expect(result.response.text).toContain('High Tide 02h00 (2.73 m)');
   });
 
   it('resolves named locations through the geocoder before querying Open-Meteo', async () => {
@@ -466,6 +510,91 @@ describe('official.weather', () => {
     });
   });
 
+  it('keeps auto marine forecasts only when the returned sea cell is near the location', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === 'marine-api.open-meteo.com') {
+        return jsonResponse({
+          latitude: 38.72,
+          longitude: -9.13,
+          minutely_15: {
+            time: ['2026-07-27T01:45', '2026-07-27T02:00', '2026-07-27T02:15'],
+            sea_level_height_msl: [2.5, 2.73, 2.6]
+          },
+          minutely_15_units: { sea_level_height_msl: 'm' }
+        });
+      }
+      return jsonResponse({
+        daily: { time: ['2026-07-27'], temperature_2m_max: [30] },
+        daily_units: { temperature_2m_max: '°C' }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const queryMethod = serviceMethod({
+      cacheTtlSeconds: 0,
+      metrics: { tide: true }
+    });
+
+    const result = await queryMethod.handler(
+      queryMethod.inputSchema.parse({
+        location: lisbonLocation(),
+        selection: { startDay: 0, endDay: 0 },
+        includeMarine: 'auto'
+      }),
+      serviceContext()
+    ) as WeatherQueryOutput;
+
+    expect(result.kind).toBe('forecast');
+    expect(result.kind === 'forecast' && result.report.days[0]?.marine).toMatchObject({
+      requested: ['tide'],
+      unavailable: [],
+      tideEvents: [{ type: 'high', time: '2026-07-27T02:00', height: { value: 2.73, unit: 'm' } }]
+    });
+  });
+
+  it('omits auto marine forecasts when the returned sea cell is too far inland', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === 'marine-api.open-meteo.com') {
+        return jsonResponse({
+          latitude: 38.72,
+          longitude: -9.13,
+          minutely_15: {
+            time: ['2026-07-27T01:45', '2026-07-27T02:00', '2026-07-27T02:15'],
+            sea_level_height_msl: [2.5, 2.73, 2.6]
+          },
+          minutely_15_units: { sea_level_height_msl: 'm' }
+        });
+      }
+      return jsonResponse({
+        daily: { time: ['2026-07-27'], temperature_2m_max: [30] },
+        daily_units: { temperature_2m_max: '°C' }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const queryMethod = serviceMethod({
+      cacheTtlSeconds: 0,
+      metrics: { tide: true }
+    });
+
+    const result = await queryMethod.handler(
+      queryMethod.inputSchema.parse({
+        location: {
+          label: 'Evora',
+          latitude: 38.5667,
+          longitude: -7.9,
+          timezone: 'Europe/Lisbon'
+        },
+        selection: { startDay: 0, endDay: 0 },
+        includeMarine: 'auto'
+      }),
+      serviceContext()
+    ) as WeatherQueryOutput;
+
+    expect(result.kind).toBe('forecast');
+    expect(result.kind === 'forecast' && result.report.days[0]?.marine).toBeUndefined();
+  });
+
 });
 
 function serviceMethod(
@@ -611,6 +740,34 @@ function forecastQueryOutput(selection: { startDay: number; endDay: number }): W
         weatherCode: 1,
         temperatureMax: { value: 25, unit: '°C' },
         temperatureMin: { value: 17, unit: '°C' }
+      }]
+    }
+  };
+}
+
+function coastalMarineForecastQueryOutput(): WeatherQueryOutput {
+  return {
+    kind: 'forecast',
+    selection: { startDay: 0, endDay: 0 },
+    report: {
+      provider: 'open-meteo',
+      fetchedAt: '2026-07-27T12:00:00.000Z',
+      location: {
+        label: 'Sesimbra',
+        latitude: 38.4445,
+        longitude: -9.1015,
+        timezone: 'auto'
+      },
+      units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
+      days: [{
+        date: '2026-07-27',
+        marine: {
+          requested: ['tide'],
+          unavailable: [],
+          tideEvents: [
+            { type: 'high', time: '2026-07-27T02:00', height: { value: 2.73, unit: 'm' } }
+          ]
+        }
       }]
     }
   };
