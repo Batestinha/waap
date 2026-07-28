@@ -466,7 +466,7 @@ describe('FlowPromptManager', () => {
     });
   });
 
-  it('uses centrally justified numbered text when private delivery fallback is required', async () => {
+  it('prefers private polls even when a group fallback is available', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
@@ -486,28 +486,18 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
-        kind: 'text',
+        kind: 'poll',
         payload: {
-          text: 'Choose one',
-          options: {
-            privateDeliveryFallback: {
-              chatId: 'group@g.us',
-              mentionedWids: ['owner@c.us']
-            }
-          }
+          question: 'Choose one',
+          options: ['1) Option 1', '2) Option 2']
         }
-      },
-      {
-        chatId: 'owner@c.us',
-        kind: 'text',
-        payload: { text: '1) Option 1\n2) Option 2' }
       }
     ]);
     expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
       presentationDecisions: [{
         recipientWid: 'owner@c.us',
-        mode: 'text',
-        reason: 'private_fallback_required'
+        mode: 'poll',
+        reason: 'private_preferred'
       }]
     });
   });

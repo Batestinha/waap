@@ -3,7 +3,6 @@ export type FlowPromptPresentationMode = 'poll' | 'text' | 'text_then_poll';
 export type FlowPromptPresentationReason =
   | 'private_preferred'
   | 'group_chat'
-  | 'private_fallback_required'
   | 'title_too_long'
   | 'options_too_long';
 
@@ -15,7 +14,6 @@ export interface FlowPromptPresentationDecision {
 
 export function resolveFlowPromptPresentation(input: {
   recipientWid: string;
-  privateDeliveryFallbackRequired: boolean;
   titleFits: boolean;
   optionsFit: boolean;
 }): FlowPromptPresentationDecision {
@@ -24,13 +22,6 @@ export function resolveFlowPromptPresentation(input: {
       recipientWid: input.recipientWid,
       mode: 'text',
       reason: 'group_chat'
-    };
-  }
-  if (input.privateDeliveryFallbackRequired) {
-    return {
-      recipientWid: input.recipientWid,
-      mode: 'text',
-      reason: 'private_fallback_required'
     };
   }
   if (!input.optionsFit) {

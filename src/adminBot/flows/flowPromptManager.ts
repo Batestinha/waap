@@ -155,7 +155,6 @@ export class FlowPromptManager {
     for (const recipientWid of normalized.recipientWids) {
       const decision = resolveFlowPromptPresentation({
         recipientWid,
-        privateDeliveryFallbackRequired: Boolean(normalized.privateDeliveryFallback),
         titleFits: pollContent.titleFits,
         optionsFit: pollContent.optionsFit
       });
