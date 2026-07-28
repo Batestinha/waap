@@ -1,6 +1,6 @@
-import type { ReactElement } from 'react';
+import type { Key, ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, List, Select, Space, Tabs, Tag, Tree, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, List, Select, Space, Tabs, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import { Copy, Eye, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -30,7 +30,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   const language = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/language-packs/control-panel', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const archivePolicy = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/chat/archive-policy', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const permissions = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/permissions', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const [selected, setSelected] = useState<unknown | null>(null);
+  const [selectedScopeId, setSelectedScopeId] = useState<string | null>(null);
   const [scopeActionDrawer, setScopeActionDrawer] = useState<ScopeActionDrawer | null>(null);
   const reloadAll = () => {
     scopes.reload();
@@ -41,15 +41,17 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
     permissions.reload();
   };
   const actions = useOperatorActionRunner(reloadAll, runtimeBindingId);
-  const scopeRows = asArray(scopes.data).map(asRecord);
-  const selectedScopeId = stringValue(asRecord(selected).id);
+  const scopeRows = useMemo(() => asArray(scopes.data).map(asRecord), [scopes.data]);
+  const treeRows = useMemo(() => flattenScopeTreeRecords(asArray(tree.data?.roots)), [tree.data]);
   const selectedScope = selectedScopeId
-    ? scopeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? asRecord(selected)
-    : scopeRows[0] ?? {};
+    ? scopeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? treeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? {}
+    : {};
+  const selectedScopeKind = stringValue(selectedScope.kind);
+  const selectedScopeIsDeletable = Boolean(selectedScope.id && selectedScopeKind !== 'GLOBAL');
   const roles = roleNames(permissions.data ?? {});
 
   useEffect(() => {
-    setSelected(null);
+    setSelectedScopeId(null);
   }, [runtimeBindingId]);
 
   if (!runtimeBindingId) {
@@ -66,32 +68,19 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
               extra={(
                 <Space size={8} wrap>
                   <Button size="small" icon={<Plus size={15} />} onClick={() => setScopeActionDrawer('create')}>Create</Button>
-                  <Button
-                    size="small"
-                    danger
-                    icon={<Trash2 size={15} />}
-                    disabled={!scopeRows.some((scope) => stringValue(scope.kind) !== 'GLOBAL')}
-                    onClick={() => setScopeActionDrawer('delete')}
-                  >
-                    Delete
-                  </Button>
                 </Space>
               )}
             >
-              <Space direction="vertical" size="large" className="full-width">
-                <Card title="Scope Tree">
-                  <AsyncBoundary state={tree}>{(data) => <Tree treeData={asArray(data.roots).map(scopeNode)} defaultExpandAll />}</AsyncBoundary>
-                </Card>
-                <AsyncBoundary state={scopes}>
-                  {(data) => (
-                    <ResourceList
-                      rows={data}
-                      preferredColumns={['id', 'kind', 'name', 'parentId', 'whatsAppAccountId', 'createdAt']}
-                      onInspect={setSelected}
-                    />
-                  )}
-                </AsyncBoundary>
-              </Space>
+              <AsyncBoundary state={tree}>
+                {(data) => (
+                  <ScopeHierarchy
+                    roots={asArray(data.roots)}
+                    scopes={scopeRows}
+                    selectedScopeId={selectedScopeId}
+                    onSelectScope={setSelectedScopeId}
+                  />
+                )}
+              </AsyncBoundary>
             </EntityRail>
           )}
           workspace={(
@@ -99,15 +88,27 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
               title={scopeLabel(selectedScope) || 'Scope'}
               description={stringValue(selectedScope.id)}
               extra={(
-                <Button
-                  icon={<Copy size={15} />}
-                  disabled={!selectedScope.id || stringValue(selectedScope.kind) === 'GLOBAL'}
-                  onClick={() => setScopeActionDrawer('duplicate')}
-                >
-                  Duplicate
-                </Button>
+                selectedScope.id ? (
+                  <Space size={8} wrap>
+                    <Button
+                      icon={<Copy size={15} />}
+                      disabled={selectedScopeKind === 'GLOBAL'}
+                      onClick={() => setScopeActionDrawer('duplicate')}
+                    >
+                      Duplicate
+                    </Button>
+                    <Button
+                      danger
+                      icon={<Trash2 size={15} />}
+                      disabled={!selectedScopeIsDeletable}
+                      onClick={() => setScopeActionDrawer('delete')}
+                    >
+                      Delete selected
+                    </Button>
+                  </Space>
+                ) : null
               )}
-              emptyDescription="Select a scope to manage plugins, language, archive policy, and roles."
+              emptyDescription="Select a scope in the hierarchy to manage plugins, language, archive policy, and roles."
             >
               {selectedScope.id ? (
                 <ScopeDetail
@@ -128,33 +129,101 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
           )}
         />
       </Space>
-      <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} />
+      <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} onCreated={setSelectedScopeId} />
       <DuplicateScopeDrawer
         open={scopeActionDrawer === 'duplicate'}
         source={selectedScope}
         archivePolicy={asRecord((archivePolicy.data ?? {}).policy ?? archivePolicy.data)}
         onClose={() => setScopeActionDrawer(null)}
         runAction={actions.runAction}
-        onCreated={setSelected}
+        onCreated={setSelectedScopeId}
       />
-      <DeleteScopeDrawer open={scopeActionDrawer === 'delete'} onClose={() => setScopeActionDrawer(null)} scopes={scopeRows} runAction={actions.runAction} />
+      <DeleteScopeDrawer
+        open={scopeActionDrawer === 'delete'}
+        onClose={() => setScopeActionDrawer(null)}
+        scope={selectedScope}
+        runAction={actions.runAction}
+        onDeleted={() => setSelectedScopeId(null)}
+      />
       <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
     </>
   );
 }
 
-function CreateScopeDrawer(props: { open: boolean; onClose: () => void; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+function ScopeHierarchy(props: {
+  roots: unknown[];
+  scopes: JsonRecord[];
+  selectedScopeId: string | null;
+  onSelectScope: (scopeId: string) => void;
+}): ReactElement {
+  const [query, setQuery] = useState('');
+  const [expandedKeys, setExpandedKeys] = useState<Key[]>([]);
+  const detailsById = useMemo(() => new Map(props.scopes.map((scope) => [stringValue(scope.id), scope])), [props.scopes]);
+  const filteredRoots = useMemo(() => filterScopeTree(props.roots, query, detailsById), [detailsById, props.roots, query]);
+  const treeData = useMemo(() => filteredRoots.map((root) => scopeNode(root, props.selectedScopeId, detailsById)), [detailsById, filteredRoots, props.selectedScopeId]);
+  const visibleKeys = useMemo(() => scopeTreeKeys(filteredRoots), [filteredRoots]);
+  const visibleKeySignature = visibleKeys.join('\0');
+
+  useEffect(() => {
+    setExpandedKeys(visibleKeys);
+  }, [visibleKeySignature]);
+
+  if (!props.roots.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No scopes" />;
+  }
+
+  return (
+    <Space direction="vertical" size="middle" className="full-width scope-hierarchy-panel">
+      <Input.Search
+        allowClear
+        value={query}
+        placeholder="Search scopes by name, kind, or ID"
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {treeData.length ? (
+        <Tree
+          blockNode
+          showLine
+          className="scope-hierarchy-tree"
+          treeData={treeData}
+          selectedKeys={props.selectedScopeId ? [props.selectedScopeId] : []}
+          expandedKeys={expandedKeys}
+          onExpand={(keys) => setExpandedKeys(keys)}
+          onSelect={(keys) => {
+            const key = keys[0];
+            if (typeof key === 'string' && key) {
+              props.onSelectScope(key);
+            }
+          }}
+        />
+      ) : (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching scopes" />
+      )}
+    </Space>
+  );
+}
+
+function CreateScopeDrawer(props: {
+  open: boolean;
+  onClose: () => void;
+  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
+  onCreated: (scopeId: string) => void;
+}): ReactElement {
   const [form] = Form.useForm();
   return (
     <Drawer title="Create Scope" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
-      <Form layout="vertical" form={form} initialValues={{ kind: 'SINGLE_GROUP' }} onFinish={(values) => void props.runAction({
+      <Form layout="vertical" form={form} initialValues={{ kind: 'SINGLE_GROUP' }} onFinish={(values) => void props.runAction<{ scopeId?: unknown }>({
         actionId: 'group.newScope',
         body: values,
         confirm: true,
         confirmTitle: 'Create scope',
         confirmContent: `Create ${values.kind} scope "${values.name}"?`,
         successMessage: 'Scope created.',
-        onSuccess: () => {
+        onSuccess: (result) => {
+          const scopeId = stringValue(asRecord(result).scopeId);
+          if (scopeId) {
+            props.onCreated(scopeId);
+          }
           form.resetFields();
           props.onClose();
         }
@@ -192,7 +261,7 @@ function DuplicateScopeDrawer(props: {
   archivePolicy: JsonRecord;
   onClose: () => void;
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
-  onCreated: (scope: unknown) => void;
+  onCreated: (scopeId: string) => void;
 }): ReactElement {
   const [form] = Form.useForm<DuplicateScopeFormValues>();
   const [options, setOptions] = useState(DEFAULT_DUPLICATE_SCOPE_OPTIONS);
@@ -233,9 +302,9 @@ function DuplicateScopeDrawer(props: {
       confirmContent: `Create "${values.name}" from ${scopeLabel(props.source)}? Selected copies: ${selectedSummary}.`,
       successMessage: 'Scope duplicated.',
       onSuccess: (result) => {
-        const createdScope = asRecord(result).scope;
-        if (createdScope) {
-          props.onCreated(createdScope);
+        const createdScopeId = stringValue(asRecord(asRecord(result).scope).id);
+        if (createdScopeId) {
+          props.onCreated(createdScopeId);
         }
         form.resetFields();
         props.onClose();
@@ -375,29 +444,68 @@ function unexpiredAt(value: unknown, now: number): boolean {
   return Number.isFinite(timestamp) && timestamp > now;
 }
 
-function DeleteScopeDrawer(props: { open: boolean; onClose: () => void; scopes: JsonRecord[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
-  const [form] = Form.useForm();
-  const deletable = props.scopes.filter((scope) => stringValue(scope.kind) !== 'GLOBAL');
+interface DeleteScopeFormValues {
+  confirmationText: string;
+}
+
+function DeleteScopeDrawer(props: {
+  open: boolean;
+  onClose: () => void;
+  scope: JsonRecord;
+  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
+  onDeleted: () => void;
+}): ReactElement {
+  const [form] = Form.useForm<DeleteScopeFormValues>();
+  const scopeId = stringValue(props.scope.id);
+  const scopeKind = stringValue(props.scope.kind);
+  const scopeName = stringValue(props.scope.name, scopeId || 'scope');
+  const confirmationText = stringValue(Form.useWatch('confirmationText', form));
+  const canDelete = Boolean(scopeId && scopeKind !== 'GLOBAL');
   useEffect(() => {
-    if (props.open && deletable[0]?.id && !form.getFieldValue('scopeId')) {
-      form.setFieldValue('scopeId', stringValue(deletable[0].id));
+    if (props.open) {
+      form.resetFields();
     }
-  }, [deletable, form, props.open]);
+  }, [form, props.open, scopeId]);
+
   return (
-    <Drawer title="Delete Scope" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
-      <Form layout="vertical" form={form} onFinish={(values) => void props.runAction({
-        actionId: 'scope.delete',
-        body: values,
-        confirm: true,
-        confirmTitle: 'Delete scope',
-        confirmContent: `Delete ${values.scopeId} and its related scope data?`,
-        successMessage: 'Scope deleted.',
-        validateResult: validateScopeDeleteResult,
-        onSuccess: () => props.onClose()
-      })}>
-        <Form.Item name="scopeId" label="Scope" rules={[{ required: true }]}><Select options={deletable.map((scope) => ({ value: stringValue(scope.id), label: scopeLabel(scope) }))} /></Form.Item>
-        <Button danger htmlType="submit" icon={<Trash2 size={16} />}>Delete Scope</Button>
+    <Drawer title="Delete Selected Scope" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+      {!canDelete ? (
+        <Alert type="warning" showIcon message="Select a non-global scope before deleting." />
+      ) : (
+        <Form<DeleteScopeFormValues> layout="vertical" form={form} onFinish={() => void props.runAction({
+          actionId: 'scope.delete',
+          body: { scopeId, confirm: true },
+          successMessage: 'Scope deleted.',
+          validateResult: validateScopeDeleteResult,
+          onSuccess: () => {
+            form.resetFields();
+            props.onDeleted();
+            props.onClose();
+          }
+        })}>
+          <Alert
+            type="warning"
+            showIcon
+            message={`Delete ${scopeName}`}
+            description={`This removes ${scopeId} and related scope data.`}
+          />
+          <Form.Item
+            name="confirmationText"
+            label="Type scope ID to delete"
+            rules={[
+              { required: true, message: 'Enter the scope ID to confirm deletion.' },
+              {
+                validator: (_rule, value) => stringValue(value) === scopeId
+                  ? Promise.resolve()
+                  : Promise.reject(new Error('Scope ID does not match the selected scope.'))
+              }
+            ]}
+          >
+            <Input autoFocus />
+          </Form.Item>
+          <Button danger htmlType="submit" icon={<Trash2 size={16} />} disabled={confirmationText !== scopeId}>Delete scope</Button>
       </Form>
+      )}
     </Drawer>
   );
 }
@@ -1248,9 +1356,104 @@ function scopeArchiveSummary(scope: JsonRecord, policy: JsonRecord): { detail: s
   return { detail, tags };
 }
 
-function scopeNode(value: unknown): DataNode {
+function flattenScopeTreeRecords(nodes: unknown[]): JsonRecord[] {
+  const rows: JsonRecord[] = [];
+  const visit = (value: unknown) => {
+    const record = asRecord(value);
+    if (record.id) {
+      rows.push(record);
+    }
+    asArray(record.children).forEach(visit);
+  };
+  nodes.forEach(visit);
+  return rows;
+}
+
+function filterScopeTree(nodes: unknown[], query: string, detailsById: Map<string, JsonRecord>): unknown[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) {
+    return nodes;
+  }
+  const visit = (value: unknown): JsonRecord | null => {
+    const record = asRecord(value);
+    const id = stringValue(record.id);
+    const detail = detailsById.get(id) ?? record;
+    const children = asArray(record.children)
+      .map(visit)
+      .filter((child): child is JsonRecord => Boolean(child));
+    if (scopeHierarchySearchText(detail).includes(normalized) || children.length) {
+      return { ...record, children };
+    }
+    return null;
+  };
+  return nodes.map(visit).filter((node): node is JsonRecord => Boolean(node));
+}
+
+function scopeHierarchySearchText(scope: JsonRecord): string {
+  return [
+    scope.name,
+    scope.kind,
+    scope.id,
+    scope.parentName,
+    scope.parentScopeId,
+    ...asArray(scope.groups).map((group) => {
+      const record = asRecord(group);
+      const nested = asRecord(record.group);
+      return [record.displayName, nested.displayName, record.chatId, nested.chatId].filter(Boolean).join(' ');
+    })
+  ].filter(Boolean).map(String).join(' ').toLowerCase();
+}
+
+function scopeTreeKeys(nodes: unknown[]): Key[] {
+  const keys: Key[] = [];
+  const visit = (value: unknown) => {
+    const record = asRecord(value);
+    const id = stringValue(record.id);
+    if (id) {
+      keys.push(id);
+    }
+    asArray(record.children).forEach(visit);
+  };
+  nodes.forEach(visit);
+  return keys;
+}
+
+function scopeNode(value: unknown, selectedScopeId: string | null, detailsById: Map<string, JsonRecord>): DataNode {
   const record = asRecord(value);
-  return { key: stringValue(record.id, Math.random().toString(36)), title: scopeLabel(record), children: asArray(record.children).map(scopeNode) };
+  const id = stringValue(record.id);
+  const scope = detailsById.get(id) ?? record;
+  return {
+    key: id || scopeLabel(record),
+    title: <ScopeHierarchyTitle scope={scope} selected={selectedScopeId === id} />,
+    children: asArray(record.children).map((child) => scopeNode(child, selectedScopeId, detailsById))
+  };
+}
+
+function ScopeHierarchyTitle(props: { scope: JsonRecord; selected: boolean }): ReactElement {
+  const scopeId = stringValue(props.scope.id);
+  const groupCount = scopeGroupCount(props.scope);
+  const pluginCount = asArray(props.scope.pluginInstances).length;
+  const roleCount = asArray(props.scope.roleAssignments).length;
+  const meta = [
+    scopeId,
+    countLabel(groupCount, 'group'),
+    pluginCount ? countLabel(pluginCount, 'plugin') : '',
+    roleCount ? countLabel(roleCount, 'role') : ''
+  ].filter(Boolean);
+  return (
+    <div className={['scope-hierarchy-row', props.selected ? 'selected' : ''].filter(Boolean).join(' ')}>
+      <div className="scope-hierarchy-row-main">
+        <Typography.Text strong>{stringValue(props.scope.name, scopeId || 'Scope')}</Typography.Text>
+        <Tag>{titleCase(stringValue(props.scope.kind, 'scope'))}</Tag>
+      </div>
+      <Typography.Text type="secondary" className="scope-hierarchy-row-meta">{meta.join(' / ')}</Typography.Text>
+    </div>
+  );
+}
+
+function scopeGroupCount(scope: JsonRecord): number {
+  const groupCount = numberValue(scope.groupCount, -1);
+  return groupCount >= 0 ? groupCount : asArray(scope.groups).length;
 }
 
 function scopeLabel(scope: JsonRecord): string {
