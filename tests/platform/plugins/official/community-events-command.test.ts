@@ -730,6 +730,46 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('does not send the event group hint for unplanned events when that trigger is disabled', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const baseConfig = eventsConfigWithCalendarHint({ sendOnUnplannedCreated: false });
+      const profile = baseConfig.eventProfiles[0]!;
+      const harness = await createCreationHarness(rootDir, {
+        ...baseConfig,
+        eventProfiles: [{
+          ...profile,
+          unplanned: {
+            ...profile.unplanned,
+            sendForUnplannedEvents: false
+          }
+        }]
+      });
+      try {
+        await harness.completeEventFlow(2);
+
+        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+        expect(harness.activeTransport.sentMessages.some((entry) =>
+          entry.chatId === 'announce@g.us' &&
+          sentTextIncludes(entry, 'https://chat.whatsapp.com/invite-code')
+        )).toBe(false);
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'creator@lid',
+            kind: 'text',
+            payload: {
+              text: eventsManifest.defaultMessages['official.community-events.unplannedPublished']
+            }
+          })
+        ]));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('skips an enabled calendar hint without failing event creation when the subscription token is missing', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {

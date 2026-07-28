@@ -1080,7 +1080,9 @@ describe('operator console', () => {
       },
       unplanned: {
         announcementTemplate: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
-        sendForPlannedEvents: false
+        sendForUnplannedEvents: true,
+        sendForPlannedEvents: false,
+        sendForAdoptedEvents: false
       },
       calendar: {
         calendarId: 'events',

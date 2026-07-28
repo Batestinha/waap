@@ -69,6 +69,11 @@ describe('official.community-events', () => {
     expect(() => validatePluginManifest(eventsManifest)).not.toThrow();
     const config = parseEventsConfig({});
     const profile = config.eventProfiles[0]!;
+    expect(profile.unplanned).toMatchObject({
+      sendForUnplannedEvents: true,
+      sendForPlannedEvents: false,
+      sendForAdoptedEvents: false
+    });
     const startsAt = parseEventDateTime('2026-07-11 09:30', {
       timezone: 'Europe/Lisbon',
       locale: 'en',
@@ -2808,6 +2813,85 @@ describe('official.community-events', () => {
     }
   });
 
+  it('sends the configured event group hint after adopting an existing event group', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const baseConfig = parseEventsConfig({});
+        const baseProfile = baseConfig.eventProfiles[0]!;
+        const getGroupInviteCode = vi.fn().mockResolvedValue('adopted-invite-code');
+        const activeTransport = {
+          sendText: vi.fn().mockResolvedValue({ messageId: 'announcement-1' })
+        };
+        const result = await adoptEventLifecycle({
+          context: adoptionContext({
+            rootDir,
+            registry,
+            config: {
+              ...baseConfig,
+              eventProfiles: [{
+                ...baseProfile,
+                announcementGroupWid: 'announce@g.us',
+                unplanned: {
+                  ...baseProfile.unplanned,
+                  sendForAdoptedEvents: true
+                }
+              }]
+            },
+            getGroupInviteCode,
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
+          }),
+          activeTransport,
+          adoption: {
+            scopeId: 'scope-1',
+            mode: 'group',
+            profileId: 'climbing',
+            answers: {
+              place: 'Sintra',
+              ...eventInputDateHoursFromNow(24),
+              style: 'Bouldering'
+            },
+            subgroupChatId: 'event-group@g.us',
+            subgroupTitle: 'Existing Bouldering Group',
+            actorWid: 'operator@c.us',
+            actorLabel: 'Operator'
+          }
+        });
+
+        expect(result.status).toBe('adopted');
+        if (result.status !== 'adopted') {
+          throw new Error(result.reason);
+        }
+        expect(getGroupInviteCode).toHaveBeenCalledWith('event-group@g.us');
+        expect(activeTransport.sendText).toHaveBeenCalledWith(
+          'announce@g.us',
+          expect.stringContaining('https://chat.whatsapp.com/adopted-invite-code')
+        );
+        expect(activeTransport.sendText).toHaveBeenCalledWith(
+          'announce@g.us',
+          expect.stringContaining('Existing Bouldering Group')
+        );
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('fails group adoption when the bot is not an event group admin', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
@@ -3289,6 +3373,7 @@ function adoptionContext(input: {
   registry: ReturnType<typeof createPluginDatabaseRegistry>;
   config?: Record<string, unknown> | undefined;
   botCapabilitiesFor?: PluginCommandContext['botCapabilitiesFor'] | undefined;
+  getGroupInviteCode?: PluginCommandContext['getGroupInviteCode'] | undefined;
   pollVoteReadbackFor?: PluginCommandContext['pollVoteReadbackFor'] | undefined;
   registerManagedGroup?: PluginCommandContext['registerManagedGroup'] | undefined;
   enqueuePluginJob?: NonNullable<PluginCommandContext['enqueuePluginJob']> | undefined;
@@ -3315,6 +3400,7 @@ function adoptionContext(input: {
     setConfig: vi.fn().mockResolvedValue(undefined),
     enqueuePluginJob: input.enqueuePluginJob ?? vi.fn().mockResolvedValue(undefined),
     ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
+    ...(input.getGroupInviteCode ? { getGroupInviteCode: input.getGroupInviteCode } : {}),
     ...(input.pollVoteReadbackFor ? { pollVoteReadbackFor: input.pollVoteReadbackFor } : {}),
     ...(input.registerManagedGroup ? { registerManagedGroup: input.registerManagedGroup } : {})
   };

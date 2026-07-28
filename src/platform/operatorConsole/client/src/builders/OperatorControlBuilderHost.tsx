@@ -55,14 +55,14 @@ const EVENTS_DATE_TEMPLATE_TOKENS = [
   { token: 'hour', label: 'Hour' },
   { token: 'minute', label: 'Minute' }
 ];
-const EVENTS_UNPLANNED_TEMPLATE_TOKENS = [
+const EVENTS_GROUP_HINT_TEMPLATE_TOKENS = [
   { token: 'eventId', label: 'Event ID' },
   { token: 'groupDisplayName', label: 'Group display name' },
   { token: 'groupJoinUrl', label: 'Group join URL' },
   { token: 'subgroupChatId', label: 'Subgroup chat ID' }
 ];
 const EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS = [
-  ...EVENTS_UNPLANNED_TEMPLATE_TOKENS,
+  ...EVENTS_GROUP_HINT_TEMPLATE_TOKENS,
   { token: 'calendarId', label: 'Calendar ID' },
   { token: 'calendarDisplayName', label: 'Calendar display name' },
   { token: 'calendarSubscriptionUrl', label: 'Calendar subscription URL' }
@@ -148,7 +148,9 @@ interface EventsProfileDraft {
   };
   unplanned: {
     announcementTemplate: string;
+    sendForUnplannedEvents: boolean;
     sendForPlannedEvents: boolean;
+    sendForAdoptedEvents: boolean;
   };
   calendar: {
     calendarId: string;
@@ -2838,25 +2840,45 @@ function OfficialEventsProfileBuilder(props: {
             />
 
             <BuilderSection
-              title="Unplanned Events"
-              description="Template used when the event is created after the poll close time and the platform creates an event subgroup immediately instead of publishing a poll."
+              title="Event Group Hint"
+              description="Optional join message sent to the announcement group when an event group is created or adopted."
             >
-              <EventsTemplateBuilder
-                profile={draft}
-                label="Announcement template"
-                value={draft.unplanned.announcementTemplate}
-                multiline
-                extraVariables={EVENTS_UNPLANNED_TEMPLATE_TOKENS}
-                onChange={(announcementTemplate) => updateUnplanned({ announcementTemplate })}
-              />
-              <Tooltip title="Send for planned events too">
-                <Checkbox
-                  checked={draft.unplanned.sendForPlannedEvents}
-                  onChange={(event) => updateUnplanned({ sendForPlannedEvents: event.target.checked })}
-                >
-                  Planned events
-                </Checkbox>
-              </Tooltip>
+              <Space direction="vertical" size="middle" className="full-width">
+                <EventsTemplateBuilder
+                  profile={draft}
+                  label="Hint template"
+                  value={draft.unplanned.announcementTemplate}
+                  multiline
+                  extraVariables={EVENTS_GROUP_HINT_TEMPLATE_TOKENS}
+                  onChange={(announcementTemplate) => updateUnplanned({ announcementTemplate })}
+                />
+                <Space wrap>
+                  <Tooltip title="Send when the platform creates an event group immediately instead of publishing a poll">
+                    <Checkbox
+                      checked={draft.unplanned.sendForUnplannedEvents}
+                      onChange={(event) => updateUnplanned({ sendForUnplannedEvents: event.target.checked })}
+                    >
+                      Unplanned events
+                    </Checkbox>
+                  </Tooltip>
+                  <Tooltip title="Send when a poll closes and creates an event group">
+                    <Checkbox
+                      checked={draft.unplanned.sendForPlannedEvents}
+                      onChange={(event) => updateUnplanned({ sendForPlannedEvents: event.target.checked })}
+                    >
+                      Planned events
+                    </Checkbox>
+                  </Tooltip>
+                  <Tooltip title="Send when an existing event group is adopted">
+                    <Checkbox
+                      checked={draft.unplanned.sendForAdoptedEvents}
+                      onChange={(event) => updateUnplanned({ sendForAdoptedEvents: event.target.checked })}
+                    >
+                      Adopted events
+                    </Checkbox>
+                  </Tooltip>
+                </Space>
+              </Space>
             </BuilderSection>
 
             <BuilderSection
@@ -3922,7 +3944,9 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     },
     unplanned: {
       announcementTemplate: stringValue(unplanned.announcementTemplate, fallback.unplanned.announcementTemplate),
-      sendForPlannedEvents: unplanned.sendForPlannedEvents === true
+      sendForUnplannedEvents: unplanned.sendForUnplannedEvents !== false,
+      sendForPlannedEvents: unplanned.sendForPlannedEvents === true,
+      sendForAdoptedEvents: unplanned.sendForAdoptedEvents === true
     },
     calendar: {
       calendarId: stringValue(calendar.calendarId, fallback.calendar.calendarId),
@@ -4023,7 +4047,9 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     },
     unplanned: {
       announcementTemplate: unplannedAnnouncementTemplate,
-      sendForPlannedEvents: draft.unplanned.sendForPlannedEvents
+      sendForUnplannedEvents: draft.unplanned.sendForUnplannedEvents,
+      sendForPlannedEvents: draft.unplanned.sendForPlannedEvents,
+      sendForAdoptedEvents: draft.unplanned.sendForAdoptedEvents
     },
     calendar: {
       calendarId: draft.calendar.calendarId.trim(),
@@ -4090,7 +4116,9 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     },
     unplanned: {
       announcementTemplate: unplannedAnnouncementTemplate,
-      sendForPlannedEvents: draft.unplanned.sendForPlannedEvents
+      sendForUnplannedEvents: draft.unplanned.sendForUnplannedEvents,
+      sendForPlannedEvents: draft.unplanned.sendForPlannedEvents,
+      sendForAdoptedEvents: draft.unplanned.sendForAdoptedEvents
     },
     calendar
   };
@@ -4144,7 +4172,9 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     },
     unplanned: {
       announcementTemplate: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
-      sendForPlannedEvents: false
+      sendForUnplannedEvents: true,
+      sendForPlannedEvents: false,
+      sendForAdoptedEvents: false
     },
     calendar: {
       calendarId: 'events',
@@ -4763,7 +4793,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     throw new Error('Group title template is required.');
   }
   if (!draft.unplanned.announcementTemplate.trim()) {
-    throw new Error('Unplanned announcement template is required.');
+    throw new Error('Event group hint template is required.');
   }
   if (!draft.poll.responseClasses.length) {
     throw new Error('Add at least one response class.');
@@ -4828,7 +4858,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     throw new Error('Weather forecast template is required.');
   }
   const allowedTokens = new Set([...questionKeys, ...EVENTS_PROFILE_TEMPLATE_TOKENS.map((item) => item.token), ...EVENTS_DATE_TEMPLATE_TOKENS.map((item) => item.token)]);
-  const unplannedTokens = new Set([...allowedTokens, ...EVENTS_UNPLANNED_TEMPLATE_TOKENS.map((item) => item.token)]);
+  const groupHintTokens = new Set([...allowedTokens, ...EVENTS_GROUP_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
   const calendarHintTokens = new Set([...allowedTokens, ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
   const weatherTokens = new Set([...allowedTokens, ...EVENTS_WEATHER_TEMPLATE_TOKENS.map((item) => item.token)]);
   for (const [label, template] of [
@@ -4845,8 +4875,8 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   }
   for (const token of draft.unplanned.announcementTemplate.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
     const tokenName = token[1] ?? '';
-    if (!unplannedTokens.has(tokenName)) {
-      throw new Error(`Unplanned announcement template references unknown token {${tokenName}}.`);
+    if (!groupHintTokens.has(tokenName)) {
+      throw new Error(`Event group hint template references unknown token {${tokenName}}.`);
     }
   }
   for (const token of draft.calendar.hint.template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {

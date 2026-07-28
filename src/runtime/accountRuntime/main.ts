@@ -1760,6 +1760,9 @@ async function main(): Promise<void> {
     }
     return adoptEventLifecycle({
       context: pluginCommandContextFor(plugin, assistantTools),
+      activeTransport: {
+        sendText: (chatId, text) => transport.sendText(chatId, text)
+      },
       adoption: {
         ...parsed,
         actorWid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
