@@ -513,6 +513,39 @@ func TestNormalizeMessageTreatsStickersAsDownloadableMedia(t *testing.T) {
 	}
 }
 
+func TestNormalizeMessageTreatsAlbumWrappersAsAlbumWithoutDownloadableMedia(t *testing.T) {
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:    types.NewJID("120363425587996803", types.GroupServer),
+				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				IsGroup: true,
+			},
+			ID:        "album-1",
+			Timestamp: time.Date(2026, 7, 16, 10, 11, 39, 0, time.UTC),
+			Type:      "media",
+		},
+		Message: &waE2E.Message{
+			AlbumMessage: &waE2E.AlbumMessage{
+				ExpectedImageCount: proto.Uint32(3),
+				ExpectedVideoCount: proto.Uint32(1),
+			},
+		},
+	}
+
+	got := normalizeMessage(event, true, "351920121402@s.whatsapp.net", nil)
+
+	if got.Type != "album" {
+		t.Fatalf("Type = %q, want album; normalized = %#v", got.Type, got)
+	}
+	if got.HasMedia || got.Media != nil {
+		t.Fatalf("album wrapper media = %#v, hasMedia = %t; want no downloadable media", got.Media, got.HasMedia)
+	}
+	if got.Context != "group" {
+		t.Fatalf("Context = %q, want group", got.Context)
+	}
+}
+
 func TestNormalizeMessageProjectsProtocolEditsAsTheirOriginalMessage(t *testing.T) {
 	event := &events.Message{
 		Info: types.MessageInfo{

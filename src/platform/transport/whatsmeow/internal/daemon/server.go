@@ -2348,6 +2348,8 @@ func messageTypeForMessage(message *waE2E.Message) string {
 		return "location"
 	case message.GetReactionMessage() != nil:
 		return "reaction"
+	case message.GetAlbumMessage() != nil:
+		return "album"
 	case pollUpdateMessage(message) != nil:
 		return "poll_update"
 	case pollCreation(message) != nil:
@@ -2512,6 +2514,9 @@ func messageContextInfo(message *waE2E.Message) *waE2E.ContextInfo {
 	}
 	if sticker := message.GetStickerMessage(); sticker != nil {
 		return sticker.GetContextInfo()
+	}
+	if album := message.GetAlbumMessage(); album != nil {
+		return album.GetContextInfo()
 	}
 	if contact := message.GetContactMessage(); contact != nil {
 		return contact.GetContextInfo()
