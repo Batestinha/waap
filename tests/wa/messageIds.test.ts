@@ -3,7 +3,9 @@ import {
   equivalentWhatsAppMessageIds,
   isSerializedWhatsAppMessageId,
   normalizeWhatsAppMessageId,
+  resolveWhatsAppGroupMessageActionCandidateIds,
   serializeWhatsAppMessageKey,
+  whatsAppGroupMessageActionCandidateIds,
   whatsAppMessageIdAliases
 } from '../../src/platform/transport/messageIds';
 
@@ -56,6 +58,41 @@ describe('WhatsApp message ids', () => {
       'true_group@g.us_3EB0GROUP_member:25@lid',
       'true_group@g.us_3EB0GROUP_member@lid',
       'true_group@g.us_3EB0GROUP'
+    ]);
+  });
+
+  it('expands group message action ids through participant LID and phone aliases', () => {
+    expect(whatsAppGroupMessageActionCandidateIds(
+      'false_group@g.us_3EB0GROUP_351900000001@c.us',
+      ['118000720031768@lid', '351900000001@s.whatsapp.net']
+    )).toEqual([
+      'false_group@g.us_3EB0GROUP_351900000001@c.us',
+      'false_group@g.us_3EB0GROUP_118000720031768@lid',
+      'false_group@g.us_3EB0GROUP'
+    ]);
+  });
+
+  it('normalizes PN aliases to platform c.us ids for group message actions', () => {
+    expect(whatsAppGroupMessageActionCandidateIds(
+      'false_group@g.us_3EB0GROUP_118000720031768@lid',
+      ['351900000001@s.whatsapp.net']
+    )).toEqual([
+      'false_group@g.us_3EB0GROUP_118000720031768@lid',
+      'false_group@g.us_3EB0GROUP_351900000001@c.us',
+      'false_group@g.us_3EB0GROUP'
+    ]);
+  });
+
+  it('resolves group message action aliases with an injected participant alias resolver', async () => {
+    await expect(resolveWhatsAppGroupMessageActionCandidateIds(
+      'false_group@g.us_3EB0GROUP_351900000001@c.us',
+      async (participantWid) => participantWid === '351900000001@c.us'
+        ? ['118000720031768@lid', '351900000001@s.whatsapp.net']
+        : []
+    )).resolves.toEqual([
+      'false_group@g.us_3EB0GROUP_351900000001@c.us',
+      'false_group@g.us_3EB0GROUP_118000720031768@lid',
+      'false_group@g.us_3EB0GROUP'
     ]);
   });
 

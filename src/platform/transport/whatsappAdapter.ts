@@ -4,7 +4,12 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './chromiumProfileLock';
 import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFactory';
-import { equivalentWhatsAppMessageIds, normalizeWhatsAppMessageId, whatsAppMessageIdAliases } from './messageIds';
+import {
+  equivalentWhatsAppMessageIds,
+  normalizeWhatsAppMessageId,
+  resolveWhatsAppGroupMessageActionCandidateIds,
+  whatsAppMessageIdAliases
+} from './messageIds';
 import { normalizeWhatsappWebMessage } from './whatsappWebNormalizer';
 import { downloadProfilePictureUrl } from './profilePicture';
 import { normalizePollVote } from './pollVoteNormalizer';
@@ -814,7 +819,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
-    const message = await this.resolveMessage(messageId);
+    const candidateMessageIds = await this.messageActionCandidateIds(messageId);
+    const message = await this.resolveMessage(messageId, candidateMessageIds);
     if (!message) {
       throw new Error(`Transport cannot pin uncached message: ${messageId}`);
     }
@@ -828,7 +834,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async unpinMessage(messageId: string): Promise<void> {
-    const message = await this.resolveMessage(messageId);
+    const candidateMessageIds = await this.messageActionCandidateIds(messageId);
+    const message = await this.resolveMessage(messageId, candidateMessageIds);
     if (!message) {
       throw new Error(`Transport cannot unpin uncached message: ${messageId}`);
     }
@@ -1796,7 +1803,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return undefined;
   }
 
-  private async resolveMessage(messageId: string): Promise<any | undefined> {
+  private async messageActionCandidateIds(messageId: string): Promise<string[]> {
+    return resolveWhatsAppGroupMessageActionCandidateIds(messageId, (participantWid) => this.getContactAliases(participantWid));
+  }
+
+  private async resolveMessage(messageId: string, candidateMessageIds = whatsAppMessageIdAliases(messageId)): Promise<any | undefined> {
     const cached = this.cachedMessage(messageId);
     if (cached) {
       return cached;
@@ -1805,7 +1816,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (typeof client?.getMessageById !== 'function') {
       return undefined;
     }
-    for (const candidateMessageId of whatsAppMessageIdAliases(messageId)) {
+    for (const candidateMessageId of candidateMessageIds) {
       try {
         const message = await client.getMessageById(candidateMessageId);
         if (message) {

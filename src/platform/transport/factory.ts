@@ -13,6 +13,7 @@ import { WhatsappWebJsAdapter } from './whatsappAdapter';
 import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
 import { transportProviderDefaultOrder, transportProviderKind, transportProviderLabel } from './providerRegistry';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
+import { IdentityResolver } from '../identity/identityResolver';
 
 export interface CreateRuntimeTransportOptions {
   mockBotWid?: string | undefined;
@@ -30,6 +31,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     );
   }
   const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
+  const identityResolver = new IdentityResolver();
   return createTransportRouter([
     createWhatsmeowTransportProvider(
       new WhatsmeowRpcAdapter(config),
@@ -48,7 +50,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     mode: 'hybrid',
     primaryProviderId,
     lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS,
-    methodPolicy: options.methodPolicy
+    methodPolicy: options.methodPolicy,
+    messageActionParticipantAliasResolver: (participantWid) => identityResolver.aliasesFor(participantWid)
   });
 }
 

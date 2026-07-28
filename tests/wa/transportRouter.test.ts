@@ -758,6 +758,145 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
+  it('retries group pinning and unpinning through participant alias candidates before surfacing provider failure', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const acceptedMessageId = 'false_group@g.us_message-1_118000720031768@lid';
+    const baileysFeatures = new CandidateMessageActionTransport('baileys@mock', acceptedMessageId);
+    const webFeatures = new RecordingTransport('web@mock');
+    const requestedMessageId = 'false_group@g.us_message-1_351900000001@c.us';
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'pinMessage', 'unpinMessage']),
+        kind: 'web',
+        primaryEligible: false,
+        eventMode: 'silent'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'pinMessage', 'unpinMessage']),
+        kind: 'socket',
+        eventMode: 'silent'
+      }
+    ], {
+      mode: 'hybrid',
+      messageActionParticipantAliasResolver: async () => [
+        '118000720031768@lid',
+        '351900000001@s.whatsapp.net'
+      ]
+    });
+
+    await transport.start({});
+    await expect(transport.pinMessage(requestedMessageId, 86400)).resolves.toBeUndefined();
+    await expect(transport.unpinMessage(requestedMessageId)).resolves.toBeUndefined();
+
+    expect(primary.calls).toEqual(['start']);
+    expect(baileysFeatures.calls).toEqual([
+      'start',
+      `pinMessage:${requestedMessageId}:86400`,
+      `pinMessage:${acceptedMessageId}:86400`,
+      `unpinMessage:${requestedMessageId}`,
+      `unpinMessage:${acceptedMessageId}`
+    ]);
+    expect(webFeatures.calls).toEqual([]);
+  });
+
+  it('falls back to WhatsApp Web for pinning only after socket key/cache failures', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const baileysFeatures = new CandidateMessageActionTransport('baileys@mock', 'different-message-id');
+    const webFeatures = new RecordingTransport('web@mock');
+    const requestedMessageId = 'false_group@g.us_message-1_351900000001@c.us';
+    const aliasMessageId = 'false_group@g.us_message-1_118000720031768@lid';
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'pinMessage']),
+        kind: 'web',
+        primaryEligible: false,
+        eventMode: 'silent'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'pinMessage']),
+        kind: 'socket',
+        eventMode: 'silent'
+      }
+    ], {
+      mode: 'hybrid',
+      messageActionParticipantAliasResolver: async () => ['118000720031768@lid']
+    });
+
+    await transport.start({});
+    await expect(transport.pinMessage(requestedMessageId, 86400)).resolves.toBeUndefined();
+
+    expect(baileysFeatures.calls).toEqual([
+      'start',
+      `pinMessage:${requestedMessageId}:86400`,
+      `pinMessage:${aliasMessageId}:86400`,
+      'pinMessage:false_group@g.us_message-1:86400'
+    ]);
+    expect(webFeatures.calls).toEqual([
+      'start',
+      `pinMessage:${requestedMessageId}:86400`
+    ]);
+  });
+
+  it('does not fall back from pinning policy or admin rejections', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const baileysFeatures = new CandidateMessageActionTransport(
+      'baileys@mock',
+      'different-message-id',
+      new Error('WhatsApp policy rejected pin: bot is not admin')
+    );
+    const webFeatures = new RecordingTransport('web@mock');
+    const requestedMessageId = 'false_group@g.us_message-1_351900000001@c.us';
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'pinMessage']),
+        kind: 'web',
+        primaryEligible: false,
+        eventMode: 'silent'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'pinMessage']),
+        kind: 'socket',
+        eventMode: 'silent'
+      }
+    ], {
+      mode: 'hybrid',
+      messageActionParticipantAliasResolver: async () => ['118000720031768@lid']
+    });
+
+    await expect(transport.pinMessage(requestedMessageId, 86400)).rejects.toThrow('not admin');
+    expect(webFeatures.calls).toEqual([]);
+  });
+
 
   it('does not fall back from real provider operation errors', async () => {
     const primary = new RecordingTransport('primary@mock', { sendTextError: new Error('send failed') });
@@ -1335,6 +1474,30 @@ class RecordingTransport extends MockTransportAdapter {
   override async unpinMessage(messageId: string): Promise<void> {
     this.calls.push(`unpinMessage:${messageId}`);
     return super.unpinMessage(messageId);
+  }
+}
+
+class CandidateMessageActionTransport extends RecordingTransport {
+  constructor(
+    botWid: string,
+    private readonly acceptedMessageId: string,
+    private readonly failure: Error = new Error('Baileys message key is not addressable from cache')
+  ) {
+    super(botWid);
+  }
+
+  override async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
+    this.calls.push(`pinMessage:${messageId}:${durationSeconds}`);
+    if (messageId !== this.acceptedMessageId) {
+      throw this.failure;
+    }
+  }
+
+  override async unpinMessage(messageId: string): Promise<void> {
+    this.calls.push(`unpinMessage:${messageId}`);
+    if (messageId !== this.acceptedMessageId) {
+      throw this.failure;
+    }
   }
 }
 

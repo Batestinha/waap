@@ -10,6 +10,8 @@ import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 import { communitySubgroupsPlugin } from '../../../../src/plugins/official/community-subgroups';
 import { defaultCommunitySubgroupCreationPolicy } from '../../../../src/plugins/official/community-subgroups/creationPolicy';
 import { PIN_DURATION_OPTIONS, parseParticipantWids } from '../../../../src/plugins/official/community-subgroups/flow';
+import { transportCapabilitySet } from '../../../../src/platform/transport/capabilities';
+import { createTransportRouter } from '../../../../src/platform/transport/router';
 import {
   COMMUNITY_SUBGROUPS_CREATE_METHOD,
   COMMUNITY_SUBGROUPS_CREATE_TIMEOUT_MS,
@@ -143,6 +145,70 @@ describe('official.community-subgroups', () => {
     expect(transport.sentMessages).toMatchObject([
       { kind: 'pinMessage', payload: { messageId: 'message-to-pin', durationSeconds: 604800 } },
       { kind: 'text', chatId: 'group@g.us', payload: { options: { quotedMessageId: 'message-to-pin' } } }
+    ]);
+  });
+
+  it('pins a quoted group message when the command quote uses PN and the provider message key uses the sender LID alias', async () => {
+    const harness = createHarness();
+    const quotedMessageId = 'false_group@g.us_message-to-pin_351900000001@c.us';
+    const acceptedMessageId = 'false_group@g.us_message-to-pin_118000720031768@lid';
+    await harness.run('/pin', { id: 'pin-command-1', replyTo: { messageId: quotedMessageId } });
+    const definition = startedDefinition(harness.flowEngine);
+    harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+      id: 'flow-1',
+      flowType: definition.flowType,
+      status: 'ACTIVE',
+      chatId: 'group@g.us',
+      identityId: 'user@c.us',
+      scopeId: 'scope-1',
+      state: {
+        currentStepId: 'duration',
+        history: ['duration'],
+        data: { duration: [604800] }
+      },
+      expiresAt: new Date('2026-07-07T12:00:00.000Z')
+    });
+    const handler = registeredPromptHandler(harness.flowEngine);
+    const primary = new MockTransportAdapter();
+    const pinProvider = new PinAliasTransport(acceptedMessageId);
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: pinProvider,
+        capabilities: transportCapabilitySet(['start', 'stop', 'pinMessage']),
+        kind: 'socket',
+        eventMode: 'silent'
+      }
+    ], {
+      mode: 'hybrid',
+      messageActionParticipantAliasResolver: async () => [
+        '351900000001@c.us',
+        '118000720031768@lid'
+      ]
+    });
+
+    await expect(handler({
+      flowPromptId: 'prompt-1',
+      purpose: 'flow.test.duration',
+      flowSessionId: 'flow-1',
+      stepId: 'duration',
+      voterWid: 'user@c.us',
+      selectedOptions: [],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport)).resolves.toBe(true);
+
+    expect(pinProvider.pinAttempts).toEqual([
+      quotedMessageId,
+      acceptedMessageId
+    ]);
+    expect(primary.sentMessages).toMatchObject([
+      { kind: 'text', chatId: 'group@g.us', payload: { options: { quotedMessageId } } }
     ]);
   });
 
@@ -428,4 +494,19 @@ function registeredPromptHandler(flowEngine: ReturnType<typeof createHarness>['f
     throw new Error('Expected a prompt handler to be registered.');
   }
   return handler;
+}
+
+class PinAliasTransport extends MockTransportAdapter {
+  readonly pinAttempts: string[] = [];
+
+  constructor(private readonly acceptedMessageId: string) {
+    super('baileys@mock');
+  }
+
+  override async pinMessage(messageId: string): Promise<void> {
+    this.pinAttempts.push(messageId);
+    if (messageId !== this.acceptedMessageId) {
+      throw new Error('Baileys message key is not addressable from cache');
+    }
+  }
 }
