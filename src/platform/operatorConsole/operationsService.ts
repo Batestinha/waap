@@ -34,7 +34,7 @@ import { AccountManager, type AccessPlaneFilter, type KnownTypeFilter } from '..
 import { registerAccountCommands } from '../../adminBot/commands/accountCommands';
 import { GroupManager } from '../governance/groups/groupManager';
 import { registerGroupCommands } from '../../adminBot/commands/groupCommands';
-import { ScopeManager } from '../governance/scopes/scopeManager';
+import { ScopeManager, ScopeRenameGlobalScopeError } from '../governance/scopes/scopeManager';
 import {
   ScopeDuplicationGlobalSourceError,
   ScopeDuplicationRateLimitError,
@@ -434,6 +434,11 @@ const actionSchemas = {
     scopeId: z.string().trim().min(1),
     confirm: z.boolean().optional()
   }),
+  scopeRename: z.object({
+    scopeId: z.string().trim().min(1),
+    name: z.string().trim().min(1),
+    runtimeBindingId: z.string().trim().min(1).optional()
+  }).strict(),
   scopeDuplicate: z.object({
     sourceScopeId: z.string().trim().min(1),
     name: z.string().trim().min(1),
@@ -1456,6 +1461,22 @@ export class OperatorConsoleOperationsService {
           }
           if (error instanceof ScopeDuplicationRateLimitError) {
             throw httpError(429, error.message);
+          }
+          throw error;
+        }
+      }
+      case 'scope.rename': {
+        const context = await this.runtimeContextFromBody(body);
+        const input = actionSchemas.scopeRename.parse(body);
+        try {
+          const result = await this.scopeManagerForRuntime(context).renameScope(input.scopeId, input.name);
+          if (!result) {
+            throw httpError(404, `Unknown scope: ${input.scopeId}`);
+          }
+          return result;
+        } catch (error) {
+          if (error instanceof ScopeRenameGlobalScopeError) {
+            throw httpError(400, error.message);
           }
           throw error;
         }

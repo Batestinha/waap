@@ -1,4 +1,4 @@
-import { LocalePreferenceSubjectKind, Prisma, type EnrollmentStatus, type ManagementMode, type PrismaClient, type ScopeKind } from '@prisma/client';
+import { LocalePreferenceSubjectKind, Prisma, ScopeKind, type EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
@@ -454,6 +454,20 @@ export interface ScopeDeleteResult {
   deletedScopeIds: string[];
 }
 
+export interface ScopeRenameResult {
+  id: string;
+  kind: ScopeKind;
+  previousName: string;
+  name: string;
+}
+
+export class ScopeRenameGlobalScopeError extends Error {
+  constructor(scopeId: string) {
+    super(`Cannot rename GLOBAL scope: ${scopeId}`);
+    this.name = 'ScopeRenameGlobalScopeError';
+  }
+}
+
 export class ScopeManager {
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -575,6 +589,36 @@ export class ScopeManager {
     }
 
     return { roots };
+  }
+
+  async renameScope(scopeId: string, name: string): Promise<ScopeRenameResult | null> {
+    const nextName = name.trim();
+    if (!nextName) {
+      throw new Error('Scope name is required.');
+    }
+
+    const scope = await this.db.scope.findFirst({
+      where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
+      select: { id: true, kind: true, name: true }
+    });
+    if (!scope) {
+      return null;
+    }
+    if (scope.kind === ScopeKind.GLOBAL) {
+      throw new ScopeRenameGlobalScopeError(scopeId);
+    }
+
+    const updated = await this.db.scope.update({
+      where: { id: scope.id },
+      data: { name: nextName },
+      select: { id: true, kind: true, name: true }
+    });
+    return {
+      id: updated.id,
+      kind: updated.kind,
+      previousName: scope.name,
+      name: updated.name
+    };
   }
 
   async deleteScope(scopeId: string, options: ScopeDeleteOptions = {}): Promise<ScopeDeleteResult | null> {

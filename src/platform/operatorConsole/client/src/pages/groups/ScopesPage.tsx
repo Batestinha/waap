@@ -2,7 +2,7 @@ import type { Key, ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, List, Select, Space, Tabs, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { Copy, Eye, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
+import { Copy, Eye, Pencil, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -19,7 +19,7 @@ import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, 
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
-type ScopeActionDrawer = 'create' | 'duplicate' | 'delete';
+type ScopeActionDrawer = 'create' | 'duplicate' | 'rename' | 'delete';
 type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'archive';
 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
@@ -47,6 +47,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
     ? scopeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? treeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? {}
     : {};
   const selectedScopeKind = stringValue(selectedScope.kind);
+  const selectedScopeIsRenamable = Boolean(selectedScope.id && selectedScopeKind !== 'GLOBAL');
   const selectedScopeIsDeletable = Boolean(selectedScope.id && selectedScopeKind !== 'GLOBAL');
   const roles = roleNames(permissions.data ?? {});
 
@@ -91,6 +92,13 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                 selectedScope.id ? (
                   <Space size={8} wrap>
                     <Button
+                      icon={<Pencil size={15} />}
+                      disabled={!selectedScopeIsRenamable}
+                      onClick={() => setScopeActionDrawer('rename')}
+                    >
+                      Edit name
+                    </Button>
+                    <Button
                       icon={<Copy size={15} />}
                       disabled={selectedScopeKind === 'GLOBAL'}
                       onClick={() => setScopeActionDrawer('duplicate')}
@@ -130,6 +138,12 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
         />
       </Space>
       <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} onCreated={setSelectedScopeId} />
+      <RenameScopeDrawer
+        open={scopeActionDrawer === 'rename'}
+        onClose={() => setScopeActionDrawer(null)}
+        scope={selectedScope}
+        runAction={actions.runAction}
+      />
       <DuplicateScopeDrawer
         open={scopeActionDrawer === 'duplicate'}
         source={selectedScope}
@@ -254,6 +268,64 @@ const DEFAULT_DUPLICATE_SCOPE_OPTIONS: Omit<DuplicateScopeFormValues, 'name'> = 
   copyAccess: false,
   copyIdentityPluginConfig: false
 };
+
+interface RenameScopeFormValues {
+  name: string;
+}
+
+function RenameScopeDrawer(props: {
+  open: boolean;
+  onClose: () => void;
+  scope: JsonRecord;
+  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
+}): ReactElement {
+  const [form] = Form.useForm<RenameScopeFormValues>();
+  const scopeId = stringValue(props.scope.id);
+  const scopeKind = stringValue(props.scope.kind);
+  const scopeName = stringValue(props.scope.name);
+  const nameValue = stringValue(Form.useWatch('name', form));
+  const trimmedName = nameValue.trim();
+  const canRename = Boolean(scopeId && scopeKind !== 'GLOBAL');
+
+  useEffect(() => {
+    if (props.open) {
+      form.setFieldsValue({ name: scopeName });
+    }
+  }, [form, props.open, scopeId, scopeName]);
+
+  return (
+    <Drawer title="Edit Scope Name" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+      {!canRename ? (
+        <Alert type="warning" showIcon message="Select a non-global scope before editing its name." />
+      ) : (
+        <Form<RenameScopeFormValues> layout="vertical" form={form} onFinish={(values) => void props.runAction({
+          actionId: 'scope.rename',
+          body: { scopeId, name: values.name },
+          successMessage: 'Scope name saved.',
+          onSuccess: () => {
+            form.resetFields();
+            props.onClose();
+          }
+        })}>
+          <Form.Item label="Scope ID">
+            <Input value={scopeId} readOnly />
+          </Form.Item>
+          <Form.Item name="name" label="Name" rules={[{ required: true, whitespace: true, message: 'Enter a scope name.' }]}>
+            <Input autoFocus />
+          </Form.Item>
+          <Button
+            type="primary"
+            htmlType="submit"
+            icon={<Pencil size={16} />}
+            disabled={!trimmedName || trimmedName === scopeName}
+          >
+            Save name
+          </Button>
+        </Form>
+      )}
+    </Drawer>
+  );
+}
 
 function DuplicateScopeDrawer(props: {
   open: boolean;

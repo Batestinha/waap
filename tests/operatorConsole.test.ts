@@ -19,6 +19,7 @@ import { whatsappSessionLocalAuthPath, loadAccountRuntimeSettings, normalizeCrea
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
+import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
 import { ScopeDuplicationService } from '../src/platform/governance/scopes/scopeDuplicationService';
 import type { ChatArchivePolicy } from '../src/platform/chatArchive/chatArchiveService';
 import {
@@ -2910,6 +2911,11 @@ describe('operator console', () => {
     expect(scopesPage).toContain('className="full-width scope-hierarchy-panel"');
     expect(scopesPage).toContain('selectedKeys={props.selectedScopeId ? [props.selectedScopeId] : []}');
     expect(scopesPage).toContain('onSelect={(keys) =>');
+    expect(scopesPage).toContain('Edit name');
+    expect(scopesPage).toContain('function RenameScopeDrawer');
+    expect(scopesPage).toContain("actionId: 'scope.rename'");
+    expect(scopesPage).toContain('Save name');
+    expect(scopesPage).toContain('disabled={!trimmedName || trimmedName === scopeName}');
     expect(scopesPage).toContain('Delete selected');
     expect(scopesPage).toContain('Type scope ID to delete');
     expect(scopesPage).toContain('body: { scopeId, confirm: true }');
@@ -3213,6 +3219,68 @@ describe('operator console', () => {
         scopePolicies: { 'scope-source': { includeBotMessages: true } }
       }
     });
+  });
+
+  it('declares and dispatches scope rename for selected non-global scopes', async () => {
+    const descriptor = OPERATOR_CONSOLE_ACTIONS.find((action) => action.id === 'scope.rename');
+    expect(descriptor).toMatchObject({
+      mutation: 'durable',
+      dangerous: false,
+      permission: 'group.scope.manage',
+      runtime: 'operator-console'
+    });
+    expect(descriptor?.inputSchema?.properties).toMatchObject({
+      runtimeBindingId: { type: 'string', required: true },
+      scopeId: { type: 'string', required: true },
+      name: { type: 'string', required: true }
+    });
+
+    const rename = vi.spyOn(ScopeManager.prototype, 'renameScope').mockResolvedValue({
+      id: 'scope-1',
+      kind: ScopeKind.COMMUNITY_LIKE,
+      previousName: 'Old scope',
+      name: 'New scope'
+    });
+    const db = {
+      ...runtimeBindingDb(),
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const operations = new OperatorConsoleOperationsService(db as never, appConfig({
+      WHATSAPP_ACCOUNT_ID: 'docker-local'
+    }));
+
+    await expect(operations.executeOperatorConsoleAction('scope.rename', {
+      scopeId: 'scope-1',
+      name: 'New scope',
+      runtimeBindingId: 'docker-local',
+      unexpected: true
+    })).rejects.toThrow();
+
+    await expect(operations.executeOperatorConsoleAction('scope.rename', {
+      scopeId: 'scope-1',
+      name: 'New scope',
+      runtimeBindingId: 'docker-local'
+    })).resolves.toMatchObject({
+      ok: true,
+      actionId: 'scope.rename',
+      result: {
+        id: 'scope-1',
+        previousName: 'Old scope',
+        name: 'New scope'
+      }
+    });
+    expect(rename).toHaveBeenCalledWith('scope-1', 'New scope');
+    expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        action: 'operator_console.action',
+        targetJson: { actionId: 'scope.rename' }
+      })
+    }));
   });
 
   it('exposes the actionable overview without restoring removed developer workflows or legacy overview routes', () => {

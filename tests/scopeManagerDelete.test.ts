@@ -1,6 +1,6 @@
-import { LocalePreferenceSubjectKind } from '@prisma/client';
+import { LocalePreferenceSubjectKind, ScopeKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
+import { ScopeManager, ScopeRenameGlobalScopeError } from '../src/platform/governance/scopes/scopeManager';
 
 describe('ScopeManager.deleteScope', () => {
   it('cleans dependent scope data by default when deletion is confirmed', async () => {
@@ -57,5 +57,60 @@ describe('ScopeManager.deleteScope', () => {
       where: { whatsAppAccountId: 'profile-1', subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
     });
     expect(tx.scope.deleteMany).toHaveBeenCalledWith({ where: { id: { in: scopeIds }, whatsAppAccountId: 'profile-1' } });
+  });
+});
+
+describe('ScopeManager.renameScope', () => {
+  it('renames non-global scopes within the active WhatsApp account', async () => {
+    const db = {
+      scope: {
+        findFirst: vi.fn(async () => ({
+          id: 'scope-1',
+          kind: ScopeKind.COMMUNITY_LIKE,
+          name: 'Old name'
+        })),
+        update: vi.fn(async () => ({
+          id: 'scope-1',
+          kind: ScopeKind.COMMUNITY_LIKE,
+          name: 'New name'
+        }))
+      }
+    };
+    const manager = new ScopeManager(db as never, 'profile-1');
+
+    const result = await manager.renameScope('scope-1', ' New name ');
+
+    expect(result).toEqual({
+      id: 'scope-1',
+      kind: ScopeKind.COMMUNITY_LIKE,
+      previousName: 'Old name',
+      name: 'New name'
+    });
+    expect(db.scope.findFirst).toHaveBeenCalledWith({
+      where: { id: 'scope-1', whatsAppAccountId: 'profile-1' },
+      select: { id: true, kind: true, name: true }
+    });
+    expect(db.scope.update).toHaveBeenCalledWith({
+      where: { id: 'scope-1' },
+      data: { name: 'New name' },
+      select: { id: true, kind: true, name: true }
+    });
+  });
+
+  it('refuses to rename the built-in global scope', async () => {
+    const db = {
+      scope: {
+        findFirst: vi.fn(async () => ({
+          id: 'scope-global',
+          kind: ScopeKind.GLOBAL,
+          name: 'Global'
+        })),
+        update: vi.fn()
+      }
+    };
+    const manager = new ScopeManager(db as never, 'profile-1');
+
+    await expect(manager.renameScope('scope-global', 'Everything')).rejects.toBeInstanceOf(ScopeRenameGlobalScopeError);
+    expect(db.scope.update).not.toHaveBeenCalled();
   });
 });

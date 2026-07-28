@@ -434,6 +434,26 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
   action({
+    id: 'scope.rename',
+    title: 'Rename scope',
+    description: 'Update the display name for a selected non-GLOBAL scope.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: false,
+    permission: 'group.scope.manage',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        scopeId: { type: 'string', required: true },
+        name: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
     id: 'scope.delete',
     title: 'Delete scope',
     description: 'Delete a scope and related scope data.',
