@@ -2009,6 +2009,10 @@ select {
     flex-direction: column;
   }
 
+  .entity-workspace-title {
+    flex: 0 1 auto;
+  }
+
   .entity-workspace-actions {
     width: 100%;
   }
