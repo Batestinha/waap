@@ -2242,6 +2242,13 @@ describe('operator console', () => {
         groupOptions: [{ value: 'event-group@g.us', label: 'Bouldering Crew', chatId: 'event-group@g.us' }],
         warnings: []
       })),
+      terminateOfficialEvent: vi.fn(async () => ({
+        scopeId: 'scope-1',
+        eventId: 'evt-1',
+        runtimeBindingId: 'runtime-1',
+        status: 'cancelled',
+        cancelledAt: '2026-07-12T12:00:00.000Z'
+      })),
       auditOperatorConsoleSystemAction: vi.fn(async () => undefined)
     };
     const calendarFunnelState = {
@@ -2326,6 +2333,12 @@ describe('operator console', () => {
       url: '/api/v1/plugins/official.community-events/adoptions/scope-1/options?runtimeBindingId=runtime-1&profileId=climbing',
       headers
     });
+    const terminateResponse = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/official.community-events/events/scope-1/evt-1/terminate?runtimeBindingId=runtime-1',
+      payload: { confirm: true, reason: 'operator requested termination' },
+      headers
+    });
     await server.close();
 
     expect(stateResponse.statusCode).toBe(200);
@@ -2335,6 +2348,7 @@ describe('operator console', () => {
     expect(publishResponse.statusCode).toBe(200);
     expect(profileOptionsResponse.statusCode).toBe(200);
     expect(adoptionOptionsResponse.statusCode).toBe(200);
+    expect(terminateResponse.statusCode).toBe(200);
     expect(publishResponse.json()).toMatchObject({
       publication: {
         downloadUrl: 'https://receiver.example/events.ics',
@@ -2350,6 +2364,10 @@ describe('operator console', () => {
     expect(adoptionOptionsResponse.json()).toMatchObject({
       pollOptions: [{ value: 'poll-1', label: 'Bouldering in Sintra' }],
       groupOptions: [{ value: 'event-group@g.us', label: 'Bouldering Crew' }]
+    });
+    expect(terminateResponse.json()).toMatchObject({
+      eventId: 'evt-1',
+      status: 'cancelled'
     });
     expect(stateResponse.json()).toMatchObject({
       publicUrl: 'https://wa-bot-calendar.example.ts.net/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
@@ -2397,6 +2415,13 @@ describe('operator console', () => {
       scopeId: 'scope-1',
       profileId: 'climbing',
       runtimeBindingId: 'runtime-1'
+    });
+    expect(operations.terminateOfficialEvent).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      eventId: 'evt-1',
+      runtimeBindingId: 'runtime-1',
+      confirm: true,
+      reason: 'operator requested termination'
     });
   });
 
@@ -2693,6 +2718,7 @@ describe('operator console', () => {
     expect(eventsControls).toContain("setFunnel: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel'");
     expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish'");
     expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
+    expect(eventsControls).toContain("terminate: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate'");
     expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
     expect(assistantControls).toContain("test: '/api/v1/plugins/official.nl-assistant/model-provider/test'");
@@ -2756,15 +2782,20 @@ describe('operator console', () => {
     expect(scopesPage).toContain('throw error;');
     expect(builderHost).toContain('onBlur={(event) => void props.onCalendarSaved');
     expect(builderHost).toContain('adoptionSelectOptions');
+    expect(builderHost).toContain('function OfficialEventsCardsPanel');
+    expect(builderHost).toContain('Terminate event');
+    expect(builderHost).toContain('eventCanBeTerminated');
     expect(builderHost).not.toContain('Poll message ID');
     expect(builderHost).not.toContain('Event group ID');
     expect(builderHost).not.toContain('Poll and group');
     expect(operationsService).toContain("mode: z.enum(['poll', 'group'])");
     expect(operationsService).toContain('officialEventsAdoptionOptions');
     expect(operationsService).toContain('officialEventsProfileOptions');
+    expect(operationsService).toContain('terminateOfficialEvent');
     expect(operationsService).toContain("messageType: 'poll_creation'");
     expect(operationsService).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
     expect(botRuntimeMain).toContain("mode: z.enum(['poll', 'group'])");
+    expect(botRuntimeMain).toContain("case 'official.community-events.terminate'");
     expect(botRuntimeMain).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
     expect(builderHost).not.toContain('/api/v1/plugins/official.community-events/calendar/');
     expect(builderHost).not.toContain('/api/v1/plugins/official.nl-assistant/model-provider/test');
@@ -4327,6 +4358,81 @@ describe('operator console', () => {
     }));
     expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/group.discover'), expect.objectContaining({
       body: JSON.stringify({ runtimeBindingId: 'binding-a' })
+    }));
+  });
+
+  it('terminates official events through the selected account bridge', async () => {
+    const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
+      String(url).includes('/internal/runtime/status')
+        ? { ok: true, whatsAppSessionId: 'account-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'bot-a' }
+        : {
+            ok: true,
+            actionId: 'official.community-events.terminate',
+            result: {
+              status: 'cancelled',
+              cancelledAt: '2026-07-12T12:00:00.000Z'
+            }
+          }
+    ), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const db = {
+      ...runtimeBindingDb({
+        runtimeBindingId: 'binding-a',
+        whatsAppSessionId: 'account-a',
+        whatsAppAccountId: 'bot-a',
+        envFile: '.env.bot-a'
+      }),
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
+      WHATSAPP_SESSION_ID: 'docker-local',
+      RUNTIME_BINDING_ID: 'docker-local',
+      WHATSAPP_ACCOUNT_ID: 'docker-local',
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
+    } as never, process.cwd(), {
+      runtimeBridgeTarget: (envFile) => ({
+        envFile,
+        whatsAppSessionId: 'account-a',
+        runtimeBindingId: 'binding-a',
+        whatsAppAccountId: 'bot-a',
+        appBaseUrl: 'http://host.docker.internal:3210',
+        token: 'bot-a-token'
+      })
+    });
+
+    await expect(runtimeOperations.terminateOfficialEvent({
+      scopeId: 'scope-1',
+      eventId: 'evt-1',
+      runtimeBindingId: 'binding-a',
+      confirm: true,
+      reason: 'operator requested termination'
+    })).resolves.toMatchObject({
+      scopeId: 'scope-1',
+      eventId: 'evt-1',
+      runtimeBindingId: 'binding-a',
+      status: 'cancelled'
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/official.community-events.terminate'), expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        scopeId: 'scope-1',
+        eventId: 'evt-1',
+        actorWid: 'operator-console@system',
+        actorLabel: 'Operator Console',
+        reason: 'operator requested termination'
+      }),
+      headers: expect.objectContaining({
+        'x-wa-bot-admin-token': 'bot-a-token'
+      })
     }));
   });
 

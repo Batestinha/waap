@@ -123,9 +123,12 @@ import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-a
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
+import { cancelEventLifecycle } from '../../plugins/official/community-events/cancellation';
 import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
 import { handleEventGroupTitleChangeIntent } from '../../plugins/official/community-events/commands';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
+import { eventsDatabase, getEvent } from '../../plugins/official/community-events/store';
+import { requireOfficialCommandRuntime } from '../../plugins/official/shared';
 import {
   DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
   parseSendGroupHistoryConfig
@@ -593,6 +596,7 @@ async function main(): Promise<void> {
   let participantRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let participantRefreshInFlight = false;
   let officialEventsAdopt: ((body: unknown) => Promise<unknown>) | undefined;
+  let officialEventsTerminate: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsRecoverJobs: (() => Promise<unknown>) | undefined;
   const server = createServer({
     config,
@@ -628,6 +632,12 @@ async function main(): Promise<void> {
           throw new Error('official.community-events adoption is not initialized.');
         }
         return officialEventsAdopt(body);
+      },
+      officialEventsTerminate: async (body) => {
+        if (!officialEventsTerminate) {
+          throw new Error('official.community-events termination is not initialized.');
+        }
+        return officialEventsTerminate(body);
       },
       officialEventsRecoverJobs: async () => {
         if (!officialEventsRecoverJobs) {
@@ -1757,6 +1767,34 @@ async function main(): Promise<void> {
       }
     });
   };
+  officialEventsTerminate = async (body: unknown): Promise<unknown> => {
+    const parsed = runtimeActionSchemas.officialEventsTerminate.parse(body);
+    const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
+    if (!plugin) {
+      throw new Error('official.community-events is not loaded in this bot runtime.');
+    }
+    const context = pluginCommandContextFor(plugin, assistantTools);
+    const runtime = requireOfficialCommandRuntime(context);
+    const db = eventsDatabase(runtime.databases);
+    const event = getEvent(db, parsed.eventId);
+    if (!event || event.scopeId !== parsed.scopeId) {
+      return {
+        status: 'not_found',
+        reason: `Unknown event ${parsed.eventId} in scope ${parsed.scopeId}.`
+      };
+    }
+    return cancelEventLifecycle({
+      context,
+      runtime,
+      db,
+      event,
+      actor: {
+        wid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
+        label: parsed.actorLabel || 'Operator Console'
+      },
+      ...(parsed.reason ? { reason: parsed.reason } : {})
+    });
+  };
   officialEventsRecoverJobs = async (): Promise<unknown> => {
     if (!pluginEventDispatcher) {
       throw new Error('Plugin event dispatcher is not initialized.');
@@ -2244,6 +2282,13 @@ const runtimeActionSchemas = {
     actorWid: z.string().trim().min(1).optional(),
     actorLabel: z.string().trim().min(1).optional()
   }).strict(),
+  officialEventsTerminate: z.object({
+    scopeId: z.string().trim().min(1),
+    eventId: z.string().trim().min(1),
+    reason: z.string().trim().min(1).max(500).optional(),
+    actorWid: z.string().trim().min(1).optional(),
+    actorLabel: z.string().trim().min(1).optional()
+  }).strict(),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
   })
@@ -2268,6 +2313,7 @@ function createRuntimeAdminActions(input: {
   audit: PrismaAuditLogger;
   queue: ReturnType<typeof createJobQueue>;
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
+  officialEventsTerminate: (body: unknown) => Promise<unknown>;
   officialEventsRecoverJobs: () => Promise<unknown>;
   piwigoConfigForScope: (scopeId: string) => Promise<Record<string, unknown>>;
   piwigoGroupBelongsToScope: (scopeId: string, groupWid: string) => Promise<boolean>;
@@ -2299,6 +2345,8 @@ function createRuntimeAdminActions(input: {
       switch (actionId) {
         case 'official.community-events.adopt':
           return input.officialEventsAdopt(body);
+        case 'official.community-events.terminate':
+          return input.officialEventsTerminate(body);
         case 'official.community-events.recoverJobs':
           return input.officialEventsRecoverJobs();
         case 'official.address-book-sync.backfill':

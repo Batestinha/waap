@@ -139,6 +139,10 @@ const eventProfileOptionsScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
 const eventProfileOptionsScopeContextSchema = eventProfileOptionsScopeParamsSchema.merge(runtimeBindingQuerySchema);
+const eventTerminateScopeParamsSchema = eventProfileOptionsScopeParamsSchema.extend({
+  eventId: z.string().trim().min(1)
+});
+const eventTerminateScopeContextSchema = eventTerminateScopeParamsSchema.merge(runtimeBindingQuerySchema);
 const eventAdoptionScopeContextSchema = eventProfileOptionsScopeParamsSchema.merge(runtimeBindingQuerySchema).extend({
   profileId: z.preprocess(firstQueryValue, z.string().trim().min(1))
 });
@@ -382,6 +386,14 @@ function platformSettingsModule(): OperatorConsoleModule {
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         })));
+      server.post('/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate', async (request) =>
+        deps.operations.terminateOfficialEvent({
+          ...eventTerminateScopeContextSchema.parse({
+            ...(request.params as Record<string, unknown>),
+            ...(request.query as Record<string, unknown>)
+          }),
+          ...(request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body as Record<string, unknown> : {})
+        }));
       server.get('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId', async (request) => {
         const context = eventCalendarScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),

@@ -219,6 +219,7 @@ registerOperatorControlBuilder('official.community-events.events.v1', (props) =>
     runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
     refreshKey={props.refreshKey}
     onAuthLost={props.onAuthLost}
+    onChanged={props.onChanged}
   />
 ));
 
@@ -1286,12 +1287,55 @@ function OfficialEventsCardsPanel(props: {
   runtimeBindingId: string;
   refreshKey: number;
   onAuthLost: () => void;
+  onChanged: () => void;
 }): ReactElement {
+  const { message, modal } = App.useApp();
   const [query, setQuery] = useState('');
+  const [terminatingEventId, setTerminatingEventId] = useState('');
   const statePath = props.scopeId && props.runtimeBindingId
     ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
   const state = useOptionalPageData<JsonRecord>(statePath, props.refreshKey, props.onAuthLost);
+  const terminateEvent = (event: JsonRecord) => {
+    const eventId = stringValue(event.id);
+    if (!eventId || !props.scopeId || !props.runtimeBindingId) {
+      return;
+    }
+    const title = eventDisplayTitleFromRecord(event);
+    modal.confirm({
+      title: 'Terminate event',
+      content: `Terminate ${title}? The event will be marked cancelled and any managed event group may be dismantled.`,
+      okText: 'Terminate',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        setTerminatingEventId(eventId);
+        try {
+          const result = await api<JsonRecord>(
+            withQueryParams(builderEndpoint(props.control, 'terminate', { scopeId: props.scopeId, eventId }), { runtimeBindingId: props.runtimeBindingId }),
+            {
+              method: 'POST',
+              bodyJson: {
+                confirm: true,
+                reason: 'manual operator-console termination'
+              }
+            }
+          );
+          const status = stringValue(result.status, 'unknown');
+          if (status === 'cancelled') {
+            message.success('Event terminated.');
+          } else {
+            message.warning(stringValue(result.reason, `Event termination returned ${status}.`));
+          }
+          await state.reload();
+          props.onChanged();
+        } catch (error) {
+          message.error(errorMessage(error));
+        } finally {
+          setTerminatingEventId('');
+        }
+      }
+    });
+  };
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <div className="events-cards-toolbar">
@@ -1327,7 +1371,14 @@ function OfficialEventsCardsPanel(props: {
               />
               {visibleEvents.length ? (
                 <div className="events-card-list">
-                  {visibleEvents.map((event, index) => <OfficialEventsCard key={stringValue(event.id, String(index))} event={event} />)}
+                  {visibleEvents.map((event, index) => (
+                    <OfficialEventsCard
+                      key={stringValue(event.id, String(index))}
+                      event={event}
+                      terminating={terminatingEventId === stringValue(event.id)}
+                      onTerminate={terminateEvent}
+                    />
+                  ))}
                 </div>
               ) : (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={events.length ? 'No matching events.' : 'No events recorded.'} />
@@ -1340,16 +1391,21 @@ function OfficialEventsCardsPanel(props: {
   );
 }
 
-function OfficialEventsCard(props: { event: JsonRecord }): ReactElement {
+function OfficialEventsCard(props: {
+  event: JsonRecord;
+  terminating: boolean;
+  onTerminate: (event: JsonRecord) => void;
+}): ReactElement {
   const event = props.event;
   const id = stringValue(event.id);
-  const title = stringValue(event.title, stringValue(event.groupTitle, id || 'Event'));
+  const title = eventDisplayTitleFromRecord(event);
   const subgroupChatId = stringValue(event.subgroupChatId);
   const pollWaMsgId = stringValue(event.pollWaMsgId);
   const eventStatus = stringValue(event.eventStatus, 'unknown');
   const lifecycle = stringValue(event.groupLifecycleStatus, 'unknown');
   const calendarStatus = stringValue(event.calendarStatus, 'unknown');
   const startsAt = stringValue(event.startsAt);
+  const canTerminate = eventCanBeTerminated(event);
   return (
     <article className="resource-list-item events-event-card">
       <div className="resource-list-heading">
@@ -1361,6 +1417,19 @@ function OfficialEventsCard(props: { event: JsonRecord }): ReactElement {
           <EventStatusTag value={eventStatus} />
           <StatusTag value={lifecycle} positive={['poll_open', 'poll_closed', 'cleaned']} negative={['cleanup_failed', 'missed']} />
           <Tag>{calendarStatus}</Tag>
+          <Tooltip title={canTerminate ? 'Terminate event' : 'Only active event lifecycles can be terminated'}>
+            <Button
+              danger
+              size="small"
+              icon={<Trash2 size={15} />}
+              disabled={!canTerminate}
+              loading={props.terminating}
+              aria-label={`Terminate ${title}`}
+              onClick={() => props.onTerminate(event)}
+            >
+              Terminate
+            </Button>
+          </Tooltip>
         </Space>
       </div>
       <dl className="resource-list-fields events-event-card-fields">
@@ -1385,6 +1454,16 @@ function OfficialEventsCard(props: { event: JsonRecord }): ReactElement {
       {stringValue(event.cancelReason) ? <Typography.Text type="secondary">Cancelled: {stringValue(event.cancelReason)}</Typography.Text> : null}
     </article>
   );
+}
+
+function eventDisplayTitleFromRecord(event: JsonRecord): string {
+  return stringValue(event.title, stringValue(event.groupTitle, stringValue(event.pollQuestion, stringValue(event.id, 'Event'))));
+}
+
+function eventCanBeTerminated(event: JsonRecord): boolean {
+  const eventStatus = stringValue(event.eventStatus);
+  const lifecycle = stringValue(event.groupLifecycleStatus);
+  return eventStatus === 'active' && ['poll_open', 'poll_closed', 'cleanup_failed'].includes(lifecycle);
 }
 
 function EventStatusTag(props: { value: string }): ReactElement {
