@@ -936,8 +936,10 @@ select {
 
 .entity-workspace-title {
   display: grid;
+  flex: 1 1 260px;
   gap: 4px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .entity-workspace-header .ant-typography {
@@ -946,6 +948,10 @@ select {
 
 .entity-workspace-actions {
   flex: 0 0 auto;
+}
+
+.entity-workspace-actions .ant-space {
+  justify-content: flex-start;
 }
 
 .account-picker-list {
@@ -1987,6 +1993,26 @@ select {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .operator-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .operator-workbench-rail {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+  }
+
+  .entity-workspace-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .entity-workspace-actions {
+    width: 100%;
+  }
+
   .overview-grid-two {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2187,15 +2213,6 @@ select {
 
   .notification-filter-bar {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .operator-workbench {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .entity-workspace-header {
-    align-items: stretch;
-    flex-direction: column;
   }
 
   .resource-list-fields {
