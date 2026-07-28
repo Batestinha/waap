@@ -155,6 +155,7 @@ async function commandAvailableInScope(
     if (!input.explainPermission) {
       return false;
     }
+    const allowCurrentManagedGroupMember = await commandAllowsCurrentManagedGroupMember(command, input);
     const decision = await safePermission(() => input.explainPermission!({
       actorWid: input.actorWid,
       action: command.metadata.permission!,
@@ -164,6 +165,9 @@ async function commandAvailableInScope(
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
       ...(command.metadata.requiresCurrentManagedGroupMembership !== undefined
         ? { requiresCurrentManagedGroupMembership: command.metadata.requiresCurrentManagedGroupMembership }
+        : {}),
+      ...(allowCurrentManagedGroupMember
+        ? { allowCurrentManagedGroupMember: true }
         : {})
     }));
     if (!decision.allowed) {
@@ -172,6 +176,22 @@ async function commandAvailableInScope(
   }
 
   return botCapabilitiesSatisfy(command.metadata.requiredBotCapabilities ?? [], input.botCapabilities, input.groupWid);
+}
+
+async function commandAllowsCurrentManagedGroupMember(
+  command: RegisteredCommand,
+  input: ScopeNewcomerGuideInput
+): Promise<boolean> {
+  if (command.metadata.allowCurrentManagedGroupMember === true) {
+    return true;
+  }
+  if (!command.metadata.pluginId || !command.metadata.allowCurrentManagedGroupMemberConfigPath || !input.catalog) {
+    return false;
+  }
+  const config = await safeConfig(() =>
+    input.catalog!.configFor(command.metadata.pluginId!, input.scopeId, input.actorWid)
+  );
+  return nestedConfigBoolean(config, command.metadata.allowCurrentManagedGroupMemberConfigPath) === true;
 }
 
 function botCapabilitiesSatisfy(
@@ -227,10 +247,29 @@ async function safeBoolean(read: () => Promise<boolean>): Promise<boolean> {
   }
 }
 
+async function safeConfig(read: () => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> {
+  try {
+    return await read();
+  } catch {
+    return {};
+  }
+}
+
 async function safePermission(read: () => Promise<PluginPermissionExplanation>): Promise<PluginPermissionExplanation> {
   try {
     return await read();
   } catch {
     return { allowed: false, reasons: [] };
   }
+}
+
+function nestedConfigBoolean(config: Record<string, unknown>, path: string): boolean | undefined {
+  let current: unknown = config;
+  for (const segment of path.split('.')) {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return typeof current === 'boolean' ? current : undefined;
 }

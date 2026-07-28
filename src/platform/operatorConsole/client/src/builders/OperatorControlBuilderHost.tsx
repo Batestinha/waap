@@ -27,6 +27,10 @@ const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
 const ASSISTANT_ALLOWED_PERMISSION = 'assistant.allowed';
 const ASSISTANT_PERMISSION_ALL_VALUE = '__assistant_permission_all__';
+const PIWIGO_UPLOAD_PERMISSION = 'piwigo-gallery.upload';
+const PIWIGO_DOWNLOAD_PERMISSION = 'piwigo-gallery.download';
+const PIWIGO_UPLOAD_ALL_VALUE = '__piwigo_upload_permission_all__';
+const PIWIGO_DOWNLOAD_ALL_VALUE = '__piwigo_download_permission_all__';
 const SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES = [
   { token: 'groupDisplayName', label: 'Group display name' }
 ];
@@ -247,6 +251,18 @@ registerOperatorControlBuilder('official.nl-assistant.model-provider-test.v1', (
 
 registerOperatorControlBuilder('official.nl-assistant.access.v1', (props) => (
   <NlAssistantAccessPanel
+    config={props.config}
+    scopeId={builderContextValue(props.context, 'scopeId')}
+    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+    refreshKey={props.refreshKey}
+    onAuthLost={props.onAuthLost}
+    onChanged={props.onChanged}
+    onConfigSaved={props.onConfigSaved}
+  />
+));
+
+registerOperatorControlBuilder('official.piwigo-gallery.access.v1', (props) => (
+  <PiwigoGalleryAccessPanel
     config={props.config}
     scopeId={builderContextValue(props.context, 'scopeId')}
     runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
@@ -710,6 +726,369 @@ function NlAssistantAccessPanel(props: {
         </AsyncBoundary>
       </Space>
     </Card>
+  );
+}
+
+type PiwigoScopeAccessKey = 'allowScopeMemberUploads' | 'allowScopeMemberDownloads';
+
+function PiwigoGalleryAccessPanel(props: {
+  config: JsonRecord;
+  scopeId: string;
+  runtimeBindingId: string;
+  refreshKey: number;
+  onAuthLost: () => void;
+  onChanged: () => void;
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
+}): ReactElement {
+  const { message } = App.useApp();
+  const [inventory, setInventory] = useState<JsonRecord>({});
+  const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [inventoryError, setInventoryError] = useState('');
+  const [localRefresh, setLocalRefresh] = useState(0);
+  const [allowScopeMemberUploads, setAllowScopeMemberUploads] = useState(() =>
+    asRecord(props.config.access).allowScopeMemberUploads === true
+  );
+  const [allowScopeMemberDownloads, setAllowScopeMemberDownloads] = useState(() =>
+    asRecord(props.config.access).allowScopeMemberDownloads === true
+  );
+  const permissions = useOptionalPageData<JsonRecord>(
+    props.runtimeBindingId && props.scopeId
+      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId })
+      : null,
+    props.refreshKey + localRefresh,
+    props.onAuthLost
+  );
+
+  useEffect(() => {
+    const access = asRecord(props.config.access);
+    setAllowScopeMemberUploads(access.allowScopeMemberUploads === true);
+    setAllowScopeMemberDownloads(access.allowScopeMemberDownloads === true);
+  }, [props.config]);
+
+  useEffect(() => {
+    if (!props.runtimeBindingId) {
+      setInventory({});
+      setInventoryLoading(false);
+      setInventoryError('');
+      return;
+    }
+    let cancelled = false;
+    setInventoryLoading(true);
+    setInventoryError('');
+    void runOperatorAction<JsonRecord>('account.list', { runtimeBindingId: props.runtimeBindingId })
+      .then((nextInventory) => {
+        if (!cancelled) {
+          setInventory(nextInventory);
+        }
+      })
+      .catch((error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          props.onAuthLost();
+          return;
+        }
+        if (!cancelled) {
+          setInventoryError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setInventoryLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.runtimeBindingId, props.refreshKey, localRefresh, props.onAuthLost]);
+
+  const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
+    .filter((override) =>
+      stringValue(override.scopeId) === props.scopeId &&
+      [PIWIGO_UPLOAD_PERMISSION, PIWIGO_DOWNLOAD_PERMISSION].includes(stringValue(override.permissionAction))
+    );
+  const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
+
+  const saveScopeMemberAccess = async (key: PiwigoScopeAccessKey, nextValue: boolean): Promise<void> => {
+    const previousUploads = allowScopeMemberUploads;
+    const previousDownloads = allowScopeMemberDownloads;
+    if (key === 'allowScopeMemberUploads') {
+      setAllowScopeMemberUploads(nextValue);
+    } else {
+      setAllowScopeMemberDownloads(nextValue);
+    }
+    try {
+      await props.onConfigSaved({
+        ...props.config,
+        access: {
+          ...asRecord(props.config.access),
+          [key]: nextValue
+        }
+      }, nextValue ? 'Scope member gallery access enabled.' : 'Scope member gallery access disabled.');
+    } catch {
+      setAllowScopeMemberUploads(previousUploads);
+      setAllowScopeMemberDownloads(previousDownloads);
+      message.error('Scope-member access was not saved.');
+    }
+  };
+
+  return (
+    <Card title="Gallery Access">
+      <Space direction="vertical" size="large" className="full-width">
+        {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
+        <AsyncBoundary state={permissions}>
+          {() => (
+            <>
+              <PiwigoPermissionSelector
+                title="Upload Access"
+                description="People who may start and finalize gallery uploads."
+                permissionAction={PIWIGO_UPLOAD_PERMISSION}
+                allValue={PIWIGO_UPLOAD_ALL_VALUE}
+                reason="Piwigo gallery upload access"
+                accounts={accounts}
+                overrides={overrideRows}
+                scopeId={props.scopeId}
+                runtimeBindingId={props.runtimeBindingId}
+                inventoryLoading={inventoryLoading}
+                scopeMemberChecked={allowScopeMemberUploads}
+                onScopeMemberChange={(nextValue) => saveScopeMemberAccess('allowScopeMemberUploads', nextValue)}
+                onChanged={() => {
+                  permissions.reload();
+                  props.onChanged();
+                  setLocalRefresh((value) => value + 1);
+                }}
+              />
+              <PiwigoPermissionSelector
+                title="Download Access"
+                description="People who may download Piwigo files into WhatsApp."
+                permissionAction={PIWIGO_DOWNLOAD_PERMISSION}
+                allValue={PIWIGO_DOWNLOAD_ALL_VALUE}
+                reason="Piwigo gallery download access"
+                accounts={accounts}
+                overrides={overrideRows}
+                scopeId={props.scopeId}
+                runtimeBindingId={props.runtimeBindingId}
+                inventoryLoading={inventoryLoading}
+                scopeMemberChecked={allowScopeMemberDownloads}
+                onScopeMemberChange={(nextValue) => saveScopeMemberAccess('allowScopeMemberDownloads', nextValue)}
+                onChanged={() => {
+                  permissions.reload();
+                  props.onChanged();
+                  setLocalRefresh((value) => value + 1);
+                }}
+              />
+              {!accounts.length ? (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={inventoryLoading ? 'Loading accounts' : 'No scoped accounts found'}
+                />
+              ) : null}
+            </>
+          )}
+        </AsyncBoundary>
+      </Space>
+    </Card>
+  );
+}
+
+function PiwigoPermissionSelector(props: {
+  title: string;
+  description: string;
+  permissionAction: string;
+  allValue: string;
+  reason: string;
+  accounts: JsonRecord[];
+  overrides: JsonRecord[];
+  scopeId: string;
+  runtimeBindingId: string;
+  inventoryLoading: boolean;
+  scopeMemberChecked: boolean;
+  onScopeMemberChange: (nextValue: boolean) => Promise<void>;
+  onChanged: () => void;
+}): ReactElement {
+  const { message, modal } = App.useApp();
+  const [draftSelection, setDraftSelection] = useState<string[]>([]);
+  const [permissionSaveError, setPermissionSaveError] = useState('');
+  const permissionConfirmOpen = useRef(false);
+  const accountValues = props.accounts.map(eventAccountOptionValue).filter(Boolean).sort();
+  const allSelected = accountValues.length > 0 && accountValues.every((value) => draftSelection.includes(value));
+  const accountOptions = [
+    ...(accountValues.length ? [
+      {
+        value: props.allValue,
+        label: 'All listed users',
+        reference: allSelected ? 'Deselect all listed users' : 'Select all listed users',
+        searchText: 'all listed users select all deselect all',
+        key: props.allValue,
+        isAll: true
+      }
+    ] : []),
+    ...props.accounts.map((account, index) => ({
+      value: eventAccountOptionValue(account),
+      label: eventAccountLabel(account),
+      reference: eventAccountAliasWids(account).join(' / '),
+      searchText: eventAccountSearchText(account),
+      key: eventAccountOptionValue(account) || rowKey(account, index),
+      isAll: false
+    })).filter((option) => option.value)
+  ];
+  const currentSelection = eventPermissionSelection(props.permissionAction, props.accounts, props.overrides);
+  const currentSelectionKey = JSON.stringify(currentSelection);
+  const pendingChanges = eventPermissionChanges({
+    selectedValues: draftSelection,
+    accounts: props.accounts,
+    overrides: props.overrides,
+    profileAction: props.permissionAction,
+    draftAction: props.permissionAction
+  });
+
+  useEffect(() => {
+    setDraftSelection(currentSelection);
+  }, [currentSelectionKey]);
+
+  const applyPermissionSelection = (notifyWhenUnchanged = true) => {
+    if (permissionConfirmOpen.current) {
+      return;
+    }
+    const { grants, clears } = pendingChanges;
+    if (grants.length === 0 && clears.length === 0) {
+      if (notifyWhenUnchanged) {
+        message.info(`No ${props.title.toLowerCase()} changes to apply.`);
+      }
+      return;
+    }
+    permissionConfirmOpen.current = true;
+    modal.confirm({
+      title: `Apply ${props.title.toLowerCase()}`,
+      content: `Apply ${props.title.toLowerCase()} changes? Grants: ${grants.length}. Clears: ${clears.length}.`,
+      okButtonProps: { danger: true },
+      onCancel: () => {
+        setDraftSelection(currentSelection);
+        setPermissionSaveError('');
+      },
+      onOk: async () => {
+        try {
+          for (const account of grants) {
+            await runOperatorAction('permission.allow', {
+              targetWid: eventAccountOptionValue(account),
+              action: props.permissionAction,
+              scopeId: props.scopeId,
+              runtimeBindingId: props.runtimeBindingId,
+              confirm: true,
+              reason: props.reason
+            });
+          }
+          for (const clear of clears) {
+            await runOperatorAction('permission.clearOverride', {
+              targetWid: clear.wid,
+              action: clear.action,
+              scopeId: props.scopeId,
+              runtimeBindingId: props.runtimeBindingId,
+              confirm: true
+            });
+          }
+          message.success(`${props.title} saved.`);
+          setPermissionSaveError('');
+          props.onChanged();
+        } catch (error) {
+          const text = errorMessage(error);
+          setPermissionSaveError(text);
+          message.error(text);
+        }
+      },
+      afterClose: () => {
+        permissionConfirmOpen.current = false;
+      }
+    });
+  };
+
+  const changed = pendingChanges.grants.length > 0 || pendingChanges.clears.length > 0;
+
+  return (
+    <Space direction="vertical" size={8} className="event-permission-inline full-width">
+      <Space direction="vertical" size={0}>
+        <Typography.Text strong>{props.title}</Typography.Text>
+        <Typography.Text type="secondary">{props.description}</Typography.Text>
+        <Typography.Text type="secondary">{props.permissionAction}</Typography.Text>
+      </Space>
+      {/* StringListInput exception: gallery permission selection uses a synthetic all-accounts option with custom option rendering and permission override side effects. */}
+      <Select
+        mode="multiple"
+        allowClear
+        showSearch
+        className="event-permission-select full-width"
+        loading={props.inventoryLoading}
+        disabled={!accountOptions.length}
+        placeholder="Add users"
+        value={draftSelection}
+        options={accountOptions}
+        optionLabelProp="label"
+        optionFilterProp="searchText"
+        popupMatchSelectWidth={360}
+        maxTagCount="responsive"
+        onOpenChange={(open) => {
+          if (!open) {
+            applyPermissionSelection(false);
+          }
+        }}
+        onBlur={() => applyPermissionSelection(false)}
+        onChange={(values) => {
+          if (values.includes(props.allValue)) {
+            setDraftSelection(allSelected ? [] : accountValues);
+            return;
+          }
+          setDraftSelection(values.filter((value) => value !== props.allValue));
+        }}
+        optionRender={(option) => {
+          const data = option.data as typeof accountOptions[number];
+          return (
+            <Space direction="vertical" size={0} className={data.isAll ? 'event-permission-option event-permission-option-all' : 'event-permission-option'}>
+              <Typography.Text>{data.label}</Typography.Text>
+              {data.reference && data.reference !== data.label ? (
+                <Typography.Text type="secondary">{data.reference}</Typography.Text>
+              ) : null}
+            </Space>
+          );
+        }}
+      />
+      <Space wrap>
+        <Button
+          icon={<Play size={15} />}
+          disabled={!changed || props.inventoryLoading}
+          onClick={() => applyPermissionSelection()}
+        >
+          Apply permission changes
+        </Button>
+        <Checkbox checked={props.scopeMemberChecked} onChange={(event) => void props.onScopeMemberChange(event.target.checked)}>
+          Allow current and future scope members
+        </Checkbox>
+        <Typography.Text type={changed ? 'warning' : 'secondary'}>
+          {draftSelection.length} {changed ? 'selected in an unapplied draft' : 'applied'}
+        </Typography.Text>
+      </Space>
+      {props.scopeMemberChecked ? (
+        <Alert
+          type="info"
+          showIcon
+          message="Current and future members of this managed scope will be allowed"
+          description={`Explicit user grants are still shown for ${props.permissionAction}.`}
+        />
+      ) : null}
+      {changed ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="Permission changes are not applied"
+          description="Leave the selector to review and confirm these changes, or choose Apply permission changes as a fallback."
+        />
+      ) : null}
+      {permissionSaveError ? (
+        <Alert
+          type="error"
+          showIcon
+          message="Permission changes were not saved"
+          description={permissionSaveError}
+        />
+      ) : null}
+    </Space>
   );
 }
 

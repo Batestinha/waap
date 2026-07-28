@@ -111,6 +111,8 @@ export interface CommandMetadata {
   requiredPrincipal?: CommandPrincipal | readonly CommandPrincipal[] | undefined;
   requiresManagedGroup?: boolean | undefined;
   requiresCurrentManagedGroupMembership?: boolean | undefined;
+  allowCurrentManagedGroupMember?: boolean | undefined;
+  allowCurrentManagedGroupMemberConfigPath?: string | undefined;
   privateManagedTarget?: PrivateManagedTargetSpec | undefined;
   requiredBotCapabilities?: string[] | undefined;
   targets?: readonly CommandTargetSpec[] | undefined;

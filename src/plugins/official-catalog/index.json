@@ -1332,6 +1332,8 @@
           "operatorConsole": {
             "configPaths": [
               "enabled",
+              "access.allowScopeMemberUploads",
+              "access.allowScopeMemberDownloads",
               "autoFinalizeMinutes",
               "maxFileBytes",
               "mediaDumpDocumentsHint",
@@ -1355,6 +1357,39 @@
                 "ui": {
                   "widget": "toggle",
                   "helpText": "Enable Piwigo gallery uploads in this scope."
+                }
+              },
+              {
+                "id": "plugin.official.piwigo-gallery.access.allowScopeMemberUploads",
+                "path": "access.allowScopeMemberUploads",
+                "label": "Gallery access",
+                "description": "Manage who may upload to and download from the Piwigo gallery in this scope.",
+                "section": "Piwigo Gallery",
+                "order": 30,
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "builder",
+                  "builderId": "official.piwigo-gallery.access.v1",
+                  "helpText": "Manage who may upload to and download from the Piwigo gallery in this scope."
+                }
+              },
+              {
+                "id": "plugin.official.piwigo-gallery.access.allowScopeMemberDownloads",
+                "path": "access.allowScopeMemberDownloads",
+                "label": "Gallery download access",
+                "description": "Manage who may download from the Piwigo gallery in this scope.",
+                "section": "Piwigo Gallery",
+                "order": 31,
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "builder",
+                  "builderId": "official.piwigo-gallery.access.v1",
+                  "hideWhenBuilderMounted": true,
+                  "helpText": "Manage who may download from the Piwigo gallery in this scope."
                 }
               },
               {

@@ -7,7 +7,10 @@ import type { CommandContext } from './commandRouter';
 import type { CommandPrincipal, ResolvedCommandMetadata } from './commandMetadata';
 import { ActionRateLimiter } from '../../platform/security/actionRateLimiter';
 import type { GroupCapabilities } from '../../platform/transport/transportTypes';
+import { PrismaAuditLogger } from '../../platform/audit/auditLog';
+import { PluginManager } from '../../platform/pluginRuntime/manager/pluginManager';
 import { PluginScopeResolver, type ResolvedPluginScope } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
+import { OFFICIAL_PLUGIN_MANIFESTS, PLUGIN_MANIFESTS } from '../../platform/pluginRuntime/registry';
 import { resolveCommandTargets, type ResolvedCommandTarget, type ResolvedCommandTargets } from './commandTargets';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../platform/tenancy/accountTenant';
 import type { MessageParams } from '../../platform/i18n';
@@ -88,6 +91,7 @@ export class CommandGuard {
   private readonly access: IdentityAccessService;
   private readonly rateLimiter: ActionRateLimiter;
   private readonly scopeResolver: PluginScopeResolver;
+  private readonly pluginManager: PluginManager;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -98,6 +102,10 @@ export class CommandGuard {
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.rateLimiter = new ActionRateLimiter(db, 60_000, this.runtimeBindingId);
     this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
+    this.pluginManager = new PluginManager(db, [...PLUGIN_MANIFESTS, ...OFFICIAL_PLUGIN_MANIFESTS], new PrismaAuditLogger(db), {
+      whatsAppAccountId,
+      runtimeBindingId: this.runtimeBindingId
+    });
   }
 
   async authorize(context: CommandContext, metadata: ResolvedCommandMetadata): Promise<GuardDecision> {
@@ -271,6 +279,7 @@ export class CommandGuard {
       let firstReasonMessages: GuardReasonMessage[] | undefined;
       let permissionAllowed = false;
       for (const actorWid of actorIdentityWids(context.actor ?? context.message.senderWid)) {
+        const allowCurrentManagedGroupMember = await this.allowCurrentManagedGroupMember(metadata, scopeId, actorWid);
         const decision = await this.policy.explain({
           actorWid,
           action: metadata.permission,
@@ -278,7 +287,8 @@ export class CommandGuard {
           pluginId: metadata.pluginId,
           ...(groupId ? { groupId } : {}),
           ...(groupWid ? { groupWid } : {}),
-          requiresCurrentManagedGroupMembership
+          requiresCurrentManagedGroupMembership,
+          ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember } : {})
         });
         if (decision.allowed) {
           permissionAllowed = true;
@@ -355,6 +365,25 @@ export class CommandGuard {
       targets,
       remainingArgs
     };
+  }
+
+  private async allowCurrentManagedGroupMember(
+    metadata: ResolvedCommandMetadata,
+    scopeId: string | undefined,
+    actorWid: string
+  ): Promise<boolean> {
+    if (metadata.allowCurrentManagedGroupMember === true) {
+      return true;
+    }
+    if (!metadata.pluginId || !scopeId || !metadata.allowCurrentManagedGroupMemberConfigPath) {
+      return false;
+    }
+    try {
+      const resolved = await this.pluginManager.resolveConfig(metadata.pluginId, scopeId, actorWid);
+      return nestedConfigBoolean(resolved.config, metadata.allowCurrentManagedGroupMemberConfigPath) === true;
+    } catch {
+      return false;
+    }
   }
 
   private async anyActorWid(context: CommandContext, predicate: (wid: string) => Promise<boolean>): Promise<boolean> {
@@ -829,6 +858,17 @@ function normalizePrivateManagedTargetName(value: string): string {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+function nestedConfigBoolean(config: Record<string, unknown>, path: string): boolean | undefined {
+  let current: unknown = config;
+  for (const segment of path.split('.')) {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return typeof current === 'boolean' ? current : undefined;
 }
 
 function activeSubownerStatus(identity: unknown): string | undefined {
