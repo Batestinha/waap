@@ -26,7 +26,7 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
             <Input
               allowClear
               prefix={<Search size={15} />}
-              placeholder="Search accounts"
+              placeholder="Search bot containers"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -45,7 +45,7 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
                 ))}
               </div>
             ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query.trim() ? 'No matching accounts' : 'No WhatsApp accounts'} />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query.trim() ? 'No matching bot containers' : 'No bot containers'} />
             )}
           </Space>
         );

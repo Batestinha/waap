@@ -451,21 +451,62 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
-  it('serves one container runtime row per WhatsApp account', async () => {
+  it('serves one container runtime row per env-file-backed bot', async () => {
     const db = fakeDb({
-      whatsAppAccounts: [{
-        id: 'wa-account-a',
-        displayName: 'Support',
-        wid: '15551234567@c.us',
-        phoneNumber: '15551234567',
-        lastReadyAt: new Date('2026-06-16T12:00:00Z')
-      }]
+      whatsAppAccounts: [
+        {
+          id: 'wa-account-a',
+          displayName: 'Support',
+          wid: '15551234567@c.us',
+          phoneNumber: '15551234567',
+          lastReadyAt: new Date('2026-06-16T12:00:00Z')
+        },
+        {
+          id: 'operator-console',
+          displayName: 'Support',
+          wid: '15551234567@c.us'
+        },
+        {
+          id: 'docker-local',
+          displayName: 'Support',
+          wid: '15551234567@c.us'
+        },
+        {
+          id: 'wa-missing-env',
+          displayName: 'Support stale',
+          wid: '15551234567@c.us'
+        }
+      ]
     });
     db.state.whatsAppSessions.push({
       id: 'account-a',
       displayName: 'Support phone',
       wid: '15551234567@c.us',
       whatsAppAccountId: 'wa-account-a',
+      state: 'READY',
+      readyAt: new Date('2026-06-16T12:00:00Z')
+    });
+    db.state.whatsAppSessions.push({
+      id: 'operator-console',
+      displayName: null,
+      wid: '15551234567@c.us',
+      whatsAppAccountId: 'operator-console',
+      state: 'DISCONNECTED',
+      readyAt: null
+    });
+    db.state.whatsAppSessions.push({
+      id: 'docker-local',
+      displayName: null,
+      wid: '15551234567@c.us',
+      whatsAppAccountId: 'docker-local',
+      state: 'READY',
+      readyAt: new Date('2026-06-16T12:00:00Z')
+    });
+    db.state.whatsAppSessions.push({
+      id: 'missing-env',
+      displayName: 'Missing env',
+      wid: '15551234567@c.us',
+      whatsAppAccountId: 'wa-missing-env',
       state: 'READY',
       readyAt: new Date('2026-06-16T12:00:00Z')
     });
@@ -477,6 +518,33 @@ describe('operator console container runtime catalog', () => {
       envFile: '.env.bot-a',
       appPort: 3210,
       appBaseUrl: 'http://localhost:3210'
+    });
+    db.state.runtimeBindings.push({
+      id: 'operator-console',
+      whatsAppSessionId: 'operator-console',
+      whatsAppAccountId: 'operator-console',
+      displayName: null,
+      envFile: null,
+      appPort: null,
+      appBaseUrl: null
+    });
+    db.state.runtimeBindings.push({
+      id: 'docker-local',
+      whatsAppSessionId: 'docker-local',
+      whatsAppAccountId: 'docker-local',
+      displayName: null,
+      envFile: null,
+      appPort: null,
+      appBaseUrl: null
+    });
+    db.state.runtimeBindings.push({
+      id: 'bot-missing-env',
+      whatsAppSessionId: 'missing-env',
+      whatsAppAccountId: 'wa-missing-env',
+      displayName: 'Missing env bot',
+      envFile: '.env.bot-missing',
+      appPort: 3220,
+      appBaseUrl: 'http://localhost:3220'
     });
     const { accountRuntimes } = fixtureInstances({
       db,
@@ -511,6 +579,7 @@ describe('operator console container runtime catalog', () => {
         }
       }]
     });
+    expect(state.accounts.map((account) => account.whatsAppAccountId)).toEqual(['wa-account-a']);
   });
 
   it('starts named bots against shared Compose infrastructure', async () => {

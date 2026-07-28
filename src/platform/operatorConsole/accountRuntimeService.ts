@@ -282,32 +282,30 @@ export class OperatorConsoleAccountRuntimeService {
 
   async containerRuntimeState(): Promise<ContainerRuntimeState> {
     const state = await this.launcherState();
-    const runtimeByAccountId = new Map(state.runtimes.map((runtime) => [runtime.whatsAppAccountId, runtime]));
-    const accounts = state.accounts.map((account) => {
-      const runtime = runtimeByAccountId.get(account.whatsAppAccountId) ?? null;
-      const label = accountDisplayLabel(account);
+    const accountById = new Map(state.accounts.map((account) => [account.whatsAppAccountId, account]));
+    const accounts = state.runtimes.map((runtime) => {
+      const account = accountById.get(runtime.whatsAppAccountId);
+      const label = account ? accountDisplayLabel(account) : runtimeContextLabel(runtime);
       return {
-        whatsAppAccountId: account.whatsAppAccountId,
+        whatsAppAccountId: runtime.whatsAppAccountId,
         label,
-        displayName: account.displayName,
-        phoneNumber: account.phoneNumber,
-        formattedPhoneNumber: account.formattedPhoneNumber,
-        wid: account.wid,
-        lastReadyAt: account.lastReadyAt,
-        sessionIds: account.sessionIds,
-        runtime: runtime
-          ? {
-              runtimeBindingId: runtime.runtimeBindingId,
-              runtimeBindingDisplayName: runtime.runtimeBindingDisplayName,
-              envFile: runtime.envFile,
-              appPort: runtime.appPort,
-              appBaseUrl: runtime.appBaseUrl,
-              composeInfraMode: runtime.composeInfraMode,
-              status: botContainerStatus(runtime.bot),
-              settings: runtime.settings,
-              bot: runtime.bot
-            }
-          : null
+        displayName: account?.displayName ?? runtime.whatsAppAccountDisplayName,
+        phoneNumber: account?.phoneNumber ?? runtime.whatsAppAccountPhoneNumber,
+        formattedPhoneNumber: account?.formattedPhoneNumber ?? runtime.whatsAppAccountFormattedPhoneNumber,
+        wid: account?.wid ?? runtime.whatsAppAccountWid ?? runtime.whatsAppSessionWid,
+        lastReadyAt: account?.lastReadyAt ?? runtime.whatsAppSessionLastReadyAt,
+        sessionIds: account?.sessionIds.length ? account.sessionIds : [runtime.whatsAppSessionId],
+        runtime: {
+          runtimeBindingId: runtime.runtimeBindingId,
+          runtimeBindingDisplayName: runtime.runtimeBindingDisplayName,
+          envFile: runtime.envFile,
+          appPort: runtime.appPort,
+          appBaseUrl: runtime.appBaseUrl,
+          composeInfraMode: runtime.composeInfraMode,
+          status: botContainerStatus(runtime.bot),
+          settings: runtime.settings,
+          bot: runtime.bot
+        }
       };
     });
     return {
@@ -315,7 +313,7 @@ export class OperatorConsoleAccountRuntimeService {
       accounts,
       counts: {
         total: accounts.length,
-        configured: accounts.filter((account) => account.runtime !== null).length,
+        configured: accounts.length,
         running: accounts.filter((account) => account.runtime?.bot.running === true).length
       }
     };

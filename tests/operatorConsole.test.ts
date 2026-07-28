@@ -2539,7 +2539,7 @@ describe('operator console', () => {
     expect(page).toContain('function AccountBotCard');
     expect(page).toContain('function runtimeBotLabel');
     expect(page).toContain('readableDisplayNameForRecord');
-    expect(page).toContain('Search accounts');
+    expect(page).toContain('Search bot containers');
     expect(page).toContain('data.accounts');
     expect(page).toContain('/api/v1/runtimes/');
     expect(page).toContain('Start on Operator Console boot');
