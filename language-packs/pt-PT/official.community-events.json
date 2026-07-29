@@ -12,7 +12,7 @@
   "official.community-events.permissionDenied": "Nao tens permissao para criar este tipo de evento.",
   "official.community-events.location.select": "“{query}” fica em algum destes lugares?\nResponde com outro local se nenhum estiver certo.",
   "official.community-events.location.freeText": "Outro local",
-  "official.community-events.location.noResults": "Nao encontrei nenhum local correspondente a “{query}”. Confirma o nome do local e comeca de novo.",
+  "official.community-events.location.noResults": "Nao encontrei nenhum local correspondente a “{query}”. Responde com outro local, /cancel ou /stop.",
   "official.community-events.location.missing": "Falta o local do evento. Comeca de novo e indica um local.",
   "official.community-events.location.failed": "Nao consegui determinar o local do evento. Tenta novamente daqui a pouco.",
   "official.community-events.location.invalid": "A selecao do local do evento ja nao e valida. Comeca de novo.",

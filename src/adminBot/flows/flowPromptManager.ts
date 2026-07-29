@@ -189,7 +189,7 @@ export class FlowPromptManager {
           });
         }
       }
-      if (useTextEntries) {
+      if (useTextEntries && normalized.visibleOptions.length > 0) {
         const sent = await transport.sendText(recipientWid, renderNumberedEntries(normalized.visibleOptions), {
           ...(normalized.privateDeliveryFallback ? { privateDeliveryFallback: normalized.privateDeliveryFallback } : {})
         });
@@ -729,7 +729,7 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     throw new Error('FlowPrompt requires at least one recipient.');
   }
 
-  const visibleOptions = normalizeOptions(input.options);
+  const visibleOptions = normalizeOptions(input.options, { allowEmpty: Boolean(input.freeTextOption) });
   const freeTextOption = normalizeFreeTextOption(input.freeTextOption, visibleOptions);
   const options = freeTextOption ? [...visibleOptions, freeTextOption] : visibleOptions;
   const selectionRule = input.selectionRule ?? PollSelectionRule.SINGLE;
@@ -764,8 +764,14 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
   };
 }
 
-function normalizeOptions(options: FlowPromptOptionInput[]): FlowPromptOption[] {
+function normalizeOptions(
+  options: FlowPromptOptionInput[],
+  input: { allowEmpty?: boolean | undefined } = {}
+): FlowPromptOption[] {
   if (options.length === 0) {
+    if (input.allowEmpty) {
+      return [];
+    }
     throw new Error('FlowPrompt requires at least one option.');
   }
   const seen = new Set<string>();
@@ -839,7 +845,7 @@ function normalizeMaxOptionsPerPoll(value: number | undefined, optionCount: numb
   if (!Number.isSafeInteger(requested) || requested < 1) {
     throw new Error('FlowPrompt maxOptionsPerPoll must be a positive integer.');
   }
-  return Math.min(requested, DEFAULT_MAX_OPTIONS_PER_POLL, optionCount);
+  return Math.max(1, Math.min(requested, DEFAULT_MAX_OPTIONS_PER_POLL, Math.max(optionCount, 1)));
 }
 
 function resolveSelectedOptions(flowPrompt: FlowPrompt, vote: PollVoteUpdate): FlowPromptOption[] {
@@ -939,9 +945,10 @@ function parseFlowPromptReply(body: string, options: FlowPromptOption[]): {
   handled: boolean;
   selectedOptions: FlowPromptOption[];
 } {
-  if (!isFlowPromptReplyBody(body)) {
-    const freeTextOption = options.find((option) => option.isFreeText);
-    const label = body.trim();
+  const freeTextOption = options.find((option) => option.isFreeText);
+  const hasVisibleOptions = options.some((option) => !option.isFreeText);
+  const label = body.trim();
+  if (!isFlowPromptReplyBody(body) || !hasVisibleOptions) {
     return freeTextOption && label
       ? {
           handled: true,

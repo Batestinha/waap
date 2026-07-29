@@ -631,6 +631,57 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('keeps location selection open after empty geocoder results and accepts a retry query', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        await harness.startEventFlowToLocationPrompt(24, {
+          place: 'Nowhere',
+          expectedLocationOptions: [],
+          expectedLocationQuestionKey: 'official.community-events.location.noResults'
+        });
+        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+
+        await completeLocationSelection(harness.flowEngine, harness.activeTransport, [{
+          id: 'location-query',
+          label: 'Sintra',
+          number: 0,
+          isFreeText: true
+        }], {
+          place: 'Nowhere',
+          optionLabels: [],
+          questionKey: 'official.community-events.location.noResults'
+        });
+        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+        expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: GEOCODER_SERVICE_ID,
+          method: GEOCODER_GEOCODE_METHOD,
+          input: expect.objectContaining({
+            query: 'Sintra'
+          })
+        }));
+
+        await completeLocationSelection(harness.flowEngine, harness.activeTransport);
+
+        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: DOAS_POLL_SERVICE_ID,
+          method: DOAS_POLL_PUBLISH_METHOD,
+          input: expect.objectContaining({
+            question: expect.stringContaining('Sintra')
+          })
+        }));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the event place open-ended while accepting a corrected geocoder query', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -1241,9 +1292,14 @@ async function createCreationHarness(
   const pluginServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
     if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_GEOCODE_METHOD) {
       const query = String((request.input as { query?: unknown } | undefined)?.query ?? '');
-      return query.trim().toLowerCase() === 'cascais'
-        ? cascaisGeocodeOutput()
-        : sintraGeocodeOutput();
+      const normalizedQuery = query.trim().toLowerCase();
+      if (normalizedQuery === 'cascais') {
+        return cascaisGeocodeOutput();
+      }
+      if (normalizedQuery === 'nowhere') {
+        return noResultsGeocodeOutput();
+      }
+      return sintraGeocodeOutput();
     }
     if (request.serviceId === DOAS_POLL_SERVICE_ID) {
       return doasPollServiceCall(request);
@@ -1295,6 +1351,7 @@ async function createCreationHarness(
   const startEventFlowToLocationPrompt = async (hours: number, options: {
     place?: string | undefined;
     expectedLocationOptions?: string[] | undefined;
+    expectedLocationQuestionKey?: string | undefined;
   } = {}) => {
     const body = '/event';
     const message = normalizedMessage({
@@ -1351,7 +1408,8 @@ async function createCreationHarness(
       'Sintra, Lisbon, Portugal',
       'Portela de Sintra, Sintra, Lisbon, Portugal'
     ];
-    const questionTemplate = eventsManifest.defaultMessages['official.community-events.location.select'] ?? '';
+    const questionKey = options.expectedLocationQuestionKey ?? 'official.community-events.location.select';
+    const questionTemplate = eventsManifest.defaultMessages[questionKey] ?? '';
     expect(promptInput).toMatchObject({
       purpose: 'official.community-events.location.select',
       subjectType: 'CommunityEventLocation',
@@ -1378,11 +1436,13 @@ async function createCreationHarness(
       isFreeText?: boolean | undefined;
     }> | undefined;
     expectedLocationOptions?: string[] | undefined;
+    expectedLocationQuestionKey?: string | undefined;
   } = {}) => {
     await startEventFlowToLocationPrompt(hours, options);
     await completeLocationSelection(flowEngine, activeTransport, options.locationSelectedOptions, {
       place: options.place,
-      ...(options.expectedLocationOptions ? { optionLabels: options.expectedLocationOptions } : {})
+      ...(options.expectedLocationOptions ? { optionLabels: options.expectedLocationOptions } : {}),
+      ...(options.expectedLocationQuestionKey ? { questionKey: options.expectedLocationQuestionKey } : {})
     });
   };
 
@@ -1532,7 +1592,12 @@ async function completeLocationSelection(
     promptChoice: ReturnType<typeof vi.fn>;
   },
   activeTransport: MockTransportAdapter,
-  selectedOptions = [{
+  selectedOptions: Array<{
+    id: string;
+    label: string;
+    number: number;
+    isFreeText?: boolean | undefined;
+  }> = [{
     id: '0',
     label: 'Sintra, Lisbon, Portugal',
     number: 1
@@ -1540,6 +1605,7 @@ async function completeLocationSelection(
   expected: {
     place?: string | undefined;
     optionLabels?: string[] | undefined;
+    questionKey?: string | undefined;
   } = {}
 ): Promise<void> {
   const promptInput = flowEngine.promptChoice.mock.calls.at(-1)?.[0];
@@ -1548,7 +1614,7 @@ async function completeLocationSelection(
     'Sintra, Lisbon, Portugal',
     'Portela de Sintra, Sintra, Lisbon, Portugal'
   ];
-  const questionTemplate = eventsManifest.defaultMessages['official.community-events.location.select'] ?? '';
+  const questionTemplate = eventsManifest.defaultMessages[expected.questionKey ?? 'official.community-events.location.select'] ?? '';
   expect(promptInput).toMatchObject({
     purpose: 'official.community-events.location.select',
     subjectType: 'CommunityEventLocation',
@@ -1652,6 +1718,14 @@ function cascaisGeocodeOutput() {
         url: 'https://www.openstreetmap.org/copyright'
       }
     }]
+  };
+}
+
+function noResultsGeocodeOutput() {
+  return {
+    provider: 'nominatim',
+    fetchedAt: '2026-07-27T10:00:00.000Z',
+    results: []
   };
 }
 

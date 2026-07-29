@@ -530,6 +530,51 @@ describe('FlowPromptManager', () => {
     });
   });
 
+  it('uses a single text message for free-text-only prompts', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.location.retry',
+      subjectId: 'subject-1',
+      question: 'Nothing found. Try another location.',
+      options: [],
+      freeTextOption: { id: 'location-query', label: 'Another location' },
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const questionMessageId = mockMessageId('owner@c.us', 'mock-text-1');
+    expect(prompt.messageIds).toEqual([questionMessageId]);
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: 'Nothing found. Try another location.' }
+      }
+    ]);
+
+    const result = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: 'Cascais',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{
+          id: 'location-query',
+          label: 'Cascais',
+          number: 0,
+          isFreeText: true
+        }]
+      }
+    });
+  });
+
   it('accepts quoted replies to a separately sent question message', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('bot@mock', [], [], {
