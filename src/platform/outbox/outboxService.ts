@@ -69,11 +69,16 @@ export class OutboxService {
     return row.id;
   }
 
+  async countSendable(): Promise<number> {
+    return this.db.outboxMessage.count({
+      where: this.sendableWhere()
+    });
+  }
+
   async sendPending(transport: TransportAdapter, limit = 25): Promise<number> {
     const rows = await this.db.outboxMessage.findMany({
       where: {
-        runtimeBindingId: this.runtimeBindingId,
-        status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
+        ...this.sendableWhere()
       },
       orderBy: { createdAt: 'asc' },
       take: limit
@@ -234,6 +239,13 @@ export class OutboxService {
       status: OutboxStatus.PENDING,
       attempts: row.attempts,
       ...(row.lastError ? { lastError: row.lastError } : {})
+    };
+  }
+
+  private sendableWhere(): Prisma.OutboxMessageWhereInput {
+    return {
+      runtimeBindingId: this.runtimeBindingId,
+      status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
     };
   }
 

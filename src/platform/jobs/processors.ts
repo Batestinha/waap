@@ -244,6 +244,7 @@ async function main(): Promise<void> {
   const worker = createBotJobWorker(config, {
     transport,
     outbox,
+    queue,
     flowEngine,
     groups: groupManager,
     contacts: new ContactCacheService(),

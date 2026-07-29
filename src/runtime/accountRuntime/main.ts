@@ -672,6 +672,7 @@ async function main(): Promise<void> {
     worker = createBotJobWorker(config, {
       transport,
       outbox,
+      queue,
       flowEngine,
       groups: groupManager,
       contacts: new ContactCacheService(),

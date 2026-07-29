@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { processBotJob } from '../../src/platform/jobs/botJobProcessor';
+import { OUTBOX_RETRY_DELAY_MS, processBotJob } from '../../src/platform/jobs/botJobProcessor';
 import { enqueuePluginJob } from '../../src/platform/jobs/queue';
 
 describe('plugin jobs', () => {
@@ -96,5 +96,72 @@ describe('plugin jobs', () => {
 
     expect(outbox.sendPending).toHaveBeenCalledWith(transport, 1);
     expect(transport.sendText).toHaveBeenCalledWith('owner@c.us', 'limit=1');
+  });
+
+  it('schedules a delayed outbox retry when retryable messages remain', async () => {
+    const transport = {
+      sendText: vi.fn()
+    };
+    const outbox = {
+      sendPending: vi.fn().mockResolvedValue(0),
+      countSendable: vi.fn().mockResolvedValue(2)
+    };
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const job = {
+      data: {
+        type: 'outbox.send',
+        payload: { limit: 1 }
+      }
+    } as never;
+
+    await processBotJob(job, {
+      transport: transport as never,
+      outbox: outbox as never,
+      queue: queue as never,
+      flowEngine: {} as never,
+      groups: {} as never,
+      contacts: {} as never
+    });
+
+    expect(outbox.sendPending).toHaveBeenCalledWith(transport, 1);
+    expect(outbox.countSendable).toHaveBeenCalled();
+    expect(queue.add).toHaveBeenCalledWith(
+      'outbox.send',
+      { type: 'outbox.send', payload: { limit: 1 } },
+      expect.objectContaining({
+        delay: OUTBOX_RETRY_DELAY_MS,
+        jobId: expect.stringMatching(/^outbox\.retry%3A/)
+      })
+    );
+  });
+
+  it('schedules an immediate outbox continuation when the batch limit was filled', async () => {
+    const outbox = {
+      sendPending: vi.fn().mockResolvedValue(25),
+      countSendable: vi.fn().mockResolvedValue(1)
+    };
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const job = {
+      data: {
+        type: 'outbox.send',
+        payload: {}
+      }
+    } as never;
+
+    await processBotJob(job, {
+      transport: {} as never,
+      outbox: outbox as never,
+      queue: queue as never,
+      flowEngine: {} as never,
+      groups: {} as never,
+      contacts: {} as never
+    });
+
+    expect(outbox.sendPending).toHaveBeenCalledWith({}, 25);
+    const options = queue.add.mock.calls[0]?.[2];
+    expect(options).toEqual(expect.objectContaining({
+      jobId: expect.stringMatching(/^outbox\.continue%3A/)
+    }));
+    expect(options).not.toHaveProperty('delay');
   });
 });

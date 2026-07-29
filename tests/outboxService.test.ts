@@ -47,6 +47,24 @@ describe('OutboxService', () => {
     });
   });
 
+  it('counts sendable rows for the current runtime binding', async () => {
+    const db = {
+      outboxMessage: {
+        count: vi.fn(async () => 2)
+      }
+    };
+    const service = new OutboxService(db as never, undefined as never, 'runtime-1');
+
+    await expect(service.countSendable()).resolves.toBe(2);
+
+    expect(db.outboxMessage.count).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'runtime-1',
+        status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
+      }
+    });
+  });
+
   it('preserves quoted message ids for queued text payloads', async () => {
     const row = outboxRow({
       chatId: 'group@g.us',
