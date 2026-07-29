@@ -76,6 +76,32 @@ describe('official.community-events datetime parsing', () => {
     });
   });
 
+  it('treats Portuguese proximo weekday phrases as the immediate upcoming weekday', () => {
+    const ptBase = {
+      ...base,
+      locale: 'pt-PT',
+      now: new Date('2026-07-29T12:00:00.000Z')
+    };
+    expect(parseEventDateInput('próximo sábado', ptBase)).toMatchObject({
+      status: 'ok',
+      date: { year: 2026, month: 8, day: 1 },
+      normalized: '2026-08-01'
+    });
+    expect(parseEventDateInput('proximo sabado', ptBase)).toMatchObject({
+      status: 'ok',
+      date: { year: 2026, month: 8, day: 1 },
+      normalized: '2026-08-01'
+    });
+    expect(parseEventDateTimeInput('próximo sábado às 20:00', ptBase)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-08-01T19:00:00.000Z')
+    });
+    expect(parseEventDateTimeInput('na próxima terça-feira às 19h30', ptBase)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-08-04T18:30:00.000Z')
+    });
+  });
+
   it('parses separate event date and time answers', () => {
     expect(parseEventDateInput('3 days from now', base)).toMatchObject({
       status: 'ok',
