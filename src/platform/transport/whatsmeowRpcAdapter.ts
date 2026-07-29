@@ -6,6 +6,7 @@ import { logger } from '../logging/logger';
 import { normalizePairingPhoneNumber } from './clientFactory';
 import { transportDecodeStatus } from './messageSemantics';
 import { acceptedPairingCode } from './pairingCode';
+import { whatsappOutboundMimeType } from './mediaMimeType';
 import {
   formatPrivateDeliveryFallbackText,
   normalizePrivateDeliveryFallback
@@ -694,7 +695,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/groups/picture', {
       chatId,
       filename: file.filename,
-      mimeType: file.mimeType,
+      mimeType: whatsappOutboundMimeType(file.mimeType),
       dataBase64: (await transportFileBuffer(file)).toString('base64')
     });
   }
@@ -751,7 +752,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.request<OutboundSendResult>('POST', path, {
       chatId,
       filename: file.filename,
-      mimeType: file.mimeType,
+      mimeType: whatsappOutboundMimeType(file.mimeType),
       dataBase64,
       caption: options?.caption,
       forceDocument: options?.forceDocument,

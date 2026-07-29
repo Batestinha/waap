@@ -333,7 +333,7 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it('sends documents with base64 file data through the daemon RPC API', async () => {
+  it('sends documents with base64 file data and WhatsApp-safe MIME type through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'doc-1',
       remoteChatId: 'group@g.us',
@@ -342,18 +342,18 @@ describe('WhatsmeowRpcAdapter', () => {
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
     await expect(adapter.sendDocument('group@g.us', {
-      filename: 'report.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('report')
+      filename: 'archive.html',
+      mimeType: 'text/html; charset=utf-8',
+      buffer: Buffer.from('<!doctype html>')
     }, { caption: 'latest' })).resolves.toMatchObject({ messageId: 'doc-1' });
 
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/document', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
         chatId: 'group@g.us',
-        filename: 'report.txt',
-        mimeType: 'text/plain',
-        dataBase64: Buffer.from('report').toString('base64'),
+        filename: 'archive.html',
+        mimeType: 'text/html',
+        dataBase64: Buffer.from('<!doctype html>').toString('base64'),
         caption: 'latest',
         forceDocument: true
       })

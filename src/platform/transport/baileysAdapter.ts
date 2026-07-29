@@ -23,6 +23,7 @@ import { acceptedPairingCode } from './pairingCode';
 import { downloadProfilePictureUrl } from './profilePicture';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { splitTransportText } from './textChunking';
+import { whatsappOutboundMimeType } from './mediaMimeType';
 import { TransportProviderUnavailableError } from './transportErrors';
 import type {
   AddParticipantsWithHistoryOptions,
@@ -310,18 +311,19 @@ export class BaileysAdapter implements TransportAdapter {
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
     const buffer = await transportFileBuffer(file);
+    const mimeType = whatsappOutboundMimeType(file.mimeType);
     const base = {
-      mimetype: file.mimeType,
+      mimetype: mimeType,
       ...(options?.caption ? { caption: options.caption } : {})
     };
-    if (file.mimeType.startsWith('image/')) {
+    if (mimeType.startsWith('image/')) {
       return this.sendMessage(chatId, { image: buffer, ...base }, options);
     }
-    if (file.mimeType.startsWith('video/')) {
+    if (mimeType.startsWith('video/')) {
       return this.sendMessage(chatId, { video: buffer, ...base }, options);
     }
-    if (file.mimeType.startsWith('audio/')) {
-      return this.sendMessage(chatId, { audio: buffer, mimetype: file.mimeType }, options);
+    if (mimeType.startsWith('audio/')) {
+      return this.sendMessage(chatId, { audio: buffer, mimetype: mimeType }, options);
     }
     return this.sendDocument(chatId, file, options);
   }
@@ -329,7 +331,7 @@ export class BaileysAdapter implements TransportAdapter {
   async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
     return this.sendMessage(chatId, {
       document: await transportFileBuffer(file),
-      mimetype: file.mimeType,
+      mimetype: whatsappOutboundMimeType(file.mimeType),
       fileName: file.filename,
       ...(options?.caption ? { caption: options.caption } : {})
     }, options);

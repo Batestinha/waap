@@ -16,6 +16,7 @@ import { normalizePollVote } from './pollVoteNormalizer';
 import { acceptedPairingCode } from './pairingCode';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { recordTransportRawError } from './rawErrorLog';
+import { whatsappOutboundMimeType } from './mediaMimeType';
 import { splitTransportText } from './textChunking';
 import {
   quotedMessageIdFromQuotePolicy,
@@ -1874,7 +1875,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (!buffer) {
       throw new Error(`${operation} requires either an in-memory buffer or a file path.`);
     }
-    return new wwebjs.MessageMedia(file.mimeType, buffer.toString('base64'), file.filename);
+    return new wwebjs.MessageMedia(whatsappOutboundMimeType(file.mimeType), buffer.toString('base64'), file.filename);
   }
 
   private async verifiedOutboundSendResult(
