@@ -403,6 +403,10 @@ export class FlowPromptManager {
       return { handled: false };
     }
     const options = readOptions(message.flowPrompt);
+    if (isCommandLikeFreeTextReply(input.body, options)) {
+      await this.cancelOpenPrompt(message.flowPrompt.id);
+      return { handled: false };
+    }
     const parsed = parseFlowPromptReply(input.body, options);
     if (!parsed.handled) {
       return { handled: false };
@@ -459,7 +463,12 @@ export class FlowPromptManager {
         continue;
       }
       seenFlowPromptIds.add(message.flowPrompt.id);
-      const parsed = parseFlowPromptReply(input.body, readOptions(message.flowPrompt));
+      const options = readOptions(message.flowPrompt);
+      if (isCommandLikeFreeTextReply(input.body, options)) {
+        await this.cancelOpenPrompt(message.flowPrompt.id);
+        continue;
+      }
+      const parsed = parseFlowPromptReply(input.body, options);
       if (!parsed.handled) {
         continue;
       }
@@ -480,6 +489,16 @@ export class FlowPromptManager {
     }
 
     return { handled: false };
+  }
+
+  private async cancelOpenPrompt(flowPromptId: string): Promise<void> {
+    await this.db.flowPrompt.updateMany({
+      where: {
+        id: flowPromptId,
+        status: FlowPromptStatus.OPEN
+      },
+      data: { status: FlowPromptStatus.CANCELLED }
+    });
   }
 
   private async resolvePlainReplyChatIds(input: {
@@ -941,6 +960,10 @@ function parseFlowPromptReply(body: string, options: FlowPromptOption[]): {
       numbers
     })
   };
+}
+
+function isCommandLikeFreeTextReply(body: string, options: FlowPromptOption[]): boolean {
+  return body.trim().startsWith('/') && options.some((option) => option.isFreeText);
 }
 
 function isFlowPromptReplyBody(body: string): boolean {

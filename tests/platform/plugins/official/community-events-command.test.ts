@@ -651,6 +651,81 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('cancels pending location confirmation instead of geocoding slash replies', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        const { promptInput } = await harness.startEventFlowToLocationPrompt(24, {
+          place: 'Baía do Mexilhoeiro'
+        });
+        const cancellation = harness.cancellationRegistrations.find((registration) =>
+          registration.workflowId === 'event-location-selection'
+        );
+        expect(cancellation).toBeDefined();
+
+        const result = await cancellation?.cancel({
+          message: normalizedMessage({
+            body: '/cancel',
+            chatId: 'creator@lid',
+            senderWid: 'creator@lid',
+            authorWid: 'creator@lid',
+            context: 'private'
+          }),
+          actor: {
+            wid: 'creator@lid',
+            aliases: ['creator@lid', 'creator@c.us'],
+            fromMe: false
+          },
+          actorWids: ['creator@lid', 'creator@c.us'],
+          scopeIds: [],
+          cancelledFlows: []
+        });
+
+        expect(result).toMatchObject({
+          workflowId: 'event-location-selection',
+          cancelled: true,
+          text: eventsManifest.defaultMessages['official.community-events.cancelled']
+        });
+        expect(harness.flowEngine.cancelPromptBySubject).toHaveBeenCalledWith({
+          purpose: 'official.community-events.location.select',
+          subjectId: promptInput.subjectId
+        });
+        expect(await harness.ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`)).toBeUndefined();
+        expect(await harness.ephemeralStore.get('event-location-selection-active:creator@lid')).toBeUndefined();
+
+        const handler = locationSelectionHandler(harness.flowEngine);
+        await expect(handler({
+          flowPromptId: 'location-prompt',
+          purpose: 'official.community-events.location.select',
+          subjectType: 'CommunityEventLocation',
+          subjectId: promptInput.subjectId,
+          voterWid: 'creator@lid',
+          selectedOptions: [{
+            id: 'location-query',
+            label: '/cancel',
+            number: 0,
+            isFreeText: true
+          }],
+          selectionRule: PollSelectionRule.SINGLE
+        }, harness.activeTransport)).resolves.toBe(false);
+        expect(harness.pluginServiceCall.mock.calls.some(([request]) =>
+          request.serviceId === GEOCODER_SERVICE_ID &&
+          request.method === GEOCODER_GEOCODE_METHOD &&
+          String((request.input as { query?: unknown } | undefined)?.query ?? '') === '/cancel'
+        )).toBe(false);
+        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('prefers hosted calendar publication subscription URLs in event hints', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
@@ -1109,6 +1184,7 @@ async function createCreationHarness(
     startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
     registerPromptHandler: vi.fn(),
     getSessionSnapshot: vi.fn(),
+    cancelPromptBySubject: vi.fn().mockResolvedValue(1),
     promptChoice: vi.fn().mockResolvedValue({
       flowPromptId: 'location-prompt',
       messageIds: ['location-prompt-message']
@@ -1143,7 +1219,8 @@ async function createCreationHarness(
     throw new Error(`Unexpected service call: ${request.serviceId}.${request.method}`);
   });
 
-  eventsPlugin.registerCommands?.({
+  const dataStore = new MemoryPluginDataStore();
+  const pluginContext = {
     router,
     permissions: {} as never,
     config: {
@@ -1157,7 +1234,7 @@ async function createCreationHarness(
     i18n: i18nForEvents(),
     pluginId: EVENTS_PLUGIN_ID,
     manifest: eventsManifest,
-    dataStore: new MemoryPluginDataStore(),
+    dataStore,
     ephemeralStore,
     databases: registry,
     services: { call: pluginServiceCall },
@@ -1175,79 +1252,107 @@ async function createCreationHarness(
     getGroupInviteCode: vi.fn().mockResolvedValue('invite-code'),
     explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
-  });
+  };
+
+  eventsPlugin.registerCommands?.(pluginContext as never);
+  const cancellationRegistrations = eventsPlugin.registerCancellations?.(pluginContext as never) ?? [];
+
+  const startEventFlowToLocationPrompt = async (hours: number, options: {
+    place?: string | undefined;
+    expectedSuggestedLocation?: string | undefined;
+  } = {}) => {
+    const body = '/event';
+    const message = normalizedMessage({
+      body,
+      chatId: 'group@g.us',
+      senderWid: 'creator@lid',
+      authorWid: 'creator@lid',
+      senderDisplayName: 'Alice',
+      context: 'group'
+    });
+    const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
+    if (!command) {
+      throw new Error('Expected /event to parse as a command.');
+    }
+    const result = await router.route({
+      message,
+      command,
+      transport: new MockTransportAdapter(),
+      actor: {
+        wid: 'creator@lid',
+        aliases: ['creator@lid', 'creator@c.us'],
+        fromMe: false
+      }
+    });
+    expect(result.response).toMatchObject({
+      kind: 'text',
+      text: eventsManifest.defaultMessages['official.community-events.startedPrivate']
+    });
+
+    const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
+    const definition = startInput.definition;
+    expect(definition.completionReply).toBe(false);
+    let state: any = {
+      currentStepId: definition.initialStepId,
+      history: [],
+      data: startInput.initialData
+    };
+    const place = options.place ?? 'Sintra';
+    for (const answer of [place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1']) {
+      const resolution = resolveFlowStepInput(definition, state, answer);
+      expect(['continue', 'complete']).toContain(resolution.status);
+      state = resolution.state;
+    }
+    flowEngine.getSessionSnapshot.mockResolvedValue({
+      id: 'flow-session-1',
+      flowType: definition.flowType,
+      scopeId: 'scope-1',
+      state
+    });
+    const handler = flowCompletionHandler(flowEngine, definition.flowType);
+    await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
+    const promptInput = flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+    const suggestedLocation = options.expectedSuggestedLocation ?? 'Sintra, Lisbon, Portugal';
+    const questionTemplate = eventsManifest.defaultMessages['official.community-events.location.confirm'] ?? '';
+    expect(promptInput).toMatchObject({
+      purpose: 'official.community-events.location.select',
+      subjectType: 'CommunityEventLocation',
+      subjectId: expect.any(String),
+      question: questionTemplate
+        .replace('{place}', place)
+        .replace('{suggestedLocation}', suggestedLocation)
+    });
+    return { promptInput };
+  };
+
+  const completeEventFlow = async (hours: number, options: {
+    place?: string | undefined;
+    locationSelectedOptions?: Array<{
+      id: string;
+      label: string;
+      number: number;
+      isFreeText?: boolean | undefined;
+    }> | undefined;
+    expectedSuggestedLocation?: string | undefined;
+  } = {}) => {
+    await startEventFlowToLocationPrompt(hours, options);
+    await completeLocationSelection(flowEngine, activeTransport, options.locationSelectedOptions, {
+      place: options.place,
+      ...(options.expectedSuggestedLocation ? { suggestedLocation: options.expectedSuggestedLocation } : {})
+    });
+  };
 
   return {
     registry,
     flowEngine,
     activeTransport,
+    ephemeralStore,
+    cancellationRegistrations,
     pluginServiceCall,
     doasPollServiceCall,
     createSubgroupServiceCall,
-    async completeEventFlow(hours: number, options: {
-      place?: string | undefined;
-      locationSelectedOptions?: Array<{
-        id: string;
-        label: string;
-        number: number;
-        isFreeText?: boolean | undefined;
-      }> | undefined;
-      expectedSuggestedLocation?: string | undefined;
-    } = {}) {
-      const body = '/event';
-      const message = normalizedMessage({
-        body,
-        chatId: 'group@g.us',
-        senderWid: 'creator@lid',
-        authorWid: 'creator@lid',
-        senderDisplayName: 'Alice',
-        context: 'group'
-      });
-      const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
-      if (!command) {
-        throw new Error('Expected /event to parse as a command.');
-      }
-      const result = await router.route({
-        message,
-        command,
-        transport: new MockTransportAdapter(),
-        actor: {
-          wid: 'creator@lid',
-          aliases: ['creator@lid', 'creator@c.us'],
-          fromMe: false
-        }
-      });
-      expect(result.response).toMatchObject({
-        kind: 'text',
-        text: eventsManifest.defaultMessages['official.community-events.startedPrivate']
-      });
-
-      const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
-      const definition = startInput.definition;
-      let state: any = {
-        currentStepId: definition.initialStepId,
-        history: [],
-        data: startInput.initialData
-      };
-      const place = options.place ?? 'Sintra';
-      for (const answer of [place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1']) {
-        const resolution = resolveFlowStepInput(definition, state, answer);
-        expect(['continue', 'complete']).toContain(resolution.status);
-        state = resolution.state;
-      }
-      flowEngine.getSessionSnapshot.mockResolvedValue({
-        id: 'flow-session-1',
-        flowType: definition.flowType,
-        scopeId: 'scope-1',
-        state
-      });
-      const handler = flowCompletionHandler(flowEngine, definition.flowType);
-      await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
-      await completeLocationSelection(flowEngine, activeTransport, options.locationSelectedOptions, {
-        place,
-        ...(options.expectedSuggestedLocation ? { suggestedLocation: options.expectedSuggestedLocation } : {})
-      });
-    }
+    startEventFlowToLocationPrompt,
+    completeEventFlow
   };
 }
 
@@ -1415,11 +1520,7 @@ async function completeLocationSelection(
       label: eventsManifest.defaultMessages['official.community-events.location.confirm.freeText']
     }
   });
-  const handlerCall = flowEngine.registerPromptHandler.mock.calls.find(([purpose]) =>
-    purpose === 'official.community-events.location.select'
-  );
-  expect(handlerCall).toBeDefined();
-  const handler = handlerCall?.[1] as (...args: any[]) => Promise<boolean>;
+  const handler = locationSelectionHandler(flowEngine);
   await expect(handler({
     flowPromptId: 'location-prompt',
     purpose: 'official.community-events.location.select',
@@ -1429,6 +1530,16 @@ async function completeLocationSelection(
     selectedOptions,
     selectionRule: PollSelectionRule.SINGLE
   }, activeTransport)).resolves.toBe(true);
+}
+
+function locationSelectionHandler(flowEngine: {
+  registerPromptHandler: ReturnType<typeof vi.fn>;
+}) {
+  const handlerCall = flowEngine.registerPromptHandler.mock.calls.find(([purpose]) =>
+    purpose === 'official.community-events.location.select'
+  );
+  expect(handlerCall).toBeDefined();
+  return handlerCall?.[1] as (...args: any[]) => Promise<boolean>;
 }
 
 function sintraGeocodeOutput() {

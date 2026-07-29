@@ -250,6 +250,68 @@ describe('FlowPromptManager', () => {
     });
   });
 
+  it('does not consume quoted slash commands as free-text selections', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.location',
+      subjectId: 'subject-1',
+      question: 'Is the place in Sintra?',
+      options: [
+        { id: 'confirm', label: 'Yes' }
+      ],
+      freeTextOption: { id: 'location-query' },
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1'),
+      voterWid: 'owner@c.us',
+      body: '/cancel',
+      transport
+    });
+
+    expect(result).toEqual({ handled: false });
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.CANCELLED
+    });
+    expect(fixture.votes).toEqual([]);
+    expect(transport.sentMessages).toHaveLength(1);
+  });
+
+  it('does not consume private plain slash commands as free-text selections', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.location',
+      subjectId: 'subject-1',
+      question: 'Is the place in Sintra?',
+      options: [
+        { id: 'confirm', label: 'Yes' }
+      ],
+      freeTextOption: { id: 'location-query' },
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '/event',
+      transport
+    });
+
+    expect(result).toEqual({ handled: false });
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.CANCELLED
+    });
+    expect(fixture.votes).toEqual([]);
+    expect(transport.sentMessages).toHaveLength(1);
+  });
+
   it('does not consume quoted free-text replies for strict choice prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
