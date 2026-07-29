@@ -1408,10 +1408,6 @@ async function completeLocationSelection(
       {
         id: 'confirm',
         label: eventsManifest.defaultMessages['official.community-events.location.confirm.yes']
-      },
-      {
-        id: 'retry',
-        label: eventsManifest.defaultMessages['official.community-events.location.confirm.retry']
       }
     ],
     freeTextOption: {
