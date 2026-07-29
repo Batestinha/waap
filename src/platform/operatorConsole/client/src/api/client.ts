@@ -275,7 +275,9 @@ function blockerSummary(value: unknown): string {
     ['roleAssignments', 'role assignments'],
     ['permissionOverrides', 'permission overrides'],
     ['languagePackInstallations', 'language packs'],
-    ['localePreferences', 'locale preferences']
+    ['localePreferences', 'locale preferences'],
+    ['actionRateLimits', 'action rate limits'],
+    ['chatArchivePolicies', 'chat archive policies']
   ];
   return labels
     .map(([key, label]) => ({ label, count: numberField(value[key]) }))

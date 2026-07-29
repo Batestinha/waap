@@ -55,9 +55,11 @@ describe('operator console mutation result validation', () => {
         children: 1,
         groups: 2,
         pluginInstances: 0,
-        roleAssignments: 1
+        roleAssignments: 1,
+        actionRateLimits: 1,
+        chatArchivePolicies: 1
       },
       deletedScopeIds: []
-    })).toBe('Scope scope-1 was not deleted. Related scope data remains: children=1, groups=2, role assignments=1.');
+    })).toBe('Scope scope-1 was not deleted. Related scope data remains: children=1, groups=2, role assignments=1, action rate limits=1, chat archive policies=1.');
   });
 });

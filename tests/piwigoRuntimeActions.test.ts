@@ -8,7 +8,8 @@ describe('Piwigo runtime actions', () => {
     const transport = new MockTransportAdapter();
     const actions = new PiwigoRuntimeActions({
       transport,
-      dataStore: new MemoryPluginDataStore()
+      dataStore: new MemoryPluginDataStore(),
+      db: piwigoRuntimeDb(['scope-1'])
     });
 
     await expect(actions.execute('piwigo.authCode.send', {
@@ -17,6 +18,7 @@ describe('Piwigo runtime actions', () => {
       code: '123456',
       username: 'Ana',
       expiresInMinutes: 10,
+      scopeId: 'scope-1',
       ip: '203.0.113.9',
       location: 'Portugal',
       deviceName: 'Portatil'
@@ -55,6 +57,7 @@ describe('Piwigo runtime actions', () => {
     const actions = new PiwigoRuntimeActions({
       transport,
       dataStore: new MemoryPluginDataStore(),
+      db: piwigoRuntimeDb(['scope-pt']),
       i18n: { translatorForIdentity }
     });
 
@@ -77,14 +80,34 @@ describe('Piwigo runtime actions', () => {
     const transport = new MockTransportAdapter();
     const actions = new PiwigoRuntimeActions({
       transport,
-      dataStore: new MemoryPluginDataStore()
+      dataStore: new MemoryPluginDataStore(),
+      db: piwigoRuntimeDb(['scope-1'])
     });
 
     await expect(actions.execute('piwigo.authCode.send', {
       whatsappJid: '351910000000@c.us',
       purpose: 'login_otp',
-      code: 'abc123'
+      code: 'abc123',
+      scopeId: 'scope-1'
     })).rejects.toThrow();
+
+    expect(transport.sentMessages).toHaveLength(0);
+  });
+
+  it('rejects Piwigo auth codes from stale scopes before sending', async () => {
+    const transport = new MockTransportAdapter();
+    const actions = new PiwigoRuntimeActions({
+      transport,
+      dataStore: new MemoryPluginDataStore(),
+      db: piwigoRuntimeDb(['scope-current'])
+    });
+
+    await expect(actions.execute('piwigo.authCode.send', {
+      whatsappJid: '351910000000@c.us',
+      purpose: 'login_otp',
+      code: '123456',
+      scopeId: 'scope-stale'
+    })).rejects.toThrow('Unknown Piwigo scope: scope-stale');
 
     expect(transport.sentMessages).toHaveLength(0);
   });
@@ -98,6 +121,7 @@ describe('Piwigo runtime actions', () => {
       const actions = new PiwigoRuntimeActions({
         transport: new MockTransportAdapter(),
         dataStore: store,
+        db: piwigoRuntimeDb(['scope-1']),
         queue: queue as never,
         configForScope: async () => ({
           enabled: true,
@@ -170,6 +194,10 @@ describe('Piwigo runtime actions', () => {
     try {
       const queue = { add: vi.fn(async () => undefined) };
       const db = {
+        scope: {
+          findFirst: vi.fn(async ({ where }: { where: { id: string } }) =>
+            where.id === 'scope-1' ? { id: 'scope-1' } : null)
+        },
         groupRegistry: {
           findFirst: vi.fn(async (input: { where: Record<string, unknown> }) => {
             if ('communityPolicy' in input.where) {
@@ -230,6 +258,7 @@ describe('Piwigo runtime actions', () => {
     const actions = new PiwigoRuntimeActions({
       transport: new MockTransportAdapter(),
       dataStore: new MemoryPluginDataStore(),
+      db: piwigoRuntimeDb(['scope-1']),
       queue: queue as never,
       configForScope: async () => ({
         enabled: true,
@@ -263,6 +292,7 @@ describe('Piwigo runtime actions', () => {
     const actions = new PiwigoRuntimeActions({
       transport: new MockTransportAdapter(),
       dataStore: new MemoryPluginDataStore(),
+      db: piwigoRuntimeDb(['scope-1']),
       queue: queue as never,
       configForScope: async () => ({
         enabled: true,
@@ -291,4 +321,45 @@ describe('Piwigo runtime actions', () => {
 
     expect(queue.add).not.toHaveBeenCalled();
   });
+
+  it('rejects Piwigo new-album callbacks from stale scopes before enqueueing', async () => {
+    const queue = { add: vi.fn(async () => undefined) };
+    const actions = new PiwigoRuntimeActions({
+      transport: new MockTransportAdapter(),
+      dataStore: new MemoryPluginDataStore(),
+      db: piwigoRuntimeDb(['scope-current']),
+      queue: queue as never,
+      configForScope: async () => ({
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'announcements@g.us'
+      }),
+      groupBelongsToScope: async () => true
+    });
+
+    await expect(actions.execute('piwigo.albumUploadObserved', {
+      eventId: 'upload-1',
+      scopeId: 'scope-stale',
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo',
+      files: [{
+        imageId: 100,
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg'
+      }]
+    })).rejects.toThrow('Unknown Piwigo scope: scope-stale');
+
+    expect(queue.add).not.toHaveBeenCalled();
+  });
 });
+
+function piwigoRuntimeDb(scopeIds: string[]) {
+  const scopes = new Set(scopeIds);
+  return {
+    scope: {
+      findFirst: vi.fn(async ({ where }: { where: { id: string } }) =>
+        scopes.has(where.id) ? { id: where.id } : null)
+    }
+  } as never;
+}

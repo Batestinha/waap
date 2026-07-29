@@ -228,7 +228,9 @@ describe('scope inspection commands', () => {
         roleAssignments: 0,
         permissionOverrides: 1,
         languagePackInstallations: 0,
-        localePreferences: 0
+        localePreferences: 0,
+        actionRateLimits: 0,
+        chatArchivePolicies: 0
       },
       deletedScopeIds: (options as { confirm?: boolean }).confirm ? ['scope-a', 'scope-child'] : []
     }));

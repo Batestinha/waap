@@ -53,7 +53,7 @@ const schemas = {
     code: z.string().trim().regex(/^\d{6}$/),
     username: z.string().trim().min(1).max(100).optional(),
     expiresInMinutes: z.number().int().min(1).max(60).default(10),
-    scopeId: z.string().trim().min(1).optional(),
+    scopeId: z.string().trim().min(1),
     ip: z.string().trim().max(80).optional(),
     location: z.string().trim().max(120).optional(),
     deviceName: z.string().trim().max(120).optional()
@@ -272,6 +272,7 @@ export class PiwigoRuntimeActions {
   private async sendAuthCode(
     input: z.infer<typeof schemas.authCodeSend>
   ): Promise<{ sent: true; whatsappJid: string; purpose: z.infer<typeof schemas.authCodeSend>['purpose'] }> {
+    await this.assertCurrentScope(input.scopeId);
     const whatsappJid = input.whatsappJid.toLowerCase();
     await this.input.transport.sendText(
       whatsappJid,
@@ -304,6 +305,7 @@ export class PiwigoRuntimeActions {
     if (!this.input.queue) {
       throw httpError(503, 'Piwigo album announcements require the runtime job queue.');
     }
+    await this.assertCurrentScope(input.scopeId);
 
     const config = parsePiwigoGalleryConfig(await this.configForScope(input.scopeId));
     if (!config.newAlbumAnnouncementsEnabled) {
@@ -384,6 +386,19 @@ export class PiwigoRuntimeActions {
 
   private async configForScope(scopeId: string): Promise<Record<string, unknown>> {
     return this.input.configForScope?.(scopeId) ?? {};
+  }
+
+  private async assertCurrentScope(scopeId: string): Promise<void> {
+    const scope = await (this.input.db ?? prisma).scope.findFirst({
+      where: {
+        id: scopeId,
+        whatsAppAccountId: this.whatsAppAccountId
+      },
+      select: { id: true }
+    });
+    if (!scope) {
+      throw httpError(404, `Unknown Piwigo scope: ${scopeId}`);
+    }
   }
 
   private async announcementGroupBelongsToScope(scopeId: string, groupWid: string): Promise<boolean> {

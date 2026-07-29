@@ -1,4 +1,6 @@
 import { LocalePreferenceSubjectKind, Prisma, ScopeKind, type EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
+import type { ChatArchivePolicy } from '../../chatArchive';
+import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
 import { prisma } from '../../db/prisma';
 import { resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
@@ -445,6 +447,8 @@ export interface ScopeDeleteBlockers {
   permissionOverrides: number;
   languagePackInstallations: number;
   localePreferences: number;
+  actionRateLimits: number;
+  chatArchivePolicies: number;
 }
 
 export interface ScopeDeleteResult {
@@ -648,12 +652,14 @@ export class ScopeManager {
       await tx.pluginDataRecord.deleteMany({ where: { scopeId: { in: scopeIds } } });
       await tx.roleAssignment.deleteMany({ where: { scopeId: { in: scopeIds } } });
       await tx.permissionOverride.deleteMany({ where: { scopeId: { in: scopeIds } } });
+      await tx.actionRateLimit.deleteMany({ where: { scopeId: { in: scopeIds } } });
       await tx.languagePackInstallation.deleteMany({
         where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
       });
       await tx.localePreference.deleteMany({
         where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
       });
+      await this.pruneChatArchiveScopeReferences(tx, scopeIds);
       await tx.scope.deleteMany({ where: { id: { in: scopeIds }, whatsAppAccountId: this.whatsAppAccountId } });
     });
 
@@ -716,7 +722,9 @@ export class ScopeManager {
       roleAssignments,
       permissionOverrides,
       languagePackInstallations,
-      localePreferences
+      localePreferences,
+      actionRateLimits,
+      chatArchivePolicies
     ] = await Promise.all([
       this.db.scope.count({ where: { parentScopeId: { in: scopeIds } } }),
       this.db.scopeGroup.count({ where: { scopeId: { in: scopeIds } } }),
@@ -730,7 +738,9 @@ export class ScopeManager {
       }),
       this.db.localePreference.count({
         where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
-      })
+      }),
+      this.db.actionRateLimit.count({ where: { scopeId: { in: scopeIds } } }),
+      this.countChatArchiveScopeReferences(scopeIds)
     ]);
     return {
       children,
@@ -741,7 +751,52 @@ export class ScopeManager {
       roleAssignments,
       permissionOverrides,
       languagePackInstallations,
-      localePreferences
+      localePreferences,
+      actionRateLimits,
+      chatArchivePolicies
+    };
+  }
+
+  private async countChatArchiveScopeReferences(scopeIds: string[]): Promise<number> {
+    const settings = await this.db.runtimeSetting.findMany({
+      where: this.chatArchivePolicySettingWhere(),
+      select: { valueJson: true }
+    });
+    return settings.filter((setting) =>
+      pruneChatArchivePolicyScopeReferences(setting.valueJson, scopeIds) !== undefined
+    ).length;
+  }
+
+  private async pruneChatArchiveScopeReferences(
+    tx: Pick<PrismaClient, 'runtimeSetting'>,
+    scopeIds: string[]
+  ): Promise<void> {
+    const settings = await tx.runtimeSetting.findMany({
+      where: this.chatArchivePolicySettingWhere(),
+      select: {
+        id: true,
+        valueJson: true
+      }
+    });
+    for (const setting of settings) {
+      const next = pruneChatArchivePolicyScopeReferences(setting.valueJson, scopeIds);
+      if (!next) {
+        continue;
+      }
+      await tx.runtimeSetting.update({
+        where: { id: setting.id },
+        data: { valueJson: next as Prisma.InputJsonValue }
+      });
+    }
+  }
+
+  private chatArchivePolicySettingWhere(): Prisma.RuntimeSettingWhereInput {
+    return {
+      key: CHAT_ARCHIVE_POLICY_SETTING_KEY,
+      OR: [
+        { whatsAppAccountId: this.whatsAppAccountId },
+        { whatsAppAccountId: null }
+      ]
     };
   }
 
@@ -1033,6 +1088,43 @@ function toDumpGroup(link: ScopeDumpRecord['groups'][number]): ScopeDumpGroupSum
 
 function asArray<T>(value: T[] | undefined): T[] {
   return value ?? [];
+}
+
+function pruneChatArchivePolicyScopeReferences(
+  value: Prisma.JsonValue,
+  scopeIds: string[]
+): ChatArchivePolicy | undefined {
+  if (!isPlainRecord(value)) {
+    return undefined;
+  }
+  const deletedScopeIds = new Set(scopeIds);
+  const next: Record<string, unknown> = { ...value };
+  let changed = false;
+
+  if (Array.isArray(value.scopeIds)) {
+    const prunedScopeIds = value.scopeIds.filter((scopeId) => (
+      !(typeof scopeId === 'string' && deletedScopeIds.has(scopeId.trim()))
+    ));
+    if (prunedScopeIds.length !== value.scopeIds.length) {
+      next.scopeIds = prunedScopeIds;
+      changed = true;
+    }
+  }
+
+  if (isPlainRecord(value.scopePolicies)) {
+    const entries = Object.entries(value.scopePolicies)
+      .filter(([scopeId]) => !deletedScopeIds.has(scopeId.trim()));
+    if (entries.length !== Object.keys(value.scopePolicies).length) {
+      next.scopePolicies = Object.fromEntries(entries);
+      changed = true;
+    }
+  }
+
+  return changed ? next as ChatArchivePolicy : undefined;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
 function identitySummary(identity: { wid: string; displayName?: string | null | undefined }): ScopeDumpIdentitySummary {

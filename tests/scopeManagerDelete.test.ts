@@ -12,8 +12,26 @@ describe('ScopeManager.deleteScope', () => {
       pluginDataRecord: { deleteMany: vi.fn(async () => ({ count: 1 })) },
       roleAssignment: { deleteMany: vi.fn(async () => ({ count: 1 })) },
       permissionOverride: { deleteMany: vi.fn(async () => ({ count: 1 })) },
+      actionRateLimit: { deleteMany: vi.fn(async () => ({ count: 1 })) },
       languagePackInstallation: { deleteMany: vi.fn(async () => ({ count: 1 })) },
       localePreference: { deleteMany: vi.fn(async () => ({ count: 1 })) },
+      runtimeSetting: {
+        findMany: vi.fn(async () => [
+          {
+            id: 'archive-policy',
+            valueJson: {
+              archiveAllManagedGroups: false,
+              scopeIds: ['scope-root', 'unrelated', 'scope-child'],
+              scopePolicies: {
+                'scope-root': { includeBotMessages: true },
+                unrelated: { includeCommands: true },
+                'scope-child': { historyFetchEnabled: true }
+              }
+            }
+          }
+        ]),
+        update: vi.fn(async () => ({ id: 'archive-policy' }))
+      },
       scope: { deleteMany: vi.fn(async () => ({ count: 2 })) }
     };
     const db = {
@@ -31,8 +49,21 @@ describe('ScopeManager.deleteScope', () => {
       pluginDataRecord: { count: vi.fn(async () => 1) },
       roleAssignment: { count: vi.fn(async () => 1) },
       permissionOverride: { count: vi.fn(async () => 1) },
+      actionRateLimit: { count: vi.fn(async () => 1) },
       languagePackInstallation: { count: vi.fn(async () => 1) },
       localePreference: { count: vi.fn(async () => 1) },
+      runtimeSetting: {
+        findMany: vi.fn(async () => [
+          {
+            valueJson: {
+              scopeIds: ['scope-root', 'unrelated'],
+              scopePolicies: {
+                unrelated: { includeCommands: true }
+              }
+            }
+          }
+        ])
+      },
       $transaction: vi.fn(async (callback: (transaction: typeof tx) => Promise<void>) => callback(tx))
     };
     const manager = new ScopeManager(db as never, 'profile-1');
@@ -50,11 +81,24 @@ describe('ScopeManager.deleteScope', () => {
     expect(tx.pluginDataRecord.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
     expect(tx.roleAssignment.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
     expect(tx.permissionOverride.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
+    expect(tx.actionRateLimit.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
     expect(tx.languagePackInstallation.deleteMany).toHaveBeenCalledWith({
       where: { whatsAppAccountId: 'profile-1', scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
     });
     expect(tx.localePreference.deleteMany).toHaveBeenCalledWith({
       where: { whatsAppAccountId: 'profile-1', subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+    });
+    expect(tx.runtimeSetting.update).toHaveBeenCalledWith({
+      where: { id: 'archive-policy' },
+      data: {
+        valueJson: {
+          archiveAllManagedGroups: false,
+          scopeIds: ['unrelated'],
+          scopePolicies: {
+            unrelated: { includeCommands: true }
+          }
+        }
+      }
     });
     expect(tx.scope.deleteMany).toHaveBeenCalledWith({ where: { id: { in: scopeIds }, whatsAppAccountId: 'profile-1' } });
   });
