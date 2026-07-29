@@ -267,7 +267,7 @@ describe('FlowPromptManager', () => {
     }, transport);
 
     const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1'),
+      quotedMessageId: mockMessageId('owner@c.us', 'mock-text-1'),
       voterWid: 'owner@c.us',
       body: '/cancel',
       transport
@@ -278,7 +278,7 @@ describe('FlowPromptManager', () => {
       status: FlowPromptStatus.CANCELLED
     });
     expect(fixture.votes).toEqual([]);
-    expect(transport.sentMessages).toHaveLength(1);
+    expect(transport.sentMessages).toHaveLength(2);
   });
 
   it('does not consume private plain slash commands as free-text selections', async () => {
@@ -309,7 +309,7 @@ describe('FlowPromptManager', () => {
       status: FlowPromptStatus.CANCELLED
     });
     expect(fixture.votes).toEqual([]);
-    expect(transport.sentMessages).toHaveLength(1);
+    expect(transport.sentMessages).toHaveLength(2);
   });
 
   it('does not consume quoted free-text replies for strict choice prompts', async () => {
@@ -489,6 +489,44 @@ describe('FlowPromptManager', () => {
       payload: {
         options: { quotedMessageId: questionMessageId }
       }
+    });
+  });
+
+  it('uses numbered text instead of native polls when fewer than two visible options are available', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.location',
+      subjectId: 'subject-1',
+      question: 'Is this the place?',
+      options: [{ id: '0', label: 'Sintra, Lisbon, Portugal' }],
+      freeTextOption: { id: 'location-query' },
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const questionMessageId = mockMessageId('owner@c.us', 'mock-text-1');
+    const entriesMessageId = mockMessageId('owner@c.us', 'mock-text-2');
+    expect(prompt.messageIds).toEqual([questionMessageId, entriesMessageId]);
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: 'Is this the place?' }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: '1) Sintra, Lisbon, Portugal' }
+      }
+    ]);
+    expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
+      presentationDecisions: [{
+        recipientWid: 'owner@c.us',
+        mode: 'text',
+        reason: 'not_enough_poll_options'
+      }]
     });
   });
 

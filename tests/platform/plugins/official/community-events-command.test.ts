@@ -596,6 +596,41 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('offers ordered geocoder candidates and publishes the selected place', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        await harness.completeEventFlow(24, {
+          locationSelectedOptions: [{
+            id: '1',
+            label: 'Portela de Sintra, Sintra, Lisbon, Portugal',
+            number: 2
+          }]
+        });
+
+        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1')[0]!;
+        expect(event.eventLocation).toMatchObject({
+          source: 'question',
+          query: 'Sintra',
+          displayLabel: 'Sintra',
+          resolvedLabel: 'Portela de Sintra, Sintra, Lisbon, Portugal',
+          latitude: 38.7992,
+          longitude: -9.367,
+          timezone: 'Europe/Lisbon',
+          providerRef: '12346'
+        });
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the event place open-ended while accepting a corrected geocoder query', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -624,7 +659,7 @@ describe('official.community-events command flow startup', () => {
 
         await completeLocationSelection(harness.flowEngine, harness.activeTransport, undefined, {
           place: 'Baía do Mexilhoeiro',
-          suggestedLocation: 'Cascais, Lisbon, Portugal'
+          optionLabels: ['Cascais, Lisbon, Portugal']
         });
 
         expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
@@ -1259,7 +1294,7 @@ async function createCreationHarness(
 
   const startEventFlowToLocationPrompt = async (hours: number, options: {
     place?: string | undefined;
-    expectedSuggestedLocation?: string | undefined;
+    expectedLocationOptions?: string[] | undefined;
   } = {}) => {
     const body = '/event';
     const message = normalizedMessage({
@@ -1312,15 +1347,24 @@ async function createCreationHarness(
     const handler = flowCompletionHandler(flowEngine, definition.flowType);
     await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
     const promptInput = flowEngine.promptChoice.mock.calls.at(-1)?.[0];
-    const suggestedLocation = options.expectedSuggestedLocation ?? 'Sintra, Lisbon, Portugal';
-    const questionTemplate = eventsManifest.defaultMessages['official.community-events.location.confirm'] ?? '';
+    const locationOptions = options.expectedLocationOptions ?? [
+      'Sintra, Lisbon, Portugal',
+      'Portela de Sintra, Sintra, Lisbon, Portugal'
+    ];
+    const questionTemplate = eventsManifest.defaultMessages['official.community-events.location.select'] ?? '';
     expect(promptInput).toMatchObject({
       purpose: 'official.community-events.location.select',
       subjectType: 'CommunityEventLocation',
       subjectId: expect.any(String),
-      question: questionTemplate
-        .replace('{place}', place)
-        .replace('{suggestedLocation}', suggestedLocation)
+      question: questionTemplate.replace('{query}', place),
+      options: locationOptions.map((label, index) => ({
+        id: String(index),
+        label
+      })),
+      freeTextOption: {
+        id: 'location-query',
+        label: eventsManifest.defaultMessages['official.community-events.location.freeText']
+      }
     });
     return { promptInput };
   };
@@ -1333,12 +1377,12 @@ async function createCreationHarness(
       number: number;
       isFreeText?: boolean | undefined;
     }> | undefined;
-    expectedSuggestedLocation?: string | undefined;
+    expectedLocationOptions?: string[] | undefined;
   } = {}) => {
     await startEventFlowToLocationPrompt(hours, options);
     await completeLocationSelection(flowEngine, activeTransport, options.locationSelectedOptions, {
       place: options.place,
-      ...(options.expectedSuggestedLocation ? { suggestedLocation: options.expectedSuggestedLocation } : {})
+      ...(options.expectedLocationOptions ? { optionLabels: options.expectedLocationOptions } : {})
     });
   };
 
@@ -1489,35 +1533,34 @@ async function completeLocationSelection(
   },
   activeTransport: MockTransportAdapter,
   selectedOptions = [{
-    id: 'confirm',
-    label: eventsManifest.defaultMessages['official.community-events.location.confirm.yes'],
+    id: '0',
+    label: 'Sintra, Lisbon, Portugal',
     number: 1
   }],
   expected: {
     place?: string | undefined;
-    suggestedLocation?: string | undefined;
+    optionLabels?: string[] | undefined;
   } = {}
 ): Promise<void> {
   const promptInput = flowEngine.promptChoice.mock.calls.at(-1)?.[0];
   const place = expected.place ?? 'Sintra';
-  const suggestedLocation = expected.suggestedLocation ?? 'Sintra, Lisbon, Portugal';
-  const questionTemplate = eventsManifest.defaultMessages['official.community-events.location.confirm'] ?? '';
+  const optionLabels = expected.optionLabels ?? [
+    'Sintra, Lisbon, Portugal',
+    'Portela de Sintra, Sintra, Lisbon, Portugal'
+  ];
+  const questionTemplate = eventsManifest.defaultMessages['official.community-events.location.select'] ?? '';
   expect(promptInput).toMatchObject({
     purpose: 'official.community-events.location.select',
     subjectType: 'CommunityEventLocation',
     subjectId: expect.any(String),
-    question: questionTemplate
-      .replace('{place}', place)
-      .replace('{suggestedLocation}', suggestedLocation),
-    options: [
-      {
-        id: 'confirm',
-        label: eventsManifest.defaultMessages['official.community-events.location.confirm.yes']
-      }
-    ],
+    question: questionTemplate.replace('{query}', place),
+    options: optionLabels.map((label, index) => ({
+      id: String(index),
+      label
+    })),
     freeTextOption: {
       id: 'location-query',
-      label: eventsManifest.defaultMessages['official.community-events.location.confirm.freeText']
+      label: eventsManifest.defaultMessages['official.community-events.location.freeText']
     }
   });
   const handler = locationSelectionHandler(flowEngine);
@@ -1560,6 +1603,24 @@ function sintraGeocodeOutput() {
         countryCode: 'PT'
       },
       providerRef: '12345',
+      attribution: {
+        text: 'OpenStreetMap contributors',
+        url: 'https://www.openstreetmap.org/copyright'
+      }
+    }, {
+      label: 'Portela de Sintra, Sintra, Lisbon, Portugal',
+      name: 'Portela de Sintra',
+      point: {
+        latitude: 38.7992,
+        longitude: -9.367
+      },
+      address: {
+        city: 'Sintra',
+        state: 'Lisbon',
+        country: 'Portugal',
+        countryCode: 'PT'
+      },
+      providerRef: '12346',
       attribution: {
         text: 'OpenStreetMap contributors',
         url: 'https://www.openstreetmap.org/copyright'

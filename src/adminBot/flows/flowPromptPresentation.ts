@@ -3,6 +3,7 @@ export type FlowPromptPresentationMode = 'poll' | 'text' | 'text_then_poll';
 export type FlowPromptPresentationReason =
   | 'private_preferred'
   | 'group_chat'
+  | 'not_enough_poll_options'
   | 'title_too_long'
   | 'options_too_long';
 
@@ -14,6 +15,7 @@ export interface FlowPromptPresentationDecision {
 
 export function resolveFlowPromptPresentation(input: {
   recipientWid: string;
+  optionCount: number;
   titleFits: boolean;
   optionsFit: boolean;
 }): FlowPromptPresentationDecision {
@@ -22,6 +24,13 @@ export function resolveFlowPromptPresentation(input: {
       recipientWid: input.recipientWid,
       mode: 'text',
       reason: 'group_chat'
+    };
+  }
+  if (input.optionCount < 2) {
+    return {
+      recipientWid: input.recipientWid,
+      mode: 'text',
+      reason: 'not_enough_poll_options'
     };
   }
   if (!input.optionsFit) {

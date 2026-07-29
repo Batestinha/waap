@@ -163,6 +163,7 @@ export class FlowPromptManager {
     for (const recipientWid of normalized.recipientWids) {
       const decision = resolveFlowPromptPresentation({
         recipientWid,
+        optionCount: normalized.visibleOptions.length,
         titleFits: pollContent.titleFits,
         optionsFit: pollContent.optionsFit
       });
