@@ -32,6 +32,7 @@ export interface AssistantContext {
       'enabled' | 'respondToMentions' | 'requireConfirmation' | 'allowCommandExecution'
     >;
     model: AssistantConfig['model'];
+    invocationPolicy: AssistantInvocationPolicy;
   };
   message?: AssistantMessageSummary | undefined;
   conversation?: AssistantConversationContext | undefined;
@@ -78,6 +79,14 @@ export interface AssistantResponseLocale {
   locale: string;
   source: ResolvedLocale['source'];
   subjectId?: string | undefined;
+}
+
+export interface AssistantInvocationPolicy {
+  group: {
+    newThread: 'mention_required' | 'disabled';
+    continuation: 'mention_and_quote_reply_required' | 'disabled';
+    unmentionedQuoteReply: 'ignored';
+  };
 }
 
 export interface AssistantPlatformContext {
@@ -184,7 +193,8 @@ export async function buildAssistantContext(input: {
         requireConfirmation: input.assistantConfig.requireConfirmation,
         allowCommandExecution: input.assistantConfig.allowCommandExecution
       },
-      model: input.assistantConfig.model
+      model: input.assistantConfig.model,
+      invocationPolicy: assistantInvocationPolicy(input.assistantConfig)
     },
     ...(input.message ? { message: summarizeMessage(input.message, input.botWid, input.botWids, input.isQuoteReplyToBot) } : {}),
     ...(input.conversation ? { conversation: input.conversation } : {}),
@@ -197,6 +207,16 @@ export async function buildAssistantContext(input: {
       summarizePlugin(manifest, input.scopeId, input.catalog, input.summarizePluginConfig)
     )),
     commands: input.commandInventory ?? commandInventoryFromManifests(manifests)
+  };
+}
+
+function assistantInvocationPolicy(config: AssistantConfig): AssistantInvocationPolicy {
+  return {
+    group: {
+      newThread: config.enabled && config.respondToMentions ? 'mention_required' : 'disabled',
+      continuation: config.enabled && config.respondToMentions ? 'mention_and_quote_reply_required' : 'disabled',
+      unmentionedQuoteReply: 'ignored'
+    }
   };
 }
 

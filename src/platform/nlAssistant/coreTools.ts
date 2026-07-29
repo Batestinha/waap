@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { parseCommand } from '../../adminBot/router/commandParser';
 import { normalizeCommandUsage } from './context';
+import { memberInvocationPolicyLines } from './invocationPolicy';
 import type { AssistantTool, AssistantToolContext } from './tools';
 import {
   ASSISTANT_RESPONSE_DISPATCHED_FIELD,
@@ -61,7 +62,14 @@ function pluginsDescribeTool(): AssistantTool<z.infer<typeof queryInputSchema>, 
           const status = active ? 'available here' : 'not enabled here';
           return `${featureName(plugin.pluginId, plugin.description)}: ${status}. ${memberFeatureSummary(plugin.description)}`;
         });
-        return { content: { lines: lines.length > 0 ? lines : ['No assistant-visible features are available here.'] } };
+        return {
+          content: {
+            lines: [
+              ...memberInvocationPolicyLines(ctx.context),
+              ...(lines.length > 0 ? lines : ['No assistant-visible features are available here.'])
+            ]
+          }
+        };
       }
       const lines = ctx.context.plugins.flatMap((plugin) => [
         `${plugin.pluginId}: ${plugin.enabled ? 'enabled' : 'disabled'} - ${plugin.description}`,
@@ -141,6 +149,7 @@ function scopeStatusTool(): AssistantTool<Record<string, never>, z.infer<typeof 
               ctx.context.caller.permission.allowed
                 ? 'You can ask for assistant guidance here.'
                 : 'You may not have access to every assistant action here.',
+              ...memberInvocationPolicyLines(ctx.context),
               ctx.context.assistant.config.allowCommandExecution
                 ? 'Some admin actions may require confirmation before anything changes.'
                 : 'I can answer questions, but command execution is not available here.'

@@ -27,6 +27,7 @@ import {
   MemoryAssistantThreadStore,
   buildAssistantContext,
   commandInventoryForAssistant,
+  createCoreAssistantTools,
   createAssistantModelWithApiKey,
   parseAssistantConfig,
   resolveAssistantQuoteThread,
@@ -682,6 +683,67 @@ describe('official.nl-assistant', () => {
     expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
       question: 'what does this mean?'
     }));
+  });
+
+  it('passes the group invocation policy to assistant models', async () => {
+    const model = fakeModel({ kind: 'final', text: 'policy-aware answer' });
+    const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
+
+    await enabled.onMessage?.(messageEvent({
+      body: '@bot how do people continue a conversation?',
+      mentionedWids: ['bot@mock']
+    }));
+
+    expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
+      context: expect.objectContaining({
+        assistant: expect.objectContaining({
+          invocationPolicy: {
+            group: {
+              newThread: 'mention_required',
+              continuation: 'mention_and_quote_reply_required',
+              unmentionedQuoteReply: 'ignored'
+            }
+          }
+        })
+      })
+    }));
+  });
+
+  it('describes group continuations as mention plus quoted reply', async () => {
+    const context = assistantContextForModel();
+    const pluginsDescribe = createCoreAssistantTools().find((tool) => tool.descriptor.name === 'assistant.plugins.describe');
+    if (!pluginsDescribe) {
+      throw new Error('assistant.plugins.describe tool missing');
+    }
+
+    const result = await pluginsDescribe.run({
+      appConfig: { RUNTIME_BINDING_ID: 'test-runtime' } as never,
+      assistantConfig: parseAssistantConfig({ enabled: true }),
+      plane: 'managed_group',
+      invocation: 'mention',
+      chatSurface: 'group',
+      threadRole: 'starter',
+      message: normalizedMessage({
+        body: '@bot what can you do?',
+        chatId: 'group@g.us',
+        senderWid: 'admin@c.us',
+        authorWid: 'admin@c.us',
+        mentions: [{ wid: 'bot@mock', token: '@bot' }]
+      }),
+      actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false },
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE',
+      context,
+      ephemeralStore: new MemoryPluginEphemeralStore(assistantManifest.pluginId)
+    }, {});
+
+    expect(result.content).toMatchObject({
+      lines: expect.arrayContaining([
+        'To continue from one of my assistant replies, reply to that message and mention me in the same message. Plain replies without a mention are ignored.'
+      ])
+    });
   });
 
   it('passes reconstructed quote threads as assistant conversation context', async () => {
@@ -2490,7 +2552,14 @@ function assistantContextForModel() {
         requireConfirmation: true,
         allowCommandExecution: false
       },
-      model: parseAssistantConfig({}).model
+      model: parseAssistantConfig({}).model,
+      invocationPolicy: {
+        group: {
+          newThread: 'mention_required' as const,
+          continuation: 'mention_and_quote_reply_required' as const,
+          unmentionedQuoteReply: 'ignored' as const
+        }
+      }
     },
     botCapabilities: capabilities(),
     tools: [],

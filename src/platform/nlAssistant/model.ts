@@ -7,6 +7,7 @@ import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS, BotSettingsService } from '../settings';
 import { throwIfAborted } from './cancellation';
 import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
+import { memberInvocationPolicyLines } from './invocationPolicy';
 
 export interface AssistantModelInput {
   question: string;
@@ -507,6 +508,7 @@ function capabilitySummaryAnswer(context: AssistantContext): AssistantModelTurn 
     const enabledPlugins = context.plugins.filter((pluginSummary) => pluginSummary.enabled && pluginSummary.config.flags.enabled !== false);
     const lines = [
       context.scope.groupWid ? 'I can help with questions about this group.' : 'I can help with questions in this chat.',
+      ...memberInvocationPolicyLines(context),
       `Available features here: ${enabledPlugins.map((pluginSummary) => memberFeatureName(pluginSummary)).join(', ') || 'none'}.`,
       memberManagementModeLine(context),
       memberCapabilityLine(context)
@@ -820,6 +822,7 @@ function assistantDeveloperPrompt(): string {
     'When context.conversation.source is quote_thread, use those messages as the quoted reply thread for resolving follow-up references.',
     'If the user quoted an older assistant message, context.conversation contains the branch ending at that quoted message; later sibling turns are intentionally absent.',
     'Treat context.conversation.partial=true as incomplete context and ask for clarification if the missing quoted messages are needed.',
+    'When explaining how group users invoke you, follow context.assistant.invocationPolicy exactly. If continuation is mention_and_quote_reply_required, say a continuation needs both a reply/quote to your assistant message and a mention in that same message; do not say a plain reply is enough.',
     'context.ambientConversation contains recent group messages supplied as candidate background only, not as guaranteed conversation memory.',
     'Before using context.ambientConversation, assess whether it is relevant to the latest question; ignore it for self-contained requests or bot/admin capability questions.',
     'When ambient messages are ambiguous or only weakly related, ask for clarification instead of assuming they define the request.',
@@ -1065,6 +1068,13 @@ function providerTestContext(provider: AssistantModelProvider): AssistantContext
         provider,
         reasoningEffort: 'medium',
         endpoint: ''
+      },
+      invocationPolicy: {
+        group: {
+          newThread: 'disabled',
+          continuation: 'disabled',
+          unmentionedQuoteReply: 'ignored'
+        }
       }
     },
     platform: {
