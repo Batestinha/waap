@@ -4430,7 +4430,9 @@ describe('operator console', () => {
         eventId: 'evt-1',
         actorWid: 'operator-console@system',
         actorLabel: 'Operator Console',
-        reason: 'operator requested termination'
+        reason: 'operator requested termination',
+        calendarDisposition: 'cancelled',
+        deleteAnnouncementMessages: false
       }),
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bot-a-token'

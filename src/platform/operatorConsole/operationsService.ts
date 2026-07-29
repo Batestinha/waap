@@ -214,7 +214,9 @@ const eventScopeRuntimeParamsSchema = eventProfileOptionsRuntimeParamsSchema;
 const eventTerminateInputSchema = eventScopeRuntimeParamsSchema.extend({
   eventId: z.string().trim().min(1),
   confirm: z.literal(true),
-  reason: z.string().trim().min(1).max(500).optional()
+  reason: z.string().trim().min(1).max(500).optional(),
+  calendarDisposition: z.enum(['cancelled', 'hidden']).default('cancelled'),
+  deleteAnnouncementMessages: z.boolean().default(false)
 }).strict();
 const eventAdoptionRuntimeParamsSchema = eventProfileOptionsRuntimeParamsSchema.extend({
   profileId: z.preprocess(firstQueryValue, z.string().trim().min(1))
@@ -2839,18 +2841,22 @@ export class OperatorConsoleOperationsService {
   }
 
   async terminateOfficialEvent(input: unknown = {}) {
-    const { scopeId, eventId, runtimeBindingId, reason } = eventTerminateInputSchema.parse(input ?? {});
+    const { scopeId, eventId, runtimeBindingId, reason, calendarDisposition, deleteAnnouncementMessages } = eventTerminateInputSchema.parse(input ?? {});
     const result = await this.executeRuntimeBridgeActionForBinding('official.community-events.terminate', {
       scopeId,
       eventId,
       actorWid: OPERATOR_CONSOLE_ACTOR_WID,
       actorLabel: 'Operator Console',
-      reason: reason ?? 'manual operator-console termination'
+      reason: reason ?? 'manual operator-console termination',
+      calendarDisposition,
+      deleteAnnouncementMessages
     }, runtimeBindingId);
     await this.auditOperatorConsoleAction('official.community-events.event.terminated', {
       scopeId,
       eventId,
       runtimeBindingId,
+      calendarDisposition,
+      deleteAnnouncementMessages,
       resultStatus: isRecord(result) ? result.status : undefined
     });
     return {

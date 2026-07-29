@@ -4,7 +4,7 @@ import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, us
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Select, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
 import { Copy, Download, ExternalLink, Eye, GripVertical, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
@@ -55,6 +55,7 @@ const EVENTS_DATE_TEMPLATE_TOKENS = [
   { token: 'hour', label: 'Hour' },
   { token: 'minute', label: 'Minute' }
 ];
+type EventTerminationCalendarDisposition = 'cancelled' | 'hidden';
 const EVENTS_GROUP_HINT_TEMPLATE_TOKENS = [
   { token: 'eventId', label: 'Event ID' },
   { token: 'groupDisplayName', label: 'Group display name' },
@@ -1683,9 +1684,33 @@ function OfficialEventsCardsPanel(props: {
       return;
     }
     const title = eventDisplayTitleFromRecord(event);
+    let calendarDisposition: EventTerminationCalendarDisposition = 'cancelled';
+    let deleteAnnouncementMessages = false;
     modal.confirm({
       title: 'Terminate event',
-      content: `Terminate ${title}? The event will be marked cancelled and any managed event group may be dismantled.`,
+      content: (
+        <Space direction="vertical" size="middle">
+          <Typography.Text>{`Terminate ${title}? Any managed event group may be dismantled.`}</Typography.Text>
+          <Radio.Group
+            defaultValue={calendarDisposition}
+            onChange={(change) => {
+              calendarDisposition = change.target.value as EventTerminationCalendarDisposition;
+            }}
+          >
+            <Space direction="vertical" size={4}>
+              <Radio value="cancelled">Keep cancelled calendar entry</Radio>
+              <Radio value="hidden">Remove from calendar</Radio>
+            </Space>
+          </Radio.Group>
+          <Checkbox
+            onChange={(change) => {
+              deleteAnnouncementMessages = change.target.checked;
+            }}
+          >
+            Delete poll and hint messages
+          </Checkbox>
+        </Space>
+      ),
       okText: 'Terminate',
       okButtonProps: { danger: true },
       onOk: async () => {
@@ -1697,7 +1722,9 @@ function OfficialEventsCardsPanel(props: {
               method: 'POST',
               bodyJson: {
                 confirm: true,
-                reason: 'manual operator-console termination'
+                reason: 'manual operator-console termination',
+                calendarDisposition,
+                deleteAnnouncementMessages
               }
             }
           );

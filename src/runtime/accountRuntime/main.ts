@@ -1846,6 +1846,9 @@ async function main(): Promise<void> {
         wid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
         label: parsed.actorLabel || 'Operator Console'
       },
+      calendarDisposition: parsed.calendarDisposition,
+      deleteAnnouncementMessages: parsed.deleteAnnouncementMessages,
+      deleteMessage: (messageId) => transport.deleteMessage(messageId),
       ...(parsed.reason ? { reason: parsed.reason } : {})
     });
   };
@@ -2340,6 +2343,8 @@ const runtimeActionSchemas = {
     scopeId: z.string().trim().min(1),
     eventId: z.string().trim().min(1),
     reason: z.string().trim().min(1).max(500).optional(),
+    calendarDisposition: z.enum(['cancelled', 'hidden']).default('cancelled'),
+    deleteAnnouncementMessages: z.boolean().default(false),
     actorWid: z.string().trim().min(1).optional(),
     actorLabel: z.string().trim().min(1).optional()
   }).strict(),

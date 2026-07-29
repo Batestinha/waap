@@ -18,6 +18,7 @@ import {
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import { adoptEventLifecycle } from '../../../../src/plugins/official/community-events/adoption';
+import { cancelEventLifecycle } from '../../../../src/plugins/official/community-events/cancellation';
 import { eventsCalendarSubscriptionUrl } from '../../../../src/plugins/official/community-events/calendarSubscription';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 import { createEventsHooks, recoverEventCleanupJobs, recoverEventCloseJobs } from '../../../../src/plugins/official/community-events/hooks';
@@ -43,8 +44,10 @@ import {
   getEventWeatherDelivery,
   insertEvent,
   listCalendarEvents,
+  listEventAnnouncementMessages,
   listVotes,
   newEventId,
+  recordEventAnnouncementMessage,
   upsertVote,
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
@@ -2989,6 +2992,139 @@ describe('official.community-events', () => {
     }
   });
 
+  it('terminates events with a hidden calendar disposition', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-hide-calendar';
+        insertEvent(db, eventFixture({ id: eventId }));
+        const context = adoptionContext({ rootDir, registry });
+        const runtime = eventsRuntime({ rootDir, registry });
+
+        const result = await cancelEventLifecycle({
+          context,
+          runtime,
+          db,
+          event: getEvent(db, eventId)!,
+          actor: { wid: 'operator@c.us', label: 'Operator' },
+          calendarDisposition: 'hidden',
+          reason: 'operator requested removal from calendar'
+        });
+
+        expect(result).toMatchObject({
+          status: 'cancelled',
+          calendarDisposition: 'hidden'
+        });
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'cancelled',
+          calendarStatus: 'hidden',
+          cancelReason: 'operator requested removal from calendar'
+        });
+        expect(listCalendarEvents(db, 'scope-1').map((event) => event.id)).not.toContain(eventId);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('best-effort deletes recorded event announcement messages during termination', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-delete-announcements';
+        insertEvent(db, eventFixture({ id: eventId }));
+        recordEventAnnouncementMessage(db, {
+          eventId,
+          scopeId: 'scope-1',
+          kind: 'poll',
+          chatId: 'announce@g.us',
+          messageId: 'poll-message-1',
+          createdAt: '2026-07-01T00:00:00.000Z'
+        });
+        recordEventAnnouncementMessage(db, {
+          eventId,
+          scopeId: 'scope-1',
+          kind: 'calendar_hint',
+          chatId: 'announce@g.us',
+          messageId: 'hint-message-1',
+          createdAt: '2026-07-01T00:01:00.000Z'
+        });
+        const deleteMessage = vi.fn(async (messageId: string) => {
+          if (messageId === 'hint-message-1') {
+            throw new Error('message too old');
+          }
+        });
+
+        const result = await cancelEventLifecycle({
+          context: adoptionContext({ rootDir, registry }),
+          runtime: eventsRuntime({ rootDir, registry }),
+          db,
+          event: getEvent(db, eventId)!,
+          actor: { wid: 'operator@c.us', label: 'Operator' },
+          deleteAnnouncementMessages: true,
+          deleteMessage
+        });
+
+        expect(result).toMatchObject({
+          status: 'cancelled',
+          announcementMessageDeletion: {
+            requested: true,
+            attempted: 2,
+            deleted: [expect.objectContaining({ kind: 'poll', messageId: 'poll-message-1' })],
+            failed: [expect.objectContaining({ kind: 'calendar_hint', messageId: 'hint-message-1', reason: 'message too old' })]
+          }
+        });
+        expect(deleteMessage).toHaveBeenCalledWith('poll-message-1');
+        expect(deleteMessage).toHaveBeenCalledWith('hint-message-1');
+        const rows = listEventAnnouncementMessages(db, eventId, { includeDeleted: true });
+        expect(rows.find((row) => row.messageId === 'poll-message-1')).toMatchObject({
+          deletedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+        });
+        expect(rows.find((row) => row.messageId === 'hint-message-1')).toMatchObject({
+          deleteError: 'message too old'
+        });
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'cancelled',
+          calendarStatus: 'cancelled'
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('records cleanup failures for the operator console without deleting the subgroup', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
@@ -3396,6 +3532,28 @@ function todayInTimezone(timezone: string): string {
   }).formatToParts(new Date());
   const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
   return `${value('year')}-${value('month')}-${value('day')}`;
+}
+
+function eventsRuntime(input: {
+  rootDir: string;
+  registry: ReturnType<typeof createPluginDatabaseRegistry>;
+  config?: Record<string, unknown> | undefined;
+  setConfig?: ReturnType<typeof vi.fn> | undefined;
+}): Parameters<typeof cancelEventLifecycle>[0]['runtime'] {
+  return {
+    pluginId: EVENTS_PLUGIN_ID,
+    manifest: eventsManifest,
+    config: {
+      WHATSAPP_ACCOUNT_ID: 'profile-1',
+      PLUGIN_DATABASE_DIR: input.rootDir
+    } as never,
+    dataStore: new MemoryPluginDataStore(),
+    ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+    databases: input.registry,
+    configFor: vi.fn().mockResolvedValue(parseEventsConfig(input.config ?? { enabled: true, timezone: 'Europe/Lisbon' })),
+    setConfig: input.setConfig ?? vi.fn().mockResolvedValue(undefined),
+    enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
+  };
 }
 
 function adoptionContext(input: {
