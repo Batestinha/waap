@@ -42,14 +42,11 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
       const limit = job.data.payload.limit ?? 25;
       const sent = await deps.outbox.sendPending(deps.transport, limit);
       if (deps.queue) {
-        const remaining = await deps.outbox.countSendable();
-        if (remaining > 0) {
-          const retryDelay = sent >= limit ? 0 : OUTBOX_RETRY_DELAY_MS;
-          await enqueueJob(deps.queue, 'outbox.send', { limit }, {
-            ...(retryDelay > 0 ? { delay: retryDelay } : {}),
-            jobId: outboxRetryJobId(retryDelay, Date.now())
-          });
-        }
+        await enqueueOutboxSendIfNeeded(deps.queue, deps.outbox, {
+          limit,
+          delayMs: sent >= limit ? 0 : OUTBOX_RETRY_DELAY_MS,
+          reason: sent >= limit ? 'continue' : 'retry'
+        });
       }
       break;
     }
@@ -82,10 +79,32 @@ export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps)
   return worker;
 }
 
-function outboxRetryJobId(delayMs: number, nowMs: number): string {
+export async function enqueueOutboxSendIfNeeded(
+  queue: BotJobQueue,
+  outbox: Pick<OutboxService, 'countSendable'>,
+  input: {
+    limit?: number | undefined;
+    delayMs?: number | undefined;
+    reason: string;
+  }
+): Promise<number> {
+  const remaining = await outbox.countSendable();
+  if (remaining <= 0) {
+    return remaining;
+  }
+  const delayMs = input.delayMs ?? 0;
+  await enqueueJob(queue, 'outbox.send', { limit: input.limit ?? 25 }, {
+    ...(delayMs > 0 ? { delay: delayMs } : {}),
+    jobId: outboxRetryJobId(delayMs, Date.now(), input.reason)
+  });
+  return remaining;
+}
+
+function outboxRetryJobId(delayMs: number, nowMs: number, reason = 'retry'): string {
+  const normalizedReason = reason.trim().replace(/[^A-Za-z0-9_.-]+/g, '.') || 'retry';
   if (delayMs <= 0) {
-    return `outbox.continue:${nowMs}`;
+    return `outbox.${normalizedReason}:${nowMs}`;
   }
   const retryAtMs = nowMs + delayMs;
-  return `outbox.retry:${Math.floor(retryAtMs / OUTBOX_RETRY_DELAY_MS)}`;
+  return `outbox.${normalizedReason}:${Math.floor(retryAtMs / OUTBOX_RETRY_DELAY_MS)}`;
 }

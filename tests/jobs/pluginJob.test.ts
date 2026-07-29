@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { OUTBOX_RETRY_DELAY_MS, processBotJob } from '../../src/platform/jobs/botJobProcessor';
+import { enqueueOutboxSendIfNeeded, OUTBOX_RETRY_DELAY_MS, processBotJob } from '../../src/platform/jobs/botJobProcessor';
 import { enqueuePluginJob } from '../../src/platform/jobs/queue';
 
 describe('plugin jobs', () => {
@@ -163,5 +163,39 @@ describe('plugin jobs', () => {
       jobId: expect.stringMatching(/^outbox\.continue%3A/)
     }));
     expect(options).not.toHaveProperty('delay');
+  });
+
+  it('wakes the outbox immediately when transport readiness returns', async () => {
+    const outbox = {
+      countSendable: vi.fn().mockResolvedValue(2)
+    };
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+
+    await expect(enqueueOutboxSendIfNeeded(queue as never, outbox as never, {
+      reason: 'transport-ready:ready-event',
+      limit: 25
+    })).resolves.toBe(2);
+
+    expect(queue.add).toHaveBeenCalledWith(
+      'outbox.send',
+      { type: 'outbox.send', payload: { limit: 25 } },
+      expect.objectContaining({
+        jobId: expect.stringMatching(/^outbox\.transport-ready\.ready-event%3A/)
+      })
+    );
+    expect(queue.add.mock.calls[0]?.[2]).not.toHaveProperty('delay');
+  });
+
+  it('does not enqueue a wakeup when no outbox rows are sendable', async () => {
+    const outbox = {
+      countSendable: vi.fn().mockResolvedValue(0)
+    };
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+
+    await expect(enqueueOutboxSendIfNeeded(queue as never, outbox as never, {
+      reason: 'transport-ready'
+    })).resolves.toBe(0);
+
+    expect(queue.add).not.toHaveBeenCalled();
   });
 });

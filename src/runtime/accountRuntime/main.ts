@@ -27,7 +27,7 @@ import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '
 import { parseCommand } from '../../adminBot/router/commandParser';
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
 import { createJobQueue, enqueuePluginJob } from '../../platform/jobs/queue';
-import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
+import { createBotJobWorker, enqueueOutboxSendIfNeeded } from '../../platform/jobs/botJobProcessor';
 import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
 import { registerHelpCommand } from '../../adminBot/router/help';
 import { assertHelpCoverage } from '../../adminBot/router/helpCoverage';
@@ -725,6 +725,13 @@ async function main(): Promise<void> {
     delete runtimeStatus.lastError;
     const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid);
     startEmbeddedWorker();
+    await enqueueOutboxSendIfNeeded(queue, outbox, {
+      limit: 25,
+      reason: `transport-ready:${source}`
+    }).catch((error) => {
+      logger.warn({ error: describeRuntimeError(error), source }, 'Unable to enqueue transport-ready outbox drain');
+      return 0;
+    });
     startCapabilityRefreshTimer();
     startParticipantRefreshTimer();
     logger.info({ botWid: normalizedBotWid, source, readyHooks: runReadyHooks }, 'WhatsApp runtime ready');

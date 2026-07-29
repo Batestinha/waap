@@ -47,6 +47,38 @@ describe('OutboxService', () => {
     });
   });
 
+  it('audits the previous send failure when a retry succeeds', async () => {
+    const row = outboxRow({
+      status: OutboxStatus.RETRYING,
+      attempts: 2,
+      lastError: 'failed to send message node: websocket not connected'
+    });
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = {
+      outboxMessage: {
+        findMany: vi.fn(async () => [row]),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        update: vi.fn(async () => row)
+      }
+    };
+    const transport = transportMock();
+    const service = new OutboxService(db as never, audit as never, 'runtime-1');
+
+    await expect(service.sendPending(transport)).resolves.toBe(1);
+
+    expect(audit.record).toHaveBeenCalledWith({
+      action: 'outbox.sent_after_retry',
+      targetJson: {
+        outboxId: row.id,
+        chatId: row.chatId,
+        attempts: 3
+      },
+      metadataJson: {
+        lastError: 'failed to send message node: websocket not connected'
+      }
+    });
+  });
+
   it('counts sendable rows for the current runtime binding', async () => {
     const db = {
       outboxMessage: {

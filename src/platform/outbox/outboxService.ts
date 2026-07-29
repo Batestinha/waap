@@ -120,6 +120,19 @@ export class OutboxService {
           where: { id: row.id },
           data: { status: OutboxStatus.SENT, sentAt: new Date(), lastError: null }
         });
+        if (row.lastError) {
+          await this.audit.record({
+            action: 'outbox.sent_after_retry',
+            targetJson: {
+              outboxId: row.id,
+              chatId: row.chatId,
+              attempts: claimedAttempts
+            },
+            metadataJson: {
+              lastError: row.lastError
+            }
+          }).catch(() => undefined);
+        }
         sent += 1;
         await sleep(OUTBOX_SEND_DELAY_MS);
       } catch (error) {
