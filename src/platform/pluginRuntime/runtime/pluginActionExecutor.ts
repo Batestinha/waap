@@ -30,6 +30,13 @@ import {
   textDocumentGroupFallbackKey
 } from './groupFallbackFormatting';
 
+const ASSISTANT_PLUGIN_ID = 'official.nl-assistant';
+
+type MessageSendAction = Extract<
+  PluginAction,
+  { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
+>;
+
 export interface PluginActionExecutorDeps {
   transport: TransportAdapter;
   queue: BotJobQueue;
@@ -48,6 +55,16 @@ export interface PluginActionExecutorDeps {
     source: PluginGroupDismantleSource;
   }) => Promise<DismantleManagedGroupResult>) | undefined;
   afterGroupDismantle?: ((result: DismantleManagedGroupResult, source: PluginGroupDismantleSource) => Promise<void>) | undefined;
+  afterMessageSend?: ((input: {
+    pluginId: string;
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    managementMode?: ManagementMode | undefined;
+    action: MessageSendAction;
+    result: OutboundSendResult;
+    sourceMessage?: NormalizedMessage | undefined;
+  }) => Promise<void>) | undefined;
 }
 
 export interface ExecutePluginActionInput {
@@ -153,7 +170,7 @@ export class PluginActionExecutor {
     }
 
     try {
-      if (this.isGroupMessageSend(quotedInput.action) && !this.isOutboxBackedMessageSend(quotedInput.action)) {
+      if (this.isGroupMessageSend(quotedInput.action) && !this.isOutboxBackedMessageSend(quotedInput)) {
         const capabilityCheck = await this.checkMessageSendCapabilities(quotedInput.action.chatId);
         throwIfAborted(input.signal);
         if (!capabilityCheck.ok) {
@@ -431,8 +448,12 @@ export class PluginActionExecutor {
     const action = input.action;
     switch (action.type) {
       case 'message.sendText':
-        if (this.deps.outbox && !action.requiredRemoteChatId) {
-          await this.deps.outbox.enqueue({
+        if (this.isOutboxBackedMessageSend(input)) {
+          const outbox = this.deps.outbox;
+          if (!outbox) {
+            throw new Error('Outbox-backed message send requested without an outbox service.');
+          }
+          await outbox.enqueue({
             dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
             chatId: action.chatId,
             payload: {
@@ -445,12 +466,13 @@ export class PluginActionExecutor {
           });
           await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
-          await this.deps.transport.sendText(action.chatId, action.text, {
+          const result = await this.deps.transport.sendText(action.chatId, action.text, {
             ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
             ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
             ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
             ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
           });
+          await this.afterMessageSend(input, action, result);
         }
         return {};
       case 'message.sendPoll':
@@ -467,9 +489,10 @@ export class PluginActionExecutor {
           });
           await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
-          await this.deps.transport.sendPoll(action.chatId, action.question, action.options, {
+          const result = await this.deps.transport.sendPoll(action.chatId, action.question, action.options, {
             ...(action.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: action.allowMultipleAnswers } : {})
           });
+          await this.afterMessageSend(input, action, result);
         }
         return {};
       case 'message.sendScheduledEvent':
@@ -481,26 +504,29 @@ export class PluginActionExecutor {
           });
           await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
-          await this.deps.transport.sendScheduledEvent(action.chatId, action.event);
+          const result = await this.deps.transport.sendScheduledEvent(action.chatId, action.event);
+          if (result) {
+            await this.afterMessageSend(input, action, result);
+          }
         }
         return {};
       case 'message.sendDocument':
-        await this.deps.transport.sendDocument(action.chatId, action.file, {
+        await this.afterMessageSend(input, action, await this.deps.transport.sendDocument(action.chatId, action.file, {
           ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
           ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
-        });
+        }));
         return {};
       case 'message.sendMedia':
-        await this.deps.transport.sendMedia(action.chatId, action.file, {
+        await this.afterMessageSend(input, action, await this.deps.transport.sendMedia(action.chatId, action.file, {
           ...(action.caption ? { caption: action.caption } : {}),
           ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
           ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
           ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
-        });
+        }));
         return {};
       case 'message.sendTextAndDocument':
         try {
@@ -922,14 +948,40 @@ export class PluginActionExecutor {
     ) && action.chatId.endsWith('@g.us');
   }
 
-  private isOutboxBackedMessageSend(action: PluginAction): boolean {
+  private isOutboxBackedMessageSend(input: ResolvedExecutePluginActionInput): boolean {
     if (!this.deps.outbox) {
       return false;
     }
+    const action = input.action;
     if (action.type === 'message.sendText') {
-      return !action.requiredRemoteChatId;
+      return !action.requiredRemoteChatId && !this.requiresPostSendResult(input);
     }
     return action.type === 'message.sendPoll' || action.type === 'message.sendScheduledEvent';
+  }
+
+  private requiresPostSendResult(input: ResolvedExecutePluginActionInput): boolean {
+    return Boolean(
+      this.deps.afterMessageSend &&
+      input.pluginId === ASSISTANT_PLUGIN_ID &&
+      input.action.type === 'message.sendText'
+    );
+  }
+
+  private async afterMessageSend(
+    input: ResolvedExecutePluginActionInput,
+    action: MessageSendAction,
+    result: OutboundSendResult
+  ): Promise<void> {
+    await this.deps.afterMessageSend?.({
+      pluginId: input.pluginId,
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+      ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+      action,
+      result,
+      ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {})
+    });
   }
 
   private async audit(

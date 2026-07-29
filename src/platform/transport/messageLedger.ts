@@ -4,6 +4,7 @@ import { prisma } from '../db/prisma';
 import type { NormalizedMessage } from './transportTypes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { isTransportEmptyProtocolMessage } from './messageSemantics';
+import { whatsAppMessageIdLookup, type WhatsAppMessageIdLookup } from './messageIds';
 
 export class MessageLedger {
   constructor(
@@ -49,17 +50,28 @@ export class MessageLedger {
   }
 
   async isKnownBotMessage(input: { waMsgId: string; chatId: string }): Promise<boolean> {
+    const lookup = whatsAppMessageIdLookup(input.waMsgId);
+    if (lookup.ids.length === 0) {
+      return false;
+    }
     const row = await this.db.waMessage.findFirst({
       where: {
         runtimeBindingId: this.runtimeBindingId,
-        waMsgId: input.waMsgId,
         chatId: input.chatId,
-        fromMe: true
+        fromMe: true,
+        OR: messageIdLookupWhere('waMsgId', lookup)
       },
       select: { id: true }
     });
     return Boolean(row);
   }
+}
+
+function messageIdLookupWhere(field: string, lookup: WhatsAppMessageIdLookup): Array<Record<string, unknown>> {
+  return [
+    { [field]: { in: lookup.ids } },
+    ...(lookup.groupStanzaPrefix ? [{ [field]: { startsWith: lookup.groupStanzaPrefix } }] : [])
+  ];
 }
 
 function hashBody(body: string): string {

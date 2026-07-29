@@ -537,6 +537,59 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('sends assistant text directly when outbound message capture needs the send result', async () => {
+    const transport = new MockTransportAdapter('219606660714619:42@lid');
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const audit = auditMock();
+    const afterMessageSend = vi.fn().mockResolvedValue(undefined);
+    const executor = executorFor({ transport, audit, queue, outbox, afterMessageSend });
+
+    await executor.execute({
+      ...baseInput([]),
+      pluginId: 'official.nl-assistant',
+      managementMode: 'ASSIST',
+      sourceMessage: {
+        id: 'false_group@g.us_3EB0USER_admin@c.us',
+        chatId: 'group@g.us',
+        authorWid: 'admin@c.us',
+        senderWid: 'admin@c.us',
+        fromMe: false,
+        timestamp: new Date('2026-07-29T00:44:41.000Z'),
+        type: 'chat',
+        body: '@bot help Bernardo',
+        hasMedia: false,
+        links: [],
+        mentions: [],
+        context: 'group'
+      },
+      action: {
+        type: 'message.sendText',
+        chatId: 'group@g.us',
+        quotedMessageId: 'false_group@g.us_3EB0USER_admin@c.us',
+        text: 'assistant answer'
+      }
+    });
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'text', chatId: 'group@g.us', payload: { text: 'assistant answer' } }
+    ]);
+    expect(afterMessageSend).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'official.nl-assistant',
+      scopeId: 'scope-1',
+      action: expect.objectContaining({
+        type: 'message.sendText',
+        text: 'assistant answer'
+      }),
+      result: expect.objectContaining({
+        messageId: expect.stringContaining('true_group@g.us_mock-text-1_219606660714619@lid')
+      }),
+      sourceMessage: expect.objectContaining({ id: 'false_group@g.us_3EB0USER_admin@c.us' })
+    }));
+  });
+
   it('queues poll and scheduled event sends through the outbox when available', async () => {
     const queue = { add: vi.fn().mockResolvedValue(undefined) };
     const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
@@ -1351,6 +1404,7 @@ function executorFor(input: {
   outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
   privateRecipientResolver?: ConstructorParameters<typeof PluginActionExecutor>[0]['privateRecipientResolver'] | undefined;
   afterGroupDismantle?: ReturnType<typeof vi.fn> | undefined;
+  afterMessageSend?: ConstructorParameters<typeof PluginActionExecutor>[0]['afterMessageSend'] | undefined;
   dismantleManagedGroup?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleManagedGroup'] | undefined;
   dismantleCommunity?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleCommunity'] | undefined;
   groups?: ReturnType<typeof groupsMock> | undefined;
@@ -1364,7 +1418,8 @@ function executorFor(input: {
     groups: input.groups ?? groupsMock(),
     ...(input.dismantleManagedGroup ? { dismantleManagedGroup: input.dismantleManagedGroup } : {}),
     ...(input.dismantleCommunity ? { dismantleCommunity: input.dismantleCommunity } : {}),
-    ...(input.afterGroupDismantle ? { afterGroupDismantle: input.afterGroupDismantle } : {})
+    ...(input.afterGroupDismantle ? { afterGroupDismantle: input.afterGroupDismantle } : {}),
+    ...(input.afterMessageSend ? { afterMessageSend: input.afterMessageSend } : {})
   });
 }
 

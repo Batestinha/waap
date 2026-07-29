@@ -40,7 +40,7 @@ function control(
 
 export const nlAssistantControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Enable the assistant in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
-  control('respondToMentions', 'Group mention and quote replies', 'Respond in group chat when the bot is mentioned or someone replies to a bot message.', 20, { type: 'boolean' }, { widget: 'toggle' }),
+  control('respondToMentions', 'Group mention replies', 'Respond in group chat when the bot is mentioned. Mentioned replies to bot assistant messages continue from the quoted point.', 20, { type: 'boolean' }, { widget: 'toggle' }),
   control('requireConfirmation', 'Confirm non-command tools', 'Require confirmation before assistant tools that are not normal slash-command execution. Known commands still run through the audited command path without an extra assistant confirmation.', 30, { type: 'boolean' }, { widget: 'toggle' }),
   control('allowCommandExecution', 'Allow command tool', 'Allow the assistant to execute known slash commands through the normal parser, guard, access-plane checks, rate limits, response dispatch, and audit path. Unavailable or blocked command families are rejected.', 40, { type: 'boolean' }, { widget: 'toggle' }),
   control('access.allowScopeMemberMentions', 'Assistant access', 'Manage who may invoke the assistant in this scope.', 45, { type: 'boolean' }, {

@@ -6,7 +6,8 @@ import {
   resolveWhatsAppGroupMessageActionCandidateIds,
   serializeWhatsAppMessageKey,
   whatsAppGroupMessageActionCandidateIds,
-  whatsAppMessageIdAliases
+  whatsAppMessageIdAliases,
+  whatsAppMessageIdLookup
 } from '../../src/platform/transport/messageIds';
 
 describe('WhatsApp message ids', () => {
@@ -101,5 +102,17 @@ describe('WhatsApp message ids', () => {
       'true_group@g.us_3EB0GROUP_member:25@lid',
       'true_group@g.us_3EB0GROUP_member@lid'
     )).toBe(true);
+  });
+
+  it('builds a stanza lookup for group ids with changing participant device suffixes', () => {
+    expect(whatsAppMessageIdLookup(
+      'true_group@g.us_3EB0GROUP_member@lid'
+    )).toEqual({
+      ids: [
+        'true_group@g.us_3EB0GROUP_member@lid',
+        'true_group@g.us_3EB0GROUP'
+      ],
+      groupStanzaPrefix: 'true_group@g.us_3EB0GROUP_'
+    });
   });
 });

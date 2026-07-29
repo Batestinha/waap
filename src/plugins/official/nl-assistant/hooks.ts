@@ -59,7 +59,7 @@ export function createAssistantHooks(
         }];
       }
 
-      const question = questionFromEvent(event, invocation);
+      const question = questionFromEvent(event);
       if (question.length > config.maxQuestionLength) {
         const locale = await context.i18n.resolveLocale({
           message: event.message,
@@ -145,16 +145,14 @@ function isBotMention(event: PluginMessageEvent): boolean {
 }
 
 function groupAssistantInvocation(event: PluginMessageEvent): AssistantInvocationKind | undefined {
-  if (event.isQuoteReplyToBot) {
-    return 'quote';
+  if (!isBotMention(event)) {
+    return undefined;
   }
-  return isBotMention(event) ? 'mention' : undefined;
+  return event.isQuoteReplyToBot ? 'quote' : 'mention';
 }
 
-function questionFromEvent(event: PluginMessageEvent, invocation: AssistantInvocationKind): string {
-  return invocation === 'mention'
-    ? questionFromMention(event)
-    : event.message.body.replace(/\s+/g, ' ').trim();
+function questionFromEvent(event: PluginMessageEvent): string {
+  return questionFromMention(event);
 }
 
 function questionFromMention(event: PluginMessageEvent): string {

@@ -14,6 +14,7 @@ import {
   type NormalizedMessage,
   type NormalizedParticipantChangeEvent,
   type OutboundSendResult,
+  quotedMessageIdFromQuotePolicy,
   requiredQuotePolicy,
   type TransportAdapter,
   type TransportFile,
@@ -314,7 +315,49 @@ async function main(): Promise<void> {
     privateRecipientResolver,
     afterGroupDismantle: finalizeGroupDismantle,
     dismantleManagedGroup: runGroupDismantle,
-    dismantleCommunity: runCommunityDismantle
+    dismantleCommunity: runCommunityDismantle,
+    afterMessageSend: async (sent) => {
+      if (sent.pluginId !== assistantManifest.pluginId || sent.action.type !== 'message.sendText') {
+        return;
+      }
+      const messageId = sent.result.messageId?.trim();
+      const sourceMessage = sent.sourceMessage;
+      if (!messageId || !sourceMessage) {
+        return;
+      }
+      const botWid = currentBotWid ?? await transport.getCurrentBotWid().catch(() => currentBotWid ?? 'unknown@system');
+      const chatId = sent.result.deliveryChatId ??
+        sent.result.privateDeliveryFallback?.chatId ??
+        sent.result.remoteChatId ??
+        sent.action.chatId;
+      const quotedMessageId = sent.action.quotedMessageId ?? quotedMessageIdFromQuotePolicy(sent.action.quotePolicy);
+      const assistantMessage: NormalizedMessage = {
+        id: messageId,
+        chatId,
+        authorWid: botWid,
+        senderWid: botWid,
+        fromMe: true,
+        timestamp: new Date(),
+        type: 'chat',
+        body: sent.action.text,
+        hasMedia: false,
+        links: [],
+        ...(quotedMessageId ? { replyTo: { messageId: quotedMessageId } } : {}),
+        mentions: [],
+        context: chatId.endsWith('@g.us') ? 'group' : 'private',
+        decodeStatus: 'decoded'
+      };
+      await messageLedger.remember(assistantMessage).catch((error) => {
+        logger.debug({ error, messageId, chatId }, 'Unable to remember outbound assistant message in ledger');
+      });
+      await rememberOutboundAssistantThreadMessage({
+        store: assistantThreadStore,
+        message: assistantMessage,
+        source: 'plugin_action_send'
+      }).catch((error) => {
+        logger.debug({ error, messageId, chatId }, 'Unable to remember outbound assistant quote-thread message after send');
+      });
+    }
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const assistantThreadStore = new PrismaAssistantThreadStore(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);

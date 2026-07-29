@@ -642,13 +642,27 @@ describe('official.nl-assistant', () => {
     }));
   });
 
-  it('answers quote-replies to bot messages without requiring a mention', async () => {
+  it('ignores quote-replies to bot messages without a mention', async () => {
     const model = fakeModel({ kind: 'final', text: 'quoted assistant answer' });
     const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
 
     const actions = await enabled.onMessage?.(messageEvent({
       body: 'what does this mean?',
       mentionedWids: [],
+      isQuoteReplyToBot: true
+    }));
+
+    expect(actions).toBeUndefined();
+    expect(model.decide).not.toHaveBeenCalled();
+  });
+
+  it('answers mentioned quote-replies to bot messages as quote continuations', async () => {
+    const model = fakeModel({ kind: 'final', text: 'quoted assistant answer' });
+    const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
+
+    const actions = await enabled.onMessage?.(messageEvent({
+      body: '@bot what does this mean?',
+      mentionedWids: ['bot@mock'],
       isQuoteReplyToBot: true
     }));
 
@@ -728,8 +742,8 @@ describe('official.nl-assistant', () => {
 
     await enabled.onMessage?.(messageEvent({
       id: 'user-2',
-      body: 'what was step 2?',
-      mentionedWids: [],
+      body: '@bot what was step 2?',
+      mentionedWids: ['bot@mock'],
       replyToMessageId: 'assistant-1',
       isQuoteReplyToBot: true
     }));
@@ -760,6 +774,86 @@ describe('official.nl-assistant', () => {
             })
           ]
         }
+      })
+    }));
+  });
+
+  it('resolves quote-thread context when WhatsApp quotes a bare LID for a device-qualified bot message', async () => {
+    const model = fakeModel({ kind: 'final', text: 'device suffix answer' });
+    const threadStore = new MemoryAssistantThreadStore(365 * 24 * 60 * 60);
+    const original = normalizedMessage({
+      id: 'false_group@g.us_3EB0USER_admin@c.us',
+      chatId: 'group@g.us',
+      senderWid: 'admin@c.us',
+      authorWid: 'admin@c.us',
+      body: '@bot what can you do?',
+      timestamp: new Date('2026-07-29T00:44:41Z')
+    });
+    const assistantReply = normalizedMessage({
+      id: 'true_group@g.us_3EB0BOT_219606660714619:42@lid',
+      chatId: 'group@g.us',
+      senderWid: 'bot@mock',
+      authorWid: 'bot@mock',
+      fromMe: true,
+      body: 'I can answer scoped group questions.',
+      replyTo: { messageId: original.id },
+      timestamp: new Date('2026-07-29T00:45:09Z')
+    });
+    await threadStore.remember({
+      scopeId: 'scope-1',
+      message: original,
+      role: 'user',
+      actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false },
+      text: original.body,
+      source: 'group:mention',
+      invocation: 'mention',
+      chatSurface: 'group'
+    });
+    await threadStore.remember({
+      scopeId: 'scope-1',
+      message: assistantReply,
+      role: 'assistant',
+      text: assistantReply.body,
+      source: 'plugin_action_send'
+    });
+    const runtime = {
+      ...assistantRuntime({ enabled: true }),
+      resolveAssistantQuoteThread: (input: {
+        scopeId: string;
+        message: NormalizedMessage;
+        actor: MessageActor;
+        question: string;
+      }) => resolveAssistantQuoteThread({ ...input, store: threadStore }),
+      rememberAssistantQuoteThreadMessage: async (input: Parameters<MemoryAssistantThreadStore['remember']>[0]) => {
+        await threadStore.remember(input);
+      }
+    };
+    const enabled = createAssistantHooks(runtime, { model });
+
+    await enabled.onMessage?.(messageEvent({
+      id: 'false_group@g.us_3EB0FOLLOWUP_admin@c.us',
+      body: '@bot can Bernardo just ask normally?',
+      mentionedWids: ['bot@mock'],
+      replyToMessageId: 'true_group@g.us_3EB0BOT_219606660714619@lid',
+      isQuoteReplyToBot: true
+    }));
+
+    expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
+      context: expect.objectContaining({
+        conversation: expect.objectContaining({
+          messages: expect.arrayContaining([
+            expect.objectContaining({
+              role: 'assistant',
+              waMsgId: 'true_group@g.us_3EB0BOT_219606660714619:42@lid',
+              text: 'I can answer scoped group questions.'
+            }),
+            expect.objectContaining({
+              role: 'user',
+              replyToMessageId: 'true_group@g.us_3EB0BOT_219606660714619@lid',
+              text: 'can Bernardo just ask normally?'
+            })
+          ])
+        })
       })
     }));
   });
@@ -829,8 +923,8 @@ describe('official.nl-assistant', () => {
 
     await enabled.onMessage?.(messageEvent({
       id: 'user-2',
-      body: 'what was your recommendation?',
-      mentionedWids: [],
+      body: '@bot what was your recommendation?',
+      mentionedWids: ['bot@mock'],
       replyToMessageId: 'assistant-1',
       isQuoteReplyToBot: true
     }));
@@ -922,8 +1016,8 @@ describe('official.nl-assistant', () => {
 
     await enabled.onMessage?.(messageEvent({
       id: 'user-3',
-      body: 'branch from here instead',
-      mentionedWids: [],
+      body: '@bot branch from here instead',
+      mentionedWids: ['bot@mock'],
       replyToMessageId: 'assistant-1',
       isQuoteReplyToBot: true
     }));

@@ -86,6 +86,37 @@ export function whatsAppMessageIdAliases(value: string | undefined): string[] {
   return whatsAppGroupMessageActionCandidateIds(value);
 }
 
+export interface WhatsAppMessageIdLookup {
+  ids: string[];
+  groupStanzaPrefix?: string | undefined;
+}
+
+export function whatsAppMessageIdLookup(value: string | undefined): WhatsAppMessageIdLookup {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return { ids: [] };
+  }
+  const parsed = parseSerializedWhatsAppMessageId(trimmed);
+  if (!parsed) {
+    return { ids: [trimmed] };
+  }
+  return {
+    ids: whatsAppGroupMessageActionCandidateIds(trimmed),
+    ...(parsed.remoteChatId.endsWith('@g.us')
+      ? { groupStanzaPrefix: `${parsed.fromMe ? 'true' : 'false'}_${parsed.remoteChatId}_${parsed.stanzaId}_` }
+      : {})
+  };
+}
+
+export function matchesWhatsAppMessageIdLookup(candidate: string | undefined, lookup: WhatsAppMessageIdLookup): boolean {
+  const trimmed = candidate?.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return lookup.ids.includes(trimmed) ||
+    Boolean(lookup.groupStanzaPrefix && trimmed.startsWith(lookup.groupStanzaPrefix));
+}
+
 export async function resolveWhatsAppGroupMessageActionCandidateIds(
   value: string | undefined,
   resolveParticipantAliases?: WhatsAppParticipantAliasResolver | undefined

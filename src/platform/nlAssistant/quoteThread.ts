@@ -3,6 +3,11 @@ import type { MessageActor } from '../identity/messageActor';
 import { prisma } from '../db/prisma';
 import { resolveWhatsAppAccountId, resolveRuntimeBindingId } from '../tenancy/accountTenant';
 import type { NormalizedMessage } from '../transport/transportTypes';
+import {
+  matchesWhatsAppMessageIdLookup,
+  whatsAppMessageIdLookup,
+  type WhatsAppMessageIdLookup
+} from '../transport/messageIds';
 import type { AssistantChatSurface, AssistantInvocationKind } from './audit';
 import type { AssistantConversationContext, AssistantConversationMessage } from './context';
 
@@ -65,7 +70,6 @@ export interface AssistantThreadStore {
 
 export class MemoryAssistantThreadStore implements AssistantThreadStore {
   private readonly recordsById = new Map<string, AssistantThreadRecord>();
-  private readonly recordsByProviderKey = new Map<string, string>();
   private sequence = 0;
 
   constructor(private readonly ttlSeconds = DEFAULT_THREAD_TTL_SECONDS) {}
@@ -103,14 +107,18 @@ export class MemoryAssistantThreadStore implements AssistantThreadStore {
       expiresAt: recordExpiresAt.toISOString()
     };
     this.recordsById.set(record.id, record);
-    this.recordsByProviderKey.set(recordKey(record.chatId, record.waMsgId), record.id);
     return record;
   }
 
   async get(chatId: string, waMsgId: string): Promise<AssistantThreadRecord | undefined> {
     await this.deleteExpired();
-    const id = this.recordsByProviderKey.get(recordKey(chatId, waMsgId));
-    return id ? this.recordsById.get(id) : undefined;
+    const lookup = whatsAppMessageIdLookup(waMsgId);
+    for (const record of this.recordsById.values()) {
+      if (record.chatId === chatId && matchesWhatsAppMessageIdLookup(record.waMsgId, lookup)) {
+        return record;
+      }
+    }
+    return undefined;
   }
 
   async branchFrom(messageId: string, options: { maxDepth?: number | undefined } = {}): Promise<AssistantThreadBranch> {
@@ -155,7 +163,6 @@ export class MemoryAssistantThreadStore implements AssistantThreadStore {
     for (const [id, record] of [...this.recordsById]) {
       if (new Date(record.expiresAt).getTime() <= now.getTime()) {
         this.recordsById.delete(id);
-        this.recordsByProviderKey.delete(recordKey(record.chatId, record.waMsgId));
         deleted += 1;
       }
     }
@@ -285,11 +292,15 @@ export class PrismaAssistantThreadStore implements AssistantThreadStore {
   }
 
   async get(chatId: string, waMsgId: string): Promise<AssistantThreadRecord | undefined> {
+    const lookup = whatsAppMessageIdLookup(waMsgId);
+    if (lookup.ids.length === 0) {
+      return undefined;
+    }
     const row = await this.messageDelegate().findFirst({
       where: {
         runtimeBindingId: this.runtimeBindingId,
         chatId,
-        providerMessageId: waMsgId,
+        OR: messageIdLookupWhere('providerMessageId', lookup),
         expiresAt: { gt: new Date() }
       }
     }) as AssistantThreadMessageRow | null;
@@ -557,8 +568,11 @@ function expiresAt(timestamp: Date, ttlSeconds: number): Date {
   return new Date(timestamp.getTime() + ttlSeconds * 1000);
 }
 
-function recordKey(chatId: string, waMsgId: string): string {
-  return `${chatId}:${waMsgId}`;
+function messageIdLookupWhere(field: string, lookup: WhatsAppMessageIdLookup): Array<Record<string, unknown>> {
+  return [
+    { [field]: { in: lookup.ids } },
+    ...(lookup.groupStanzaPrefix ? [{ [field]: { startsWith: lookup.groupStanzaPrefix } }] : [])
+  ];
 }
 
 function isUniqueConstraintError(error: unknown): boolean {

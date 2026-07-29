@@ -42,9 +42,41 @@ describe('MessageLedger', () => {
     expect(findFirst).toHaveBeenCalledWith({
       where: {
         runtimeBindingId: 'test-bot',
-        waMsgId: 'bot-message-1',
         chatId: 'chat@g.us',
-        fromMe: true
+        fromMe: true,
+        OR: [{ waMsgId: { in: ['bot-message-1'] } }]
+      },
+      select: { id: true }
+    });
+  });
+
+  it('recognizes bot-sent group messages when WhatsApp drops a participant device suffix in quotes', async () => {
+    const findFirst = vi.fn().mockResolvedValue({ id: 'row-1' });
+    const ledger = new MessageLedger({
+      waMessage: { findFirst }
+    } as never, 'test-bot', 'test-bot');
+
+    await expect(ledger.isKnownBotMessage({
+      waMsgId: 'true_chat@g.us_3EB0GROUP_219606660714619@lid',
+      chatId: 'chat@g.us'
+    })).resolves.toBe(true);
+
+    expect(findFirst).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: 'chat@g.us',
+        fromMe: true,
+        OR: [
+          {
+            waMsgId: {
+              in: [
+                'true_chat@g.us_3EB0GROUP_219606660714619@lid',
+                'true_chat@g.us_3EB0GROUP'
+              ]
+            }
+          },
+          { waMsgId: { startsWith: 'true_chat@g.us_3EB0GROUP_' } }
+        ]
       },
       select: { id: true }
     });
