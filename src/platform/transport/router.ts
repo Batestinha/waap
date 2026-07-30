@@ -840,12 +840,19 @@ class TransportRouterCore {
   }
 
   private async stopStartedProviders(providers: readonly TransportProviderBinding[]): Promise<void> {
-    for (const provider of providers) {
+    const results = await Promise.allSettled(providers.map(async (provider) => {
       this.clearLazyProviderIdleTimer(provider);
       if (!provider.capabilities.has('stop')) {
-        continue;
+        return;
       }
       await provider.adapter.stop();
+    }));
+    const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
+    if (failures.length === 1) {
+      throw failures[0];
+    }
+    if (failures.length > 1) {
+      throw new AggregateError(failures, 'Multiple WhatsApp transport providers failed to stop.');
     }
   }
 

@@ -4,6 +4,7 @@ import { createRuntimeTransport } from '../../platform/transport/factory';
 import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
 import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode, TransportReadyInfo } from '../../platform/transport/transportTypes';
 import { linkerTargetIsReady } from './targetProvider';
+import { stopSessionLinkerTransport } from './transportShutdown';
 
 type ParentMessage = {
   type: 'requestPairingCode';
@@ -59,6 +60,7 @@ let lastPairingCodeEmission: string | undefined;
 let pairingCodeIntervalMs = 180000;
 const mode = process.env.SESSION_LINKER_MODE === 'unlink' ? 'unlink' : 'link';
 const targetProviderId = normalizeProviderId(process.env.SESSION_LINKER_PROVIDER_ID);
+const TRANSPORT_STOP_TIMEOUT_MS = 5000;
 
 async function main(): Promise<void> {
   const loaded = loadRuntimeEnv(process.env);
@@ -231,10 +233,26 @@ async function stopTransport(): Promise<void> {
     return;
   }
   stopping = true;
-  if (transport) {
-    await transport.stop();
-    transport = null;
-    transportStart = undefined;
+  const currentTransport = transport;
+  transport = null;
+  transportStart = undefined;
+  if (!currentTransport) {
+    return;
+  }
+  const result = await stopSessionLinkerTransport(
+    () => currentTransport.stop(),
+    TRANSPORT_STOP_TIMEOUT_MS
+  );
+  if (result.status === 'timed_out') {
+    send({
+      type: 'log',
+      message: `WhatsApp linker transport stop exceeded ${TRANSPORT_STOP_TIMEOUT_MS}ms; forcing one-shot linker exit.`
+    });
+  } else if (result.status === 'failed') {
+    send({
+      type: 'log',
+      message: `WhatsApp linker transport stop failed; forcing one-shot linker exit: ${errorMessage(result.error)}`
+    });
   }
 }
 

@@ -16,6 +16,37 @@ import {
 } from '../support/transportTypes';
 
 describe('createTransportRouter', () => {
+  it('starts cleanup for every provider before waiting for a slow provider to stop', async () => {
+    let releaseFeatureStop!: () => void;
+    const featureStopGate = new Promise<void>((resolve) => {
+      releaseFeatureStop = resolve;
+    });
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new RecordingTransport('web@mock', { stopGate: featureStopGate });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop']),
+        eventMode: 'full'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+    const stopping = transport.stop();
+    await vi.waitFor(() => expect(primary.calls).toContain('stop'));
+
+    expect(webFeatures.calls).toContain('stop');
+    releaseFeatureStop();
+    await stopping;
+  });
+
   it('routes stable calls to the primary provider and Web-only features to the Web provider', async () => {
     const primary = new RecordingTransport('primary@mock');
     const webFeatures = new RecordingTransport('web@mock');
@@ -1348,6 +1379,7 @@ interface RecordingTransportOptions {
   transportConnected?: boolean | undefined;
   transportState?: TransportProviderState | undefined;
   transportMessage?: string | undefined;
+  stopGate?: Promise<void> | undefined;
 }
 
 class RecordingTransport extends MockTransportAdapter {
@@ -1367,7 +1399,8 @@ class RecordingTransport extends MockTransportAdapter {
 
   override async stop(): ReturnType<MockTransportAdapter['stop']> {
     this.calls.push('stop');
-    return super.stop();
+    await super.stop();
+    await this.options.stopGate;
   }
 
   override async sendText(chatId: string, text: string, options?: SendTextOptions) {
