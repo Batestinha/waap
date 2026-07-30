@@ -26,7 +26,7 @@ import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsD
 import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/community-events/flow';
 import { parseEventDateTime } from '../../../../src/plugins/official/community-events/datetime';
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
-import { renderIcs } from '../../../../src/plugins/official/community-events/ics';
+import { renderIcs, renderScopeCalendar } from '../../../../src/plugins/official/community-events/ics';
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
 import {
   eventLocationQuery,
@@ -905,6 +905,36 @@ describe('official.community-events', () => {
       expect(Buffer.byteLength(line, 'utf8')).toBeLessThanOrEqual(75);
     }
     expect(ics).toContain('\r\n ');
+  });
+
+  it('uses short style/place calendar titles for legacy profiles without calendar title templates', () => {
+    const baseConfig = parseEventsConfig({});
+    const baseProfile = baseConfig.eventProfiles[0]!;
+    const { titleTemplate: _removedTitleTemplate, ...legacyCalendar } = baseProfile.calendar;
+    const config = parseEventsConfig({
+      ...baseConfig,
+      eventProfiles: [{
+        ...baseProfile,
+        group: {
+          ...baseProfile.group,
+          titleTemplate: "{style} em '{place}': {weekday}, {dd}-{mm}-{yy}"
+        },
+        calendar: legacyCalendar
+      }]
+    });
+
+    const ics = renderScopeCalendar(config, 'events', [eventFixture({
+      groupTitle: "Bloco em 'Praia da Califórnia': sexta-feira, 31-07-26",
+      answers: {
+        place: 'Praia da Califórnia',
+        style: 'Bloco',
+        startDate: '2026-07-31',
+        startTime: '14:00'
+      }
+    })]);
+
+    expect(ics).toContain('SUMMARY:Bloco em Praia da Califórnia');
+    expect(ics).not.toContain('sexta-feira');
   });
 
   it('records poll votes whose group poll id omits the sender participant suffix', async () => {
