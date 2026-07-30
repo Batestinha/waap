@@ -933,14 +933,19 @@ export async function runPrivateProbeInPage(
     const record = isRecord(input) ? input : {};
     const phoneNumber = String(record.phoneNumber ?? '');
     const showNotification = record.showNotification === true;
+    const requestedReadinessTimeoutMs = Number(record.readinessTimeoutMs ?? 30000);
+    const readinessTimeoutMs = Math.min(
+      30000,
+      Math.max(1000, Number.isFinite(requestedReadinessTimeoutMs) ? requestedReadinessTimeoutMs : 30000)
+    );
     let pairing = resolvePairingCodeApi();
     const startedAt = Date.now();
-    while (!pairing && Date.now() - startedAt < 30000) {
+    while (!pairing && Date.now() - startedAt < readinessTimeoutMs) {
       await new Promise((resolve) => setTimeout(resolve, 250));
       pairing = resolvePairingCodeApi();
     }
     if (!pairing) {
-      throw new Error('WhatsApp pairing API did not become ready within 30 seconds.');
+      throw new Error(`WhatsApp pairing API did not become ready within ${Math.ceil(readinessTimeoutMs / 1000)} seconds.`);
     }
     pairing.setPairingType('ALT_DEVICE_LINKING');
     await pairing.initializeAltDeviceLinking();

@@ -240,6 +240,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       signalCode: NodeJS.Signals | null;
     };
     child.send = vi.fn();
+    replyToPairingCodeRequests(child);
     child.exitCode = null;
     child.signalCode = null;
     vi.mocked(fork).mockReturnValueOnce(child as never);
@@ -257,12 +258,212 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
 
     expect(child.send).toHaveBeenCalledWith({
       type: 'requestPairingCode',
+      requestId: expect.any(String),
       providerId: 'whatsmeow',
       phoneNumber: '351912345678',
       showNotification: true,
       intervalMs: 180000
     });
     expect(db.rows.get('session-a')?.logs).toContain('Requested whatsmeow pairing code for ********5678.');
+  });
+
+  it('waits for the matching pairing code response and ignores stale responses', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a');
+    let completed = false;
+    const request = service.requestPairingCode('session-a', { phoneNumber: '+351 912 345 678' })
+      .then((result) => {
+        completed = true;
+        return result;
+      });
+    await vi.waitFor(() => expect(child.send).toHaveBeenCalledOnce());
+    const sent = child.send.mock.calls[0]?.[0] as { requestId: string };
+
+    child.emit('message', {
+      type: 'pairingCode',
+      requestId: 'stale-request',
+      providerId: 'whatsmeow',
+      code: 'STALE123',
+      receivedAt: '2026-06-30T00:03:00.000Z',
+      expiresAt: '2026-06-30T00:06:00.000Z'
+    });
+    await flushPromises();
+    expect(completed).toBe(false);
+
+    child.emit('message', {
+      type: 'pairingCode',
+      requestId: sent.requestId,
+      providerId: 'whatsmeow',
+      code: 'ABCD1234',
+      receivedAt: '2026-06-30T00:04:00.000Z',
+      expiresAt: '2026-06-30T00:07:00.000Z'
+    });
+
+    await expect(request).resolves.toMatchObject({
+      session: {
+        state: WhatsAppSessionState.PAIRING_CODE_WAITING,
+        pairingCode: {
+          code: 'ABCD1234',
+          providerId: 'whatsmeow'
+        }
+      }
+    });
+  });
+
+  it('rejects a pairing code request with the matching linker error without failing the session', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a');
+    const request = service.requestPairingCode('session-a', { phoneNumber: '+351 912 345 678' });
+    const rejection = expect(request).rejects.toThrow('pairing API is not ready');
+    await vi.waitFor(() => expect(child.send).toHaveBeenCalledOnce());
+    const sent = child.send.mock.calls[0]?.[0] as { requestId: string };
+    child.emit('message', {
+      type: 'pairingCodeError',
+      requestId: sent.requestId,
+      message: 'WhatsApp pairing API is not ready.'
+    });
+
+    await rejection;
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.STARTING,
+      lastError: 'WhatsApp pairing API is not ready.'
+    });
+  });
+
+  it('rejects pending pairing code requests when the linker exits', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a');
+    const request = service.requestPairingCode('session-a', { phoneNumber: '+351 912 345 678' });
+    const rejection = expect(request).rejects.toThrow('linker exited before the pairing code request completed');
+    await vi.waitFor(() => expect(child.send).toHaveBeenCalledOnce());
+    child.emit('exit', 1, null);
+
+    await rejection;
+  });
+
+  it('times out an unacknowledged pairing code request and permits a later request', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a');
+    vi.useFakeTimers();
+    try {
+      const first = service.requestPairingCode('session-a', { phoneNumber: '+351 912 345 678' });
+      const firstRejection = expect(first).rejects.toThrow('Timed out waiting for whatsmeow');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(45000);
+      await firstRejection;
+
+      replyToPairingCodeRequests(child);
+      await expect(service.requestPairingCode('session-a', {
+        phoneNumber: '+351 912 345 678'
+      })).resolves.toMatchObject({
+        session: { pairingCode: { code: 'ABCD1234' } }
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects concurrent pairing code requests for the same provider', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a');
+    const first = service.requestPairingCode('session-a', { phoneNumber: '+351 912 345 678' });
+    await vi.waitFor(() => expect(child.send).toHaveBeenCalledOnce());
+    await expect(service.requestPairingCode('session-a', {
+      phoneNumber: '+351 912 345 678'
+    })).rejects.toThrow('already in progress');
+
+    const sent = child.send.mock.calls[0]?.[0] as { requestId: string };
+    child.emit('message', {
+      type: 'pairingCode',
+      requestId: sent.requestId,
+      providerId: 'whatsmeow',
+      code: 'ABCD1234',
+      receivedAt: '2026-06-30T00:04:00.000Z',
+      expiresAt: '2026-06-30T00:07:00.000Z'
+    });
+    await expect(first).resolves.toMatchObject({
+      session: { pairingCode: { code: 'ABCD1234' } }
+    });
   });
 
   it('does not restart a linker when requesting a pairing code for an already linked primary provider', async () => {
@@ -339,6 +540,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       signalCode: NodeJS.Signals | null;
     };
     child.send = vi.fn();
+    replyToPairingCodeRequests(child);
     child.exitCode = null;
     child.signalCode = null;
     vi.mocked(fork).mockReturnValueOnce(child as never);
@@ -368,6 +570,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(child.send).toHaveBeenCalledTimes(1);
     expect(child.send).toHaveBeenCalledWith({
       type: 'requestPairingCode',
+      requestId: expect.any(String),
       providerId: 'whatsmeow',
       phoneNumber: '351222333444',
       showNotification: true,
@@ -604,6 +807,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       signalCode: NodeJS.Signals | null;
     };
     child.send = vi.fn();
+    replyToPairingCodeRequests(child);
     child.exitCode = null;
     child.signalCode = null;
     vi.mocked(fork).mockReturnValueOnce(child as never);
@@ -638,6 +842,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(linkerEnv).not.toHaveProperty('SESSION_LINKER_EXIT_ON_READY');
     expect(child.send).toHaveBeenCalledWith({
       type: 'requestPairingCode',
+      requestId: expect.any(String),
       providerId: 'baileys',
       phoneNumber: '351912345678',
       showNotification: true,
@@ -653,6 +858,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       signalCode: NodeJS.Signals | null;
     };
     child.send = vi.fn();
+    replyToPairingCodeRequests(child);
     child.exitCode = null;
     child.signalCode = null;
     vi.mocked(fork).mockReturnValueOnce(child as never);
@@ -683,6 +889,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(linkerEnv).not.toHaveProperty('SESSION_LINKER_EXIT_ON_READY');
     expect(child.send).toHaveBeenCalledWith({
       type: 'requestPairingCode',
+      requestId: expect.any(String),
       providerId: 'wppconnect',
       phoneNumber: '351912345678',
       showNotification: true,
@@ -698,6 +905,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       signalCode: NodeJS.Signals | null;
     };
     child.send = vi.fn();
+    replyToPairingCodeRequests(child);
     child.exitCode = null;
     child.signalCode = null;
     vi.mocked(fork).mockReturnValueOnce(child as never);
@@ -741,6 +949,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     );
     expect(child.send).toHaveBeenCalledWith({
       type: 'requestPairingCode',
+      requestId: expect.any(String),
       providerId: 'web',
       phoneNumber: '351912345678',
       showNotification: true,
@@ -1566,6 +1775,32 @@ function accountRow(input: {
     wid: input.wid ?? null,
     phoneNumber: input.phoneNumber ?? null
   };
+}
+
+function replyToPairingCodeRequests(
+  child: EventEmitter & { send: ReturnType<typeof vi.fn> },
+  code = 'ABCD1234'
+): void {
+  child.send.mockImplementation((value: unknown) => {
+    const message = value as {
+      type?: string;
+      requestId?: string;
+      providerId?: string;
+    };
+    if (message?.type === 'requestPairingCode' && message.requestId) {
+      queueMicrotask(() => {
+        child.emit('message', {
+          type: 'pairingCode',
+          requestId: message.requestId,
+          ...(message.providerId ? { providerId: message.providerId } : {}),
+          code,
+          receivedAt: '2026-06-30T00:04:00.000Z',
+          expiresAt: '2026-06-30T00:07:00.000Z'
+        });
+      });
+    }
+    return true;
+  });
 }
 
 async function flushPromises(): Promise<void> {

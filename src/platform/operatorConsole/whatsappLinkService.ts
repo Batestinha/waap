@@ -37,6 +37,7 @@ import {
 import { transportFeatureMethodNames } from '../transport/capabilities';
 
 const PAIRING_CODE_INTERVAL_MS = 180000;
+const PAIRING_CODE_REQUEST_TIMEOUT_MS = 45000;
 const LOG_LIMIT_CHARS = 20000;
 const DEFAULT_PRIMARY_PROVIDER_ID = DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID;
 type PrimaryTransportProviderId = string;
@@ -48,12 +49,14 @@ type LinkerChildMessage = {
   qr: unknown;
 } | {
   type: 'pairingCode';
+  requestId?: string | undefined;
   providerId?: TransportProviderRuntimeId | undefined;
   code: string;
   receivedAt: string;
   expiresAt: string;
 } | {
   type: 'pairingCodeError';
+  requestId?: string | undefined;
   message: string;
 } | {
   type: 'ready';
@@ -101,6 +104,14 @@ interface PairingCodeInput {
   whatsAppAccountId?: string | undefined;
 }
 
+interface PendingPairingCodeRequest {
+  sessionId: string;
+  providerId: TransportProviderRuntimeId;
+  resolve: (code: string) => void;
+  reject: (error: Error) => void;
+  timeout: ReturnType<typeof setTimeout>;
+}
+
 interface StartLinkSessionInput {
   providerId?: TransportProviderRuntimeId | undefined;
   primaryProviderId: PrimaryTransportProviderId;
@@ -133,6 +144,7 @@ interface AccountProviderLogoutResult {
 
 export class OperatorConsoleWhatsAppLinkService {
   private readonly managed = new Map<string, ManagedSessionLink>();
+  private readonly pendingPairingCodeRequests = new Map<string, PendingPairingCodeRequest>();
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -222,6 +234,9 @@ export class OperatorConsoleWhatsAppLinkService {
     if (managed.mode !== 'link') {
       throw new Error('This WhatsApp session is currently unlinking. Wait for unlinking to finish before requesting a pairing code.');
     }
+    if (managed.providerId && managed.providerId !== input.providerId) {
+      throw new Error(`This linker is preparing ${managed.providerId}; it cannot request a ${input.providerId} pairing code.`);
+    }
     const account = await this.targetAccountForSession(sessionId, input.whatsAppAccountId);
     if (isFeatureProviderLink(input.providerId, input.primaryProviderId) && !account) {
       throw new Error('Secondary provider pairing requires a WhatsApp account. Link a primary provider first.');
@@ -231,20 +246,32 @@ export class OperatorConsoleWhatsAppLinkService {
       throw new Error(`Pairing-code phone ${redactedPhone(input.phoneNumber)} does not match selected WhatsApp account ${redactedPhone(accountPhoneNumber)}.`);
     }
     const phoneNumber = accountPhoneNumber ?? input.phoneNumber;
-    managed.child.send?.({
-      type: 'requestPairingCode',
-      providerId: input.providerId,
-      phoneNumber,
-      showNotification: input.showNotification,
-      intervalMs: PAIRING_CODE_INTERVAL_MS
-    });
-    await this.appendLog(managed.sessionId, `Requested ${input.providerId} pairing code for ${redactedPhone(phoneNumber)}.`);
-    return this.sessionState(sessionId);
+    const requestId = randomBytes(12).toString('hex');
+    const completion = this.registerPairingCodeRequest(managed.sessionId, input.providerId, requestId);
+    try {
+      managed.child.send?.({
+        type: 'requestPairingCode',
+        requestId,
+        providerId: input.providerId,
+        phoneNumber,
+        showNotification: input.showNotification,
+        intervalMs: PAIRING_CODE_INTERVAL_MS
+      });
+      await this.appendLog(managed.sessionId, `Requested ${input.providerId} pairing code for ${redactedPhone(phoneNumber)}.`);
+      await completion;
+      return this.sessionState(sessionId);
+    } catch (error) {
+      const detail = errorMessage(error);
+      this.rejectPairingCodeRequest(requestId, detail);
+      await this.setState(sessionId, undefined, { lastError: detail });
+      throw error;
+    }
   }
 
   async stopLinkSession(sessionId: string): Promise<unknown> {
     const managed = this.managed.get(sessionId);
     if (managed) {
+      this.rejectSessionPairingCodeRequests(sessionId, 'WhatsApp linking was canceled.');
       managed.stopping = true;
       managed.child.send?.({ type: 'stop' });
       await this.setState(sessionId, WhatsAppSessionState.DISCONNECTED, {
@@ -674,10 +701,16 @@ export class OperatorConsoleWhatsAppLinkService {
           lastError: null
         });
         await this.appendLog(managed.sessionId, `Received ${message.providerId ?? 'WhatsApp'} pairing code.`);
+        if (message.requestId) {
+          this.resolvePairingCodeRequest(message.requestId, message.code);
+        }
         return;
       case 'pairingCodeError':
         await this.setState(managed.sessionId, undefined, { lastError: message.message });
         await this.appendLog(managed.sessionId, `Pairing code request failed: ${message.message}`);
+        if (message.requestId) {
+          this.rejectPairingCodeRequest(message.requestId, message.message);
+        }
         return;
       case 'ready':
         {
@@ -854,6 +887,10 @@ export class OperatorConsoleWhatsAppLinkService {
 
   private async handleExit(managed: ManagedSessionLink, code: number | null, signal: NodeJS.Signals | null): Promise<void> {
     this.managed.delete(managed.sessionId);
+    this.rejectSessionPairingCodeRequests(
+      managed.sessionId,
+      `WhatsApp linker exited before the pairing code request completed (code=${code ?? 'null'} signal=${signal ?? 'null'}).`
+    );
     const session = await this.db.whatsAppSession.findUnique({
       where: { id: managed.sessionId },
       select: { state: true }
@@ -879,6 +916,7 @@ export class OperatorConsoleWhatsAppLinkService {
   }
 
   private async failSession(managed: ManagedSessionLink, message: string): Promise<void> {
+    this.rejectSessionPairingCodeRequests(managed.sessionId, message);
     const providerId = managed.providerId ?? managed.primaryProviderId;
     const existingLink = await this.providerLinkForManaged(managed);
     if (existingLink?.status === WhatsAppProviderLinkStatus.LINKED && existingLink.linkedWid) {
@@ -918,6 +956,61 @@ export class OperatorConsoleWhatsAppLinkService {
       clearPairingCode: true
     });
     await this.appendLog(managed.sessionId, `Linker rejected mismatched identity: ${message}`);
+  }
+
+  private registerPairingCodeRequest(
+    sessionId: string,
+    providerId: TransportProviderRuntimeId,
+    requestId: string
+  ): Promise<string> {
+    const existing = [...this.pendingPairingCodeRequests.values()].find((pending) =>
+      pending.sessionId === sessionId
+    );
+    if (existing) {
+      throw new Error(`A ${existing.providerId} pairing code request is already in progress for this session.`);
+    }
+    return new Promise<string>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pendingPairingCodeRequests.delete(requestId);
+        reject(new Error(`Timed out waiting for ${providerId} to return a WhatsApp pairing code.`));
+      }, PAIRING_CODE_REQUEST_TIMEOUT_MS);
+      timeout.unref();
+      this.pendingPairingCodeRequests.set(requestId, {
+        sessionId,
+        providerId,
+        resolve,
+        reject,
+        timeout
+      });
+    });
+  }
+
+  private resolvePairingCodeRequest(requestId: string, code: string): void {
+    const pending = this.pendingPairingCodeRequests.get(requestId);
+    if (!pending) {
+      return;
+    }
+    clearTimeout(pending.timeout);
+    this.pendingPairingCodeRequests.delete(requestId);
+    pending.resolve(code);
+  }
+
+  private rejectPairingCodeRequest(requestId: string, message: string): void {
+    const pending = this.pendingPairingCodeRequests.get(requestId);
+    if (!pending) {
+      return;
+    }
+    clearTimeout(pending.timeout);
+    this.pendingPairingCodeRequests.delete(requestId);
+    pending.reject(new Error(message));
+  }
+
+  private rejectSessionPairingCodeRequests(sessionId: string, message: string): void {
+    for (const [requestId, pending] of this.pendingPairingCodeRequests) {
+      if (pending.sessionId === sessionId) {
+        this.rejectPairingCodeRequest(requestId, message);
+      }
+    }
   }
 
   private async targetAccountForSession(

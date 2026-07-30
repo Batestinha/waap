@@ -611,13 +611,6 @@ async function main(): Promise<void> {
     }
   };
   process.on('unhandledRejection', (reason) => {
-    if (isWhatsappPairingRequestError(reason)) {
-      runtimeStatus.whatsappReady = false;
-      runtimeStatus.state = 'starting';
-      runtimeStatus.lastError = `Pairing code request failed: ${runtimeErrorMessage(reason)}`;
-      logger.warn({ error: describeRuntimeError(reason) }, 'WhatsApp pairing code request failed');
-      return;
-    }
     if (isWhatsappWebFeatureProviderNavigationRace(reason)) {
       runtimeStatus.whatsappReady = false;
       if (runtimeStatus.state === 'ready') {
@@ -2217,10 +2210,6 @@ function describeRuntimeError(error: unknown): Record<string, unknown> {
     };
   }
   return { message: String(error) };
-}
-
-function isWhatsappPairingRequestError(error: unknown): boolean {
-  return error instanceof Error && Boolean(error.stack?.includes('Client.requestPairingCode'));
 }
 
 function isWhatsappWebFeatureProviderNavigationRace(error: unknown): boolean {

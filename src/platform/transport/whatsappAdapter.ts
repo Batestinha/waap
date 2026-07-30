@@ -365,15 +365,18 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   private async requestWebPairingCode(phoneNumber: string, showNotification: boolean): Promise<string> {
+    const deadline = Date.now() + 35000;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
+        const readinessTimeoutMs = Math.max(1000, deadline - Date.now());
         const result = await this.executePrivateProbe<{ code: string }>('session.pairingCode.request', {
           phoneNumber,
-          showNotification
+          showNotification,
+          readinessTimeoutMs
         });
         return result.code;
       } catch (error) {
-        if (!isTransientPageContextError(error) || attempt === 3) {
+        if (!isTransientPageContextError(error) || attempt === 3 || Date.now() + 250 >= deadline) {
           const message = errorMessage(error);
           const pairingMessage = message.replace(
             'WhatsApp rejected private probe request',

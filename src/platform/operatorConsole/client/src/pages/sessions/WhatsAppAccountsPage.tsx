@@ -461,7 +461,7 @@ function SessionLinkingPanel(props: {
         return { canceled: true };
       }
     }
-    await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/pairing-code`, {
+    const result = await api<WhatsAppSessionLinkState>(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/pairing-code`, {
       method: 'POST',
       bodyJson: {
         providerId,
@@ -473,7 +473,11 @@ function SessionLinkingPanel(props: {
       }
     });
     props.linkState.reload();
-    return {};
+    const code = result.session.pairingCode?.code;
+    if (!code) {
+      throw new Error(`${transportProviderLabel(providerId, props.transportProviders)} did not return a pairing code.`);
+    }
+    return { code };
   };
 
   const unlinkProvider = (providerId: LinkableTransportProviderId) => {
@@ -713,7 +717,8 @@ function PrimaryWhatsAppLinkPanel(props: {
             stale={props.stale}
             canCancel={props.canCancel}
             qrEmptyDescription="Waiting for WhatsApp QR update"
-            successMessage={`${providerLabel} pairing code requested.`}
+            successMessage={`${providerLabel} pairing code received.`}
+            error={props.session.session.lastError}
             phoneNumber={props.accountPhoneNumber}
             onCancelLinking={props.onCancelLinking}
             onRefresh={props.onRefresh}
@@ -827,7 +832,8 @@ function AdditionalProvidersPanel(props: {
             stale={props.stale}
             canCancel={props.canCancel}
             qrEmptyDescription="Waiting for WhatsApp QR update"
-            successMessage={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} pairing code requested.`}
+            successMessage={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} pairing code received.`}
+            error={props.session.session.lastError}
             phoneNumber={props.accountPhoneNumber}
             onCancelLinking={props.onCancelLinking}
             onRefresh={props.onRefresh}
@@ -848,6 +854,7 @@ function ActiveLinkingPanel(props: {
   canCancel: boolean;
   qrEmptyDescription: string;
   successMessage: string;
+  error?: string | null | undefined;
   phoneNumber: string | null;
   onCancelLinking: () => Promise<void>;
   onRefresh: () => void;
@@ -869,6 +876,7 @@ function ActiveLinkingPanel(props: {
         disabled={!props.provider.canRequestPairingCode}
         onRequestPairingCode={props.onRequestPairingCode}
       />
+      {props.error ? <Alert type="error" showIcon message="Pairing code request failed" description={props.error} /> : null}
       <Space wrap>
         {props.canCancel ? (
           <Button icon={<Square size={15} />} onClick={() => void props.onCancelLinking()}>Cancel linking</Button>
@@ -1218,11 +1226,13 @@ function PairingCodeRequestForm(props: {
   const { message } = App.useApp();
   const [phoneNumber, setPhoneNumber] = useState(props.phoneNumber ?? '');
   const [requestedCode, setRequestedCode] = useState('');
+  const [requesting, setRequesting] = useState(false);
   useEffect(() => {
     setRequestedCode('');
     setPhoneNumber(props.phoneNumber ?? '');
   }, [props.id, props.phoneNumber]);
   const requestPairingCode = async () => {
+    setRequesting(true);
     try {
       const result = await props.onRequestPairingCode(phoneNumber);
       if (result?.canceled) {
@@ -1232,6 +1242,8 @@ function PairingCodeRequestForm(props: {
       message.success(props.successMessage);
     } catch (error) {
       message.error(errorMessage(error));
+    } finally {
+      setRequesting(false);
     }
   };
   const visibleCode = requestedCode || props.pairingCode?.code || 'Unset';
@@ -1247,7 +1259,8 @@ function PairingCodeRequestForm(props: {
         <Button
           icon={<RefreshCw size={15} />}
           onClick={() => void requestPairingCode()}
-          disabled={props.disabled || !phoneNumber.trim()}
+          loading={requesting}
+          disabled={requesting || props.disabled || !phoneNumber.trim()}
         >
           Request code
         </Button>

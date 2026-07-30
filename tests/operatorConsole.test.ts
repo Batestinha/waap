@@ -1502,6 +1502,11 @@ describe('operator console', () => {
     expect(app).not.toContain('${providerLabel} Feature Provider');
     expect(app).toContain('PairingCodeRequestForm');
     expect(app).toContain('/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/pairing-code');
+    expect(app).toContain('const result = await api<WhatsAppSessionLinkState>');
+    expect(app).toContain('loading={requesting}');
+    expect(app).toContain('pairing code received.');
+    expect(app).not.toContain('pairing code requested.');
+    expect(app).toContain('Pairing code request failed');
     expect(app).toContain('/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${providerId}');
     expect(app).not.toContain('Runtime QR Code');
     expect(app).not.toContain('providerSupportsPairingCode');

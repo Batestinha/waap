@@ -154,10 +154,12 @@ describe('WhatsappWebJsAdapter', () => {
       acceptanceSource: 'whatsapp-web.js:session.pairingCode.request'
     });
 
-    expect(fake.client.pairingCodeProbeCalls).toEqual([{
-      phoneNumber: '351912345678',
-      showNotification: false
-    }]);
+    expect(fake.client.pairingCodeProbeCalls).toEqual([
+      expect.objectContaining({
+        phoneNumber: '351912345678',
+        showNotification: false
+      })
+    ]);
     expect(onPairingCode).toHaveBeenCalledWith('ABCD1234');
   });
 
@@ -2273,7 +2275,11 @@ class FakeWhatsappClient {
   readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown>; privatePage?: boolean }> = [];
   readonly deletedMessageIds: string[] = [];
   readonly createGroupCalls: Array<{ title: string; participants: string[]; options?: Record<string, unknown> }> = [];
-  readonly pairingCodeProbeCalls: Array<{ phoneNumber: string; showNotification: boolean }> = [];
+  readonly pairingCodeProbeCalls: Array<{
+    phoneNumber: string;
+    showNotification: boolean;
+    readinessTimeoutMs?: number;
+  }> = [];
   readonly pairingCodeProbeResults: Array<string | Error> = [];
   readonly info = { wid: { _serialized: 'owner@c.us' } };
   initializeCalls = 0;
