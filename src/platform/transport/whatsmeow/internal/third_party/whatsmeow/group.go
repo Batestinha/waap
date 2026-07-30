@@ -150,15 +150,22 @@ func (cli *Client) UnlinkGroup(ctx context.Context, parent, child types.JID) err
 //
 // To create a new group within a community, set LinkedParentJID in the CreateGroup request.
 func (cli *Client) LinkGroup(ctx context.Context, parent, child types.JID) error {
-	_, err := cli.sendGroupIQ(ctx, iqSet, parent, waBinary.Node{
-		Tag:   "link",
-		Attrs: waBinary.Attrs{"link_type": string(types.GroupLinkChangeTypeSub)},
-		Content: []waBinary.Node{{
-			Tag:   "group",
-			Attrs: waBinary.Attrs{"jid": child},
-		}},
-	})
+	_, err := cli.sendGroupIQ(ctx, iqSet, parent, linkGroupNode(child))
 	return err
+}
+
+func linkGroupNode(child types.JID) waBinary.Node {
+	return waBinary.Node{
+		Tag: "links",
+		Content: []waBinary.Node{{
+			Tag:   "link",
+			Attrs: waBinary.Attrs{"link_type": string(types.GroupLinkChangeTypeSub)},
+			Content: []waBinary.Node{{
+				Tag:   "group",
+				Attrs: waBinary.Attrs{"jid": child},
+			}},
+		}},
+	}
 }
 
 // LeaveGroup leaves the specified group on WhatsApp.
