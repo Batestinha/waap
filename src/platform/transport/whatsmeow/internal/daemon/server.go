@@ -99,6 +99,11 @@ type Config struct {
 	StoreDSN     string
 }
 
+type StartOptions struct {
+	ResetAuth        bool
+	ResetPhoneNumber string
+}
+
 type Server struct {
 	config Config
 	broker *Broker
@@ -271,7 +276,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.Start(r.Context()); err != nil {
+	if err := s.Start(r.Context(), StartOptions{
+		ResetAuth:        request.ResetAuth,
+		ResetPhoneNumber: request.ResetPhoneNumber,
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1097,25 +1105,52 @@ func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) Start(ctx context.Context) error {
+func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
+	startOptions := StartOptions{}
+	if len(options) > 0 {
+		startOptions = options[0]
+	}
 	s.mu.Lock()
-	if s.started && s.client != nil && s.client.IsConnected() {
-		s.mu.Unlock()
-		return nil
-	}
-	if s.started && s.client != nil {
+	if startOptions.ResetAuth {
 		client := s.client
+		container := s.container
+		polls := s.polls
+		s.client = nil
+		s.container = nil
+		s.polls = nil
+		s.pollAccountID = ""
+		s.started = false
 		s.mu.Unlock()
-		if err := client.ConnectContext(ctx); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
-			return fmt.Errorf("connect whatsmeow client: %w", err)
+		if client != nil {
+			client.Disconnect()
 		}
-		return nil
-	}
-	if s.config.StoreDSN == "" {
+		closePollRegistry(polls)
+		if container != nil {
+			_ = container.Close()
+		}
+		s.publish(rpc.Event{Type: "disconnected", Reason: "local auth reset"})
+	} else {
+		if s.started && s.client != nil && s.client.IsConnected() {
+			s.mu.Unlock()
+			return nil
+		}
+		if s.started && s.client != nil {
+			client := s.client
+			s.mu.Unlock()
+			if err := client.ConnectContext(ctx); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
+				return fmt.Errorf("connect whatsmeow client: %w", err)
+			}
+			return nil
+		}
+		if s.config.StoreDSN == "" {
+			s.mu.Unlock()
+			return errors.New("WABP_WHATSMEOW_STORE_DSN or DATABASE_URL is required")
+		}
 		s.mu.Unlock()
+	}
+	if startOptions.ResetAuth && s.config.StoreDSN == "" {
 		return errors.New("WABP_WHATSMEOW_STORE_DSN or DATABASE_URL is required")
 	}
-	s.mu.Unlock()
 
 	store := normalizeStoreDSN(s.config.StoreDSN)
 	if err := prepareStoreSchema(ctx, s.config.StoreDialect, store); err != nil {
@@ -1125,16 +1160,29 @@ func (s *Server) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("open whatsmeow store: %w", err)
 	}
+	if startOptions.ResetAuth {
+		deleted, err := resetMatchingWhatsmeowDevices(ctx, container, startOptions.ResetPhoneNumber)
+		if err != nil {
+			_ = container.Close()
+			return err
+		}
+		if deleted > 0 {
+			fmt.Fprintf(os.Stderr, "deleted %d whatsmeow device(s) before fresh auth start\n", deleted)
+		}
+	}
 	polls, err := openSQLPollRegistry(ctx, s.config.StoreDialect, store.DSN)
 	if err != nil {
 		_ = container.Close()
 		return err
 	}
-	device, err := container.GetFirstDevice(ctx)
-	if err != nil {
-		_ = polls.db.Close()
-		_ = container.Close()
-		return fmt.Errorf("load whatsmeow device: %w", err)
+	device := container.NewDevice()
+	if !startOptions.ResetAuth {
+		device, err = container.GetFirstDevice(ctx)
+		if err != nil {
+			_ = polls.db.Close()
+			_ = container.Close()
+			return fmt.Errorf("load whatsmeow device: %w", err)
+		}
 	}
 	client := whatsmeow.NewClient(device, waLog.Stdout("Whatsmeow", "WARN", false))
 	client.AddEventHandler(s.handleWhatsmeowEvent)
@@ -1164,6 +1212,52 @@ func (s *Server) Stop() {
 		client.Disconnect()
 	}
 	s.publish(rpc.Event{Type: "disconnected", Reason: "stopped"})
+}
+
+func closePollRegistry(registry pollRegistry) {
+	sqlRegistry, ok := registry.(*sqlPollRegistry)
+	if ok && sqlRegistry != nil && sqlRegistry.db != nil {
+		_ = sqlRegistry.db.Close()
+	}
+}
+
+func resetMatchingWhatsmeowDevices(ctx context.Context, container *sqlstore.Container, phoneNumber string) (int, error) {
+	normalizedPhone := digitsOnly(phoneNumber)
+	if normalizedPhone == "" {
+		return 0, errors.New("fresh auth reset requires the selected account phone number")
+	}
+	devices, err := container.GetAllDevices(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("load whatsmeow devices before auth reset: %w", err)
+	}
+	deleted := 0
+	for _, device := range devices {
+		if device == nil || !whatsmeowJIDMatchesPhone(device.ID, normalizedPhone) {
+			continue
+		}
+		if err := device.Delete(ctx); err != nil {
+			return deleted, fmt.Errorf("delete whatsmeow device for selected account before auth reset: %w", err)
+		}
+		deleted++
+	}
+	if deleted == 0 && len(devices) > 0 {
+		return 0, errors.New("no whatsmeow device matches the selected account phone; refusing to reset another account")
+	}
+	return deleted, nil
+}
+
+func whatsmeowJIDMatchesPhone(jid *types.JID, normalizedPhone string) bool {
+	return jid != nil && normalizedPhone != "" && digitsOnly(jid.User) == normalizedPhone
+}
+
+func digitsOnly(value string) string {
+	var builder strings.Builder
+	for _, char := range value {
+		if char >= '0' && char <= '9' {
+			builder.WriteRune(char)
+		}
+	}
+	return builder.String()
 }
 
 func (s *Server) RequestPairingCode(ctx context.Context, phoneNumber string, showNotification bool) (string, error) {

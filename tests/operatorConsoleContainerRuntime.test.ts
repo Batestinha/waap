@@ -600,6 +600,65 @@ describe('operator console container runtime catalog', () => {
     ]);
   });
 
+  it('interrupts an active Docker lifecycle command before stopping a bot', async () => {
+    const commands: Array<{ command: string; args: string[] }> = [];
+    const signals: NodeJS.Signals[] = [];
+    const spawnProcess: SpawnProcess = ((command: string, args: readonly string[] = []) => {
+      const commandIndex = commands.length;
+      const child = new EventEmitter() as ReturnType<NonNullable<SpawnProcess>>;
+      Object.assign(child, {
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+        pid: 900000 + commandIndex,
+        exitCode: null,
+        signalCode: null,
+        kill: (signal: NodeJS.Signals = 'SIGTERM') => {
+          signals.push(signal);
+          Object.assign(child, { signalCode: signal });
+          queueMicrotask(() => child.emit('exit', null, signal));
+          return true;
+        }
+      });
+      commands.push({ command, args: [...args] });
+      if (commandIndex > 0) {
+        queueMicrotask(() => {
+          Object.assign(child, { exitCode: 0 });
+          child.emit('exit', 0, null);
+        });
+      }
+      return child;
+    }) as SpawnProcess;
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a',
+      envText: 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=bot-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      healthResponding: async () => false,
+      spawnProcess
+    });
+
+    await accountRuntimes.startBot('.env.bot-a');
+    await waitFor(() => commands.length === 1);
+    await accountRuntimes.stopBot('.env.bot-a');
+    await waitFor(() => commands.length === 2);
+
+    expect(signals).toEqual(['SIGTERM']);
+    expect(commands[1]?.args).toEqual([
+      'compose',
+      '-f',
+      'docker-compose.yml',
+      '-f',
+      'docker-compose.external-infra.yml',
+      '--env-file',
+      '.env.bot-a',
+      '-p',
+      'wa-bot-bot-a',
+      'stop',
+      'bot'
+    ]);
+    await expect(accountRuntimes.runtimeState('.env.bot-a')).resolves.toMatchObject({
+      logs: expect.stringContaining('Stopping active Docker lifecycle command migration before bot stop.')
+    });
+  });
+
   it('starts named runtimes with selected env file values overriding the console environment', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nWHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');

@@ -922,8 +922,7 @@ export class OperatorConsoleAccountRuntimeService {
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process) {
-      this.appendRuntimeLog(envFile, `Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
-      return;
+      await this.interruptManagedProcess(envFile, runtime, 'bot stop');
     }
 
     const generation = runtime.generation + 1;
@@ -942,6 +941,48 @@ export class OperatorConsoleAccountRuntimeService {
         }
       }
     );
+  }
+
+  private async interruptManagedProcess(envFile: string, runtime: ManagedRuntime, reason: string): Promise<void> {
+    const child = runtime.process;
+    if (!child) {
+      return;
+    }
+    const label = runtime.label ?? 'unknown';
+    this.appendRuntimeLog(envFile, `Stopping active Docker lifecycle command ${label} before ${reason}.`);
+    this.signalManagedProcess(child, 'SIGTERM');
+    if (!(await this.waitForProcessExit(child, 5000))) {
+      this.appendRuntimeLog(envFile, `Docker lifecycle command ${label} did not exit after SIGTERM; sending SIGKILL.`);
+      this.signalManagedProcess(child, 'SIGKILL');
+      if (!(await this.waitForProcessExit(child, 2000))) {
+        throw new Error(`Timed out stopping Docker lifecycle command ${label}.`);
+      }
+    }
+    if (runtime.process === child) {
+      runtime.process = null;
+      runtime.label = null;
+    }
+  }
+
+  private signalManagedProcess(child: ChildProcess, signal: NodeJS.Signals): void {
+    const pid = child.pid;
+    if (pid && process.platform !== 'win32') {
+      try {
+        process.kill(-pid, signal);
+        return;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+          throw error;
+        }
+      }
+    }
+    try {
+      child.kill(signal);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+        throw error;
+      }
+    }
   }
 
   async restartBot(envFile: string): Promise<void> {

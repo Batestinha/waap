@@ -358,6 +358,15 @@ function SessionLinkingPanel(props: {
   const primaryProviderId = normalizeProviderId(primaryProviderDraft, accountPrimaryProviderId);
   const primaryProviderLabel = transportProviderLabel(primaryProviderId, props.transportProviders);
   const isPrimaryProvider = (providerId: LinkableTransportProviderId) => providerId === primaryProviderId;
+  const primaryProvider = props.linkState.data?.session.providers?.find((provider) => provider.providerId === primaryProviderId);
+  const hasPriorPrimaryLink = accountHasPriorLinkedIdentity(props.account) || (
+    primaryProvider ? providerIsConfirmedLinked(primaryProvider) : false
+  );
+  const shouldResetPrimaryAuth = (providerId: LinkableTransportProviderId) => (
+    isPrimaryProvider(providerId) &&
+    hasPriorPrimaryLink &&
+    !accountWhatsappReady(props.account)
+  );
 
   const confirmExternalLinkerRuntimeStop = (providerId: LinkableTransportProviderId, action: string): Promise<boolean> => new Promise((resolve) => {
     const reason = isPrimaryProvider(providerId)
@@ -382,6 +391,7 @@ function SessionLinkingPanel(props: {
           providerId,
           primaryProviderId,
           ...(props.account.whatsAppAccountId ? { whatsAppAccountId: props.account.whatsAppAccountId } : {}),
+          ...(shouldResetPrimaryAuth(providerId) ? { resetAuth: true } : {}),
           ...(stopRunningRuntime ? { stopRunningRuntime: true } : {})
         }
       });
@@ -431,6 +441,7 @@ function SessionLinkingPanel(props: {
         primaryProviderId,
         phoneNumber,
         ...(props.account.whatsAppAccountId ? { whatsAppAccountId: props.account.whatsAppAccountId } : {}),
+        ...(shouldResetPrimaryAuth(providerId) ? { resetAuth: true } : {}),
         ...(stopRunningRuntime ? { stopRunningRuntime: true } : {})
       }
     });
@@ -545,9 +556,9 @@ function PrimaryWhatsAppLinkPanel(props: {
   const providerWid = props.provider.userWid ?? props.session.session.wid;
   const providerLabel = transportProviderLabel(props.provider.providerId, props.transportProviders);
   const ready = accountWhatsappReady(props.account);
-  const knownAccount = accountHasKnownIdentity(props.account);
-  const canStartPrimaryLink = props.provider.canLink || knownAccount;
-  const primaryLinkLabel = knownAccount ? 'Relink primary provider' : 'Start linking';
+  const hasPriorPrimaryLink = accountHasPriorLinkedIdentity(props.account) || linked || Boolean(providerWid);
+  const canStartPrimaryLink = props.provider.canLink || hasPriorPrimaryLink;
+  const primaryLinkLabel = hasPriorPrimaryLink ? 'Relink primary provider' : 'Start linking';
   return (
     <Card
       title="Primary Provider"
@@ -600,7 +611,7 @@ function PrimaryWhatsAppLinkPanel(props: {
               />
             )}
             <Space wrap>
-              {!ready && knownAccount ? (
+              {!ready && hasPriorPrimaryLink ? (
                 <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>
                   Relink primary provider
                 </Button>
@@ -1282,10 +1293,8 @@ function accountWhatsappReady(account: WhatsAppAccountGroup): boolean {
   return account.runningRuntimes > 0 && account.state === 'READY';
 }
 
-function accountHasKnownIdentity(account: WhatsAppAccountGroup): boolean {
+function accountHasPriorLinkedIdentity(account: WhatsAppAccountGroup): boolean {
   return Boolean(
-    account.whatsAppAccountPhoneNumber?.trim() ||
-    account.whatsAppAccountFormattedPhoneNumber?.trim() ||
     account.whatsAppAccountWid?.trim() ||
     account.wid?.trim()
   );

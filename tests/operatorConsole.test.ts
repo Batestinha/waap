@@ -1463,7 +1463,7 @@ describe('operator console', () => {
     expect(app).toContain('sessionIsActiveLinkState');
     expect(app).toContain('selectAccountRuntime');
     expect(app).toContain('accountReadiness');
-    expect(app).toContain('accountHasKnownIdentity');
+    expect(app).toContain('accountHasPriorLinkedIdentity');
     expect(app).toContain('WhatsApp is not ready for this account.');
     expect(app).toContain('Primary credentials are linked, but WhatsApp is not ready.');
     expect(app).toContain('Relink primary provider');
@@ -1505,7 +1505,7 @@ describe('operator console', () => {
     expect(app).toContain('providerLinkRows');
     expect(app).toContain('primaryProviderIdForAccount');
     expect(app).toContain('accountWhatsappReady');
-    expect(app).toContain('knownAccount');
+    expect(app).toContain('hasPriorPrimaryLink');
     expect(app).not.toContain('runtimeConnection.data?.runtimeStatus?.transport');
     expect(app).not.toContain('live runtime provider is connected');
     expect(app).not.toContain("status: savedAuthIdle ? 'on_demand'");

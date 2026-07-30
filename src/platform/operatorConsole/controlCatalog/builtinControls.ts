@@ -340,6 +340,7 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'WHATSAPP_SESSION_ID', reason: 'WhatsApp session identity is managed through the session/profile lifecycle UI, not generic bootstrap editing.', order: 900 }),
   internalBootstrapEnv({ key: 'RUNTIME_BINDING_ID', reason: 'Runtime binding identity is managed through the session/profile lifecycle UI, not generic bootstrap editing.', order: 910 }),
   internalBootstrapEnv({ key: 'WHATSAPP_ACCOUNT_ID', reason: 'WhatsApp account identity is managed through the account/runtime lifecycle UI, not generic bootstrap editing.', order: 920, defaultValue: 'operator-console' }),
+  internalBootstrapEnv({ key: 'WA_WHATSMEOW_RESET_AUTH_ON_START', reason: 'Fresh whatsmeow auth reset is scoped to the session relink workflow, not generic environment editing.', order: 925, schema: { type: 'boolean' }, defaultValue: false }),
   internalBootstrapEnv({ key: 'APP_HOST', reason: 'Internal runtime HTTP bind address used by container wiring.', order: 930, defaultValue: '0.0.0.0' }),
   internalBootstrapEnv({ key: 'APP_PORT', reason: 'Internal runtime HTTP port used by container wiring.', order: 940, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, defaultValue: 3000 }),
   internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 950, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),

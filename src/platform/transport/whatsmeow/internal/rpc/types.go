@@ -32,7 +32,9 @@ type Event struct {
 }
 
 type StartRequest struct {
-	EmitQR bool `json:"emitQr"`
+	EmitQR           bool   `json:"emitQr"`
+	ResetAuth        bool   `json:"resetAuth"`
+	ResetPhoneNumber string `json:"resetPhoneNumber,omitempty"`
 }
 
 type PairingCodeRequest struct {

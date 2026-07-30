@@ -163,6 +163,30 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(onReady).toHaveBeenCalledWith('351920121402@c.us', { displayName: 'Magnelson' });
   });
 
+  it('requests one fresh auth reset when a primary relinker starts', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      providerId: 'whatsmeow',
+      ready: false,
+      connected: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter({
+      ...config(),
+      WA_PAIRING_PHONE_NUMBER: '351920121402',
+      WA_WHATSMEOW_RESET_AUTH_ON_START: true
+    }, { spawnDaemon: false, fetchImpl });
+
+    await adapter.start({});
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/start', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        emitQr: true,
+        resetAuth: true,
+        resetPhoneNumber: '351920121402'
+      })
+    }));
+  });
+
   it('reports the stored whatsmeow display name from ready events', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -835,6 +859,7 @@ function config(): AppConfig {
     WA_WHATSMEOW_DAEMON_URL: 'http://127.0.0.1:32145',
     WA_WHATSMEOW_DAEMON_COMMAND: '/usr/local/bin/wabp-whatsmeow-daemon',
     WA_WHATSMEOW_STORE_DSN: '',
+    WA_WHATSMEOW_RESET_AUTH_ON_START: false,
     WA_WEB_FEATURE_IDLE_TIMEOUT_MS: 300000,
     WA_TRANSPORT_RAW_ERROR_LOG: 'off',
     WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000,

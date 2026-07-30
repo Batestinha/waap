@@ -101,6 +101,22 @@ func TestNormalizeStoreDSNReportsSchema(t *testing.T) {
 	}
 }
 
+func TestWhatsmeowJIDMatchesPhone(t *testing.T) {
+	deviceJID := types.NewADJID("351920121402", 0, 42)
+	if !whatsmeowJIDMatchesPhone(&deviceJID, "351920121402") {
+		t.Fatalf("whatsmeowJIDMatchesPhone() = false, want true for matching AD-JID")
+	}
+	if whatsmeowJIDMatchesPhone(&deviceJID, "351999999999") {
+		t.Fatalf("whatsmeowJIDMatchesPhone() = true, want false for another account")
+	}
+	if whatsmeowJIDMatchesPhone(nil, "351920121402") {
+		t.Fatalf("whatsmeowJIDMatchesPhone(nil) = true, want false")
+	}
+	if whatsmeowJIDMatchesPhone(&deviceJID, "") {
+		t.Fatalf("whatsmeowJIDMatchesPhone(empty phone) = true, want false")
+	}
+}
+
 func TestSupportedMethodsIncludesAccountDisplayName(t *testing.T) {
 	for _, method := range supportedMethods {
 		if method == "setAccountDisplayName" {

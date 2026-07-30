@@ -15,7 +15,8 @@ import {
   ensureWhatsAppAccountForWid,
   formattedPhoneNumber,
   normalizePhoneNumber,
-  normalizedPlatformWid
+  normalizedPlatformWid,
+  phoneNumberFromWid
 } from '../whatsapp/accountService';
 import type { TransportProviderRuntimeId } from '../transport/transportTypes';
 import {
@@ -91,6 +92,7 @@ interface PairingCodeInput {
   primaryProviderId: PrimaryTransportProviderId;
   phoneNumber: string;
   showNotification: boolean;
+  resetAuth?: boolean | undefined;
   stopRunningRuntime?: boolean | undefined;
   whatsAppAccountId?: string | undefined;
 }
@@ -98,6 +100,7 @@ interface PairingCodeInput {
 interface StartLinkSessionInput {
   providerId?: TransportProviderRuntimeId | undefined;
   primaryProviderId: PrimaryTransportProviderId;
+  resetAuth?: boolean | undefined;
   stopRunningRuntime?: boolean | undefined;
   whatsAppAccountId?: string | undefined;
 }
@@ -204,6 +207,7 @@ export class OperatorConsoleWhatsAppLinkService {
         providerId: input.providerId,
         primaryProviderId: input.primaryProviderId,
         ...(input.whatsAppAccountId ? { whatsAppAccountId: input.whatsAppAccountId } : {}),
+        ...(input.resetAuth ? { resetAuth: true } : {}),
         ...(input.stopRunningRuntime ? { stopRunningRuntime: true } : {})
       });
       managed = this.requireManaged(sessionId);
@@ -459,6 +463,16 @@ export class OperatorConsoleWhatsAppLinkService {
     if (featureProvider && !account) {
       throw new Error('Secondary provider linking requires a WhatsApp account. Link a primary provider first.');
     }
+    const accountPhoneNumber = account?.phoneNumber ?? phoneNumberFromWid(account?.wid ?? session.wid);
+    if (input.resetAuth && featureProvider) {
+      throw new Error('Fresh auth replacement is available only when relinking the primary provider.');
+    }
+    if (input.resetAuth && !account?.wid && !session.wid) {
+      throw new Error('Primary provider relinking requires a previously linked WhatsApp identity.');
+    }
+    if (input.resetAuth && !accountPhoneNumber) {
+      throw new Error('Primary provider relinking requires a known WhatsApp account phone number.');
+    }
     const stoppedRuntimes = await this.stopSessionRuntimes(
       sessionId,
       { ...(input.stopRunningRuntime ? { stopRunningRuntime: true } : {}) },
@@ -471,7 +485,9 @@ export class OperatorConsoleWhatsAppLinkService {
     });
     const child = this.spawnLinker(sessionId, 'link', {
       exitOnReady: featureProvider ? false : !session.wid,
-      providerId
+      providerId,
+      resetAuthOnStart: input.resetAuth && !featureProvider,
+      ...(accountPhoneNumber ? { pairingPhoneNumber: accountPhoneNumber } : {})
     });
     const managed: ManagedSessionLink = {
       sessionId,
@@ -591,6 +607,8 @@ export class OperatorConsoleWhatsAppLinkService {
   private spawnLinker(sessionId: string, mode: 'link' | 'unlink', options: {
     exitOnReady?: boolean | undefined;
     providerId?: TransportProviderRuntimeId | undefined;
+    resetAuthOnStart?: boolean | undefined;
+    pairingPhoneNumber?: string | null | undefined;
   } = {}): ChildProcess {
     const script = path.join(__dirname, '../../runtime/sessionLinker/main.js');
     const localAuthPath = whatsappSessionLocalAuthPath(sessionId);
@@ -618,6 +636,8 @@ export class OperatorConsoleWhatsAppLinkService {
         WA_AUTH_STRATEGY: 'local',
         WA_LOCAL_AUTH_PATH: localAuthPath,
         WA_LINK_METHOD: 'qr',
+        ...(options.pairingPhoneNumber ? { WA_PAIRING_PHONE_NUMBER: options.pairingPhoneNumber } : {}),
+        ...(options.resetAuthOnStart ? { WA_WHATSMEOW_RESET_AUTH_ON_START: 'true' } : {}),
         WA_PAIRING_CODE_INTERVAL_MS: String(PAIRING_CODE_INTERVAL_MS),
         SESSION_LINKER_MODE: mode,
         SESSION_LINKER_EXIT_ON_READY: options.exitOnReady === false ? 'false' : 'true',
@@ -1246,6 +1266,7 @@ function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
     primaryProviderId,
     phoneNumber,
     showNotification: input.showNotification !== false,
+    ...(input.resetAuth === true ? { resetAuth: true } : {}),
     ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {}),
     ...(typeof input.whatsAppAccountId === 'string' && input.whatsAppAccountId.trim()
       ? { whatsAppAccountId: input.whatsAppAccountId.trim() }
@@ -1261,6 +1282,7 @@ function normalizeStartLinkSessionInput(rawInput: unknown): StartLinkSessionInpu
       ? { providerId: normalizePairingProviderId(input.providerId, primaryProviderId) }
       : {}),
     primaryProviderId,
+    ...(input.resetAuth === true ? { resetAuth: true } : {}),
     ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {}),
     ...(typeof input.whatsAppAccountId === 'string' && input.whatsAppAccountId.trim()
       ? { whatsAppAccountId: input.whatsAppAccountId.trim() }

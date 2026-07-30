@@ -205,7 +205,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.handlers = handlers;
     await this.ensureDaemon();
     this.startEventStream();
-    const health = await this.request<HealthResponse>('POST', '/v1/start', { emitQr: true });
+    const health = await this.request<HealthResponse>('POST', '/v1/start', {
+      emitQr: true,
+      ...(this.config.WA_WHATSMEOW_RESET_AUTH_ON_START ? {
+        resetAuth: true,
+        ...(this.config.WA_PAIRING_PHONE_NUMBER ? { resetPhoneNumber: this.config.WA_PAIRING_PHONE_NUMBER } : {})
+      } : {})
+    });
     this.readinessKnown = true;
     const botWid = platformBotWidFromUserJid(health.userJid);
     this.ready = health.ready && Boolean(botWid);

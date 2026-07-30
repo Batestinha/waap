@@ -95,6 +95,85 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     );
   });
 
+  it('starts primary relinking with fresh whatsmeow auth for a known account', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({
+      wid: '351912345678@c.us',
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351912345678',
+      accountWid: '351912345678@c.us'
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a', { whatsAppAccountId: 'account-a', resetAuth: true });
+
+    expect(vi.mocked(fork)).toHaveBeenCalledWith(
+      expect.any(String),
+      [],
+      expect.objectContaining({
+        env: expect.objectContaining({
+          WA_WHATSMEOW_RESET_AUTH_ON_START: 'true',
+          WA_PAIRING_PHONE_NUMBER: '351912345678',
+          SESSION_LINKER_MODE: 'link',
+          SESSION_LINKER_PROVIDER_ID: 'whatsmeow'
+        })
+      })
+    );
+  });
+
+  it('derives the relink phone from an existing account WID', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({
+      wid: '351912345678@c.us',
+      whatsAppAccountId: 'account-a',
+      accountWid: '351912345678@c.us'
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a', { whatsAppAccountId: 'account-a', resetAuth: true });
+
+    expect(vi.mocked(fork)).toHaveBeenCalledWith(
+      expect.any(String),
+      [],
+      expect.objectContaining({
+        env: expect.objectContaining({
+          WA_PAIRING_PHONE_NUMBER: '351912345678',
+          WA_WHATSMEOW_RESET_AUTH_ON_START: 'true'
+        })
+      })
+    );
+  });
+
+  it('refuses a fresh auth reset for an account that has never been linked', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({
+      wid: null,
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351912345678',
+      accountWid: null
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.startSessionLink('session-a', {
+      whatsAppAccountId: 'account-a',
+      resetAuth: true
+    })).rejects.toThrow('requires a previously linked WhatsApp identity');
+
+    expect(vi.mocked(fork)).not.toHaveBeenCalled();
+  });
+
   it('starts a provider-targeted linker for Web feature QR linking', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture({ whatsAppAccountId: 'account-a' });
