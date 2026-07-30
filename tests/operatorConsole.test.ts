@@ -1530,7 +1530,9 @@ describe('operator console', () => {
     expect(app).toContain('This account link is not running.');
     expect(app).toContain('Primary WhatsApp account is linked and ready.');
     expect(app).not.toContain('Provider rows below show');
-    expect(app).toContain('saved auth');
+    expect(app).toContain('saved auth only');
+    expect(app).toContain("provider.message ?? (linked ? 'Linked' : 'Not linked')");
+    expect(app).toContain('props.account.runningRuntimes > 0 ? 5000 : null');
     expect(app).toContain('/providers/${providerId}');
     expect(app).not.toContain('No WhatsApp WID is bound, so deletion happens immediately.');
     expect(app).not.toContain('Provider Routing');

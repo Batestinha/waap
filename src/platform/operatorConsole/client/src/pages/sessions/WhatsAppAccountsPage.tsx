@@ -347,10 +347,11 @@ function SessionLinkingPanel(props: {
 
   useEffect(() => {
     const active = props.linkState.data?.session?.active;
-    if (!active) return;
-    const timer = window.setInterval(() => props.linkState.reload(), 2500);
+    const intervalMs = active ? 2500 : props.account.runningRuntimes > 0 ? 5000 : null;
+    if (!intervalMs) return;
+    const timer = window.setInterval(() => props.linkState.reload(), intervalMs);
     return () => window.clearInterval(timer);
-  }, [props.linkState, props.linkState.data?.session?.active]);
+  }, [props.account.runningRuntimes, props.linkState, props.linkState.data?.session?.active]);
 
   useEffect(() => {
     setPrimaryProviderDraft(accountPrimaryProviderId);
@@ -806,7 +807,12 @@ function AdditionalProvidersPanel(props: {
                       />
                     </Space>
                   )}
-                  description={provider.userWid ?? 'Not linked'}
+                  description={(
+                    <Space direction="vertical" size={0}>
+                      {provider.userWid ? <Typography.Text>{provider.userWid}</Typography.Text> : null}
+                      <Typography.Text type="secondary">{provider.message ?? (linked ? 'Linked' : 'Not linked')}</Typography.Text>
+                    </Space>
+                  )}
                 />
               </List.Item>
             );
@@ -1257,7 +1263,7 @@ function PairingCodeRequestForm(props: {
 
 function providerStatusLabel(status: WhatsAppSessionProviderLinkState['status']): string {
   if (status === 'saved_credentials') {
-    return 'saved auth';
+    return 'saved auth only';
   }
   if (status === 'on_demand') {
     return 'on demand';
