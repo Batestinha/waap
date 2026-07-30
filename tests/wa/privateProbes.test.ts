@@ -9,6 +9,64 @@ import {
 } from '../../src/platform/transport/privateProbes';
 
 describe('WhatsApp private probes', () => {
+  it('requests a pairing code without requiring the AuthStore alias', async () => {
+    const pairing = {
+      setPairingType: vi.fn(),
+      initializeAltDeviceLinking: vi.fn(async () => undefined),
+      startAltLinkingFlow: vi.fn(async () => 'ABCD1234')
+    };
+
+    await withPageGlobals({
+      AuthStore: undefined,
+      require: (moduleName: string) => {
+        if (moduleName === 'WAWebAltDeviceLinkingApi') {
+          return pairing;
+        }
+        throw new Error(`missing ${moduleName}`);
+      }
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'session.pairingCode.request', {
+        phoneNumber: '351912345678',
+        showNotification: false
+      })).resolves.toEqual({ code: 'ABCD1234' });
+    });
+
+    expect(pairing.setPairingType).toHaveBeenCalledWith('ALT_DEVICE_LINKING');
+    expect(pairing.initializeAltDeviceLinking).toHaveBeenCalledOnce();
+    expect(pairing.startAltLinkingFlow).toHaveBeenCalledWith('351912345678', false);
+  });
+
+  it('waits for the page-side pairing API to become ready', async () => {
+    const pairing = {
+      setPairingType: vi.fn(),
+      initializeAltDeviceLinking: vi.fn(async () => undefined),
+      startAltLinkingFlow: vi.fn(async () => 'ABCD1234')
+    };
+    let ready = false;
+    const timer = setTimeout(() => {
+      ready = true;
+    }, 20);
+
+    try {
+      await withPageGlobals({
+        AuthStore: undefined,
+        require: (moduleName: string) => {
+          if (moduleName === 'WAWebAltDeviceLinkingApi' && ready) {
+            return pairing;
+          }
+          throw new Error(`missing ${moduleName}`);
+        }
+      }, async () => {
+        await expect(executePrivateProbe(fakePage(), 'session.pairingCode.request', {
+          phoneNumber: '351912345678',
+          showNotification: true
+        })).resolves.toEqual({ code: 'ABCD1234' });
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   it('detects community creation under the current module name', async () => {
     await withPageGlobals({
       require: (moduleName: string) => {

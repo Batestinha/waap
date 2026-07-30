@@ -165,7 +165,7 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     id: 'session.pairingCode.request',
     risk: 'mutation',
     modules: ['AuthStore.PairingCodeLinkUtils', 'WAWebAltDeviceLinkingApi'],
-    fallback: 'whatsapp-web.js Client.requestPairingCode when available.'
+    fallback: 'Unsupported when the WhatsApp Web alternate-device linking API is unavailable.'
   },
   {
     id: 'poll.limits.detect',
@@ -933,20 +933,14 @@ export async function runPrivateProbeInPage(
     const record = isRecord(input) ? input : {};
     const phoneNumber = String(record.phoneNumber ?? '');
     const showNotification = record.showNotification === true;
-    const runtime = globalThis as Record<string, any>;
     let pairing = resolvePairingCodeApi();
     const startedAt = Date.now();
-    while (!pairing && Date.now() - startedAt < 15000) {
+    while (!pairing && Date.now() - startedAt < 30000) {
       await new Promise((resolve) => setTimeout(resolve, 250));
       pairing = resolvePairingCodeApi();
     }
     if (!pairing) {
-      throw new Error('WhatsApp pairing API is not available.');
-    }
-
-    if (runtime.codeInterval) {
-      clearInterval(runtime.codeInterval);
-      runtime.codeInterval = undefined;
+      throw new Error('WhatsApp pairing API did not become ready within 30 seconds.');
     }
     pairing.setPairingType('ALT_DEVICE_LINKING');
     await pairing.initializeAltDeviceLinking();

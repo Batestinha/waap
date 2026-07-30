@@ -95,7 +95,6 @@ type WhatsappClientLike = {
   logout?(): Promise<void>;
   on(event: string, listener: (...args: any[]) => void): void;
   removeAllListeners?(): void;
-  requestPairingCode?(phoneNumber: string, showNotification?: boolean, intervalMs?: number): Promise<string>;
   setDisplayName?(displayName: string): Promise<boolean>;
   sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
   createGroup?(title: string, participants?: string[], options?: CreateGroupOptions): Promise<any>;
@@ -162,7 +161,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private pollCharacterLimits: PollCharacterLimits | undefined;
   private readonly messageCacheLimit: number;
   private readonly createClient: (config: AppConfig) => WhatsappClientLike;
-  private pairingCodeRequest: Promise<TransportPairingCode | void> | undefined;
+  private pairingCodeRequest: Promise<TransportPairingCode> | undefined;
   private lastPairingCodeRequestAt = 0;
   private readonly privateProbeState = new Map<string, PrivateProbeState>();
   private readyDelivered = false;
@@ -318,89 +317,80 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
-  async requestPairingCode(phoneNumberInput?: string, showNotification?: boolean, intervalMs?: number): Promise<TransportPairingCode | void> {
+  async requestPairingCode(phoneNumberInput?: string, showNotification?: boolean, intervalMs?: number): Promise<TransportPairingCode> {
     if (this.pairingCodeRequest) {
       return this.pairingCodeRequest;
     }
 
     const phoneNumber = normalizePairingPhoneNumber(phoneNumberInput ?? this.config.WA_PAIRING_PHONE_NUMBER);
     if (!phoneNumber) {
-      await this.reportPairingCodeRequestFailure(
+      return this.failPairingCodeRequest(
         new Error('A pairing phone number is required before requesting a WhatsApp pairing code.')
       );
-      return;
     }
 
     const cooldownMs = pairingCodeCooldownMs(intervalMs ?? this.config.WA_PAIRING_CODE_INTERVAL_MS);
     const nextAllowedAt = this.lastPairingCodeRequestAt + cooldownMs;
     const now = Date.now();
     if (this.lastPairingCodeRequestAt > 0 && now < nextAllowedAt) {
-      await this.reportPairingCodeRequestFailure(
+      return this.failPairingCodeRequest(
         new Error(`A WhatsApp pairing code was already requested. Wait ${Math.ceil((nextAllowedAt - now) / 1000)} seconds before requesting another code.`)
       );
-      return;
     }
 
-    this.lastPairingCodeRequestAt = now;
-    this.pairingCodeRequest = this.requestPairingCodeOnce(phoneNumber, showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION, cooldownMs)
+    this.pairingCodeRequest = this.requestPairingCodeOnce(phoneNumber, showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION)
       .finally(() => {
         this.pairingCodeRequest = undefined;
       });
     return this.pairingCodeRequest;
   }
 
-  private async requestPairingCodeOnce(phoneNumber: string, showNotification: boolean, intervalMs: number): Promise<TransportPairingCode | void> {
-    const client = this.requireClient();
+  private async requestPairingCodeOnce(phoneNumber: string, showNotification: boolean): Promise<TransportPairingCode> {
     try {
-      if (client.requestPairingCode) {
-        const code = await client.requestPairingCode(
-          phoneNumber,
-          showNotification,
-          intervalMs
-        );
-        return acceptedPairingCode(code, 'whatsapp-web.js:Client.requestPairingCode');
-      }
-
-      if (client.pupPage?.evaluate) {
-        const code = await this.requestPairingCodeFromPage(client, phoneNumber, showNotification);
-        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
-        await this.handlers.onPairingCode?.(code);
-        return acceptedPairingCode(code, 'whatsapp-web.js:private-probe');
-      }
-
-      await this.reportPairingCodeRequestFailure(
-        new Error('Installed whatsapp-web.js version does not expose requestPairingCode.')
-      );
+      const code = await this.requestWebPairingCode(phoneNumber, showNotification);
+      this.lastPairingCodeRequestAt = Date.now();
+      logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
+      await this.handlers.onPairingCode?.(code);
+      return acceptedPairingCode(code, 'whatsapp-web.js:session.pairingCode.request');
     } catch (error) {
+      if (isPairingCodeRateLimitError(error)) {
+        this.lastPairingCodeRequestAt = Date.now();
+      }
       this.recordRawError('session.pairingCode.request', error, {
         phoneNumber,
-        source: client.requestPairingCode ? 'client' : 'page'
+        source: 'private-probe'
       });
-      await this.reportPairingCodeRequestFailure(error);
+      return this.failPairingCodeRequest(error);
     }
   }
 
-  private async requestPairingCodeFromPage(client: WhatsappClientLike, phoneNumber: string, showNotification: boolean): Promise<string> {
-    if (!client.pupPage?.evaluate) {
-      throw new Error('WhatsApp page runtime is unavailable.');
+  private async requestWebPairingCode(phoneNumber: string, showNotification: boolean): Promise<string> {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const result = await this.executePrivateProbe<{ code: string }>('session.pairingCode.request', {
+          phoneNumber,
+          showNotification
+        });
+        return result.code;
+      } catch (error) {
+        if (!isTransientPageContextError(error) || attempt === 3) {
+          const message = errorMessage(error);
+          const pairingMessage = message.replace(
+            'WhatsApp rejected private probe request',
+            'WhatsApp rejected pairing code request'
+          );
+          throw pairingMessage === message ? error : new Error(pairingMessage);
+        }
+        await sleep(250);
+      }
     }
-    try {
-      const result = await this.executePrivateProbe<{ code: string }>('session.pairingCode.request', {
-        phoneNumber,
-        showNotification
-      });
-      return result.code;
-    } catch (error) {
-      throw new Error(errorMessage(error).replace(
-        'WhatsApp rejected private probe request',
-        'WhatsApp rejected pairing code request'
-      ));
-    }
+    throw new Error('WhatsApp pairing code request did not complete.');
   }
 
-  private async reportPairingCodeRequestFailure(error: unknown): Promise<void> {
+  private async failPairingCodeRequest(error: unknown): Promise<never> {
     logger.warn({ error: describeError(error) }, 'WhatsApp pairing code request failed');
     await this.handlers.onPairingCodeError?.(errorMessage(error));
+    throw error instanceof Error ? error : new Error(String(error));
   }
 
   private shouldRetryAfterStaleProfileLock(error: unknown): boolean {
@@ -3145,6 +3135,18 @@ function normalizeDeliveryAckTimeoutMs(value: number | undefined): number {
 function pairingCodeCooldownMs(value: number | undefined): number {
   const requested = Number(value ?? 180000);
   return Math.max(Number.isFinite(requested) ? Math.floor(requested) : 180000, 180000);
+}
+
+function isTransientPageContextError(error: unknown): boolean {
+  const message = errorMessage(error).toLowerCase();
+  return message.includes('execution context was destroyed') ||
+    message.includes('cannot find context with specified id') ||
+    message.includes('attempted to use detached frame');
+}
+
+function isPairingCodeRateLimitError(error: unknown): boolean {
+  const message = errorMessage(error).toLowerCase();
+  return message.includes('rate-overlimit') || message.includes('(429)');
 }
 
 function transportQrCode(value: string): TransportQrCode {
