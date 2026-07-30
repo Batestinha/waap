@@ -5,7 +5,7 @@ import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
-import { Copy, Download, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
+import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { createLatestAsyncQueue } from '../app/latestAsyncQueue';
@@ -156,6 +156,7 @@ interface EventsProfileDraft {
   calendar: {
     calendarId: string;
     durationMinutes: number;
+    titleTemplate: string;
     descriptionTemplate: string;
     hint: {
       sendOnPollPublished: boolean;
@@ -185,7 +186,6 @@ interface EventCalendarDraft {
     secretFieldName: string;
     feedId: string;
     label: string;
-    downloadUrl: string;
     calendarUrl: string;
   };
 }
@@ -1172,7 +1172,6 @@ function EventsProfileCalendarSubscription(props: {
         const privateUrl = stringValue(data.url);
         const publicUrl = stringValue(data.publicUrl);
         const subscriptionUrl = publicUrl || privateUrl;
-        const downloadUrl = subscriptionUrl ? withQueryParams(subscriptionUrl, { disposition: 'attachment' }) : '';
         const funnel = asRecord(data.calendarFunnel);
         const exportStatus = asRecord(data.exportStatus);
         const generatedAt = stringValue(exportStatus.generatedAt);
@@ -1186,7 +1185,6 @@ function EventsProfileCalendarSubscription(props: {
         const publicationEnabled = publication.enabled === true;
         const publicationConfigured = publication.configured === true;
         const publicationSubscriptionUrl = stringValue(publication.subscriptionUrl);
-        const publicationDownloadUrl = stringValue(publication.downloadUrl);
         const publicationCalendarUrl = stringValue(publication.calendarUrl);
         const publicationFeedId = stringValue(publication.feedId);
         const publicationLabel = stringValue(publication.label);
@@ -1203,7 +1201,7 @@ function EventsProfileCalendarSubscription(props: {
                 <div className="events-calendar-hosting-head">
                   <div>
                     <Typography.Text strong>Tailscale Funnel subscription</Typography.Text>
-                    <Typography.Text type="secondary">Bot-hosted ICS for external calendar apps.</Typography.Text>
+                    <Typography.Text type="secondary">Bot-hosted calendar feed for external calendar apps.</Typography.Text>
                   </div>
                   <StatusTag value={funnelActive ? 'public' : 'private'} />
                 </div>
@@ -1228,7 +1226,6 @@ function EventsProfileCalendarSubscription(props: {
                   <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
                   <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
                   <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>
-                  <Button disabled={!downloadUrl} {...(downloadUrl ? { href: downloadUrl } : {})} icon={<Download size={15} />}>Download .ics</Button>
                   {loginUrl ? <Button href={loginUrl} target="_blank" rel="noreferrer" icon={<ExternalLink size={15} />}>Open Tailscale login</Button> : null}
                 </Space>
               </section>
@@ -1237,7 +1234,7 @@ function EventsProfileCalendarSubscription(props: {
                 <div className="events-calendar-hosting-head">
                   <div>
                     <Typography.Text strong>Hosted ICS publication</Typography.Text>
-                    <Typography.Text type="secondary">Push the generated ICS to an operator-configured receiver.</Typography.Text>
+                    <Typography.Text type="secondary">Push the generated calendar feed to an operator-configured receiver.</Typography.Text>
                   </div>
                   <StatusTag value={publicationStatus} />
                 </div>
@@ -1328,7 +1325,6 @@ function EventsProfileCalendarSubscription(props: {
                   <Descriptions.Item label="Feed ID">{publicationEnabled ? publicationFeedId || 'Use calendar ID' : 'Disabled'}</Descriptions.Item>
                   <Descriptions.Item label="Feed label">{publicationEnabled ? publicationLabel || 'Use calendar label' : 'Disabled'}</Descriptions.Item>
                   <Descriptions.Item label="Subscription URL">{publicationSubscriptionUrl || 'No published subscription URL'}</Descriptions.Item>
-                  <Descriptions.Item label=".ics download">{publicationDownloadUrl || 'No manual download URL'}</Descriptions.Item>
                   {publicationUpdatedAt ? <Descriptions.Item label="Last publish">{publicationUpdatedAt}</Descriptions.Item> : null}
                   {publicationLastSuccessAt ? <Descriptions.Item label="Last successful push">{publicationLastSuccessAt}</Descriptions.Item> : null}
                   {publicationLastErrorAt ? <Descriptions.Item label="Last push error time">{publicationLastErrorAt}</Descriptions.Item> : null}
@@ -1340,7 +1336,6 @@ function EventsProfileCalendarSubscription(props: {
                     Publish now
                   </Button>
                   <Button disabled={!publicationSubscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(publicationSubscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
-                  <Button disabled={!publicationDownloadUrl} {...(publicationDownloadUrl ? { href: publicationDownloadUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<Download size={15} />}>Download hosted .ics</Button>
                   <Button disabled={!publicationCalendarUrl} {...(publicationCalendarUrl ? { href: publicationCalendarUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<ExternalLink size={15} />}>Open hosted calendar</Button>
                 </Space>
               </section>
@@ -2968,9 +2963,9 @@ function OfficialEventsProfileBuilder(props: {
 
             <BuilderSection
               title="Calendar"
-              description="Configures the scoped .ics export for events from this profile. The calendar uses the canonical event location configured above."
+              description="Configures the scoped calendar subscription feed for events from this profile. The calendar uses the canonical event location configured above."
             >
-              <Typography.Text type="secondary">Write a scoped .ics export for event subscribers.</Typography.Text>
+              <Typography.Text type="secondary">Publish a scoped subscription feed for event subscribers.</Typography.Text>
               <div className="page-grid two-column">
                 <label className="events-field">
                   <span>Calendar export</span>
@@ -3018,6 +3013,12 @@ function OfficialEventsProfileBuilder(props: {
                   <InputNumber min={1} max={10080} value={draft.calendar.durationMinutes} className="full-width" onChange={(value) => updateCalendar({ durationMinutes: Number(value ?? 240) })} />
                 </label>
               </div>
+              <EventsTemplateBuilder
+                profile={draft}
+                label="Calendar title template"
+                value={draft.calendar.titleTemplate}
+                onChange={(titleTemplate) => updateCalendar({ titleTemplate })}
+              />
               <EventsTemplateBuilder
                 profile={draft}
                 label="Calendar description template"
@@ -3923,7 +3924,6 @@ function eventCalendarDraftFromRecord(calendar: JsonRecord): EventCalendarDraft 
       secretFieldName: stringValue(publication.secretFieldName, fallback.publication.secretFieldName),
       feedId: stringValue(publication.feedId, stringValue(legacyPiwigo.calendarId, fallback.publication.feedId)),
       label: stringValue(publication.label, stringValue(legacyPiwigo.label, fallback.publication.label)),
-      downloadUrl: stringValue(publication.downloadUrl, fallback.publication.downloadUrl),
       calendarUrl: stringValue(publication.calendarUrl, fallback.publication.calendarUrl)
     }
   };
@@ -3944,7 +3944,6 @@ function eventCalendarRecordFromDraft(calendar: EventCalendarDraft): JsonRecord 
       secretFieldName: calendar.publication.secretFieldName.trim() || 'bot_secret',
       feedId: calendar.publication.feedId.trim(),
       label: calendar.publication.label.trim(),
-      downloadUrl: calendar.publication.downloadUrl.trim(),
       calendarUrl: calendar.publication.calendarUrl.trim()
     }
   };
@@ -4036,6 +4035,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     calendar: {
       calendarId: stringValue(calendar.calendarId, fallback.calendar.calendarId),
       durationMinutes: Number(calendar.durationMinutes ?? fallback.calendar.durationMinutes),
+      titleTemplate: stringValue(calendar.titleTemplate, fallback.calendar.titleTemplate),
       descriptionTemplate: stringValue(calendar.descriptionTemplate, fallback.calendar.descriptionTemplate),
       hint: {
         sendOnPollPublished: calendarHint.sendOnPollPublished === true,
@@ -4061,6 +4061,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const pollTitleTemplate = authoredEventText(draft.poll.titleTemplate);
   const groupTitleTemplate = authoredEventText(draft.group.titleTemplate);
   const eventGroupHintTemplate = authoredEventText(draft.eventGroupHint.template);
+  const calendarTitleTemplate = authoredEventText(draft.calendar.titleTemplate);
   const calendarDescriptionTemplate = authoredEventText(draft.calendar.descriptionTemplate);
   const calendarHintTemplate = authoredEventText(draft.calendar.hint.template);
   const weatherTemplate = authoredEventText(draft.weather.template);
@@ -4139,6 +4140,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     calendar: {
       calendarId: draft.calendar.calendarId.trim(),
       durationMinutes: Number(draft.calendar.durationMinutes),
+      titleTemplate: calendarTitleTemplate,
       descriptionTemplate: calendarDescriptionTemplate,
       hint: {
         sendOnPollPublished: draft.calendar.hint.sendOnPollPublished,
@@ -4156,7 +4158,8 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   }, responseClassIds, calendarIds);
   const calendar: JsonRecord = {
     calendarId: draft.calendar.calendarId.trim(),
-    durationMinutes: Number(draft.calendar.durationMinutes)
+    durationMinutes: Number(draft.calendar.durationMinutes),
+    titleTemplate: calendarTitleTemplate
   };
   if (calendarDescriptionTemplate) {
     calendar.descriptionTemplate = calendarDescriptionTemplate;
@@ -4264,6 +4267,7 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     calendar: {
       calendarId: 'events',
       durationMinutes: 240,
+      titleTemplate: '{style} in {place}',
       descriptionTemplate: '',
       hint: {
         sendOnPollPublished: false,
@@ -4299,7 +4303,6 @@ function defaultEventCalendarDraft(id: string, label: string): EventCalendarDraf
       secretFieldName: 'bot_secret',
       feedId: '',
       label: '',
-      downloadUrl: '',
       calendarUrl: ''
     }
   };
@@ -4877,6 +4880,9 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (!draft.group.titleTemplate.trim()) {
     throw new Error('Group title template is required.');
   }
+  if (!draft.calendar.titleTemplate.trim()) {
+    throw new Error('Calendar title template is required.');
+  }
   if (!draft.eventGroupHint.template.trim()) {
     throw new Error('Event group hint template is required.');
   }
@@ -4949,6 +4955,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   for (const [label, template] of [
     ['Poll title template', draft.poll.titleTemplate],
     ['Group title template', draft.group.titleTemplate],
+    ['Calendar title template', draft.calendar.titleTemplate],
     ['Calendar description template', draft.calendar.descriptionTemplate]
   ] as const) {
     for (const token of template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
@@ -4999,7 +5006,6 @@ function validateEventCalendarDraft(calendar: EventCalendarDraft): void {
   }
   for (const [label, value] of [
     ['Publication POST URL', calendar.publication.endpointUrl],
-    ['Hosted .ics URL', calendar.publication.downloadUrl],
     ['Hosted calendar URL', calendar.publication.calendarUrl]
   ] as const) {
     if (value.trim()) {

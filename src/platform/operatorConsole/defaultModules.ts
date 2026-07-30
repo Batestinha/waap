@@ -467,7 +467,7 @@ function platformSettingsModule(): OperatorConsoleModule {
         deps.operations.adoptOfficialEvent(request.body ?? {}));
       server.get('/api/v1/plugins/official.community-events/calendar/:runtimeBindingId/:scopeId/:calendarId.ics', async (request, reply) => {
         const document = await deps.operations.eventsCalendarSubscriptionDocument(request.params, request.query);
-        reply.header('Content-Disposition', `${document.disposition}; filename="${document.filename}"`);
+        reply.header('Content-Disposition', `inline; filename="${document.filename}"`);
         reply.type(document.mimeType);
         return reply.send(document.body);
       });

@@ -460,6 +460,7 @@ describe('official.community-events', () => {
         'official.community-events.profile.climbing.poll.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy} Por: {creatorDisplayName}',
         'official.community-events.profile.climbing.group.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}',
         'official.community-events.profile.climbing.eventGroupHint.template': '{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}',
+        'official.community-events.profile.climbing.calendar.titleTemplate': '{style} em {place}',
         'official.community-events.profile.climbing.calendar.hint.template': 'Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}',
         'official.community-events.profile.climbing.weather.template': 'Meteorologia para {groupDisplayName} em {weatherDate}:\n{weatherSummary}',
         'official.community-events.profile.climbing.responseClass.event_group_member': 'Membro do grupo do evento',
@@ -483,6 +484,7 @@ describe('official.community-events', () => {
     expect(profile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Data', 'Hora', 'Estilo de escalada']);
     expect(profile.poll.options.map((option) => option.label)).toEqual(['Vou', 'Preciso de boleia']);
     expect(profile.eventGroupHint.template).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
+    expect(profile.calendar.titleTemplate).toBe('{style} em {place}');
     expect(profile.calendar.hint.template).toBe('Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}');
     expect(profile.weather.template).toBe('Meteorologia para {groupDisplayName} em {weatherDate}:\n{weatherSummary}');
     expect(definition.steps.profile).toMatchObject({
@@ -559,6 +561,7 @@ describe('official.community-events', () => {
         },
         calendar: {
           ...baseProfile.calendar,
+          titleTemplate: '{style}\n\n{place}',
           descriptionTemplate: '{style}\n\n*',
           hint: {
             ...baseProfile.calendar.hint,
@@ -571,6 +574,7 @@ describe('official.community-events', () => {
     expect(profile.poll.titleTemplate).toBe('{style}\n\n*\n');
     expect(profile.group.titleTemplate).toBe('{place}\n\n-\n');
     expect(profile.eventGroupHint.template).toBe('{creatorDisplayName}\n\n* {groupJoinUrl}\n');
+    expect(profile.calendar.titleTemplate).toBe('{style}\n\n{place}');
     expect(profile.calendar.descriptionTemplate).toBe('{style}\n\n*');
     expect(profile.calendar.hint.template).toBe('{calendarDisplayName}\n\n* {calendarSubscriptionUrl}\n');
   });
@@ -722,14 +726,18 @@ describe('official.community-events', () => {
         ...profile,
         eventGroupHint: {
           ...profile.eventGroupHint,
-          template: '{creatorDisplayName} {missingLink}'
+          template: '{creatorDisplayName} {groupDisplayName} {groupJoinUrl}'
         },
         poll: {
           ...profile.poll,
           titleTemplate: '{style} {place}'
+        },
+        calendar: {
+          ...profile.calendar,
+          titleTemplate: '{style} {groupJoinUrl}'
         }
       }]
-    })).toThrow(/unknown template variable \{missingLink\}/);
+    })).toThrow(/unknown template variable \{groupJoinUrl\}/);
 
     expect(() => parseEventsConfig({
       eventProfiles: [{
@@ -1619,7 +1627,7 @@ describe('official.community-events', () => {
           metadataJson: expect.objectContaining({ attendeeCount: 1 })
         }));
         const calendarPath = path.join(rootDir, 'profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
-        expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra: Saturday\\, 11-07-26');
+        expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra');
 
         await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,

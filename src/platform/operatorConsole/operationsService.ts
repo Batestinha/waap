@@ -230,8 +230,7 @@ const eventAdoptionRuntimeParamsSchema = eventProfileOptionsRuntimeParamsSchema.
   profileId: z.preprocess(firstQueryValue, z.string().trim().min(1))
 });
 const eventCalendarSubscriptionQuerySchema = z.object({
-  token: z.preprocess(firstQueryValue, z.string().trim().min(1)),
-  disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
+  token: z.preprocess(firstQueryValue, z.string().trim().min(1))
 }).strict();
 const eventAdoptionInputSchema = selectedRuntimeSchema.extend({
   scopeId: z.string().trim().min(1),
@@ -2720,8 +2719,7 @@ export class OperatorConsoleOperationsService {
       runtimeBindingId,
       feedId: publication.feedId,
       endpointUrl: publication.endpointUrl,
-      subscriptionUrl: publication.subscriptionUrl,
-      downloadUrl: publication.downloadUrl
+      subscriptionUrl: publication.subscriptionUrl
     });
     const token = calendar.subscriptionToken.trim();
     return {
@@ -2990,7 +2988,7 @@ export class OperatorConsoleOperationsService {
 
   async eventsCalendarSubscriptionDocument(params: unknown = {}, query: unknown = {}) {
     const { scopeId, calendarId, runtimeBindingId } = eventCalendarFeedParamsSchema.parse(params ?? {});
-    const { token, disposition } = eventCalendarSubscriptionQuerySchema.parse(query ?? {});
+    const { token } = eventCalendarSubscriptionQuerySchema.parse(query ?? {});
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
     const config = await this.eventsConfigForScope(scopeId, context);
     const calendar = eventsCalendarOrThrow(config, calendarId);
@@ -3005,7 +3003,6 @@ export class OperatorConsoleOperationsService {
     return {
       filename: `${safeFilename(scopeId)}-${safeFilename(calendarId)}.ics`,
       mimeType: 'text/calendar; charset=utf-8',
-      disposition: disposition ?? 'inline',
       body
     };
   }
@@ -3234,7 +3231,6 @@ export class OperatorConsoleOperationsService {
       feedId: string;
       label: string;
       subscriptionUrl: string;
-      downloadUrl: string;
       calendarUrl: string;
       updatedAt: string;
       error: string;
@@ -3251,7 +3247,6 @@ export class OperatorConsoleOperationsService {
       feedId: published.feedId ?? target.feedId,
       label: published.label ?? target.label,
       subscriptionUrl: published.subscriptionUrl ?? '',
-      downloadUrl: published.downloadUrl ?? target.downloadUrl,
       calendarUrl: published.calendarUrl ?? target.calendarUrl,
       updatedAt: published.updatedAt ?? '',
       lastSuccessAt: published.lastSuccessAt ?? '',
@@ -3277,7 +3272,7 @@ export class OperatorConsoleOperationsService {
     if (!outcome.ok) {
       throw httpError(outcome.attempted ? 502 : 400, outcome.error || 'Calendar publication failed.');
     }
-    const published: Partial<{ endpointUrl: string; feedId: string; label: string; subscriptionUrl: string; downloadUrl: string; calendarUrl: string; updatedAt: string }> = {
+    const published: Partial<{ endpointUrl: string; feedId: string; label: string; subscriptionUrl: string; calendarUrl: string; updatedAt: string }> = {
       endpointUrl: outcome.endpointUrl,
       feedId: outcome.feedId,
       label: outcome.label
@@ -3287,9 +3282,6 @@ export class OperatorConsoleOperationsService {
     }
     if (outcome.subscriptionUrl) {
       published.subscriptionUrl = outcome.subscriptionUrl;
-    }
-    if (outcome.downloadUrl) {
-      published.downloadUrl = outcome.downloadUrl;
     }
     if (outcome.calendarUrl) {
       published.calendarUrl = outcome.calendarUrl;
@@ -4300,7 +4292,6 @@ function publicationStateFromStored(status: StoredCalendarPublicationStatus | un
   feedId: string;
   label: string;
   subscriptionUrl: string;
-  downloadUrl: string;
   calendarUrl: string;
   updatedAt: string;
   error: string;
@@ -4316,7 +4307,6 @@ function publicationStateFromStored(status: StoredCalendarPublicationStatus | un
     ...(status.feedId ? { feedId: status.feedId } : {}),
     ...(status.label ? { label: status.label } : {}),
     ...(status.subscriptionUrl ? { subscriptionUrl: status.subscriptionUrl } : {}),
-    ...(status.downloadUrl ? { downloadUrl: status.downloadUrl } : {}),
     ...(status.calendarUrl ? { calendarUrl: status.calendarUrl } : {}),
     ...(updatedAt ? { updatedAt } : {}),
     ...(status.lastError ? { error: status.lastError } : {}),

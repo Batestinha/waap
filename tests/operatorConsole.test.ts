@@ -2071,7 +2071,7 @@ describe('operator console', () => {
         scope_id: 'scope-1',
         calendar_id: 'events-published',
         label: 'Events Feed',
-        download_url: 'https://receiver.example/events.ics',
+        subscription_url: 'https://receiver.example/feed.php?token=feed-token',
         calendar_url: 'https://receiver.example/calendar',
         updated_on: '2026-07-12 12:00:00'
       }
@@ -2158,7 +2158,7 @@ describe('operator console', () => {
           endpointUrl: 'https://receiver.example/calendar/publish',
           feedId: 'events-published',
           label: 'Events Feed',
-          downloadUrl: 'https://receiver.example/events.ics',
+          subscriptionUrl: 'https://receiver.example/feed.php?token=feed-token',
           calendarUrl: 'https://receiver.example/calendar',
           updatedAt: '2026-07-12 12:00:00'
         }
@@ -2269,7 +2269,7 @@ describe('operator console', () => {
     });
     const cancelledFeed = readFileSync(path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics'), 'utf8');
     expect(cancelledFeed).toContain('STATUS:CANCELLED');
-    expect(cancelledFeed).toContain('SUMMARY:Late calendar pull');
+    expect(cancelledFeed).toContain('SUMMARY:Bouldering in Sintra');
   });
 
   it('passes selected runtime context to official events calendar management routes', async () => {
@@ -2307,7 +2307,7 @@ describe('operator console', () => {
           endpointUrl: 'https://receiver.example/calendar/publish',
           feedId: 'events',
           label: 'Events',
-          downloadUrl: 'https://receiver.example/events.ics',
+          subscriptionUrl: 'https://receiver.example/feed.php?token=feed-token',
           calendarUrl: 'https://receiver.example/calendar',
           updatedAt: '2026-07-12 12:00:00',
           message: 'Calendar publication POST target is configured.',
@@ -2461,7 +2461,7 @@ describe('operator console', () => {
     expect(hideCalendarResponse.statusCode).toBe(200);
     expect(publishResponse.json()).toMatchObject({
       publication: {
-        downloadUrl: 'https://receiver.example/events.ics',
+        subscriptionUrl: 'https://receiver.example/feed.php?token=feed-token',
         calendarUrl: 'https://receiver.example/calendar'
       }
     });
@@ -2555,10 +2555,9 @@ describe('operator console', () => {
     });
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const operations = {
-      eventsCalendarSubscriptionDocument: vi.fn(async (_params: unknown, query: { disposition?: string | undefined }) => ({
+      eventsCalendarSubscriptionDocument: vi.fn(async () => ({
         filename: 'scope-1-events.ics',
         mimeType: 'text/calendar; charset=utf-8',
-        disposition: query.disposition === 'attachment' ? 'attachment' : 'inline',
         body: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
       }))
     };
@@ -2574,25 +2573,15 @@ describe('operator console', () => {
       method: 'GET',
       url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
     });
-    const downloadResponse = await server.inject({
-      method: 'GET',
-      url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token&disposition=attachment'
-    });
     await server.close();
 
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-disposition']).toBe('inline; filename="scope-1-events.ics"');
     expect(response.headers['content-type']).toContain('text/calendar');
     expect(response.body).toContain('BEGIN:VCALENDAR');
-    expect(downloadResponse.statusCode).toBe(200);
-    expect(downloadResponse.headers['content-disposition']).toBe('attachment; filename="scope-1-events.ics"');
     expect(operations.eventsCalendarSubscriptionDocument).toHaveBeenCalledWith(
       { runtimeBindingId: 'runtime-1', scopeId: 'scope-1', calendarId: 'events' },
       { token: 'calendar-token' }
-    );
-    expect(operations.eventsCalendarSubscriptionDocument).toHaveBeenCalledWith(
-      { runtimeBindingId: 'runtime-1', scopeId: 'scope-1', calendarId: 'events' },
-      { token: 'calendar-token', disposition: 'attachment' }
     );
   });
 
@@ -2869,7 +2858,8 @@ describe('operator console', () => {
     expect(builderHost).toContain('Calendar export');
     expect(builderHost).toContain('Generate calendar');
     expect(builderHost).toContain('calendarId');
-    expect(builderHost).toContain('Write a scoped .ics export for event subscribers.');
+    expect(builderHost).toContain('Publish a scoped subscription feed for event subscribers.');
+    expect(builderHost).toContain('Calendar title template');
     expect(builderHost).toContain('Tailscale Funnel subscription');
     expect(builderHost).toContain('Enable public Funnel');
     expect(builderHost).toContain('Generated ICS');

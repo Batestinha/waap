@@ -86,6 +86,7 @@
   "official.community-events.profile.climbing.poll.titleTemplate": "{style} em {place}: {weekday}, {dd}-{mm}-{yy} Por: {creatorDisplayName}",
   "official.community-events.profile.climbing.group.titleTemplate": "{style} em {place}: {weekday}, {dd}-{mm}-{yy}",
   "official.community-events.profile.climbing.eventGroupHint.template": "{creatorDisplayName} criou {groupDisplayName}. Toca neste link para entrar: {groupJoinUrl}",
+  "official.community-events.profile.climbing.calendar.titleTemplate": "{style} em {place}",
   "official.community-events.profile.climbing.calendar.hint.template": "Evento criado por {creatorDisplayName}. Subscreve o calendario {calendarDisplayName} tocando neste link: {calendarSubscriptionUrl}",
   "official.community-events.profile.climbing.weather.template": "Meteorologia para {groupDisplayName} em {weatherDate}:\n{weatherSummary}",
   "official.community-events.profile.climbing.responseClass.event_group_member": "Membro do grupo do evento",

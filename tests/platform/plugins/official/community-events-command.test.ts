@@ -817,7 +817,6 @@ describe('official.community-events command flow startup', () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
       ok: true,
       subscription_url: 'https://topomare.example/plugins/local_event_calendar/feed.php?token=feed-token',
-      download_url: 'https://topomare.example/plugins/local_event_calendar/feed.php?scope_id=scope-1&calendar_id=events',
       calendar_url: 'https://topomare.example/index.php?/calendar',
       updated_on: '2026-07-16 21:18:54'
     })));
