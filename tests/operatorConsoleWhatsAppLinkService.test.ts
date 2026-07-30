@@ -508,8 +508,9 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       linkedWid: '351222333444@c.us'
     });
     expect(db.providerLinks.get('account-a:baileys')).toMatchObject({
-      status: WhatsAppProviderLinkStatus.ERROR,
-      lastError: expect.stringContaining('primary WhatsApp provider was linked again')
+      status: WhatsAppProviderLinkStatus.UNLINKED,
+      linkedWid: null,
+      lastError: null
     });
   });
 

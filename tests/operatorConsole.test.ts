@@ -554,7 +554,16 @@ describe('operator console', () => {
           updatedAt: '2026-07-22T22:45:23.574Z',
           phoneNumberVerifiedAt: null,
           lastReadyAt: '2026-07-22T22:45:23.574Z',
-          providerLinks: [],
+          providerLinks: [{
+            providerId: 'baileys',
+            providerLabel: 'Baileys',
+            status: 'UNLINKED',
+            role: 'feature',
+            linkedWid: null,
+            authStateRef: null,
+            lastReadyAt: '2026-07-22T16:53:12.952Z',
+            lastError: null
+          }],
           sessionIds: ['wa-link-phone'],
           runtimeBindingId: 'bot-wa-351920121402',
           envFile: '.env.bot-magnelson',
@@ -652,6 +661,7 @@ describe('operator console', () => {
         detail: 'Magnelson is configured but not running.'
       })
     ]));
+    expect(overview.incidents.some((incident) => incident.id.startsWith('provider-'))).toBe(false);
     expect(overview.recentActivity[0]?.targetLabel).toBe('Magnelson');
   });
 

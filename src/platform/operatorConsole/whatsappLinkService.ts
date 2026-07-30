@@ -1070,8 +1070,9 @@ export class OperatorConsoleWhatsAppLinkService {
         status: { not: WhatsAppProviderLinkStatus.UNLINKED }
       },
       data: {
-        status: WhatsAppProviderLinkStatus.ERROR,
-        lastError: 'The primary WhatsApp provider was linked again. Verify this provider again for the current WhatsApp device.'
+        status: WhatsAppProviderLinkStatus.UNLINKED,
+        linkedWid: null,
+        lastError: null
       }
     });
   }
