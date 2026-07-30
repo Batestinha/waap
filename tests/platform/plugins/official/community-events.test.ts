@@ -21,13 +21,19 @@ import { adoptEventLifecycle } from '../../../../src/plugins/official/community-
 import { cancelEventLifecycle } from '../../../../src/plugins/official/community-events/cancellation';
 import { eventsCalendarSubscriptionUrl } from '../../../../src/plugins/official/community-events/calendarSubscription';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
-import { createEventsHooks, recoverEventCleanupJobs, recoverEventCloseJobs } from '../../../../src/plugins/official/community-events/hooks';
+import {
+  createEventsHooks,
+  recoverEventCleanupJobs,
+  recoverEventCloseJobs,
+  recoverEventProvisioningJobs
+} from '../../../../src/plugins/official/community-events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/community-events/flow';
 import { parseEventDateTime } from '../../../../src/plugins/official/community-events/datetime';
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { renderIcs, renderScopeCalendar } from '../../../../src/plugins/official/community-events/ics';
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
+import { resumeEventProvisioning } from '../../../../src/plugins/official/community-events/provisioningRecovery';
 import {
   eventLocationQuery,
   fixedEventLocation,
@@ -1700,6 +1706,321 @@ describe('official.community-events', () => {
     }
   });
 
+  it('resumes a failed event with its existing subgroup and runs the normal close side effects once', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const now = new Date();
+        const startsAt = new Date(now.getTime() + 24 * 3_600_000);
+        const closeAt = new Date(now.getTime() - 3_600_000);
+        const cleanupAt = new Date(now.getTime() + 72 * 3_600_000);
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: 'evt-resume',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          pollWaMsgId: 'poll-resume',
+          startsAt: startsAt.toISOString(),
+          startsAtUtc: startsAt.toISOString(),
+          closeAt: closeAt.toISOString(),
+          cleanupAt: cleanupAt.toISOString(),
+          localDate: startsAt.toISOString().slice(0, 10),
+          error: 'subgroup linking failed after standalone creation'
+        }));
+        upsertVote(db, 'evt-resume', pollVote('poll-resume', 'voter@lid', "I'm going", 1, 'going'));
+
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const profile = baseConfig.eventProfiles[0]!;
+        const currentConfig = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...profile,
+            eventGroupHint: {
+              ...profile.eventGroupHint,
+              sendForPlannedEvents: true
+            },
+            weather: {
+              ...profile.weather,
+              enabled: true,
+              sendOnPollClose: true
+            }
+          }]
+        });
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const serviceCall = vi.fn();
+        const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
+        const linkCommunityGroup = vi.fn().mockResolvedValue(undefined);
+        let linkedParent: string | undefined;
+        linkCommunityGroup.mockImplementation(async (_childChatId: string, parentChatId: string) => {
+          linkedParent = parentChatId;
+        });
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          config: currentConfig,
+          queueAdd,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityParentGroupWidForGroup: vi.fn(async () => linkedParent),
+            getGroupParticipants: vi.fn().mockResolvedValue([
+              { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: true },
+              { wid: '351100000001@c.us', isAdmin: false, isSuperAdmin: false }
+            ]),
+            resolvePrivateRecipient: vi.fn().mockResolvedValue({
+              originalWid: 'voter@lid',
+              chatId: '351100000001@c.us',
+              deliveryChatIds: ['351100000001@c.us', 'voter@lid'],
+              canonicalWid: '351100000001@c.us',
+              aliases: ['voter@lid', '351100000001@c.us'],
+              dedupeKey: 'identity:voter'
+            }),
+            registerManagedGroup,
+            getGroupInviteCode: vi.fn().mockResolvedValue('resume-invite-code'),
+            pollVoteReadbackFor: vi.fn().mockResolvedValue({
+              pollWaMsgId: 'poll-resume',
+              coverage: 'complete',
+              source: 'mock',
+              votes: [pollVote('poll-resume', 'voter@lid', "I'm going", 1, 'going')]
+            })
+          }
+        });
+
+        const recovery = await resumeEventProvisioning({
+          context,
+          linkCommunityGroup,
+          scopeId: 'scope-1',
+          eventId: 'evt-resume',
+          subgroupChatId: 'existing-event-group@g.us',
+          actorWid: 'operator-console@system',
+          actorLabel: 'Operator Console',
+          now
+        });
+
+        expect(recovery).toMatchObject({
+          status: 'queued',
+          resumed: true,
+          attendeeCount: 1,
+          parentCommunityChatId: 'community@g.us',
+          event: {
+            id: 'evt-resume',
+            eventStatus: 'active',
+            groupLifecycleStatus: 'poll_open',
+            calendarStatus: 'included',
+            subgroupChatId: 'existing-event-group@g.us',
+            subgroupTitle: 'Bouldering in Sintra'
+          }
+        });
+        expect(getEvent(db, 'evt-resume')?.error).toBeUndefined();
+        expect(linkCommunityGroup).toHaveBeenCalledWith('existing-event-group@g.us', 'community@g.us');
+        expect(registerManagedGroup).toHaveBeenCalledWith({
+          scopeId: 'scope-1',
+          chatId: 'existing-event-group@g.us',
+          displayName: 'Bouldering in Sintra'
+        });
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.close,
+            scopeId: 'scope-1',
+            payload: { eventId: 'evt-resume' }
+          })
+        }, expect.objectContaining({
+          jobId: 'event.close%3Aevt-resume%3Aresume%3Aexisting-event-group@g.us'
+        }));
+
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const closeJob = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId: 'evt-resume' },
+          runAt: now
+        } as const;
+        const closeActions = await hooks.onPluginJob?.(closeJob);
+
+        expect(serviceCall).not.toHaveBeenCalled();
+        expect(getEvent(db, 'evt-resume')).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
+          subgroupChatId: 'existing-event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra'
+        });
+        expect(closeActions).toContainEqual(expect.objectContaining({
+          type: 'message.sendText',
+          chatId: 'announce@g.us',
+          text: expect.stringContaining('https://chat.whatsapp.com/resume-invite-code')
+        }));
+        expect(closeActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.weatherForecast,
+          payload: expect.objectContaining({
+            eventId: 'evt-resume',
+            scheduleKind: 'poll-close'
+          })
+        }));
+        expect(closeActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId: 'evt-resume', attempt: 0 }
+        }));
+        expect(closeActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.closed',
+          metadataJson: expect.objectContaining({
+            eventId: 'evt-resume',
+            attendeeCount: 1,
+            subgroupChatId: 'existing-event-group@g.us'
+          })
+        }));
+        const calendarPath = path.join(
+          rootDir,
+          'profile-1',
+          'official.community-events',
+          'calendar-exports',
+          'calendar',
+          'scope-1',
+          'events.ics'
+        );
+        expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra');
+
+        const repeatedActions = await hooks.onPluginJob?.(closeJob);
+        expect(repeatedActions).toEqual([
+          expect.objectContaining({
+            type: 'audit.record',
+            action: 'events.job.skipped'
+          })
+        ]);
+        expect(serviceCall).not.toHaveBeenCalled();
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves failed events untouched when recovery group validation fails', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: 'evt-recovery-rejected',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          pollWaMsgId: 'poll-recovery-rejected',
+          error: 'partial subgroup provisioning'
+        }));
+        upsertVote(
+          db,
+          'evt-recovery-rejected',
+          pollVote('poll-recovery-rejected', 'missing@lid', "I'm going", 1, 'going')
+        );
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
+        const linkCommunityGroup = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityParentGroupWidForGroup: vi.fn().mockResolvedValue('other-community@g.us'),
+            getGroupParticipants: vi.fn().mockResolvedValue([]),
+            registerManagedGroup
+          }
+        });
+
+        const wrongParent = await resumeEventProvisioning({
+          context,
+          linkCommunityGroup,
+          scopeId: 'scope-1',
+          eventId: 'evt-recovery-rejected',
+          subgroupChatId: 'existing-event-group@g.us'
+        });
+
+        expect(wrongParent).toMatchObject({
+          status: 'rejected',
+          reason: expect.stringContaining('belongs to other-community@g.us')
+        });
+        expect(linkCommunityGroup).not.toHaveBeenCalled();
+        expect(registerManagedGroup).not.toHaveBeenCalled();
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(getEvent(db, 'evt-recovery-rejected')).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: 'partial subgroup provisioning'
+        });
+        expect(getEvent(db, 'evt-recovery-rejected')?.subgroupChatId).toBeUndefined();
+
+        context.communityParentGroupWidForGroup = vi.fn().mockResolvedValue('community@g.us');
+        const missingAttendee = await resumeEventProvisioning({
+          context,
+          linkCommunityGroup,
+          scopeId: 'scope-1',
+          eventId: 'evt-recovery-rejected',
+          subgroupChatId: 'existing-event-group@g.us'
+        });
+
+        expect(missingAttendee).toMatchObject({
+          status: 'rejected',
+          missingAttendeeWids: ['missing@lid']
+        });
+        expect(registerManagedGroup).not.toHaveBeenCalled();
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(getEvent(db, 'evt-recovery-rejected')).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden'
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('queues a configured weather forecast for an event subgroup once', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
@@ -2367,6 +2688,109 @@ describe('official.community-events', () => {
           })
         }, expect.objectContaining({
           jobId: `${EVENTS_JOBS.cleanup}%3Aevt-pending-cleanup%3Astartup%3A2026-07-13T08%3A30%3A00.000Z%3A2026-07-01T00%3A00%3A00.000Z`
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('recovers a failed event with a persisted subgroup and never marks its close retry missed', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: 'evt-failed-provisioning',
+          pollWaMsgId: 'poll-failed-provisioning',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          subgroupChatId: 'persisted-event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          startsAt: '2026-07-11T08:30:00.000Z',
+          startsAtUtc: '2026-07-11T08:30:00.000Z',
+          localDate: '2026-07-11',
+          closeAt: '2026-07-10T08:30:00.000Z',
+          cleanupAt: '2026-07-13T08:30:00.000Z',
+          error: 'linking failed after group creation'
+        }));
+        upsertVote(
+          db,
+          'evt-failed-provisioning',
+          pollVote('poll-failed-provisioning', 'bob@c.us', "I'm going", 1, 'going')
+        );
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const linkCommunityGroup = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
+            getGroupParticipants: vi.fn().mockResolvedValue([
+              { wid: 'bob@c.us', isAdmin: false, isSuperAdmin: false }
+            ]),
+            registerManagedGroup: vi.fn().mockResolvedValue(undefined)
+          }
+        });
+
+        const recovered = await recoverEventProvisioningJobs(context, {
+          now: new Date('2026-07-12T00:00:00.000Z'),
+          linkCommunityGroup
+        });
+
+        expect(recovered).toBe(1);
+        expect(linkCommunityGroup).not.toHaveBeenCalled();
+        expect(getEvent(db, 'evt-failed-provisioning')).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
+          subgroupChatId: 'persisted-event-group@g.us'
+        });
+        expect(getEvent(db, 'evt-failed-provisioning')?.error).toBeUndefined();
+        expect(await recoverEventProvisioningJobs(context, {
+          now: new Date('2026-07-12T00:00:00.000Z'),
+          linkCommunityGroup
+        })).toBe(0);
+
+        queueAdd.mockClear();
+        const closeJobs = await recoverEventCloseJobs(context, {
+          now: new Date('2026-07-12T00:00:00.000Z')
+        });
+
+        expect(closeJobs).toBe(1);
+        expect(getEvent(db, 'evt-failed-provisioning')).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          subgroupChatId: 'persisted-event-group@g.us'
+        });
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.close,
+            payload: { eventId: 'evt-failed-provisioning' }
+          })
+        }, expect.objectContaining({
+          jobId: 'event.close%3Aevt-failed-provisioning%3Aresume%3Apersisted-event-group@g.us'
         }));
       } finally {
         registry.closeAll();
@@ -3591,6 +4015,43 @@ function eventsRuntime(input: {
     configFor: vi.fn().mockResolvedValue(parseEventsConfig(input.config ?? { enabled: true, timezone: 'Europe/Lisbon' })),
     setConfig: input.setConfig ?? vi.fn().mockResolvedValue(undefined),
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
+  };
+}
+
+function eventRecoveryRuntimeContext(input: {
+  rootDir: string;
+  registry: ReturnType<typeof createPluginDatabaseRegistry>;
+  config?: ReturnType<typeof parseEventsConfig> | undefined;
+  queueAdd?: ReturnType<typeof vi.fn> | undefined;
+  overrides?: Partial<PluginRuntimeContext> | undefined;
+}): PluginRuntimeContext {
+  const i18n = new I18nService();
+  i18n.registerDefaultCatalog(
+    i18n.getDefaultLocale(),
+    eventsManifest.messageNamespace,
+    eventsManifest.defaultMessages
+  );
+  const config = input.config ?? parseEventsConfig({
+    enabled: true,
+    timezone: 'Europe/Lisbon'
+  });
+  return {
+    pluginId: EVENTS_PLUGIN_ID,
+    manifest: eventsManifest,
+    config: {
+      WHATSAPP_ACCOUNT_ID: 'profile-1',
+      PLUGIN_DATABASE_DIR: input.rootDir
+    } as never,
+    logger,
+    audit: { record: vi.fn().mockResolvedValue(undefined) },
+    dataStore: new MemoryPluginDataStore(),
+    ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+    databases: input.registry,
+    queue: { add: input.queueAdd ?? vi.fn().mockResolvedValue(undefined) } as never,
+    i18n,
+    configFor: vi.fn().mockResolvedValue(config),
+    enabledFor: vi.fn().mockResolvedValue(true),
+    ...input.overrides
   };
 }
 
