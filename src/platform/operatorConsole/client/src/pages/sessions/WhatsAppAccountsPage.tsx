@@ -545,6 +545,9 @@ function PrimaryWhatsAppLinkPanel(props: {
   const providerWid = props.provider.userWid ?? props.session.session.wid;
   const providerLabel = transportProviderLabel(props.provider.providerId, props.transportProviders);
   const ready = accountWhatsappReady(props.account);
+  const knownAccount = accountHasKnownIdentity(props.account);
+  const canStartPrimaryLink = props.provider.canLink || knownAccount;
+  const primaryLinkLabel = knownAccount ? 'Relink primary provider' : 'Start linking';
   return (
     <Card
       title="Primary Provider"
@@ -597,6 +600,11 @@ function PrimaryWhatsAppLinkPanel(props: {
               />
             )}
             <Space wrap>
+              {!ready && knownAccount ? (
+                <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>
+                  Relink primary provider
+                </Button>
+              ) : null}
               <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
               {props.provider.canUnlink ? (
                 <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlinkProvider}>Unlink account</Button>
@@ -606,8 +614,8 @@ function PrimaryWhatsAppLinkPanel(props: {
         ) : null}
         {!linked && !providerActive ? (
           <Space wrap>
-            {props.provider.canLink ? (
-              <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>Start linking</Button>
+            {canStartPrimaryLink ? (
+              <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>{primaryLinkLabel}</Button>
             ) : null}
             <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
           </Space>
@@ -1125,10 +1133,11 @@ function whatsAppAccountGroups(
         ...(sessionsByAccountId.get(account.whatsAppAccountId) ?? []),
         ...sessions.filter((session) => account.sessionIds.includes(session.whatsAppSessionId))
       ]);
+      const activeSession = selectActiveLinkSession(accountSessions);
       const runtime = selectAccountRuntime(accountRuntimes);
-      const selectedSession = runtime
+      const selectedSession = activeSession ?? (runtime
         ? sessionSummaryForRuntime(runtime)
-        : selectAccountSession(accountSessions);
+        : selectAccountSession(accountSessions));
       return {
         id: account.whatsAppAccountId,
         displayLabel: accountDisplayLabel(account.displayName, account.formattedPhoneNumber, account.wid, account.whatsAppAccountId),
@@ -1169,6 +1178,13 @@ function selectAccountRuntime(runtimes: AccountRuntimeState[]): AccountRuntimeSt
   )[0] ?? null;
 }
 
+function selectActiveLinkSession(sessions: WhatsAppSessionSummary[]): WhatsAppSessionSummary | null {
+  return [...sessions].filter((session) => sessionIsActiveLinkState(session.whatsAppSessionState)).sort((left, right) =>
+    compareNullableTimestamp(right.whatsAppSessionLastReadyAt, left.whatsAppSessionLastReadyAt) ||
+    left.whatsAppSessionId.localeCompare(right.whatsAppSessionId)
+  )[0] ?? null;
+}
+
 function selectAccountSession(sessions: WhatsAppSessionSummary[]): WhatsAppSessionSummary | null {
   return [...sessions].sort((left, right) =>
     sessionStatePriority(right.whatsAppSessionState) - sessionStatePriority(left.whatsAppSessionState) ||
@@ -1183,6 +1199,13 @@ function sessionStatePriority(state: string | null): number {
   if (state === 'DISCONNECTED') return 2;
   if (state === 'UNLINKED') return 1;
   return 0;
+}
+
+function sessionIsActiveLinkState(state: string | null): boolean {
+  return state === 'STARTING' ||
+    state === 'QR_WAITING' ||
+    state === 'PAIRING_CODE_WAITING' ||
+    state === 'UNLINKING';
 }
 
 function sessionSummaryForRuntime(runtime: AccountRuntimeState): WhatsAppSessionSummary {
@@ -1257,6 +1280,15 @@ function accountSearchText(account: WhatsAppAccountGroup): string {
 
 function accountWhatsappReady(account: WhatsAppAccountGroup): boolean {
   return account.runningRuntimes > 0 && account.state === 'READY';
+}
+
+function accountHasKnownIdentity(account: WhatsAppAccountGroup): boolean {
+  return Boolean(
+    account.whatsAppAccountPhoneNumber?.trim() ||
+    account.whatsAppAccountFormattedPhoneNumber?.trim() ||
+    account.whatsAppAccountWid?.trim() ||
+    account.wid?.trim()
+  );
 }
 
 function accountReadiness(account: WhatsAppAccountGroup, lastError?: string | null | undefined): {
