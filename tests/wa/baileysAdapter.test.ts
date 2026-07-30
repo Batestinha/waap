@@ -5,6 +5,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { BaileysAdapter } from '../../src/platform/transport/baileysAdapter';
 
 describe('BaileysAdapter', () => {
+  it.each(['linkCommunityGroup', 'unlinkCommunityGroup'] as const)(
+    'refuses whatsmeow-owned %s mutations',
+    async (methodName) => {
+      const adapter = new BaileysAdapter({} as never);
+
+      await expect(adapter[methodName]('child@g.us', 'community@g.us')).rejects.toThrow(
+        `${methodName} (owned by whatsmeow)`
+      );
+    }
+  );
+
   it('clears unregistered auth state before requesting a fresh pairing code', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({

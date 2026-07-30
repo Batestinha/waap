@@ -25,8 +25,6 @@ export type PrivateProbeId =
   | 'community.deactivate'
   | 'community.memberAddPermission.set'
   | 'community.groupCreatePermission.set'
-  | 'community.group.link'
-  | 'community.group.unlink'
   | 'group.create'
   | 'group.invite.reset'
   | 'group.historyBundle.check'
@@ -260,18 +258,6 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'mutation',
     modules: ['WWebJS.getChat', 'WAWebSetPropertyGroupAction'],
     fallback: 'Unsupported when WhatsApp Web does not expose the community subgroup creation permission mutation.'
-  },
-  {
-    id: 'community.group.unlink',
-    risk: 'dangerous-mutation',
-    modules: ['WAWebGroupCommunityJob', 'WAWebWidFactory', 'WAWap', 'WADeprecatedSendIq'],
-    fallback: 'Legacy WhatsApp community unlink IQ stanza when current group-community job internals are unavailable.'
-  },
-  {
-    id: 'community.group.link',
-    risk: 'mutation',
-    modules: ['WAWebGroupCommunityJob', 'WAWebWidFactory', 'WAWap', 'WADeprecatedSendIq'],
-    fallback: 'Legacy WhatsApp community link IQ stanza when current group-community job internals are unavailable.'
   },
   {
     id: 'group.create',
@@ -628,30 +614,6 @@ export async function runPrivateProbeInPage(
           ['WAWap', ['wap']],
           ['WADeprecatedSendIq', ['deprecatedCastStanza']]
         ]);
-      case 'community.group.link': {
-        const current = requireMethods([
-          ['WAWebGroupCommunityJob', ['sendLinkSubgroups']],
-          ['WAWebWidFactory', ['createWid']]
-        ]);
-        return current.status === 'available'
-          ? { status: 'available', detail: 'Using WAWebGroupCommunityJob.sendLinkSubgroups.' }
-          : requireMethods([
-            ['WAWap', ['wap']],
-            ['WADeprecatedSendIq', ['deprecatedCastStanza']]
-          ]);
-      }
-      case 'community.group.unlink': {
-        const current = requireMethods([
-          ['WAWebGroupCommunityJob', ['sendUnlinkSubgroups']],
-          ['WAWebWidFactory', ['createWid']]
-        ]);
-        return current.status === 'available'
-          ? { status: 'available', detail: 'Using WAWebGroupCommunityJob.sendUnlinkSubgroups.' }
-          : requireMethods([
-            ['WAWap', ['wap']],
-            ['WADeprecatedSendIq', ['deprecatedCastStanza']]
-          ]);
-      }
       case 'community.create':
         return requireAnyModuleMethod([
           ['WAWebCommunityCreateJob', ['createCommunity', 'create']],
@@ -768,12 +730,6 @@ export async function runPrivateProbeInPage(
         return setCommunityMemberAddPermission(input);
       case 'community.groupCreatePermission.set':
         return setCommunityGroupCreatePermission(input);
-      case 'community.group.link':
-        await linkCommunityGroup(input);
-        return null;
-      case 'community.group.unlink':
-        await unlinkCommunityGroup(input);
-        return null;
       case 'group.create':
         return createGroup(input);
       case 'group.invite.reset':
@@ -1386,64 +1342,6 @@ export async function runPrivateProbeInPage(
     }
   }
 
-  async function unlinkCommunityGroup(input: unknown): Promise<void> {
-    const record = isRecord(input) ? input : {};
-    const groupJid = String(record.groupJid ?? '');
-    const communityJid = String(record.communityJid ?? '');
-    if (await mutateCommunitySubgroupsWithCurrentJob('unlink', groupJid, communityJid)) {
-      return;
-    }
-    const requireModule = getRequire();
-    if (!requireModule) {
-      throw new Error('WhatsApp runtime module loader is unavailable.');
-    }
-    const wap = requireModule('WAWap');
-    const sendIq = requireModule('WADeprecatedSendIq');
-    if (typeof wap?.wap !== 'function' || typeof sendIq?.deprecatedCastStanza !== 'function') {
-      throw new Error('WhatsApp community unlink modules are unavailable.');
-    }
-    const stanza = wap.wap('iq', {
-      id: typeof wap.generateId === 'function' ? wap.generateId() : 'community-' + Date.now(),
-      to: communityJid,
-      type: 'set',
-      xmlns: 'w:g2'
-    }, [
-      wap.wap('unlink', { unlink_type: 'sub_group' }, [
-        wap.wap('group', { jid: groupJid })
-      ])
-    ]);
-    await sendIq.deprecatedCastStanza(stanza);
-  }
-
-  async function linkCommunityGroup(input: unknown): Promise<void> {
-    const record = isRecord(input) ? input : {};
-    const groupJid = String(record.groupJid ?? '');
-    const communityJid = String(record.communityJid ?? '');
-    if (await mutateCommunitySubgroupsWithCurrentJob('link', groupJid, communityJid)) {
-      return;
-    }
-    const requireModule = getRequire();
-    if (!requireModule) {
-      throw new Error('WhatsApp runtime module loader is unavailable.');
-    }
-    const wap = requireModule('WAWap');
-    const sendIq = requireModule('WADeprecatedSendIq');
-    if (typeof wap?.wap !== 'function' || typeof sendIq?.deprecatedCastStanza !== 'function') {
-      throw new Error('WhatsApp community link modules are unavailable.');
-    }
-    const stanza = wap.wap('iq', {
-      id: typeof wap.generateId === 'function' ? wap.generateId() : 'community-' + Date.now(),
-      to: communityJid,
-      type: 'set',
-      xmlns: 'w:g2'
-    }, [
-      wap.wap('link', { link_type: 'sub_group' }, [
-        wap.wap('group', { jid: groupJid })
-      ])
-    ]);
-    await sendIq.deprecatedCastStanza(stanza);
-  }
-
   async function deactivateCommunity(input: unknown): Promise<void> {
     const record = isRecord(input) ? input : {};
     const communityJid = String(record.communityJid ?? '');
@@ -1542,44 +1440,6 @@ export async function runPrivateProbeInPage(
       propertyName,
       propertyValue: propertyValue(record)
     });
-  }
-
-  async function mutateCommunitySubgroupsWithCurrentJob(
-    operation: 'link' | 'unlink',
-    groupJid: string,
-    communityJid: string
-  ): Promise<boolean> {
-    const job = requireOptional('WAWebGroupCommunityJob');
-    const widFactory = requireOptional('WAWebWidFactory');
-    const methodName = operation === 'link' ? 'sendLinkSubgroups' : 'sendUnlinkSubgroups';
-    const method = job?.[methodName];
-    if (typeof method !== 'function' || typeof widFactory?.createWid !== 'function') {
-      return false;
-    }
-    const result = await method.call(job, {
-      parentGroupId: widFactory.createWid(communityJid),
-      subgroupIds: [widFactory.createWid(groupJid)]
-    });
-    const successKey = operation === 'link' ? 'linkedGroupJids' : 'unlinkedGroupJids';
-    const successfulGroups = Array.isArray(result?.[successKey])
-      ? result[successKey].map((group: unknown) => normalizeWid(group)).filter(Boolean)
-      : [];
-    const failedGroups = Array.isArray(result?.failedGroups) ? result.failedGroups : [];
-    if (failedGroups.length > 0 || !successfulGroups.includes(groupJid)) {
-      throw new Error(
-        `WhatsApp community ${operation} failed for ${groupJid}: ` +
-        JSON.stringify({
-          [successKey]: successfulGroups,
-          failedGroups: failedGroups.map((group: unknown) => isRecord(group)
-            ? {
-                jid: normalizeWid(group.jid ?? group.id ?? group.groupJid),
-                error: group.error ?? group.status ?? group.reason
-              }
-            : String(group))
-        })
-      );
-    }
-    return true;
   }
 
   async function resetGroupInvite(input: unknown): Promise<string | null> {

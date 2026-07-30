@@ -1,10 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { transportCapabilitySet } from '../../src/platform/transport/capabilities';
+import {
+  BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET,
+  WEB_FEATURE_TRANSPORT_METHOD_NAME_SET,
+  WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES,
+  transportCapabilitySet
+} from '../../src/platform/transport/capabilities';
 import { createBaileysFeatureTransportProvider, createWebFeatureTransportProvider } from '../../src/platform/transport/factory';
 import { createTransportRouter } from '../../src/platform/transport/router';
 import { MockTransportAdapter, type PollVoteUpdate } from '../support/transportTypes';
 
 describe('Feature transport capabilities', () => {
+  it('does not expose whatsmeow-owned community mutations through feature providers', () => {
+    for (const methodName of WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES) {
+      expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(false);
+      expect(WEB_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(false);
+    }
+  });
+
   it('uses Web for poll readback while preferring Baileys for socket feature operations', async () => {
     const primary = new MockTransportAdapter('primary@mock');
     const baileysFeatures = new MockTransportAdapter('baileys@mock');

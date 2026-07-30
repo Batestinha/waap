@@ -18,6 +18,7 @@ import {
   OPTIONAL_TRANSPORT_METHOD_NAME_SET,
   TRANSPORT_METHOD_NAME_SET,
   sortedTransportMethodNames,
+  transportMethodOwnerProviderId,
   transportFeatureMethodNames,
   type TransportMethodName,
   type TransportProviderId
@@ -40,8 +41,6 @@ import {
   resolveWhatsAppGroupMessageActionCandidateIds,
   type WhatsAppParticipantAliasResolver
 } from './messageIds';
-
-const COMMUNITY_LINK_PROVIDER_TIMEOUT_MS = 30_000;
 
 export type TransportProviderEventMode = 'full' | 'silent';
 
@@ -332,10 +331,10 @@ class TransportRouterCore {
       return this.groupMessageActionWithProviderFallback(methodName, args);
     }
     if (methodName === 'linkCommunityGroup') {
-      return this.communityLinkWithProviderFallback(methodName, args, true);
+      return this.communityLinkWithOwnedProvider(methodName, args, true);
     }
     if (methodName === 'unlinkCommunityGroup') {
-      return this.communityLinkWithProviderFallback(methodName, args, false);
+      return this.communityLinkWithOwnedProvider(methodName, args, false);
     }
     let unavailableError: unknown;
     for (const provider of providers) {
@@ -571,50 +570,43 @@ class TransportRouterCore {
     throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
   }
 
-  private async communityLinkWithProviderFallback(
+  private async communityLinkWithOwnedProvider(
     methodName: 'linkCommunityGroup' | 'unlinkCommunityGroup',
     args: readonly unknown[],
     shouldBeLinked: boolean
   ): Promise<void> {
-    const requestedProviderId = communityLinkProviderId(args[2]);
-    const providers = this.providersFor(methodName).filter((provider) => !requestedProviderId || provider.id === requestedProviderId);
+    const provider = this.providersFor(methodName)[0];
+    if (!provider) {
+      throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
+    }
     const childGroupJid = String(args[0] ?? '');
     const parentCommunityJid = String(args[1] ?? '');
-    let unavailableError: unknown;
     let operationError: unknown;
-    for (const provider of providers) {
-      const index = this.providers.indexOf(provider);
-      try {
-        await withTimeout(
-          this.invokeProviderMethod<void>(provider, index, methodName, args),
-          COMMUNITY_LINK_PROVIDER_TIMEOUT_MS,
-          `WhatsApp community link operation timed out on provider ${provider.id}.`
-        );
-      } catch (error) {
-        if (isTransportProviderUnavailableError(error)) {
-          unavailableError = error;
-          continue;
-        }
-        operationError = error;
-        logger.warn({ error, providerId: provider.id, childGroupJid, parentCommunityJid }, 'WhatsApp community link operation failed on provider; trying next provider');
-        continue;
-      }
-      if (await this.verifyCommunityLinkState(childGroupJid, parentCommunityJid, shouldBeLinked)) {
-        return;
-      }
-      operationError = new Error(communityLinkVerificationMessage(childGroupJid, parentCommunityJid, shouldBeLinked));
-      logger.warn({ providerId: provider.id, childGroupJid, parentCommunityJid }, 'WhatsApp community link operation was not visible after provider returned success; trying next provider');
+    try {
+      await this.invokeProviderMethod<void>(
+        provider,
+        this.providers.indexOf(provider),
+        methodName,
+        args.slice(0, 2)
+      );
+    } catch (error) {
+      operationError = error;
+      logger.warn(
+        { error, providerId: provider.id, childGroupJid, parentCommunityJid },
+        'WhatsApp community link owner returned an error; verifying the resulting state'
+      );
+    }
+    if (await this.verifyCommunityLinkState(provider, childGroupJid, parentCommunityJid, shouldBeLinked)) {
+      return;
     }
     if (operationError) {
       throw operationError;
     }
-    if (unavailableError) {
-      throw unavailableError;
-    }
-    throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
+    throw new Error(communityLinkVerificationMessage(childGroupJid, parentCommunityJid, shouldBeLinked));
   }
 
   private async verifyCommunityLinkState(
+    provider: TransportProviderBinding,
     childGroupJid: string,
     parentCommunityJid: string,
     shouldBeLinked: boolean
@@ -623,11 +615,21 @@ class TransportRouterCore {
       if (attempt > 0) {
         await sleep(500);
       }
-      const metadataLinked = await this.readCommunityLinkStateFromMetadata(childGroupJid, parentCommunityJid, shouldBeLinked);
+      const metadataLinked = await this.readCommunityLinkStateFromMetadata(
+        provider,
+        childGroupJid,
+        parentCommunityJid,
+        shouldBeLinked
+      );
       if (metadataLinked === shouldBeLinked) {
         return true;
       }
-      const parentListLinked = await this.readCommunityLinkStateFromParent(parentCommunityJid, childGroupJid, shouldBeLinked);
+      const parentListLinked = await this.readCommunityLinkStateFromParent(
+        provider,
+        parentCommunityJid,
+        childGroupJid,
+        shouldBeLinked
+      );
       if (parentListLinked === shouldBeLinked) {
         return true;
       }
@@ -636,61 +638,61 @@ class TransportRouterCore {
   }
 
   private async readCommunityLinkStateFromMetadata(
+    provider: TransportProviderBinding,
     childGroupJid: string,
     parentCommunityJid: string,
     preferredState: boolean
   ): Promise<boolean | undefined> {
-    let observedState: boolean | undefined;
-    for (const provider of this.providersFor('getGroupMetadataSnapshot')) {
-      const index = this.providers.indexOf(provider);
-      try {
-        const metadata = await this.invokeProviderMethod<GroupMetadataSnapshot>(
-          provider,
-          index,
-          'getGroupMetadataSnapshot',
-          [childGroupJid]
-        );
-        const linked = metadata.linkedParent === parentCommunityJid;
-        if (linked === preferredState) {
-          return linked;
-        }
-        observedState = linked;
-      } catch (error) {
-        if (!isTransportProviderUnavailableError(error)) {
-          logger.warn({ error, providerId: provider.id, childGroupJid }, 'Unable to verify WhatsApp community link from group metadata');
-        }
-      }
+    if (!provider.capabilities.has('getGroupMetadataSnapshot') || typeof provider.adapter.getGroupMetadataSnapshot !== 'function') {
+      return undefined;
     }
-    return observedState;
+    try {
+      const metadata = await this.invokeProviderMethod<GroupMetadataSnapshot>(
+        provider,
+        this.providers.indexOf(provider),
+        'getGroupMetadataSnapshot',
+        [childGroupJid]
+      );
+      const linked = metadata.linkedParent === parentCommunityJid;
+      if (linked === preferredState) {
+        return linked;
+      }
+      return linked;
+    } catch (error) {
+      if (!isTransportProviderUnavailableError(error)) {
+        logger.warn({ error, providerId: provider.id, childGroupJid }, 'Unable to verify WhatsApp community link from group metadata');
+      }
+      return undefined;
+    }
   }
 
   private async readCommunityLinkStateFromParent(
+    provider: TransportProviderBinding,
     parentCommunityJid: string,
     childGroupJid: string,
     preferredState: boolean
   ): Promise<boolean | undefined> {
-    let observedState: boolean | undefined;
-    for (const provider of this.providersFor('getCommunityLinkedGroups')) {
-      const index = this.providers.indexOf(provider);
-      try {
-        const linkedGroups = await this.invokeProviderMethod<CommunityLinkedGroup[]>(
-          provider,
-          index,
-          'getCommunityLinkedGroups',
-          [parentCommunityJid]
-        );
-        const linked = linkedGroups.some((group) => group.chatId === childGroupJid);
-        if (linked === preferredState) {
-          return linked;
-        }
-        observedState = linked;
-      } catch (error) {
-        if (!isTransportProviderUnavailableError(error)) {
-          logger.warn({ error, providerId: provider.id, parentCommunityJid }, 'Unable to verify WhatsApp community link from parent linked-group list');
-        }
-      }
+    if (!provider.capabilities.has('getCommunityLinkedGroups') || typeof provider.adapter.getCommunityLinkedGroups !== 'function') {
+      return undefined;
     }
-    return observedState;
+    try {
+      const linkedGroups = await this.invokeProviderMethod<CommunityLinkedGroup[]>(
+        provider,
+        this.providers.indexOf(provider),
+        'getCommunityLinkedGroups',
+        [parentCommunityJid]
+      );
+      const linked = linkedGroups.some((group) => group.chatId === childGroupJid);
+      if (linked === preferredState) {
+        return linked;
+      }
+      return linked;
+    } catch (error) {
+      if (!isTransportProviderUnavailableError(error)) {
+        logger.warn({ error, providerId: provider.id, parentCommunityJid }, 'Unable to verify WhatsApp community link from parent linked-group list');
+      }
+      return undefined;
+    }
   }
 
   private pollVoteReadbackProviders(): TransportProviderBinding[] {
@@ -698,8 +700,12 @@ class TransportRouterCore {
   }
 
   private providersFor(methodName: TransportMethodName): TransportProviderBinding[] {
+    const ownerProviderId = transportMethodOwnerProviderId(methodName);
     const capable = this.providers.map((provider, index) => ({ provider, index })).filter(({ provider }) => {
-      if (this.methodDisabled(provider.id, methodName)) {
+      if (ownerProviderId && provider.id !== ownerProviderId) {
+        return false;
+      }
+      if (!ownerProviderId && this.methodDisabled(provider.id, methodName)) {
         return false;
       }
       if (!provider.capabilities.has(methodName)) {
@@ -1262,37 +1268,10 @@ function communityLinkVerificationMessage(
     : `WhatsApp community unlink verification failed: ${childGroupJid} is still linked to ${parentCommunityJid}.`;
 }
 
-function communityLinkProviderId(input: unknown): string | undefined {
-  if (!input || typeof input !== 'object') {
-    return undefined;
-  }
-  const value = (input as { providerId?: unknown }).providerId;
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
 function isGroupChatId(chatId: string): boolean {
   return chatId.trim().toLowerCase().endsWith('@g.us');
 }
 
 async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), ms);
-        if (typeof timer === 'object' && typeof timer.unref === 'function') {
-          timer.unref();
-        }
-      })
-    ]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
-  }
 }

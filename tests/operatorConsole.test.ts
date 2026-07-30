@@ -2755,6 +2755,14 @@ describe('operator console', () => {
     expect(builderHost).toContain('readableDisplayNameForRecord(account)');
   });
 
+  it('renders fixed provider ownership metadata instead of policy controls', () => {
+    const providersPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/platform/ProvidersPage.tsx'), 'utf8');
+
+    expect(providersPage).toContain('props.policy.ownership');
+    expect(providersPage).toContain('function FixedMethodOwner');
+    expect(providersPage).toContain('Owned by ${props.ownerProviderId}');
+  });
+
   it('does not keep legacy browser-launch wrapper paths', () => {
     const packageJson = JSON.parse(readFileSync(path.resolve('package.json'), 'utf8'));
 

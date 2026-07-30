@@ -292,6 +292,12 @@ export interface ProviderMethodWorkItemSummary {
 export interface ProviderMethodPolicyState {
   whatsAppAccountId: string;
   policies: ProviderMethodPolicyEntry[];
+  ownership: ProviderMethodOwnershipEntry[];
+}
+
+export interface ProviderMethodOwnershipEntry {
+  methodName: string;
+  ownerProviderId: string;
 }
 
 export interface ProviderMethodPolicyEntry {

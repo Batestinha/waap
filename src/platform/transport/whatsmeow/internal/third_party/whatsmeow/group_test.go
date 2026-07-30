@@ -33,3 +33,22 @@ func TestLinkGroupNodeUsesCurrentLinksEnvelope(t *testing.T) {
 		t.Fatalf("unexpected group node: %#v", groups[0])
 	}
 }
+
+func TestUnlinkGroupNodeUsesCurrentDirectEnvelope(t *testing.T) {
+	child := types.NewJID("120363411482219779", types.GroupServer)
+	node := unlinkGroupNode(child)
+
+	if node.Tag != "unlink" {
+		t.Fatalf("expected unlink envelope, got %q", node.Tag)
+	}
+	if node.Attrs["unlink_type"] != string(types.GroupLinkChangeTypeSub) {
+		t.Fatalf("unexpected unlink_type: %#v", node.Attrs["unlink_type"])
+	}
+	groups, ok := node.Content.([]waBinary.Node)
+	if !ok || len(groups) != 1 {
+		t.Fatalf("expected one group node, got %#v", node.Content)
+	}
+	if groups[0].Tag != "group" || groups[0].Attrs["jid"] != child {
+		t.Fatalf("unexpected group node: %#v", groups[0])
+	}
+}

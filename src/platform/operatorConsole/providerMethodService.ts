@@ -2,7 +2,10 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import {
+  fixedTransportMethodOwnership,
   TRANSPORT_METHOD_NAME_SET,
+  transportMethodOwnerProviderId,
+  transportMethodPolicyConfigurable,
   type TransportMethodName
 } from '../transport/capabilities';
 import {
@@ -131,14 +134,23 @@ export class OperatorConsoleProviderMethodService {
     });
     return {
       whatsAppAccountId,
-      policies: policies.map((policy) => ({
-        providerId: policy.providerId,
-        methodName: policy.methodName,
-        enabled: policy.enabled,
-        preferenceOrder: policy.preferenceOrder,
-        fallbackOrder: policy.fallbackOrder,
-        config: policy.configJson
-      }))
+      policies: policies.flatMap((policy) => {
+        if (
+          !TRANSPORT_METHOD_NAME_SET.has(policy.methodName as TransportMethodName) ||
+          !transportMethodPolicyConfigurable(policy.methodName as TransportMethodName)
+        ) {
+          return [];
+        }
+        return [{
+          providerId: policy.providerId,
+          methodName: policy.methodName,
+          enabled: policy.enabled,
+          preferenceOrder: policy.preferenceOrder,
+          fallbackOrder: policy.fallbackOrder,
+          config: policy.configJson
+        }];
+      }),
+      ownership: fixedTransportMethodOwnership()
     };
   }
 
@@ -151,6 +163,10 @@ export class OperatorConsoleProviderMethodService {
     }
     if (!TRANSPORT_METHOD_NAME_SET.has(input.methodName as TransportMethodName)) {
       throw httpError(400, `Unknown platform transport method ${input.methodName}.`);
+    }
+    const ownerProviderId = transportMethodOwnerProviderId(input.methodName as TransportMethodName);
+    if (ownerProviderId) {
+      throw httpError(409, `${input.methodName} is owned by ${ownerProviderId} and cannot be overridden by provider policy.`);
     }
     await this.db.whatsAppProviderMethodPolicy.upsert({
       where: {

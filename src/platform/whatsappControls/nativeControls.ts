@@ -201,7 +201,6 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     }
   }, { widget: 'builder' }, {
     runtimeActionId: 'native.community.group.unlink',
-    privateProbeId: 'community.group.unlink',
     dangerous: true
   }),
   control('community.groupCreatePermission', 'Group creation in community', 'Who can create groups', 'Choose who can create groups in this community.', 'Community Admission', 70, ['community'], 'community_admin', 'enum', enumSchema([

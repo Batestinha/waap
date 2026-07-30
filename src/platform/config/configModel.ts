@@ -5,7 +5,12 @@ import { prisma } from '../db/prisma';
 import { loadRuntimeEnv } from './env';
 import { appConfigSchema, type AppConfig, parseAppConfigEnv, parseAppConfigInput } from './runtimeConfig';
 import type { ChatArchivePolicy } from '../chatArchive';
-import { TRANSPORT_METHOD_NAME_SET, type TransportMethodName, type TransportProviderId } from '../transport/capabilities';
+import {
+  TRANSPORT_METHOD_NAME_SET,
+  transportMethodPolicyConfigurable,
+  type TransportMethodName,
+  type TransportProviderId
+} from '../transport/capabilities';
 import type { TransportProviderMethodPolicy } from '../transport/methodPolicy';
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
@@ -263,6 +268,9 @@ export class RuntimeConfigService {
         continue;
       }
       const methodName = row.methodName as TransportMethodName;
+      if (!transportMethodPolicyConfigurable(methodName)) {
+        continue;
+      }
       if (!row.enabled) {
         disabled[row.providerId] = [...(disabled[row.providerId] ?? []), methodName];
         continue;

@@ -426,6 +426,39 @@ describe('runtime env loading', () => {
 
     await expect(service.primaryTransportProvider('whatsmeow')).resolves.toBe('baileys');
   });
+
+  it('filters stale provider policy for whatsmeow-owned community methods', async () => {
+    const service = new RuntimeConfigService({
+      whatsAppProviderMethodPolicy: {
+        findMany: vi.fn(async () => [{
+          providerId: 'web',
+          methodName: 'linkCommunityGroup',
+          enabled: true,
+          preferenceOrder: 0,
+          fallbackOrder: null
+        }, {
+          providerId: 'web',
+          methodName: 'unlinkCommunityGroup',
+          enabled: false,
+          preferenceOrder: null,
+          fallbackOrder: null
+        }, {
+          providerId: 'web',
+          methodName: 'pinMessage',
+          enabled: true,
+          preferenceOrder: 1,
+          fallbackOrder: null
+        }])
+      }
+    } as never, 'bot-a');
+
+    await expect(service.providerMethodPolicy()).resolves.toEqual({
+      disabled: {},
+      preferences: {
+        pinMessage: ['web']
+      }
+    });
+  });
 });
 
 function makeTempDir(): string {

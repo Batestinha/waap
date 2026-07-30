@@ -104,8 +104,6 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'setCommunityMemberAddEveryoneAllowed',
   'setCommunityGroupCreateEveryoneAllowed',
   'setAccountDisplayName',
-  'linkCommunityGroup',
-  'unlinkCommunityGroup',
   'setGroupPicture',
   'deleteChat',
   'sendScheduledEvent'
@@ -159,8 +157,6 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
-  'linkCommunityGroup',
-  'unlinkCommunityGroup',
   'leaveGroup',
   'deleteChat',
   'sendScheduledEvent'
@@ -342,6 +338,33 @@ export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAME_SET = new Set<TransportMe
 export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES);
+
+export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
+  'linkCommunityGroup',
+  'unlinkCommunityGroup'
+] as const satisfies readonly TransportMethodName[];
+
+export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(
+  WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES
+);
+
+export function transportMethodOwnerProviderId(methodName: TransportMethodName): TransportProviderId | undefined {
+  return WHATSMEOW_OWNED_TRANSPORT_METHOD_NAME_SET.has(methodName) ? 'whatsmeow' : undefined;
+}
+
+export function transportMethodPolicyConfigurable(methodName: TransportMethodName): boolean {
+  return transportMethodOwnerProviderId(methodName) === undefined;
+}
+
+export function fixedTransportMethodOwnership(): Array<{
+  methodName: TransportMethodName;
+  ownerProviderId: TransportProviderId;
+}> {
+  return WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES.map((methodName) => ({
+    methodName,
+    ownerProviderId: 'whatsmeow'
+  }));
+}
 
 export function transportCapabilitySet(methods: readonly TransportMethodName[]): ReadonlySet<TransportMethodName> {
   return new Set(methods);

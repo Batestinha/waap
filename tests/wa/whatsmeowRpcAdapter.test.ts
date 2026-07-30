@@ -399,6 +399,24 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it.each([
+    ['linkCommunityGroup', '/v1/communities/link-group'],
+    ['unlinkCommunityGroup', '/v1/communities/unlink-group']
+  ] as const)('routes whatsmeow-owned %s through the daemon RPC API', async (methodName, path) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter[methodName]('child@g.us', 'community@g.us')).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledWith(`http://127.0.0.1:32145${path}`, expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        childGroupJid: 'child@g.us',
+        parentCommunityJid: 'community@g.us'
+      })
+    }));
+  });
+
   it('sends documents with base64 file data and WhatsApp-safe MIME type through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'doc-1',

@@ -555,7 +555,7 @@ describe('createTransportRouter', () => {
     expect(baileysFeatures.calls).toEqual(['start', 'createGroup:Event Crew:voter@lid']);
   });
 
-  it('falls back to Web when primary community link is not visible in readback', async () => {
+  it('fails closed on whatsmeow when a community link is not visible in owner readback', async () => {
     vi.useFakeTimers();
     const primary = new RecordingTransport('primary@mock', {
       noopLinkCommunityGroup: true
@@ -569,6 +569,7 @@ describe('createTransportRouter', () => {
           'start',
           'stop',
           'linkCommunityGroup',
+          'unlinkCommunityGroup',
           'getGroupMetadataSnapshot',
           'getCommunityLinkedGroups'
         ]),
@@ -581,6 +582,7 @@ describe('createTransportRouter', () => {
           'start',
           'stop',
           'linkCommunityGroup',
+          'unlinkCommunityGroup',
           'getGroupMetadataSnapshot',
           'getCommunityLinkedGroups'
         ]),
@@ -591,25 +593,24 @@ describe('createTransportRouter', () => {
 
     try {
       await transport.start({});
-      const linked = transport.linkCommunityGroup('child@g.us', 'community@g.us');
+      const linked = expect(
+        transport.linkCommunityGroup('child@g.us', 'community@g.us')
+      ).rejects.toThrow('is not linked to');
       await vi.advanceTimersByTimeAsync(4_000);
-      await expect(linked).resolves.toBeUndefined();
-      await expect(webFeatures.getGroupMetadataSnapshot('child@g.us')).resolves.toMatchObject({
-        linkedParent: 'community@g.us'
-      });
+      await linked;
     } finally {
       await transport.stop();
       vi.useRealTimers();
     }
 
     expect(primary.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
-    expect(webFeatures.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(webFeatures.calls).toEqual([]);
   });
 
-  it('falls back to Web when primary community link hangs', async () => {
-    vi.useFakeTimers();
+  it('accepts an ambiguous whatsmeow link error when owner readback confirms the mutation', async () => {
     const primary = new RecordingTransport('primary@mock', {
-      hangLinkCommunityGroup: true
+      linkCommunityGroupError: new Error('request aborted after mutation'),
+      applyLinkBeforeError: true
     });
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
@@ -624,69 +625,6 @@ describe('createTransportRouter', () => {
           'getCommunityLinkedGroups'
         ]),
         eventMode: 'full'
-      },
-      {
-        id: 'web',
-        adapter: webFeatures,
-        capabilities: transportCapabilitySet([
-          'start',
-          'stop',
-          'linkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
-        ]),
-        kind: 'web',
-        eventMode: 'silent'
-      }
-    ], { mode: 'hybrid' });
-
-    try {
-      await transport.start({});
-      const linked = transport.linkCommunityGroup('child@g.us', 'community@g.us');
-      await vi.advanceTimersByTimeAsync(30_000);
-      await expect(linked).resolves.toBeUndefined();
-      await expect(webFeatures.getGroupMetadataSnapshot('child@g.us')).resolves.toMatchObject({
-        linkedParent: 'community@g.us'
-      });
-    } finally {
-      await transport.stop();
-      vi.useRealTimers();
-    }
-
-    expect(primary.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
-    expect(webFeatures.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
-  });
-
-  it('can target a specific community link provider', async () => {
-    const primary = new RecordingTransport('primary@mock', {
-      hangLinkCommunityGroup: true
-    });
-    const baileysFeatures = new RecordingTransport('baileys@mock');
-    const webFeatures = new RecordingTransport('web@mock');
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: primary,
-        capabilities: transportCapabilitySet([
-          'start',
-          'stop',
-          'linkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
-        ]),
-        eventMode: 'full'
-      },
-      {
-        id: 'baileys',
-        adapter: baileysFeatures,
-        capabilities: transportCapabilitySet([
-          'start',
-          'stop',
-          'linkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
-        ]),
-        eventMode: 'silent'
       },
       {
         id: 'web',
@@ -704,11 +642,105 @@ describe('createTransportRouter', () => {
     ], { mode: 'hybrid' });
 
     await transport.start({});
-    await expect(transport.linkCommunityGroup('child@g.us', 'community@g.us', { providerId: 'baileys' })).resolves.toBeUndefined();
+    await expect(transport.linkCommunityGroup('child@g.us', 'community@g.us')).resolves.toBeUndefined();
     await transport.stop();
 
-    expect(primary.calls).toEqual(['start', 'stop']);
-    expect(baileysFeatures.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(primary.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(webFeatures.calls).toEqual([]);
+  });
+
+  it('accepts an ambiguous whatsmeow unlink error when owner readback confirms the mutation', async () => {
+    const primary = new RecordingTransport('primary@mock', {
+      unlinkCommunityGroupError: new Error('request aborted after mutation'),
+      applyUnlinkBeforeError: true
+    });
+    const webFeatures = new RecordingTransport('web@mock');
+    await primary.linkCommunityGroup('child@g.us', 'community@g.us');
+    primary.calls.length = 0;
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+    await expect(transport.unlinkCommunityGroup('child@g.us', 'community@g.us')).resolves.toBeUndefined();
+    await transport.stop();
+
+    expect(primary.calls).toEqual(['start', 'unlinkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(webFeatures.calls).toEqual([]);
+  });
+
+  it('ignores provider policy that attempts to disable or redirect whatsmeow-owned community links', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], {
+      mode: 'hybrid',
+      methodPolicy: {
+        disabled: {
+          whatsmeow: ['linkCommunityGroup']
+        },
+        preferences: {
+          linkCommunityGroup: ['web', 'whatsmeow']
+        }
+      }
+    });
+
+    await transport.start({});
+    await expect(transport.linkCommunityGroup('child@g.us', 'community@g.us')).resolves.toBeUndefined();
+    await transport.stop();
+
+    expect(primary.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
     expect(webFeatures.calls).toEqual([]);
   });
 
@@ -1371,7 +1403,10 @@ interface RecordingTransportOptions {
   sendTextError?: Error | undefined;
   createGroupError?: Error | undefined;
   noopLinkCommunityGroup?: boolean | undefined;
-  hangLinkCommunityGroup?: boolean | undefined;
+  linkCommunityGroupError?: Error | undefined;
+  applyLinkBeforeError?: boolean | undefined;
+  unlinkCommunityGroupError?: Error | undefined;
+  applyUnlinkBeforeError?: boolean | undefined;
   pollVotes?: PollVoteUpdate[] | undefined;
   pollCoverage?: PollVoteReadback['coverage'] | undefined;
   statusProviderId?: TransportProviderRuntimeId | undefined;
@@ -1450,13 +1485,34 @@ class RecordingTransport extends MockTransportAdapter {
   override async linkCommunityGroup(...args: Parameters<MockTransportAdapter['linkCommunityGroup']>): ReturnType<MockTransportAdapter['linkCommunityGroup']> {
     const [childGroupJid, parentCommunityJid] = args;
     this.calls.push(`linkCommunityGroup:${childGroupJid}:${parentCommunityJid}`);
-    if (this.options.hangLinkCommunityGroup) {
-      return new Promise<void>(() => undefined);
+    if (this.options.applyLinkBeforeError) {
+      await super.linkCommunityGroup(...args);
+    }
+    if (this.options.linkCommunityGroupError) {
+      throw this.options.linkCommunityGroupError;
     }
     if (this.options.noopLinkCommunityGroup) {
       return undefined;
     }
+    if (this.options.applyLinkBeforeError) {
+      return undefined;
+    }
     return super.linkCommunityGroup(...args);
+  }
+
+  override async unlinkCommunityGroup(...args: Parameters<MockTransportAdapter['unlinkCommunityGroup']>): ReturnType<MockTransportAdapter['unlinkCommunityGroup']> {
+    const [childGroupJid, parentCommunityJid] = args;
+    this.calls.push(`unlinkCommunityGroup:${childGroupJid}:${parentCommunityJid}`);
+    if (this.options.applyUnlinkBeforeError) {
+      await super.unlinkCommunityGroup(...args);
+    }
+    if (this.options.unlinkCommunityGroupError) {
+      throw this.options.unlinkCommunityGroupError;
+    }
+    if (this.options.applyUnlinkBeforeError) {
+      return undefined;
+    }
+    return super.unlinkCommunityGroup(...args);
   }
 
   async requestPairingCode(phoneNumber?: string) {

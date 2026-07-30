@@ -17,6 +17,17 @@ vi.mock('../src/platform/transport/clientFactory', () => ({
 }));
 
 describe('WhatsappWebJsAdapter', () => {
+  it.each(['linkCommunityGroup', 'unlinkCommunityGroup'] as const)(
+    'refuses whatsmeow-owned %s mutations',
+    async (methodName) => {
+      const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+      await expect(adapter[methodName]('child@g.us', 'community@g.us')).rejects.toThrow(
+        `${methodName} is owned by whatsmeow`
+      );
+    }
+  );
+
   it('forwards outgoing self messages from message_create', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -1297,109 +1308,6 @@ describe('WhatsappWebJsAdapter', () => {
     await expect(adapter.deleteChat('created-group@g.us')).resolves.toBe(true);
 
     expect(deleteChat).toHaveBeenCalledTimes(1);
-  });
-
-  it('unlinks community child groups through a WhatsApp community iq stanza', async () => {
-    fake.client = new FakeWhatsappClient();
-    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
-    const wap = wapTestModule();
-    const requireModule = vi.fn((moduleName: string) => {
-      if (moduleName === 'WAWap') return wap;
-      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
-      throw new Error();
-    });
-    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
-
-    await withPageGlobals({ require: requireModule }, async () => {
-      await adapter.start({});
-      await adapter.unlinkCommunityGroup('child@g.us', 'community@g.us');
-    });
-
-    expect(deprecatedCastStanza).toHaveBeenCalledWith({
-      tag: 'iq',
-      attrs: { id: 'iq-1', to: 'community@g.us', type: 'set', xmlns: 'w:g2' },
-      content: [{
-        tag: 'unlink',
-        attrs: { unlink_type: 'sub_group' },
-        content: [{ tag: 'group', attrs: { jid: 'child@g.us' }, content: [] }]
-      }]
-    });
-  });
-
-  it('links groups to communities through a WhatsApp community iq stanza', async () => {
-    fake.client = new FakeWhatsappClient();
-    fake.client.getChatByIdResult = {
-      groupMetadata: {
-        linkedParent: { _serialized: 'community@g.us' },
-        participants: []
-      }
-    };
-    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
-    const wap = wapTestModule();
-    const requireModule = vi.fn((moduleName: string) => {
-      if (moduleName === 'WAWap') return wap;
-      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
-      throw new Error();
-    });
-    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
-
-    await withPageGlobals({ require: requireModule }, async () => {
-      await adapter.start({});
-      await adapter.linkCommunityGroup('child@g.us', 'community@g.us');
-    });
-
-    expect(deprecatedCastStanza).toHaveBeenCalledWith({
-      tag: 'iq',
-      attrs: { id: 'iq-1', to: 'community@g.us', type: 'set', xmlns: 'w:g2' },
-      content: [{
-        tag: 'link',
-        attrs: { link_type: 'sub_group' },
-        content: [{ tag: 'group', attrs: { jid: 'child@g.us' }, content: [] }]
-      }]
-    });
-  });
-
-  it('accepts community unlink when parent linked-group list no longer includes child despite stale child metadata', async () => {
-    fake.client = new FakeWhatsappClient();
-    fake.client.getChatByIdResult = {
-      groupMetadata: {
-        linkedParent: { _serialized: 'community@g.us' },
-        participants: []
-      }
-    };
-    const deprecatedCastStanza = vi.fn(async (stanza: { attrs?: { type?: string } }) => {
-      if (stanza.attrs?.type === 'get') {
-        return {
-          tag: 'iq',
-          attrs: {},
-          content: [{
-            tag: 'sub_groups',
-            attrs: {},
-            content: [{ tag: 'group', attrs: { id: 'other-child@g.us', subject: 'Other Child' }, content: [] }]
-          }]
-        };
-      }
-      return { tag: 'iq', attrs: {}, content: [] };
-    });
-    const wap = wapTestModule();
-    const requireModule = vi.fn((moduleName: string) => {
-      if (moduleName === 'WAWap') return wap;
-      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
-      if (moduleName === 'WAWebWidFactory') return { createWid: (wid: string) => ({ _serialized: wid, toString: () => wid }) };
-      if (moduleName === 'WAWebQuerySubGroupAction') return { queryAndUpdateSubgroupsMetadata: vi.fn(async () => undefined) };
-      if (moduleName === 'WAWebCollections') {
-        return { WAWebUnjoinedSubgroupMetadataCollection: { _models: [] } };
-      }
-      throw new Error(`Unexpected module ${moduleName}`);
-    });
-    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
-
-    await withPageGlobals({ require: requireModule }, async () => {
-      await adapter.start({});
-      await expect(adapter.unlinkCommunityGroup('child@g.us', 'community@g.us')).resolves.toBeUndefined();
-    });
-
-    expect(deprecatedCastStanza).toHaveBeenCalledTimes(2);
   });
 
   it('discovers community linked groups through a WhatsApp community iq stanza', async () => {

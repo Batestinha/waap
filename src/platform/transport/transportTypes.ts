@@ -327,10 +327,6 @@ export interface CreateCommunityOptions {
   description?: string | undefined;
 }
 
-export interface CommunityLinkOptions {
-  providerId?: string | undefined;
-}
-
 export type JsonValue =
   | string
   | number
@@ -644,8 +640,8 @@ export interface TransportAdapter {
   deleteGroupPicture(chatId: string): Promise<void>;
   getGroupInviteCode(chatId: string): Promise<string | null>;
   revokeGroupInvite(chatId: string): Promise<string | null>;
-  linkCommunityGroup(childGroupJid: string, parentCommunityJid: string, options?: CommunityLinkOptions): Promise<void>;
-  unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string, options?: CommunityLinkOptions): Promise<void>;
+  linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
+  unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
   deleteChat(chatId: string): Promise<boolean>;
   sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null>;

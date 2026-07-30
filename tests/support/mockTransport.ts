@@ -657,8 +657,6 @@ function mockPrivateProbeIds(): string[] {
     'metadata.groupCollection.read',
     'community.linkedGroups.list',
     'community.create',
-    'community.group.unlink',
-    'community.group.link',
     'group.create',
     'group.invite.reset',
     'group.historyBundle.check',

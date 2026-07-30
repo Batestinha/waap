@@ -135,15 +135,19 @@ func (cli *Client) CreateGroup(ctx context.Context, req ReqCreateGroup) (*types.
 
 // UnlinkGroup removes a child group from a parent community.
 func (cli *Client) UnlinkGroup(ctx context.Context, parent, child types.JID) error {
-	_, err := cli.sendGroupIQ(ctx, iqSet, parent, waBinary.Node{
+	_, err := cli.sendGroupIQ(ctx, iqSet, parent, unlinkGroupNode(child))
+	return err
+}
+
+func unlinkGroupNode(child types.JID) waBinary.Node {
+	return waBinary.Node{
 		Tag:   "unlink",
 		Attrs: waBinary.Attrs{"unlink_type": string(types.GroupLinkChangeTypeSub)},
 		Content: []waBinary.Node{{
 			Tag:   "group",
 			Attrs: waBinary.Attrs{"jid": child},
 		}},
-	})
-	return err
+	}
 }
 
 // LinkGroup adds an existing group as a child group in a community.

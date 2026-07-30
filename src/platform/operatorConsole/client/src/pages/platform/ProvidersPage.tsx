@@ -280,7 +280,7 @@ function ProviderMethodRow(props: {
         {platformMethods.length ? (
           <Space direction="vertical" size={4} className="full-width">
             {platformMethods.map((methodName) => (
-              <MethodPolicyControl
+              <PlatformMethodRouting
                 key={methodName}
                 account={props.selectedAccount}
                 providerId={props.provider.providerId}
@@ -302,6 +302,35 @@ function ProviderMethodRow(props: {
             </Button>
           ) : null}
         </Space>
+      </Space>
+    </div>
+  );
+}
+
+function PlatformMethodRouting(props: {
+  account: WhatsAppAccountSummary | null;
+  providerId: string;
+  methodName: string;
+  policy: ProviderMethodPolicyState;
+  onChanged: () => void;
+}): ReactElement {
+  const ownership = props.policy.ownership.find((entry) => entry.methodName === props.methodName);
+  if (ownership) {
+    return <FixedMethodOwner methodName={props.methodName} ownerProviderId={ownership.ownerProviderId} />;
+  }
+  return <MethodPolicyControl {...props} />;
+}
+
+function FixedMethodOwner(props: {
+  methodName: string;
+  ownerProviderId: string;
+}): ReactElement {
+  return (
+    <div className="provider-method-policy-row">
+      <Space wrap align="center">
+        <Settings size={15} />
+        <Typography.Text>{featureLabel(props.methodName)}</Typography.Text>
+        <StatusTag value={`Owned by ${props.ownerProviderId}`} positive={[`Owned by ${props.ownerProviderId}`]} />
       </Space>
     </div>
   );

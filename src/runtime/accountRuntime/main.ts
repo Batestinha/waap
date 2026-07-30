@@ -2261,8 +2261,7 @@ const runtimeActionSchemas = {
   }).strict(),
   communityLink: z.object({
     communityChatId: runtimeGroupChatIdSchema,
-    childChatId: runtimeGroupChatIdSchema,
-    providerId: runtimeTransportProviderIdSchema.optional()
+    childChatId: runtimeGroupChatIdSchema
   }).strict(),
   communityDismantle: z.object({
     chatId: runtimeGroupChatIdSchema
@@ -2564,13 +2563,13 @@ function createRuntimeAdminActions(input: {
         }
         case 'community.linkGroup': {
           const parsed = runtimeActionSchemas.communityLink.parse(body);
-          await input.transport.linkCommunityGroup(parsed.childChatId, parsed.communityChatId, { providerId: parsed.providerId });
+          await input.transport.linkCommunityGroup(parsed.childChatId, parsed.communityChatId);
           const metadata = await input.groups.syncGroupCommunityMetadata(parsed.childChatId, input.transport);
           return { communityChatId: parsed.communityChatId, childChatId: parsed.childChatId, linked: true, metadata };
         }
         case 'community.unlinkGroup': {
           const parsed = runtimeActionSchemas.communityLink.parse(body);
-          await input.transport.unlinkCommunityGroup(parsed.childChatId, parsed.communityChatId, { providerId: parsed.providerId });
+          await input.transport.unlinkCommunityGroup(parsed.childChatId, parsed.communityChatId);
           const metadata = await input.groups.syncGroupCommunityMetadata(parsed.childChatId, input.transport);
           return { communityChatId: parsed.communityChatId, childChatId: parsed.childChatId, unlinked: true, metadata };
         }
