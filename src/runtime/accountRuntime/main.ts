@@ -128,6 +128,7 @@ import { cancelEventLifecycle } from '../../plugins/official/community-events/ca
 import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
 import { handleEventGroupTitleChangeIntent } from '../../plugins/official/community-events/commands';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
+import { resumeEventProvisioning } from '../../plugins/official/community-events/provisioningRecovery';
 import { eventsDatabase, getEvent } from '../../plugins/official/community-events/store';
 import { requireOfficialCommandRuntime } from '../../plugins/official/shared';
 import {
@@ -633,6 +634,7 @@ async function main(): Promise<void> {
   let participantRefreshInFlight = false;
   let officialEventsAdopt: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsTerminate: ((body: unknown) => Promise<unknown>) | undefined;
+  let officialEventsResumeProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsRecoverJobs: (() => Promise<unknown>) | undefined;
   const server = createServer({
     config,
@@ -674,6 +676,12 @@ async function main(): Promise<void> {
           throw new Error('official.community-events termination is not initialized.');
         }
         return officialEventsTerminate(body);
+      },
+      officialEventsResumeProvisioning: async (body) => {
+        if (!officialEventsResumeProvisioning) {
+          throw new Error('official.community-events provisioning recovery is not initialized.');
+        }
+        return officialEventsResumeProvisioning(body);
       },
       officialEventsRecoverJobs: async () => {
         if (!officialEventsRecoverJobs) {
@@ -1845,12 +1853,29 @@ async function main(): Promise<void> {
       ...(parsed.reason ? { reason: parsed.reason } : {})
     });
   };
+  officialEventsResumeProvisioning = async (body: unknown): Promise<unknown> => {
+    if (!pluginEventDispatcher) {
+      throw new Error('Plugin event dispatcher is not initialized.');
+    }
+    const parsed = runtimeActionSchemas.officialEventsResumeProvisioning.parse(body);
+    return resumeEventProvisioning({
+      context: pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
+      linkCommunityGroup: (childGroupChatId, parentCommunityChatId) =>
+        transport.linkCommunityGroup(childGroupChatId, parentCommunityChatId),
+      ...parsed,
+      actorWid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
+      actorLabel: parsed.actorLabel || 'Operator Console'
+    });
+  };
   officialEventsRecoverJobs = async (): Promise<unknown> => {
     if (!pluginEventDispatcher) {
       throw new Error('Plugin event dispatcher is not initialized.');
     }
     const context = pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID);
-    const enqueued = await recoverEventJobs(context);
+    const enqueued = await recoverEventJobs(context, {
+      linkCommunityGroup: (childGroupChatId, parentCommunityChatId) =>
+        transport.linkCommunityGroup(childGroupChatId, parentCommunityChatId)
+    });
     return { enqueued };
   };
   assistantTools.push(...loadedPlugins.flatMap((plugin) =>
@@ -2336,6 +2361,14 @@ const runtimeActionSchemas = {
     actorWid: z.string().trim().min(1).optional(),
     actorLabel: z.string().trim().min(1).optional()
   }).strict(),
+  officialEventsResumeProvisioning: z.object({
+    scopeId: z.string().trim().min(1),
+    eventId: z.string().trim().min(1),
+    subgroupChatId: runtimeGroupChatIdSchema,
+    subgroupTitle: z.string().trim().min(1).optional(),
+    actorWid: z.string().trim().min(1).optional(),
+    actorLabel: z.string().trim().min(1).optional()
+  }).strict(),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
   })
@@ -2361,6 +2394,7 @@ function createRuntimeAdminActions(input: {
   queue: ReturnType<typeof createJobQueue>;
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
   officialEventsTerminate: (body: unknown) => Promise<unknown>;
+  officialEventsResumeProvisioning: (body: unknown) => Promise<unknown>;
   officialEventsRecoverJobs: () => Promise<unknown>;
   piwigoConfigForScope: (scopeId: string) => Promise<Record<string, unknown>>;
   piwigoGroupBelongsToScope: (scopeId: string, groupWid: string) => Promise<boolean>;
@@ -2394,6 +2428,8 @@ function createRuntimeAdminActions(input: {
           return input.officialEventsAdopt(body);
         case 'official.community-events.terminate':
           return input.officialEventsTerminate(body);
+        case 'official.community-events.resumeProvisioning':
+          return input.officialEventsResumeProvisioning(body);
         case 'official.community-events.recoverJobs':
           return input.officialEventsRecoverJobs();
         case 'official.address-book-sync.backfill':
