@@ -6,6 +6,7 @@ import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine'
 import { I18nService } from '../../../../src/platform/i18n';
 import { logger } from '../../../../src/platform/logging/logger';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
+import { ManagedCommunitySubgroupProvisioningError } from '../../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -1915,6 +1916,210 @@ describe('official.community-events', () => {
           })
         ]);
         expect(serviceCall).not.toHaveBeenCalled();
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('checkpoints a post-create subgroup failure and resumes without creating a duplicate group', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const eventId = 'evt-post-create-checkpoint';
+        const pollWaMsgId = 'poll-post-create-checkpoint';
+        const subgroupChatId = 'checkpointed-event-group@g.us';
+        const subgroupTitle = 'Bouldering in Sintra';
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({ id: eventId, pollWaMsgId }));
+
+        const created = {
+          chatId: subgroupChatId,
+          title: subgroupTitle,
+          participants: {
+            'bob@c.us': {
+              statusCode: 200,
+              message: 'added',
+              isGroupCreator: false,
+              isInviteV4Sent: false
+            }
+          }
+        };
+        const provisioningFailure = new ManagedCommunitySubgroupProvisioningError(
+          'link_parent',
+          {
+            scopeId: 'scope-1',
+            parentCommunityWid: 'community@g.us',
+            created,
+            standaloneRegistered: true,
+            attendeesVerified: true,
+            communityLinkConfirmed: false,
+            linkedChildRegistered: false
+          },
+          new Error('provider link timed out')
+        );
+        const serviceCall = vi.fn().mockRejectedValue(provisioningFailure);
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
+        let linkedParent: string | undefined;
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            pollVoteReadbackFor: vi.fn().mockResolvedValue({
+              pollWaMsgId,
+              coverage: 'complete',
+              source: 'mock',
+              votes: [pollVote(pollWaMsgId, 'bob@c.us', "I'm going", 1, 'going')]
+            }),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityParentGroupWidForGroup: vi.fn(async () => linkedParent),
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
+            getGroupParticipants: vi.fn().mockResolvedValue([
+              { wid: 'bob@c.us', isAdmin: false, isSuperAdmin: false }
+            ]),
+            registerManagedGroup
+          }
+        });
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const closeJob = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId },
+          runAt: new Date()
+        } as const;
+
+        const failedActions = await hooks.onPluginJob?.(closeJob);
+
+        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          subgroupChatId,
+          subgroupTitle,
+          error: expect.stringContaining('provider link timed out')
+        });
+        expect(db.all<{
+          wid: string;
+          status_code: number;
+          message: string;
+          is_group_creator: number;
+          is_invite_v4_sent: number;
+        }>(
+          `SELECT wid, status_code, message, is_group_creator, is_invite_v4_sent
+             FROM event_group_participants
+            WHERE event_id = ?
+            ORDER BY wid ASC`,
+          eventId
+        )).toEqual([{
+          wid: 'bob@c.us',
+          status_code: 200,
+          message: 'added',
+          is_group_creator: 0,
+          is_invite_v4_sent: 0
+        }]);
+        const failureLog = db.get<{ metadata_json: string }>(
+          `SELECT metadata_json
+             FROM event_logs
+            WHERE event_id = ? AND action = 'events.close.failed'
+            ORDER BY created_at DESC
+            LIMIT 1`,
+          eventId
+        );
+        expect(JSON.parse(failureLog!.metadata_json)).toMatchObject({
+          subgroupChatId,
+          subgroupTitle,
+          parentCommunityWid: 'community@g.us',
+          stage: 'link_parent',
+          progress: {
+            standaloneRegistered: true,
+            attendeesVerified: true,
+            communityLinkConfirmed: false,
+            linkedChildRegistered: false
+          },
+          participants: created.participants,
+          checkpointPersisted: true
+        });
+        expect(failedActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.close.failed',
+          metadataJson: expect.objectContaining({
+            eventId,
+            subgroupChatId,
+            stage: 'link_parent',
+            checkpointPersisted: true
+          })
+        }));
+
+        const linkCommunityGroup = vi.fn(async (_childChatId: string, parentChatId: string) => {
+          linkedParent = parentChatId;
+        });
+        const recovery = await resumeEventProvisioning({
+          context,
+          linkCommunityGroup,
+          scopeId: 'scope-1',
+          eventId,
+          subgroupChatId
+        });
+
+        expect(recovery).toMatchObject({
+          status: 'queued',
+          resumed: true,
+          event: {
+            eventStatus: 'active',
+            groupLifecycleStatus: 'poll_open',
+            calendarStatus: 'included',
+            subgroupChatId,
+            subgroupTitle
+          }
+        });
+        expect(linkCommunityGroup).toHaveBeenCalledWith(subgroupChatId, 'community@g.us');
+        expect(registerManagedGroup).toHaveBeenCalledWith({
+          scopeId: 'scope-1',
+          chatId: subgroupChatId,
+          displayName: subgroupTitle
+        });
+
+        const resumedActions = await hooks.onPluginJob?.(closeJob);
+
+        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
+          subgroupChatId,
+          subgroupTitle
+        });
+        expect(resumedActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.closed',
+          metadataJson: expect.objectContaining({ eventId, subgroupChatId })
+        }));
       } finally {
         registry.closeAll();
       }
