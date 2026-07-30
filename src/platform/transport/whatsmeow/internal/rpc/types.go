@@ -94,8 +94,9 @@ type DownloadedMediaResponse struct {
 }
 
 type ChatParticipantRequest struct {
-	ChatID         string `json:"chatId"`
-	ParticipantWID string `json:"participantWid"`
+	ChatID           string `json:"chatId"`
+	ParticipantWID   string `json:"participantWid"`
+	AutoSendInviteV4 bool   `json:"autoSendInviteV4,omitempty"`
 }
 
 type ChatBooleanRequest struct {
@@ -126,14 +127,15 @@ type CommunityLinkRequest struct {
 }
 
 type CreateGroupRequest struct {
-	Title           string   `json:"title"`
-	ParticipantWIDs []string `json:"participantWids"`
-	ParentGroupID   string   `json:"parentGroupId,omitempty"`
-	MessageTimer    int      `json:"messageTimer,omitempty"`
-	MemberAddMode   *bool    `json:"memberAddMode,omitempty"`
-	ApprovalMode    *bool    `json:"membershipApprovalMode,omitempty"`
-	IsRestrict      *bool    `json:"isRestrict,omitempty"`
-	IsAnnounce      *bool    `json:"isAnnounce,omitempty"`
+	Title            string   `json:"title"`
+	ParticipantWIDs  []string `json:"participantWids"`
+	ParentGroupID    string   `json:"parentGroupId,omitempty"`
+	MessageTimer     int      `json:"messageTimer,omitempty"`
+	AutoSendInviteV4 bool     `json:"autoSendInviteV4,omitempty"`
+	MemberAddMode    *bool    `json:"memberAddMode,omitempty"`
+	ApprovalMode     *bool    `json:"membershipApprovalMode,omitempty"`
+	IsRestrict       *bool    `json:"isRestrict,omitempty"`
+	IsAnnounce       *bool    `json:"isAnnounce,omitempty"`
 }
 
 type CreateCommunityRequest struct {
@@ -151,6 +153,13 @@ type CreatedGroupParticipantResult struct {
 	StatusCode     int    `json:"statusCode,omitempty"`
 	Message        string `json:"message,omitempty"`
 	IsGroupCreator bool   `json:"isGroupCreator"`
+	IsInviteV4Sent bool   `json:"isInviteV4Sent"`
+}
+
+type AddParticipantResult struct {
+	ParticipantWID string `json:"participantWid"`
+	StatusCode     int    `json:"statusCode,omitempty"`
+	Message        string `json:"message,omitempty"`
 	IsInviteV4Sent bool   `json:"isInviteV4Sent"`
 }
 

@@ -264,6 +264,14 @@ export interface CreatedGroupParticipantResult {
   isInviteV4Sent: boolean;
 }
 
+export interface AddParticipantResult {
+  participantWid: string;
+  status: 'added' | 'invited';
+  statusCode?: number | undefined;
+  message?: string | undefined;
+  isInviteV4Sent: boolean;
+}
+
 export interface CreatedGroup {
   chatId: string;
   title: string;
@@ -614,7 +622,7 @@ export interface TransportAdapter {
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
   canSendGroupHistoryBundle(chatId: string): Promise<boolean>;
   getKnownChats?(): Promise<KnownChat[]>;
-  addParticipant(chatId: string, participantWid: string): Promise<void>;
+  addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult>;
   addParticipantsWithHistory(chatId: string, participantWids: string[], options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
   promoteParticipant(chatId: string, participantWid: string): Promise<void>;

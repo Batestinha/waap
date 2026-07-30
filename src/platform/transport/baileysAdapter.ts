@@ -28,6 +28,7 @@ import { TransportProviderUnavailableError } from './transportErrors';
 import type {
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
+  AddParticipantResult,
   ChatMessageFetchOptions,
   ChatHistoryPreparationOptions,
   ChatHistoryPreparationResult,
@@ -540,8 +541,20 @@ export class BaileysAdapter implements TransportAdapter {
     };
   }
 
-  async addParticipant(chatId: string, participantWid: string): Promise<void> {
-    await this.updateParticipants(chatId, [participantWid], 'add');
+  async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {
+    const results = await this.updateParticipants(chatId, [participantWid], 'add');
+    const result = results[0];
+    const parsedStatusCode = Number(result?.status);
+    const statusCode = Number.isFinite(parsedStatusCode) ? parsedStatusCode : 200;
+    if (statusCode !== 200) {
+      throw new Error(`WhatsApp rejected participant ${participantWid} with status ${statusCode}.`);
+    }
+    return {
+      participantWid,
+      status: 'added',
+      statusCode,
+      isInviteV4Sent: false
+    };
   }
 
   async canSendGroupHistoryBundle(_chatId: string): Promise<boolean> {
@@ -964,9 +977,13 @@ export class BaileysAdapter implements TransportAdapter {
     return metadata;
   }
 
-  private async updateParticipants(chatId: string, participantWids: string[], action: 'add' | 'remove' | 'promote' | 'demote'): Promise<void> {
+  private async updateParticipants(
+    chatId: string,
+    participantWids: string[],
+    action: 'add' | 'remove' | 'promote' | 'demote'
+  ): Promise<Array<{ status?: string | undefined }>> {
     const socket = await this.requireReadySocket();
-    await socket.groupParticipantsUpdate(toBaileysJid(chatId), participantWids.map(toBaileysJid), action);
+    return socket.groupParticipantsUpdate(toBaileysJid(chatId), participantWids.map(toBaileysJid), action);
   }
 
   private async requestParticipantsUpdate(chatId: string, participantWids: string[], action: 'approve' | 'reject'): Promise<void> {

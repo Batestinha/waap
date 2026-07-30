@@ -45,6 +45,7 @@ import type {
   AddParticipantWithHistoryResult,
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
+  AddParticipantResult,
   ChatHistoryBundleProcessResult,
   ChatHistoryPreparationOptions,
   ChatHistoryPreparationResult,
@@ -1221,8 +1222,22 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return result.enabled === true;
   }
 
-  async addParticipant(chatId: string, participantWid: string): Promise<void> {
-    await this.callGroupChatMethod(chatId, 'addParticipants', [[participantWid]]);
+  async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {
+    const raw = await this.callGroupChatMethod(chatId, 'addParticipants', [[participantWid], {
+      autoSendInviteV4: true
+    }]);
+    const normalized = normalizeAddParticipantsWithHistoryResult(raw, [participantWid])[0]!;
+    const statusCode = normalized.code ?? 200;
+    if (statusCode !== 200 && !normalized.isInviteV4Sent) {
+      throw new Error(normalized.message || `WhatsApp rejected participant ${participantWid} with status ${statusCode}.`);
+    }
+    return {
+      participantWid,
+      status: normalized.isInviteV4Sent ? 'invited' : 'added',
+      ...(normalized.code !== undefined ? { statusCode: normalized.code } : {}),
+      ...(normalized.message ? { message: normalized.message } : {}),
+      isInviteV4Sent: normalized.isInviteV4Sent
+    };
   }
 
   async addParticipantsWithHistory(

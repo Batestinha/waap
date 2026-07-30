@@ -1,6 +1,7 @@
 import { serializeWhatsAppMessageKey } from '../../src/platform/transport/messageIds';
 import { splitTransportText } from '../../src/platform/transport/textChunking';
 import type {
+  AddParticipantResult,
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
   ChatHistoryPreparationResult,
@@ -425,8 +426,14 @@ export class MockTransportAdapter implements TransportAdapter {
     return true;
   }
 
-  async addParticipant(chatId: string, participantWid: string): Promise<void> {
+  async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {
     this.sent.push({ chatId, kind: 'addParticipant', payload: { participantWid } });
+    return {
+      participantWid,
+      status: 'added',
+      statusCode: 200,
+      isInviteV4Sent: false
+    };
   }
 
   async addParticipantsWithHistory(chatId: string, participantWids: string[], options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {

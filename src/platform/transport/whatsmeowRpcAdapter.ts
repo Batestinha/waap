@@ -15,6 +15,7 @@ import { qrCodeMatrix } from './qrCodeMatrix';
 import type {
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
+  AddParticipantResult,
   ChatMessageFetchOptions,
   ChatHistoryPreparationOptions,
   ChatHistoryPreparationResult,
@@ -591,6 +592,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       participantWids,
       parentGroupId: options?.parentGroupId,
       messageTimer: options?.messageTimer,
+      autoSendInviteV4: options?.autoSendInviteV4,
       memberAddMode: options?.memberAddMode,
       membershipApprovalMode: options?.membershipApprovalMode,
       isRestrict: options?.isRestrict,
@@ -625,8 +627,29 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('canSendGroupHistoryBundle');
   }
 
-  async addParticipant(chatId: string, participantWid: string): Promise<void> {
-    await this.postOk('/v1/groups/participants/add', { chatId, participantWid });
+  async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {
+    const result = await this.request<{
+      participantWid?: string | undefined;
+      statusCode?: number | undefined;
+      message?: string | undefined;
+      isInviteV4Sent?: boolean | undefined;
+    }>('POST', '/v1/groups/participants/add', {
+      chatId,
+      participantWid,
+      autoSendInviteV4: true
+    });
+    const statusCode = result.statusCode ?? 200;
+    const isInviteV4Sent = result.isInviteV4Sent === true;
+    if (statusCode !== 200 && !isInviteV4Sent) {
+      throw new Error(result.message || `WhatsApp rejected participant ${participantWid} with status ${statusCode}.`);
+    }
+    return {
+      participantWid: result.participantWid || participantWid,
+      status: isInviteV4Sent ? 'invited' : 'added',
+      ...(result.statusCode !== undefined ? { statusCode: result.statusCode } : {}),
+      ...(result.message ? { message: result.message } : {}),
+      isInviteV4Sent
+    };
   }
 
   addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {

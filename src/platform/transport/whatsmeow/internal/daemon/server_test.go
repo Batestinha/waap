@@ -626,3 +626,46 @@ func TestPlaceholderRerequestCandidateSuppressesIncomingTextShells(t *testing.T)
 		t.Fatalf("isPlaceholderRerequestCandidate() with real text = true, want false")
 	}
 }
+
+func TestGroupParticipantInviteMessageUsesAddRequest(t *testing.T) {
+	groupJID := types.NewJID("120363412307436643", types.GroupServer)
+	phoneJID := types.NewJID("351929123664", types.DefaultUserServer)
+	expiration := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
+
+	target, message, err := groupParticipantInviteMessage(groupJID, "Saturday Event", types.GroupParticipant{
+		JID:         types.NewJID("56560625647847", types.HiddenUserServer),
+		PhoneNumber: phoneJID,
+		Error:       http.StatusForbidden,
+		AddRequest: &types.GroupParticipantAddRequest{
+			Code:       "invite-code",
+			Expiration: expiration,
+		},
+	})
+	if err != nil {
+		t.Fatalf("groupParticipantInviteMessage() error = %v", err)
+	}
+	if target != phoneJID {
+		t.Fatalf("target = %s, want %s", target, phoneJID)
+	}
+	invite := message.GetGroupInviteMessage()
+	if invite == nil {
+		t.Fatal("GroupInviteMessage is nil")
+	}
+	if invite.GetGroupJID() != groupJID.String() ||
+		invite.GetInviteCode() != "invite-code" ||
+		invite.GetInviteExpiration() != expiration.Unix() ||
+		invite.GetGroupName() != "Saturday Event" {
+		t.Fatalf("GroupInviteMessage = %#v", invite)
+	}
+}
+
+func TestGroupParticipantInviteMessageRequiresAddRequest(t *testing.T) {
+	_, _, err := groupParticipantInviteMessage(
+		types.NewJID("120363412307436643", types.GroupServer),
+		"Saturday Event",
+		types.GroupParticipant{JID: types.NewJID("351929123664", types.DefaultUserServer)},
+	)
+	if err == nil {
+		t.Fatal("groupParticipantInviteMessage() error = nil, want missing-code error")
+	}
+}

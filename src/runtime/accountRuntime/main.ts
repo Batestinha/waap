@@ -2539,8 +2539,7 @@ function createRuntimeAdminActions(input: {
           const parsed = runtimeActionSchemas.groupParticipants.parse(body);
           const results = [];
           for (const participantWid of parsed.participantWids) {
-            await input.transport.addParticipant(parsed.chatId, participantWid);
-            results.push({ participantWid, added: true });
+            results.push(await input.transport.addParticipant(parsed.chatId, participantWid));
           }
           const participantCount = await input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport).catch(() => undefined);
           return { chatId: parsed.chatId, results, participantCount };

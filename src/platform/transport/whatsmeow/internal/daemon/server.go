@@ -893,7 +893,18 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, createdGroupFromInfo(info, request.ParticipantWIDs))
+	inviteResults := map[string]bool{}
+	if request.AutoSendInviteV4 {
+		for _, participant := range info.Participants {
+			if participant.Error == 0 || participant.AddRequest == nil {
+				continue
+			}
+			if err := sendGroupParticipantInviteV4(r.Context(), client, info.JID, info.Name, participant); err == nil {
+				inviteResults[participant.JID.String()] = true
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, createdGroupFromInfo(info, request.ParticipantWIDs, inviteResults))
 }
 
 func (s *Server) handleCreateCommunity(w http.ResponseWriter, r *http.Request) {
@@ -2951,11 +2962,45 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err := client.UpdateGroupParticipants(r.Context(), chat, []types.JID{participant}, action); err != nil {
+	participants, err := client.UpdateGroupParticipants(r.Context(), chat, []types.JID{participant}, action)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	if action != whatsmeow.ParticipantChangeAdd {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	result := rpc.AddParticipantResult{
+		ParticipantWID: request.ParticipantWID,
+		StatusCode:     http.StatusOK,
+	}
+	if len(participants) > 0 {
+		participantResult := participants[0]
+		if participantResult.Error != 0 {
+			result.StatusCode = participantResult.Error
+			result.Message = participantChangeErrorMessage(participantResult.Error)
+			if request.AutoSendInviteV4 && participantResult.AddRequest != nil {
+				groupName := chat.String()
+				if info, infoErr := client.GetGroupInfo(r.Context(), chat); infoErr == nil && strings.TrimSpace(info.Name) != "" {
+					groupName = info.Name
+				}
+				if inviteErr := sendGroupParticipantInviteV4(
+					r.Context(),
+					client,
+					chat,
+					groupName,
+					participantResult,
+				); inviteErr == nil {
+					result.IsInviteV4Sent = true
+				} else {
+					result.Message = fmt.Sprintf("%s Invitation failed: %v", result.Message, inviteErr)
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleMembershipChange(w http.ResponseWriter, r *http.Request, action whatsmeow.ParticipantRequestChange) {
@@ -3178,7 +3223,11 @@ func createGroupRequestFromRPC(request rpc.CreateGroupRequest) (whatsmeow.ReqCre
 	return req, nil
 }
 
-func createdGroupFromInfo(info *types.GroupInfo, requestedParticipants []string) rpc.CreatedGroup {
+func createdGroupFromInfo(
+	info *types.GroupInfo,
+	requestedParticipants []string,
+	inviteResults map[string]bool,
+) rpc.CreatedGroup {
 	participants := map[string]rpc.CreatedGroupParticipantResult{}
 	for _, wid := range requestedParticipants {
 		participants[wid] = rpc.CreatedGroupParticipantResult{}
@@ -3188,7 +3237,8 @@ func createdGroupFromInfo(info *types.GroupInfo, requestedParticipants []string)
 			continue
 		}
 		participants[participant.JID.String()] = rpc.CreatedGroupParticipantResult{
-			StatusCode: participant.Error,
+			StatusCode:     participant.Error,
+			IsInviteV4Sent: inviteResults[participant.JID.String()],
 		}
 	}
 	return rpc.CreatedGroup{
@@ -3196,6 +3246,61 @@ func createdGroupFromInfo(info *types.GroupInfo, requestedParticipants []string)
 		Title:        info.Name,
 		Participants: participants,
 	}
+}
+
+func participantChangeErrorMessage(statusCode int) string {
+	switch statusCode {
+	case http.StatusForbidden:
+		return "Participant privacy settings require a private group invitation."
+	case http.StatusNotFound:
+		return "Participant is not registered on WhatsApp."
+	default:
+		return fmt.Sprintf("WhatsApp rejected the participant update with status %d.", statusCode)
+	}
+}
+
+func sendGroupParticipantInviteV4(
+	ctx context.Context,
+	client *whatsmeow.Client,
+	groupJID types.JID,
+	groupName string,
+	participant types.GroupParticipant,
+) error {
+	target, message, err := groupParticipantInviteMessage(groupJID, groupName, participant)
+	if err != nil {
+		return err
+	}
+	_, err = client.SendMessage(ctx, target, message)
+	return err
+}
+
+func groupParticipantInviteMessage(
+	groupJID types.JID,
+	groupName string,
+	participant types.GroupParticipant,
+) (types.JID, *waE2E.Message, error) {
+	if participant.AddRequest == nil || strings.TrimSpace(participant.AddRequest.Code) == "" {
+		return types.EmptyJID, nil, errors.New("participant response did not include a private invitation code")
+	}
+	target := participant.PhoneNumber
+	if target.IsEmpty() {
+		target = pnLookupJID(participant.JID)
+	}
+	if target.IsEmpty() {
+		target = participant.JID
+	}
+	if target.IsEmpty() {
+		return types.EmptyJID, nil, errors.New("participant response did not include an invitation recipient")
+	}
+	expiration := participant.AddRequest.Expiration.Unix()
+	return target, &waE2E.Message{
+		GroupInviteMessage: &waE2E.GroupInviteMessage{
+			GroupJID:         proto.String(groupJID.String()),
+			InviteCode:       proto.String(participant.AddRequest.Code),
+			InviteExpiration: proto.Int64(expiration),
+			GroupName:        proto.String(groupName),
+		},
+	}, nil
 }
 
 func parseJID(raw string) (types.JID, error) {

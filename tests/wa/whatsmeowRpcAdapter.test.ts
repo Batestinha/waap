@@ -321,6 +321,46 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('reports a privacy-blocked participant as invited instead of added', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      participantWid: 'member@lid',
+      statusCode: 403,
+      message: 'Participant privacy settings require a private group invitation.',
+      isInviteV4Sent: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addParticipant('group@g.us', 'member@lid')).resolves.toEqual({
+      participantWid: 'member@lid',
+      status: 'invited',
+      statusCode: 403,
+      message: 'Participant privacy settings require a private group invitation.',
+      isInviteV4Sent: true
+    });
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups/participants/add', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: 'group@g.us',
+        participantWid: 'member@lid',
+        autoSendInviteV4: true
+      })
+    }));
+  });
+
+  it('rejects a participant error when no invitation was sent', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      participantWid: 'member@lid',
+      statusCode: 404,
+      message: 'Participant is not registered on WhatsApp.',
+      isInviteV4Sent: false
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addParticipant('group@g.us', 'member@lid')).rejects.toThrow(
+      'Participant is not registered on WhatsApp.'
+    );
+  });
+
   it('deletes messages through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -343,6 +383,7 @@ describe('WhatsmeowRpcAdapter', () => {
 
     await expect(adapter.createGroup('Child', ['member@lid'], {
       parentGroupId: 'community@g.us',
+      autoSendInviteV4: true,
       memberAddMode: true
     })).resolves.toMatchObject({ chatId: 'child@g.us' });
 
@@ -352,6 +393,7 @@ describe('WhatsmeowRpcAdapter', () => {
         title: 'Child',
         participantWids: ['member@lid'],
         parentGroupId: 'community@g.us',
+        autoSendInviteV4: true,
         memberAddMode: true
       })
     }));
