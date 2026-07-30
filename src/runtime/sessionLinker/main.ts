@@ -3,7 +3,7 @@ import { parseAppConfigInput } from '../../platform/config/runtimeConfig';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
 import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode, TransportReadyInfo } from '../../platform/transport/transportTypes';
-import { linkerTargetIsReady } from './targetProvider';
+import { linkerTargetIsReady, startSessionLinkerTransport } from './targetProvider';
 import { stopSessionLinkerTransport } from './transportShutdown';
 
 type ParentMessage = {
@@ -84,50 +84,50 @@ async function main(): Promise<void> {
       ...(mode === 'link' && targetProviderId === 'web' ? { web: 'full' as const } : {})
     }
   });
-  send({ type: 'started' });
-  transportStart = transport.start({
-    onQrCode: (qr) => {
-      if (mode === 'unlink') {
-        if (targetProviderId) {
+  transportStart = startSessionLinkerTransport({
+    transport,
+    mode,
+    targetProviderId,
+    primaryProviderId: config.WA_PRIMARY_TRANSPORT_PROVIDER,
+    handlers: {
+      onQrCode: (qr) => {
+        if (mode === 'unlink') {
+          if (targetProviderId) {
+            return;
+          }
+          send({ type: 'error', message: 'No linked WhatsApp session was available to unlink.' });
+          void shutdown(1);
           return;
         }
-        send({ type: 'error', message: 'No linked WhatsApp session was available to unlink.' });
-        void shutdown(1);
-        return;
-      }
-      send({ type: 'qr', qr });
-    },
-    onPairingCode: (code, providerId) => sendPairingCode(code, providerId, activePairingCodeRequestId),
-    onPairingCodeError: (message) => sendPairingCodeError(message, activePairingCodeRequestId),
-    onReady: async (botWid, info) => {
-      if (mode === 'unlink') {
-        if (targetProviderId) {
+        send({ type: 'qr', qr });
+      },
+      onPairingCode: (code, providerId) => sendPairingCode(code, providerId, activePairingCodeRequestId),
+      onPairingCodeError: (message) => sendPairingCodeError(message, activePairingCodeRequestId),
+      onReady: async (botWid, info) => {
+        if (mode === 'unlink') {
+          if (targetProviderId) {
+            return;
+          }
+          if (!transport?.unpair) {
+            throw new Error('Current transport does not support WhatsApp unpair.');
+          }
+          await transport.unpair();
+          send({ type: 'unpaired', previousWid: botWid });
+          process.exit(0);
           return;
         }
-        if (!transport?.unpair) {
-          throw new Error('Current transport does not support WhatsApp unpair.');
+        send({ type: 'ready', botWid, ...readyInfoPayload(info) });
+        if (!linkerTargetIsReady(targetProviderId, info?.providerId)) {
+          return;
         }
-        await transport.unpair();
-        send({ type: 'unpaired', previousWid: botWid });
+        await stopTransport();
         process.exit(0);
-        return;
-      }
-      send({ type: 'ready', botWid, ...readyInfoPayload(info) });
-      if (!linkerTargetIsReady(targetProviderId, info?.providerId)) {
-        return;
-      }
-      await stopTransport();
-      process.exit(0);
-    },
-    onDisconnected: (reason) => send({ type: 'disconnected', reason })
-  });
-  await transportStart;
-  if (mode === 'link' && targetProviderId && targetProviderId !== config.WA_PRIMARY_TRANSPORT_PROVIDER) {
-    if (!transport.requestProviderQrCode) {
-      throw new Error('Current transport does not support provider-specific QR setup.');
+      },
+      onDisconnected: (reason) => send({ type: 'disconnected', reason })
     }
-    await transport.requestProviderQrCode(targetProviderId);
-  }
+  });
+  send({ type: 'started' });
+  await transportStart;
   if (mode === 'unlink' && targetProviderId) {
     await unlinkProvider(targetProviderId);
   }
