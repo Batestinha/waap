@@ -709,6 +709,103 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual(['create', 'add:creator@lid', 'link']);
   });
 
+  it('continues normal creation when WhatsApp truthfully reports a pending invitation', async () => {
+    const calls: string[] = [];
+    const invitation = {
+      statusCode: 403,
+      message: 'private invitation sent',
+      isGroupCreator: false,
+      isInviteV4Sent: true
+    };
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => capabilities()),
+      getContactAliases: vi.fn(async () => ['pending@lid', '351100000001@c.us']),
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
+      setGroupAddMembersAdminsOnly: vi.fn(async () => {
+        calls.push('member-add');
+      }),
+      createGroup: vi.fn(async () => {
+        calls.push('create');
+        return {
+          chatId: 'child@g.us',
+          title: 'Launch Crew',
+          participants: {
+            '351100000001@c.us': invitation
+          }
+        };
+      }),
+      addParticipant: vi.fn(),
+      getGroupParticipants: vi.fn(async () => participants('bot@lid')),
+      linkCommunityGroup: vi.fn(async () => {
+        calls.push('link');
+      }),
+      setGroupDescription: vi.fn(async () => undefined),
+      setGroupDisappearingMessages: vi.fn(async () => undefined),
+      setGroupInfoAdminsOnly: vi.fn(async () => undefined),
+      setGroupMessagesAdminsOnly: vi.fn(async () => undefined),
+      setGroupMembershipApprovalMode: vi.fn(async () => {
+        calls.push('approval');
+      })
+    };
+    const groups = {
+      attach: vi.fn(async () => {
+        calls.push('attach');
+      }),
+      registerLinkedCommunityChild: vi.fn(async () => {
+        calls.push('register');
+      }),
+      syncCurrentGroupMembers: vi.fn(async () => 1)
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.createManagedCommunitySubgroup({
+      scopeId: 'scope-1',
+      actorWid: 'creator@c.us',
+      title: 'Launch Crew',
+      participantWids: ['pending@lid'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).resolves.toMatchObject({
+      created: {
+        chatId: 'child@g.us',
+        participants: {
+          'pending@lid': invitation,
+          '351100000001@c.us': invitation
+        }
+      },
+      participantCount: 1
+    });
+
+    expect(transport.createGroup).toHaveBeenCalledWith(
+      'Launch Crew',
+      ['351100000001@c.us'],
+      expect.objectContaining({ autoSendInviteV4: true })
+    );
+    expect(transport.addParticipant).not.toHaveBeenCalled();
+    expect(transport.linkCommunityGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([
+      'create',
+      'attach',
+      'link',
+      'register',
+      'member-add',
+      'approval'
+    ]);
+  });
+
   it('keeps a post-create failure visible and exposes typed provisioning context for resumption', async () => {
     const calls: string[] = [];
     const created = {
@@ -800,6 +897,309 @@ describe('PluginCommunityOperations', () => {
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
     expect(transport.createGroup).toHaveBeenCalledTimes(1);
     expect(calls).toEqual(['create', 'attach', 'link']);
+  });
+
+  it('resumes an already-linked subgroup without recreating or repeating a persisted invitation', async () => {
+    const calls: string[] = [];
+    const transport = {
+      createGroup: vi.fn(),
+      getContactAliases: vi.fn(async (wid: string) => {
+        calls.push(`aliases:${wid}`);
+        return wid === 'present@lid'
+          ? ['present@lid', '351100000001@c.us']
+          : ['pending@lid', '351100000002@c.us'];
+      }),
+      getGroupParticipants: vi.fn(async () => {
+        calls.push('participants');
+        return participants('351100000001@c.us');
+      }),
+      addParticipant: vi.fn(),
+      getGroupMetadataSnapshot: vi.fn(async () => {
+        calls.push('metadata');
+        return {
+          chatId: 'child@g.us',
+          linkedParent: 'community@g.us',
+          metadataKeys: ['linkedParent'],
+          source: 'whatsmeow.GetGroupInfo'
+        };
+      }),
+      linkCommunityGroup: vi.fn(),
+      setGroupDescription: vi.fn(async () => {
+        calls.push('description');
+      }),
+      setGroupDisappearingMessages: vi.fn(async () => {
+        calls.push('disappearing');
+      }),
+      setGroupInfoAdminsOnly: vi.fn(async () => {
+        calls.push('info');
+      }),
+      setGroupMessagesAdminsOnly: vi.fn(async () => {
+        calls.push('messages');
+      }),
+      setGroupAddMembersAdminsOnly: vi.fn(async () => {
+        calls.push('member-add');
+      }),
+      setGroupMembershipApprovalMode: vi.fn(async () => {
+        calls.push('approval');
+      })
+    };
+    const groups = {
+      attach: vi.fn(async () => {
+        calls.push('attach');
+      }),
+      registerLinkedCommunityChild: vi.fn(async () => {
+        calls.push('register');
+      }),
+      syncCurrentGroupMembers: vi.fn(async () => {
+        calls.push('sync');
+        return 1;
+      })
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+    const persistedInvite = {
+      statusCode: 403,
+      message: 'private invitation sent',
+      isGroupCreator: false,
+      isInviteV4Sent: true
+    };
+
+    await expect(ops.resumeManagedSubgroup({
+      scopeId: 'scope-1',
+      actorWid: 'creator@c.us',
+      chatId: 'child@g.us',
+      title: 'Launch Crew',
+      description: 'Coordination',
+      participantWids: ['present@lid', 'pending@lid'],
+      participants: {
+        '351100000002@c.us': persistedInvite
+      },
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).resolves.toMatchObject({
+      created: {
+        chatId: 'child@g.us',
+        title: 'Launch Crew',
+        participants: {
+          'present@lid': {
+            statusCode: 200,
+            isInviteV4Sent: false
+          },
+          'pending@lid': persistedInvite,
+          '351100000002@c.us': persistedInvite
+        }
+      },
+      participantCount: 1
+    });
+
+    expect(transport.createGroup).not.toHaveBeenCalled();
+    expect(transport.addParticipant).not.toHaveBeenCalled();
+    expect(transport.linkCommunityGroup).not.toHaveBeenCalled();
+    expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith(expect.objectContaining({
+      childChatId: 'child@g.us',
+      parentCommunityChatId: 'community@g.us',
+      scopeId: 'scope-1',
+      metadataSource: 'plugin.communitySubgroup.resume'
+    }));
+    expect(calls).toEqual([
+      'attach',
+      'aliases:pending@lid',
+      'aliases:present@lid',
+      'participants',
+      'metadata',
+      'register',
+      'description',
+      'disappearing',
+      'info',
+      'messages',
+      'member-add',
+      'approval',
+      'sync'
+    ]);
+  });
+
+  it('resumes a standalone subgroup, sends one fresh invitation, and links the same chat', async () => {
+    const calls: string[] = [];
+    let linkedParent: string | undefined;
+    const transport = {
+      createGroup: vi.fn(),
+      getContactAliases: vi.fn(async (wid: string) => [wid]),
+      getGroupParticipants: vi.fn(async () => {
+        calls.push('participants');
+        return participants('bot@lid');
+      }),
+      addParticipant: vi.fn(async (_chatId: string, participantWid: string) => {
+        calls.push(`invite:${participantWid}`);
+        return {
+          participantWid,
+          status: 'invited' as const,
+          statusCode: 403,
+          message: 'private invitation sent',
+          isInviteV4Sent: true
+        };
+      }),
+      getGroupMetadataSnapshot: vi.fn(async () => {
+        calls.push('metadata');
+        return {
+          chatId: 'child@g.us',
+          ...(linkedParent ? { linkedParent } : {}),
+          metadataKeys: linkedParent ? ['linkedParent'] : [],
+          source: 'whatsmeow.GetGroupInfo'
+        };
+      }),
+      linkCommunityGroup: vi.fn(async (_chatId: string, parentCommunityWid: string) => {
+        calls.push('link');
+        linkedParent = parentCommunityWid;
+      }),
+      setGroupDescription: vi.fn(async () => undefined),
+      setGroupDisappearingMessages: vi.fn(async () => undefined),
+      setGroupInfoAdminsOnly: vi.fn(async () => undefined),
+      setGroupMessagesAdminsOnly: vi.fn(async () => undefined),
+      setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
+      setGroupMembershipApprovalMode: vi.fn(async () => undefined)
+    };
+    const groups = {
+      attach: vi.fn(async () => {
+        calls.push('attach');
+      }),
+      registerLinkedCommunityChild: vi.fn(async () => {
+        calls.push('register');
+      }),
+      syncCurrentGroupMembers: vi.fn(async () => 1)
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.resumeManagedSubgroup({
+      scopeId: 'scope-1',
+      actorWid: 'creator@c.us',
+      chatId: 'child@g.us',
+      title: 'Launch Crew',
+      participantWids: ['pending@lid'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).resolves.toMatchObject({
+      created: {
+        chatId: 'child@g.us',
+        participants: {
+          'pending@lid': {
+            statusCode: 403,
+            message: 'private invitation sent',
+            isInviteV4Sent: true
+          }
+        }
+      }
+    });
+
+    expect(transport.createGroup).not.toHaveBeenCalled();
+    expect(transport.addParticipant).toHaveBeenCalledTimes(1);
+    expect(transport.linkCommunityGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+    expect(calls).toEqual([
+      'attach',
+      'participants',
+      'invite:pending@lid',
+      'metadata',
+      'link',
+      'metadata',
+      'register'
+    ]);
+  });
+
+  it('rejects resuming a subgroup linked to a different parent without relinking it', async () => {
+    const transport = {
+      createGroup: vi.fn(),
+      getContactAliases: vi.fn(async (wid: string) => [wid]),
+      getGroupParticipants: vi.fn(async () => participants('creator@lid')),
+      addParticipant: vi.fn(),
+      getGroupMetadataSnapshot: vi.fn(async () => ({
+        chatId: 'child@g.us',
+        linkedParent: 'other-community@g.us',
+        metadataKeys: ['linkedParent'],
+        source: 'whatsmeow.GetGroupInfo'
+      })),
+      linkCommunityGroup: vi.fn(),
+      setGroupDescription: vi.fn(),
+      setGroupDisappearingMessages: vi.fn(),
+      setGroupInfoAdminsOnly: vi.fn(),
+      setGroupMessagesAdminsOnly: vi.fn(),
+      setGroupAddMembersAdminsOnly: vi.fn(),
+      setGroupMembershipApprovalMode: vi.fn()
+    };
+    const groups = {
+      attach: vi.fn(async () => undefined),
+      registerLinkedCommunityChild: vi.fn(),
+      syncCurrentGroupMembers: vi.fn()
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    let failure: unknown;
+    try {
+      await ops.resumeManagedSubgroup({
+        scopeId: 'scope-1',
+        actorWid: 'creator@c.us',
+        chatId: 'child@g.us',
+        title: 'Launch Crew',
+        participantWids: ['creator@lid'],
+        parentCommunityWid: 'community@g.us',
+        creationPolicy: defaultCommunitySubgroupCreationPolicy
+      });
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(ManagedCommunitySubgroupProvisioningError);
+    expect(failure).toMatchObject({
+      stage: 'link_parent',
+      provisioning: {
+        created: {
+          chatId: 'child@g.us',
+          title: 'Launch Crew'
+        },
+        standaloneRegistered: true,
+        attendeesVerified: true,
+        communityLinkConfirmed: false,
+        linkedChildRegistered: false
+      }
+    });
+    expect((failure as Error).message).toContain(
+      'already linked to parent community other-community@g.us; expected community@g.us'
+    );
+    expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
+    expect(transport.createGroup).not.toHaveBeenCalled();
+    expect(transport.linkCommunityGroup).not.toHaveBeenCalled();
+    expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
   });
 
   it('fails instead of creating an invite-only subgroup when attendees cannot be added', async () => {

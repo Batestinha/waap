@@ -15,14 +15,20 @@ import { createTransportRouter } from '../../../../src/platform/transport/router
 import {
   COMMUNITY_SUBGROUPS_CREATE_METHOD,
   COMMUNITY_SUBGROUPS_CREATE_TIMEOUT_MS,
+  COMMUNITY_SUBGROUPS_RESUME_METHOD,
+  COMMUNITY_SUBGROUPS_RESUME_TIMEOUT_MS,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 
 describe('official.community-subgroups', () => {
-  it('declares a long timeout for managed subgroup creation', () => {
+  it('declares long timeouts for managed subgroup creation and resumption', () => {
     expect(communitySubgroupsPlugin.manifest.services?.[0]?.methods).toContainEqual(expect.objectContaining({
       name: COMMUNITY_SUBGROUPS_CREATE_METHOD,
       timeoutMs: COMMUNITY_SUBGROUPS_CREATE_TIMEOUT_MS
+    }));
+    expect(communitySubgroupsPlugin.manifest.services?.[0]?.methods).toContainEqual(expect.objectContaining({
+      name: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+      timeoutMs: COMMUNITY_SUBGROUPS_RESUME_TIMEOUT_MS
     }));
   });
 
@@ -379,6 +385,103 @@ describe('official.community-subgroups', () => {
         ...defaultCommunitySubgroupCreationPolicy,
         autoSendInviteV4: false,
         sendMessagesPermission: 'admins_only'
+      }
+    });
+  });
+
+  it('registers a strict subgroup resume service that uses the provider policy', async () => {
+    const resumeManagedSubgroup = vi.fn(async (input: {
+      chatId: string;
+      title: string;
+      participantWids: string[];
+    }) => ({
+      created: {
+        chatId: input.chatId,
+        title: input.title,
+        participants: {}
+      },
+      participantCount: input.participantWids.length
+    }));
+    const services = communitySubgroupsPlugin.registerServices?.({
+      pluginId: communitySubgroupsPlugin.manifest.pluginId,
+      manifest: communitySubgroupsPlugin.manifest,
+      config: {} as never,
+      logger: {} as never,
+      audit: {} as never,
+      dataStore: {} as never,
+      ephemeralStore: {} as never,
+      queue: {} as never,
+      i18n: {} as never,
+      configFor: vi.fn(async () => ({
+        enabled: true,
+        maxParticipants: 5,
+        creationPolicy: {
+          autoSendInviteV4: false,
+          joinApproval: true
+        }
+      })),
+      enabledFor: vi.fn(async () => true),
+      platform: {
+        transport: {} as never,
+        communityOperations: {
+          resumeManagedSubgroup
+        } as never
+      }
+    });
+    const method = services?.[0]?.methods.find(({ name }) => name === COMMUNITY_SUBGROUPS_RESUME_METHOD);
+    if (!method) {
+      throw new Error('Expected subgroup resume service method.');
+    }
+    const persistedInvite = {
+      statusCode: 403,
+      message: 'private invitation sent',
+      isGroupCreator: false,
+      isInviteV4Sent: true
+    };
+
+    expect(method.inputSchema.safeParse({
+      chatId: 'child@g.us',
+      title: 'Launch Crew',
+      participantWids: ['friend@c.us'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    }).success).toBe(false);
+
+    await expect(method.handler(method.inputSchema.parse({
+      chatId: 'child@g.us',
+      title: 'Launch Crew',
+      description: 'Launch coordination',
+      participantWids: ['friend@c.us', 'friend@c.us'],
+      participants: {
+        'friend@c.us': persistedInvite
+      },
+      parentCommunityWid: 'community@g.us'
+    }), {
+      callerPluginId: communitySubgroupsPlugin.manifest.pluginId,
+      providerPluginId: communitySubgroupsPlugin.manifest.pluginId,
+      serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
+      method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+      scopeId: 'scope-1',
+      actorWid: 'user@c.us'
+    })).resolves.toMatchObject({
+      created: { chatId: 'child@g.us', title: 'Launch Crew' },
+      participantCount: 1
+    });
+    expect(resumeManagedSubgroup).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      actorWid: 'user@c.us',
+      chatId: 'child@g.us',
+      title: 'Launch Crew',
+      description: 'Launch coordination',
+      participantWids: ['friend@c.us'],
+      participants: {
+        'friend@c.us': persistedInvite
+      },
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: {
+        ...defaultCommunitySubgroupCreationPolicy,
+        autoSendInviteV4: false,
+        joinApproval: true
       }
     });
   });

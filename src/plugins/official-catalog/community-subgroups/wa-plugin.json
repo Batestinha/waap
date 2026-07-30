@@ -25,6 +25,11 @@
           "name": "createManagedSubgroup",
           "access": "mutation",
           "timeoutMs": 120000
+        },
+        {
+          "name": "resumeManagedSubgroup",
+          "access": "mutation",
+          "timeoutMs": 120000
         }
       ]
     }

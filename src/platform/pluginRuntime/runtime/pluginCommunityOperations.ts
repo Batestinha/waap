@@ -7,7 +7,12 @@ import type { AppConfig } from '../../config/runtimeConfig';
 import { dismantleManagedGroupWithArchiveReplay } from '../../governance/groups/groupDismantleRunner';
 import type { DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
-import type { CreatedGroup, TransportAdapter } from '../../transport/transportTypes';
+import type {
+  AddParticipantResult,
+  CreatedGroup,
+  CreatedGroupParticipantResult,
+  TransportAdapter
+} from '../../transport/transportTypes';
 
 export interface PluginCommunityOperationsDeps {
   db: PrismaClient;
@@ -23,6 +28,18 @@ export interface PluginCommunityOperationsDeps {
 export interface ManagedCommunitySubgroupProvisioningResult {
   created: CreatedGroup;
   participantCount?: number | undefined;
+}
+
+export interface ResumeManagedCommunitySubgroupInput {
+  scopeId: string;
+  actorWid: string;
+  chatId: string;
+  title: string;
+  description?: string | undefined;
+  participantWids: string[];
+  participants?: CreatedGroup['participants'] | undefined;
+  parentCommunityWid: string;
+  creationPolicy: ManagedCommunitySubgroupCreationPolicy;
 }
 
 export type ManagedCommunitySubgroupProvisioningStage =
@@ -88,6 +105,9 @@ export interface PluginCommunityOperations {
     parentCommunityWid: string;
     creationPolicy: ManagedCommunitySubgroupCreationPolicy;
   }): Promise<ManagedCommunitySubgroupProvisioningResult>;
+  resumeManagedSubgroup(
+    input: ResumeManagedCommunitySubgroupInput
+  ): Promise<ManagedCommunitySubgroupProvisioningResult>;
   createGroup(input: {
     title: string;
     participantWids: string[];
@@ -282,97 +302,41 @@ export function createPluginCommunityOperations(
       if (!created.title.trim()) {
         created = { ...created, title };
       }
-      let provisioning: ManagedCommunitySubgroupProvisioningContext = {
+      return provisionManagedCommunitySubgroup(deps, {
         scopeId: input.scopeId,
         parentCommunityWid: input.parentCommunityWid,
         created,
-        standaloneRegistered: false,
-        attendeesVerified: false,
-        communityLinkConfirmed: false,
-        linkedChildRegistered: false
-      };
-      await createPostCreateSubgroupStage(
-        'register_standalone',
-        provisioning,
-        () => deps.groups.attach(input.scopeId, created.chatId, created.title)
-      );
-      provisioning = {
-        ...provisioning,
-        standaloneRegistered: true
-      };
+        participantTargets,
+        creationPolicy: policy,
+        ...(input.description ? { description: input.description } : {}),
+        linkMode: 'new',
+        attendeeMode: 'allow_invited'
+      });
+    },
 
-      const verifiedParticipantWids = await createPostCreateSubgroupStage(
-        'verify_attendees',
-        provisioning,
-        () => ensureSubgroupAttendees(deps.transport, created.chatId, participantTargets)
-      );
-      created = withVerifiedCreatedGroupParticipants(created, verifiedParticipantWids);
-      provisioning = {
-        ...provisioning,
-        created,
-        attendeesVerified: true
-      };
-      await createPostCreateSubgroupStage(
-        'link_parent',
-        provisioning,
-        () => deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid)
-      );
-      provisioning = {
-        ...provisioning,
-        communityLinkConfirmed: true
-      };
-      await createPostCreateSubgroupStage('register_linked_child', provisioning, () => deps.groups.registerLinkedCommunityChild({
-        childChatId: created.chatId,
-        parentCommunityChatId: input.parentCommunityWid,
-        displayName: created.title,
-        scopeId: input.scopeId,
-        metadataSource: 'plugin.communitySubgroup.create',
-        transport: deps.transport
-      }));
-      provisioning = {
-        ...provisioning,
-        linkedChildRegistered: true
-      };
-
-      const description = input.description?.trim();
-      if (description) {
-        await createPostCreateSubgroupStage(
-          'set_description',
-          provisioning,
-          () => deps.transport.setGroupDescription(created.chatId, description)
-        );
+    async resumeManagedSubgroup(input) {
+      const chatId = input.chatId.trim();
+      const title = input.title.trim();
+      if (!chatId) {
+        throw new Error('Existing subgroup chat ID is required.');
       }
-      await createPostCreateSubgroupStage(
-        'set_disappearing_messages',
-        provisioning,
-        () => deps.transport.setGroupDisappearingMessages(created.chatId, disappearingSeconds)
-      );
-      await createPostCreateSubgroupStage(
-        'set_info_permission',
-        provisioning,
-        () => deps.transport.setGroupInfoAdminsOnly(created.chatId, infoAdminsOnly)
-      );
-      await createPostCreateSubgroupStage(
-        'set_message_permission',
-        provisioning,
-        () => deps.transport.setGroupMessagesAdminsOnly(created.chatId, messagesAdminsOnly)
-      );
-      await createPostCreateSubgroupStage(
-        'set_member_add_permission',
-        provisioning,
-        () => deps.transport.setGroupAddMembersAdminsOnly(created.chatId, memberAddAdminsOnly)
-      );
-      await createPostCreateSubgroupStage(
-        'set_membership_approval',
-        provisioning,
-        () => deps.transport.setGroupMembershipApprovalMode(created.chatId, policy.joinApproval)
-      );
-
-      const participantCount = await deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined);
-      return {
-        created,
-        ...(participantCount !== undefined ? { participantCount } : {})
-      };
+      if (!title) {
+        throw new Error('Subgroup title is required.');
+      }
+      const participantWids = uniqueStrings(input.participantWids);
+      if (participantWids.length === 0) {
+        throw new Error('At least one subgroup participant is required.');
+      }
+      return provisionManagedCommunitySubgroup(deps, {
+        scopeId: input.scopeId,
+        parentCommunityWid: input.parentCommunityWid,
+        created: existingCreatedGroup(chatId, title, participantWids, input.participants),
+        participantWids,
+        creationPolicy: input.creationPolicy,
+        ...(input.description ? { description: input.description } : {}),
+        linkMode: 'resume',
+        attendeeMode: 'allow_invited'
+      });
     },
 
     async registerManagedGroup(input) {
@@ -428,6 +392,240 @@ export function createPluginCommunityOperations(
       };
     }
   };
+}
+
+interface ManagedCommunitySubgroupProvisioningRunInput {
+  scopeId: string;
+  parentCommunityWid: string;
+  created: CreatedGroup;
+  participantTargets?: GroupCreateParticipantTarget[] | undefined;
+  participantWids?: string[] | undefined;
+  description?: string | undefined;
+  creationPolicy: ManagedCommunitySubgroupCreationPolicy;
+  linkMode: 'new' | 'resume';
+  attendeeMode: 'require_present' | 'allow_invited';
+}
+
+async function provisionManagedCommunitySubgroup(
+  deps: PluginCommunityOperationsDeps,
+  input: ManagedCommunitySubgroupProvisioningRunInput
+): Promise<ManagedCommunitySubgroupProvisioningResult> {
+  let created = input.created;
+  let provisioning: ManagedCommunitySubgroupProvisioningContext = {
+    scopeId: input.scopeId,
+    parentCommunityWid: input.parentCommunityWid,
+    created,
+    standaloneRegistered: false,
+    attendeesVerified: false,
+    communityLinkConfirmed: false,
+    linkedChildRegistered: false
+  };
+  await createPostCreateSubgroupStage(
+    'register_standalone',
+    provisioning,
+    () => deps.groups.attach(input.scopeId, created.chatId, created.title)
+  );
+  provisioning = {
+    ...provisioning,
+    standaloneRegistered: true
+  };
+
+  const participantTargets = input.participantTargets ?? await createPostCreateSubgroupStage(
+    'verify_attendees',
+    provisioning,
+    () => groupCreateParticipantTargets(deps.transport, input.participantWids ?? [])
+  );
+  if (participantTargets.length === 0) {
+    throw new ManagedCommunitySubgroupProvisioningError(
+      'verify_attendees',
+      snapshotManagedCommunitySubgroupProvisioningContext(provisioning),
+      new Error('At least one subgroup participant is required.')
+    );
+  }
+  const attendeeResult = await createPostCreateSubgroupStage(
+    'verify_attendees',
+    provisioning,
+    () => ensureSubgroupAttendees(
+      deps.transport,
+      created.chatId,
+      participantTargets,
+      input.attendeeMode === 'allow_invited',
+      created.participants
+    )
+  );
+  created = withReconciledCreatedGroupParticipants(created, attendeeResult);
+  provisioning = {
+    ...provisioning,
+    created,
+    attendeesVerified: true
+  };
+
+  await createPostCreateSubgroupStage(
+    'link_parent',
+    provisioning,
+    () => input.linkMode === 'resume'
+      ? ensureExpectedCommunityParent(deps.transport, created.chatId, input.parentCommunityWid)
+      : deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid)
+  );
+  provisioning = {
+    ...provisioning,
+    communityLinkConfirmed: true
+  };
+  await createPostCreateSubgroupStage(
+    'register_linked_child',
+    provisioning,
+    () => deps.groups.registerLinkedCommunityChild({
+      childChatId: created.chatId,
+      parentCommunityChatId: input.parentCommunityWid,
+      displayName: created.title,
+      scopeId: input.scopeId,
+      metadataSource: input.linkMode === 'resume'
+        ? 'plugin.communitySubgroup.resume'
+        : 'plugin.communitySubgroup.create',
+      transport: deps.transport
+    })
+  );
+  provisioning = {
+    ...provisioning,
+    linkedChildRegistered: true
+  };
+
+  const policy = input.creationPolicy;
+  const description = input.description?.trim();
+  if (description) {
+    await createPostCreateSubgroupStage(
+      'set_description',
+      provisioning,
+      () => deps.transport.setGroupDescription(created.chatId, description)
+    );
+  }
+  await createPostCreateSubgroupStage(
+    'set_disappearing_messages',
+    provisioning,
+    () => deps.transport.setGroupDisappearingMessages(
+      created.chatId,
+      disappearingMessagesSeconds(policy.disappearingMessages)
+    )
+  );
+  await createPostCreateSubgroupStage(
+    'set_info_permission',
+    provisioning,
+    () => deps.transport.setGroupInfoAdminsOnly(
+      created.chatId,
+      policy.infoEditPermission === 'admins_only'
+    )
+  );
+  await createPostCreateSubgroupStage(
+    'set_message_permission',
+    provisioning,
+    () => deps.transport.setGroupMessagesAdminsOnly(
+      created.chatId,
+      policy.sendMessagesPermission === 'admins_only'
+    )
+  );
+  await createPostCreateSubgroupStage(
+    'set_member_add_permission',
+    provisioning,
+    () => deps.transport.setGroupAddMembersAdminsOnly(
+      created.chatId,
+      policy.memberAddPermission === 'admins_only'
+    )
+  );
+  await createPostCreateSubgroupStage(
+    'set_membership_approval',
+    provisioning,
+    () => deps.transport.setGroupMembershipApprovalMode(created.chatId, policy.joinApproval)
+  );
+
+  const participantCount = await deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined);
+  return {
+    created,
+    ...(participantCount !== undefined ? { participantCount } : {})
+  };
+}
+
+function existingCreatedGroup(
+  chatId: string,
+  title: string,
+  participantWids: string[],
+  persistedParticipants: CreatedGroup['participants'] | undefined
+): CreatedGroup {
+  return {
+    chatId,
+    title,
+    participants: {
+      ...Object.fromEntries(participantWids.map((participantWid) => [
+        participantWid,
+        {
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      ])),
+      ...(persistedParticipants ?? {})
+    }
+  };
+}
+
+async function ensureExpectedCommunityParent(
+  transport: Pick<TransportAdapter, 'getGroupMetadataSnapshot' | 'linkCommunityGroup'>,
+  chatId: string,
+  expectedParentCommunityWid: string
+): Promise<void> {
+  const before = await transport.getGroupMetadataSnapshot(chatId);
+  const currentParent = linkedParentForSubgroup(before.linkedParent, chatId);
+  if (currentParent) {
+    assertExpectedCommunityParent(chatId, currentParent, expectedParentCommunityWid);
+    return;
+  }
+
+  let linkError: unknown;
+  try {
+    await transport.linkCommunityGroup(chatId, expectedParentCommunityWid);
+  } catch (error) {
+    linkError = error;
+  }
+
+  let observedParent: string | undefined;
+  try {
+    const after = await transport.getGroupMetadataSnapshot(chatId);
+    observedParent = linkedParentForSubgroup(after.linkedParent, chatId);
+  } catch (error) {
+    if (linkError !== undefined) {
+      throw linkError;
+    }
+    throw error;
+  }
+  if (observedParent) {
+    assertExpectedCommunityParent(chatId, observedParent, expectedParentCommunityWid);
+    return;
+  }
+  if (linkError !== undefined) {
+    throw linkError;
+  }
+  throw new Error(
+    `Subgroup ${chatId} was not linked to expected parent community ${expectedParentCommunityWid}.`
+  );
+}
+
+function linkedParentForSubgroup(
+  linkedParent: string | undefined,
+  chatId: string
+): string | undefined {
+  const normalized = linkedParent?.trim();
+  return normalized && normalized !== chatId ? normalized : undefined;
+}
+
+function assertExpectedCommunityParent(
+  chatId: string,
+  observedParentCommunityWid: string,
+  expectedParentCommunityWid: string
+): void {
+  if (observedParentCommunityWid !== expectedParentCommunityWid) {
+    throw new Error(
+      `Subgroup ${chatId} is already linked to parent community ${observedParentCommunityWid}; ` +
+      `expected ${expectedParentCommunityWid}.`
+    );
+  }
 }
 
 function uniqueStrings(values: string[]): string[] {
@@ -494,22 +692,61 @@ function isPhoneWid(wid: string): boolean {
 async function ensureSubgroupAttendees(
   transport: Pick<TransportAdapter, 'addParticipant' | 'getGroupParticipants'>,
   chatId: string,
-  targets: GroupCreateParticipantTarget[]
-): Promise<string[]> {
+  targets: GroupCreateParticipantTarget[],
+  allowInvited = false,
+  persistedParticipants: CreatedGroup['participants'] = {}
+): Promise<SubgroupAttendeeReconciliation> {
   const initial = await waitForSubgroupAttendees(transport, chatId, targets, 1, 500);
   if (initial.missing.length === 0) {
-    return initial.matchedWids;
+    return {
+      matchedWids: initial.matchedWids,
+      presentTargets: initial.matchedTargets,
+      outcomes: []
+    };
   }
 
+  const outcomes: SubgroupAttendeeOutcome[] = [];
+  const targetsRequiringPresence: GroupCreateParticipantTarget[] = [];
   for (const target of initial.missing) {
-    await transport.addParticipant(chatId, target.createWid);
+    const persistedInvite = allowInvited
+      ? persistedInvitationOutcome(persistedParticipants, target)
+      : undefined;
+    if (persistedInvite) {
+      outcomes.push({
+        target,
+        participant: persistedInvite
+      });
+      continue;
+    }
+
+    const addResult = normalizedAddParticipantResult(
+      target.createWid,
+      await transport.addParticipant(chatId, target.createWid)
+    );
+    outcomes.push({
+      target,
+      participant: createdParticipantResultFromAdd(addResult)
+    });
+    if (!allowInvited || addResult.status !== 'invited') {
+      targetsRequiringPresence.push(target);
+    }
   }
 
-  const final = await waitForSubgroupAttendees(transport, chatId, targets, 6, 500);
+  const final = targetsRequiringPresence.length > 0
+    ? await waitForSubgroupAttendees(transport, chatId, targetsRequiringPresence, 6, 500)
+    : {
+        matchedWids: [],
+        matchedTargets: [],
+        missing: []
+      };
   if (final.missing.length > 0) {
     throw new Error(`Subgroup ${chatId} is missing attendee(s): ${final.missing.map((target) => target.requestedWid).join(', ')}`);
   }
-  return final.matchedWids;
+  return {
+    matchedWids: uniqueStrings([...initial.matchedWids, ...final.matchedWids]),
+    presentTargets: [...initial.matchedTargets, ...final.matchedTargets],
+    outcomes
+  };
 }
 
 async function waitForSubgroupAttendees(
@@ -521,6 +758,7 @@ async function waitForSubgroupAttendees(
 ): Promise<SubgroupAttendeeVerification> {
   let verification: SubgroupAttendeeVerification = {
     matchedWids: [],
+    matchedTargets: [],
     missing: targets
   };
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -538,40 +776,112 @@ async function waitForSubgroupAttendees(
 
 interface SubgroupAttendeeVerification {
   matchedWids: string[];
+  matchedTargets: GroupCreateParticipantTarget[];
   missing: GroupCreateParticipantTarget[];
 }
 
 function verifySubgroupAttendees(participantWids: string[], targets: GroupCreateParticipantTarget[]): SubgroupAttendeeVerification {
   const current = new Set(participantWids);
   const matchedWids: string[] = [];
+  const matchedTargets: GroupCreateParticipantTarget[] = [];
   const missing: GroupCreateParticipantTarget[] = [];
   for (const target of targets) {
     const matchedWid = target.aliases.find((alias) => current.has(alias)) ??
       (current.has(target.createWid) ? target.createWid : undefined);
     if (matchedWid) {
       matchedWids.push(matchedWid);
+      matchedTargets.push(target);
     } else {
       missing.push(target);
     }
   }
   return {
     matchedWids: uniqueStrings(matchedWids),
+    matchedTargets,
     missing
   };
 }
 
-function withVerifiedCreatedGroupParticipants(created: CreatedGroup, participantWids: string[]): CreatedGroup {
+interface SubgroupAttendeeOutcome {
+  target: GroupCreateParticipantTarget;
+  participant: CreatedGroupParticipantResult;
+}
+
+interface SubgroupAttendeeReconciliation {
+  matchedWids: string[];
+  presentTargets: GroupCreateParticipantTarget[];
+  outcomes: SubgroupAttendeeOutcome[];
+}
+
+function withReconciledCreatedGroupParticipants(
+  created: CreatedGroup,
+  reconciliation: SubgroupAttendeeReconciliation
+): CreatedGroup {
   const participants = { ...created.participants };
-  for (const participantWid of participantWids) {
-    participants[participantWid] = participants[participantWid] ?? {
-      isGroupCreator: false,
-      isInviteV4Sent: false
+  for (const participantWid of reconciliation.matchedWids) {
+    participants[participantWid] = presentParticipantResult(participants[participantWid]);
+  }
+  for (const target of reconciliation.presentTargets) {
+    participants[target.requestedWid] = presentParticipantResult(participants[target.requestedWid]);
+  }
+  for (const outcome of reconciliation.outcomes) {
+    const current = participants[outcome.target.requestedWid];
+    participants[outcome.target.requestedWid] = {
+      ...outcome.participant,
+      isGroupCreator: current?.isGroupCreator ?? outcome.participant.isGroupCreator
     };
   }
   return {
     ...created,
     participants
   };
+}
+
+function presentParticipantResult(
+  current: CreatedGroupParticipantResult | undefined
+): CreatedGroupParticipantResult {
+  return {
+    statusCode: 200,
+    ...(!current?.isInviteV4Sent && current?.message ? { message: current.message } : {}),
+    isGroupCreator: current?.isGroupCreator ?? false,
+    isInviteV4Sent: false
+  };
+}
+
+function normalizedAddParticipantResult(
+  participantWid: string,
+  result: AddParticipantResult | undefined
+): AddParticipantResult {
+  return result ?? {
+    participantWid,
+    status: 'added',
+    statusCode: 200,
+    isInviteV4Sent: false
+  };
+}
+
+function createdParticipantResultFromAdd(
+  result: AddParticipantResult
+): CreatedGroupParticipantResult {
+  return {
+    ...(result.statusCode !== undefined ? { statusCode: result.statusCode } : {}),
+    ...(result.message ? { message: result.message } : {}),
+    isGroupCreator: false,
+    isInviteV4Sent: result.isInviteV4Sent
+  };
+}
+
+function persistedInvitationOutcome(
+  participants: CreatedGroup['participants'],
+  target: GroupCreateParticipantTarget
+): CreatedGroupParticipantResult | undefined {
+  for (const alias of uniqueStrings([target.requestedWid, target.createWid, ...target.aliases])) {
+    const participant = participants[alias];
+    if (participant?.isInviteV4Sent) {
+      return participant;
+    }
+  }
+  return undefined;
 }
 
 async function bestEffortParentCommunityPolicyMutation(mutation: () => Promise<void>): Promise<void> {
