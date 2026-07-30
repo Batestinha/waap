@@ -99,16 +99,19 @@ import {
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../plugins/official/community-events/manifest';
 import { parseEventsConfig } from '../../plugins/official/community-events/config';
+import { writePublishAndRecordScopeCalendar } from '../../plugins/official/community-events/calendarStatus';
 import { calendarPublicationTarget, publishCalendarBody, type CalendarPublicationOutcome } from '../../plugins/official/community-events/calendarPublication';
 import { eventsCalendarSubscriptionUrl } from '../../plugins/official/community-events/calendarSubscription';
 import { scopeCalendarEvents, scopeCalendarPath, writeScopeCalendar } from '../../plugins/official/community-events/ics';
 import {
   eventsDatabase,
+  getEvent,
   getCalendarPublicationStatus,
   listCalendarEvents,
   listScopeEvents,
   listVotes,
   recordCalendarPublicationStatus,
+  updateEventCalendarStatus,
   type StoredCalendarPublicationStatus,
   type StoredEventRecord,
   type StoredEventVote
@@ -215,8 +218,13 @@ const eventTerminateInputSchema = eventScopeRuntimeParamsSchema.extend({
   eventId: z.string().trim().min(1),
   confirm: z.literal(true),
   reason: z.string().trim().min(1).max(500).optional(),
-  calendarDisposition: z.enum(['cancelled', 'hidden']).default('cancelled'),
+  calendarDisposition: z.enum(['cancelled', 'hidden']).default('hidden'),
   deleteAnnouncementMessages: z.boolean().default(false)
+}).strict();
+const eventCalendarDispositionInputSchema = eventScopeRuntimeParamsSchema.extend({
+  eventId: z.string().trim().min(1),
+  calendarDisposition: z.enum(['cancelled', 'hidden']),
+  reason: z.string().trim().min(1).max(500).optional()
 }).strict();
 const eventAdoptionRuntimeParamsSchema = eventProfileOptionsRuntimeParamsSchema.extend({
   profileId: z.preprocess(firstQueryValue, z.string().trim().min(1))
@@ -2864,6 +2872,72 @@ export class OperatorConsoleOperationsService {
       eventId,
       runtimeBindingId,
       ...(isRecord(result) ? result : { result })
+    };
+  }
+
+  async setOfficialEventCalendarDisposition(input: unknown = {}) {
+    const { scopeId, eventId, runtimeBindingId, calendarDisposition, reason } = eventCalendarDispositionInputSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext({ runtimeBindingId });
+    const config = await this.eventsConfigForScope(scopeId, context);
+    const selectedConfig = this.configForRuntime(context);
+    const registry = createPluginDatabaseRegistry({
+      rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
+      whatsAppAccountId: context.whatsAppAccountId,
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    });
+    let changed = false;
+    let calendarId = '';
+    let publication: CalendarPublicationOutcome | undefined;
+    try {
+      const db = eventsDatabase(registry);
+      const event = getEvent(db, eventId);
+      if (!event || event.scopeId !== scopeId) {
+        throw httpError(404, `Unknown event: ${eventId}`);
+      }
+      if (event.eventStatus !== 'cancelled') {
+        throw httpError(400, 'Only cancelled events can switch between hidden and cancelled calendar entries.');
+      }
+      const profile = config.eventProfiles.find((candidate) => candidate.id === event.profileId);
+      calendarId = profile?.calendar.calendarId ?? '';
+      if (!calendarId) {
+        throw httpError(400, 'Event profile does not resolve a calendar.');
+      }
+      eventsCalendarOrThrow(config, calendarId);
+      const updatedAt = new Date().toISOString();
+      if (event.calendarStatus !== calendarDisposition) {
+        updateEventCalendarStatus(db, { eventId, calendarStatus: calendarDisposition, updatedAt });
+        changed = true;
+      }
+      publication = await writePublishAndRecordScopeCalendar({
+        appConfig: selectedConfig,
+        db,
+        config,
+        scopeId,
+        calendarId,
+        events: listCalendarEvents(db, scopeId)
+      });
+    } finally {
+      registry.closeAll();
+    }
+    await this.auditOperatorConsoleAction('official.community-events.event.calendar_disposition_changed', {
+      scopeId,
+      eventId,
+      runtimeBindingId,
+      calendarId,
+      calendarDisposition,
+      changed,
+      reason,
+      publication
+    });
+    return {
+      scopeId,
+      eventId,
+      runtimeBindingId,
+      calendarId,
+      calendarDisposition,
+      changed,
+      ...(publication ? { publication } : {})
     };
   }
 

@@ -21,12 +21,19 @@ import { PermissionManager } from '../src/platform/governance/permissions/permis
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
 import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
 import { ScopeDuplicationService } from '../src/platform/governance/scopes/scopeDuplicationService';
+import { createPluginDatabaseRegistry, migratePluginDatabases } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import type { ChatArchivePolicy } from '../src/platform/chatArchive/chatArchiveService';
 import {
   DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE,
   DEFAULT_EVENT_WEATHER_TEMPLATE,
   parseEventsConfig
 } from '../src/plugins/official/community-events/config';
+import { EVENTS_PLUGIN_ID, eventsDatabases } from '../src/plugins/official/community-events/manifest';
+import {
+  eventsDatabase,
+  insertEvent,
+  type StoredEventRecord
+} from '../src/plugins/official/community-events/store';
 
 const tempDirs: string[] = [];
 
@@ -2179,6 +2186,92 @@ describe('operator console', () => {
     }));
   });
 
+  it('updates cancelled official event calendar disposition and regenerates the feed', async () => {
+    const repoRoot = makeTempDir();
+    await migratePluginDatabases({
+      rootDir: repoRoot,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases,
+      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+    });
+    const eventRegistry = createPluginDatabaseRegistry({
+      rootDir: repoRoot,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    });
+    try {
+      insertEvent(eventsDatabase(eventRegistry), operatorCalendarEventFixture({
+        eventStatus: 'cancelled',
+        calendarStatus: 'cancelled',
+        cancelledAt: '2026-07-02T00:00:00.000Z',
+        cancelledByWid: 'operator-console@system',
+        cancelledByLabel: 'Operator Console'
+      }));
+    } finally {
+      eventRegistry.closeAll();
+    }
+    const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
+    const manager = {
+      resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
+    };
+    vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue(manager as never);
+    const db = {
+      runtimeBinding: {
+        findUnique: vi.fn(async () => ({
+          id: 'runtime-1',
+          whatsAppSessionId: 'session-1',
+          whatsAppAccountId: 'account-1',
+          envFile: null
+        }))
+      },
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const operations = new OperatorConsoleOperationsService(
+      db as never,
+      appConfig({
+        WHATSAPP_ACCOUNT_ID: 'operator-console',
+        PLUGIN_DATABASE_DIR: repoRoot
+      }),
+      repoRoot
+    );
+
+    await expect(operations.setOfficialEventCalendarDisposition({
+      scopeId: 'scope-1',
+      eventId: 'evt-console-calendar',
+      runtimeBindingId: 'runtime-1',
+      calendarDisposition: 'hidden',
+      reason: 'operator removed cancelled event from calendar'
+    })).resolves.toMatchObject({
+      eventId: 'evt-console-calendar',
+      calendarDisposition: 'hidden',
+      changed: true
+    });
+    const hiddenFeed = readFileSync(path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics'), 'utf8');
+    expect(hiddenFeed).toContain('BEGIN:VCALENDAR');
+    expect(hiddenFeed).not.toContain('SUMMARY:Late calendar pull');
+
+    await expect(operations.setOfficialEventCalendarDisposition({
+      scopeId: 'scope-1',
+      eventId: 'evt-console-calendar',
+      runtimeBindingId: 'runtime-1',
+      calendarDisposition: 'cancelled'
+    })).resolves.toMatchObject({
+      eventId: 'evt-console-calendar',
+      calendarDisposition: 'cancelled',
+      changed: true
+    });
+    const cancelledFeed = readFileSync(path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics'), 'utf8');
+    expect(cancelledFeed).toContain('STATUS:CANCELLED');
+    expect(cancelledFeed).toContain('SUMMARY:Late calendar pull');
+  });
+
   it('passes selected runtime context to official events calendar management routes', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -2250,6 +2343,14 @@ describe('operator console', () => {
         runtimeBindingId: 'runtime-1',
         status: 'cancelled',
         cancelledAt: '2026-07-12T12:00:00.000Z'
+      })),
+      setOfficialEventCalendarDisposition: vi.fn(async () => ({
+        scopeId: 'scope-1',
+        eventId: 'evt-1',
+        runtimeBindingId: 'runtime-1',
+        calendarId: 'events',
+        calendarDisposition: 'hidden',
+        changed: true
       })),
       auditOperatorConsoleSystemAction: vi.fn(async () => undefined)
     };
@@ -2341,6 +2442,12 @@ describe('operator console', () => {
       payload: { confirm: true, reason: 'operator requested termination' },
       headers
     });
+    const hideCalendarResponse = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/official.community-events/events/scope-1/evt-1/calendar?runtimeBindingId=runtime-1',
+      payload: { calendarDisposition: 'hidden', reason: 'operator removed cancelled event from calendar' },
+      headers
+    });
     await server.close();
 
     expect(stateResponse.statusCode).toBe(200);
@@ -2351,6 +2458,7 @@ describe('operator console', () => {
     expect(profileOptionsResponse.statusCode).toBe(200);
     expect(adoptionOptionsResponse.statusCode).toBe(200);
     expect(terminateResponse.statusCode).toBe(200);
+    expect(hideCalendarResponse.statusCode).toBe(200);
     expect(publishResponse.json()).toMatchObject({
       publication: {
         downloadUrl: 'https://receiver.example/events.ics',
@@ -2370,6 +2478,11 @@ describe('operator console', () => {
     expect(terminateResponse.json()).toMatchObject({
       eventId: 'evt-1',
       status: 'cancelled'
+    });
+    expect(hideCalendarResponse.json()).toMatchObject({
+      eventId: 'evt-1',
+      calendarDisposition: 'hidden',
+      changed: true
     });
     expect(stateResponse.json()).toMatchObject({
       publicUrl: 'https://wa-bot-calendar.example.ts.net/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
@@ -2424,6 +2537,13 @@ describe('operator console', () => {
       runtimeBindingId: 'runtime-1',
       confirm: true,
       reason: 'operator requested termination'
+    });
+    expect(operations.setOfficialEventCalendarDisposition).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      eventId: 'evt-1',
+      runtimeBindingId: 'runtime-1',
+      calendarDisposition: 'hidden',
+      reason: 'operator removed cancelled event from calendar'
     });
   });
 
@@ -2786,6 +2906,9 @@ describe('operator console', () => {
     expect(builderHost).toContain('adoptionSelectOptions');
     expect(builderHost).toContain('function OfficialEventsCardsPanel');
     expect(builderHost).toContain('Terminate event');
+    expect(builderHost).toContain('Remove from calendar');
+    expect(builderHost).toContain('Show cancelled');
+    expect(builderHost).toContain('calendarDisposition');
     expect(builderHost).toContain('eventCanBeTerminated');
     expect(builderHost).not.toContain('Poll message ID');
     expect(builderHost).not.toContain('Event group ID');
@@ -2794,6 +2917,7 @@ describe('operator console', () => {
     expect(operationsService).toContain('officialEventsAdoptionOptions');
     expect(operationsService).toContain('officialEventsProfileOptions');
     expect(operationsService).toContain('terminateOfficialEvent');
+    expect(operationsService).toContain('setOfficialEventCalendarDisposition');
     expect(operationsService).toContain("messageType: 'poll_creation'");
     expect(operationsService).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
     expect(botRuntimeMain).toContain("mode: z.enum(['poll', 'group'])");
@@ -4431,7 +4555,7 @@ describe('operator console', () => {
         actorWid: 'operator-console@system',
         actorLabel: 'Operator Console',
         reason: 'operator requested termination',
-        calendarDisposition: 'cancelled',
+        calendarDisposition: 'hidden',
         deleteAnnouncementMessages: false
       }),
       headers: expect.objectContaining({
@@ -4617,6 +4741,49 @@ function runtimeBindingDb(input: {
           }
         : null)
     }
+  };
+}
+
+function operatorCalendarEventFixture(overrides: Partial<StoredEventRecord> = {}): StoredEventRecord {
+  return {
+    id: 'evt-console-calendar',
+    scopeId: 'scope-1',
+    groupId: 'group-1',
+    groupWid: 'source@g.us',
+    profileId: 'climbing',
+    profileLabel: 'Climbing',
+    origin: 'created',
+    eventStatus: 'active',
+    groupLifecycleStatus: 'poll_open',
+    calendarStatus: 'included',
+    actorWid: 'alice@c.us',
+    actorLabel: 'Alice',
+    announcementGroupWid: 'announce@g.us',
+    pollWaMsgId: 'poll-console-calendar',
+    pollQuestion: 'Late calendar pull',
+    pollOptions: [
+      { id: 'going', label: "I'm going", responseClassId: 'event_group_member' }
+    ],
+    responseClasses: [
+      { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
+    ],
+    answers: { place: 'Sintra', style: 'Bouldering', startDate: '2026-07-11', startTime: '09:30' },
+    startsAt: '2026-07-11T08:30:00.000Z',
+    startsAtUtc: '2026-07-11T08:30:00.000Z',
+    timezone: 'Europe/Lisbon',
+    localDate: '2026-07-11',
+    localTime: '09:30',
+    place: 'Sintra',
+    style: 'Bouldering',
+    closeAt: '2026-07-11T00:30:00.000Z',
+    cleanupAt: '2026-07-13T08:30:00.000Z',
+    groupTitle: 'Late calendar pull',
+    calendarDurationMinutes: 180,
+    calendarLocation: 'Sintra',
+    calendarDescription: 'Inserted after the first subscription request.',
+    createdAt: '2026-07-01T00:00:00.000Z',
+    updatedAt: '2026-07-01T00:00:00.000Z',
+    ...overrides
   };
 }
 

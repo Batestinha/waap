@@ -5,7 +5,7 @@ import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
-import { Copy, Download, ExternalLink, Eye, GripVertical, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
+import { Copy, Download, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { createLatestAsyncQueue } from '../app/latestAsyncQueue';
@@ -1674,6 +1674,7 @@ function OfficialEventsCardsPanel(props: {
   const { message, modal } = App.useApp();
   const [query, setQuery] = useState('');
   const [terminatingEventId, setTerminatingEventId] = useState('');
+  const [updatingCalendarEventId, setUpdatingCalendarEventId] = useState('');
   const statePath = props.scopeId && props.runtimeBindingId
     ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
@@ -1684,7 +1685,7 @@ function OfficialEventsCardsPanel(props: {
       return;
     }
     const title = eventDisplayTitleFromRecord(event);
-    let calendarDisposition: EventTerminationCalendarDisposition = 'cancelled';
+    let calendarDisposition: EventTerminationCalendarDisposition = 'hidden';
     let deleteAnnouncementMessages = false;
     modal.confirm({
       title: 'Terminate event',
@@ -1698,8 +1699,8 @@ function OfficialEventsCardsPanel(props: {
             }}
           >
             <Space direction="vertical" size={4}>
-              <Radio value="cancelled">Keep cancelled calendar entry</Radio>
               <Radio value="hidden">Remove from calendar</Radio>
+              <Radio value="cancelled">Show as cancelled in calendar</Radio>
             </Space>
           </Radio.Group>
           <Checkbox
@@ -1744,6 +1745,44 @@ function OfficialEventsCardsPanel(props: {
       }
     });
   };
+  const setCalendarDisposition = (event: JsonRecord, calendarDisposition: EventTerminationCalendarDisposition) => {
+    const eventId = stringValue(event.id);
+    if (!eventId || !props.scopeId || !props.runtimeBindingId) {
+      return;
+    }
+    const title = eventDisplayTitleFromRecord(event);
+    const removing = calendarDisposition === 'hidden';
+    modal.confirm({
+      title: removing ? 'Remove from calendar' : 'Show cancelled in calendar',
+      content: removing
+        ? `Remove ${title} from the subscribed calendar feed?`
+        : `Show ${title} as a cancelled event in the subscribed calendar feed?`,
+      okText: removing ? 'Remove' : 'Show cancelled',
+      ...(removing ? { okButtonProps: { danger: true } } : {}),
+      onOk: async () => {
+        setUpdatingCalendarEventId(eventId);
+        try {
+          await api<JsonRecord>(
+            withQueryParams(builderEndpoint(props.control, 'calendarDisposition', { scopeId: props.scopeId, eventId }), { runtimeBindingId: props.runtimeBindingId }),
+            {
+              method: 'POST',
+              bodyJson: {
+                calendarDisposition,
+                reason: removing ? 'operator removed cancelled event from calendar' : 'operator restored cancelled calendar entry'
+              }
+            }
+          );
+          message.success(removing ? 'Event removed from calendar.' : 'Cancelled calendar entry restored.');
+          await state.reload();
+          props.onChanged();
+        } catch (error) {
+          message.error(errorMessage(error));
+        } finally {
+          setUpdatingCalendarEventId('');
+        }
+      }
+    });
+  };
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <div className="events-cards-toolbar">
@@ -1784,7 +1823,9 @@ function OfficialEventsCardsPanel(props: {
                       key={stringValue(event.id, String(index))}
                       event={event}
                       terminating={terminatingEventId === stringValue(event.id)}
+                      calendarUpdating={updatingCalendarEventId === stringValue(event.id)}
                       onTerminate={terminateEvent}
+                      onCalendarDispositionChange={setCalendarDisposition}
                     />
                   ))}
                 </div>
@@ -1802,7 +1843,9 @@ function OfficialEventsCardsPanel(props: {
 function OfficialEventsCard(props: {
   event: JsonRecord;
   terminating: boolean;
+  calendarUpdating: boolean;
   onTerminate: (event: JsonRecord) => void;
+  onCalendarDispositionChange: (event: JsonRecord, calendarDisposition: EventTerminationCalendarDisposition) => void;
 }): ReactElement {
   const event = props.event;
   const id = stringValue(event.id);
@@ -1814,6 +1857,8 @@ function OfficialEventsCard(props: {
   const calendarStatus = stringValue(event.calendarStatus, 'unknown');
   const startsAt = stringValue(event.startsAt);
   const canTerminate = eventCanBeTerminated(event);
+  const canHideCancelledCalendarEntry = eventStatus === 'cancelled' && calendarStatus === 'cancelled';
+  const canRestoreCancelledCalendarEntry = eventStatus === 'cancelled' && calendarStatus === 'hidden';
   return (
     <article className="resource-list-item events-event-card">
       <div className="resource-list-heading">
@@ -1838,6 +1883,19 @@ function OfficialEventsCard(props: {
               Terminate
             </Button>
           </Tooltip>
+          {canHideCancelledCalendarEntry || canRestoreCancelledCalendarEntry ? (
+            <Tooltip title={canHideCancelledCalendarEntry ? 'Remove from subscribed calendar feed' : 'Show as cancelled in subscribed calendar feed'}>
+              <Button
+                size="small"
+                icon={canHideCancelledCalendarEntry ? <EyeOff size={15} /> : <Eye size={15} />}
+                loading={props.calendarUpdating}
+                aria-label={`${canHideCancelledCalendarEntry ? 'Remove from calendar' : 'Show cancelled in calendar'} ${title}`}
+                onClick={() => props.onCalendarDispositionChange(event, canHideCancelledCalendarEntry ? 'hidden' : 'cancelled')}
+              >
+                {canHideCancelledCalendarEntry ? 'Remove from calendar' : 'Show cancelled'}
+              </Button>
+            </Tooltip>
+          ) : null}
         </Space>
       </div>
       <dl className="resource-list-fields events-event-card-fields">
