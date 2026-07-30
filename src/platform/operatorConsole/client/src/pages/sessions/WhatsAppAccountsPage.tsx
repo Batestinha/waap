@@ -1,14 +1,12 @@
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { App, Alert, Button, Card, Descriptions, Empty, Input, Select, Space, Table, Typography } from 'antd';
-import { Play, RefreshCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
+import { App, Alert, Button, Card, Descriptions, Empty, Input, Select, Space, Typography } from 'antd';
+import { Eye, Play, RefreshCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
-import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
-import { asRecord, stringValue } from '../../components/value';
 import type {
   WhatsAppSessionSummary,
   AccountRuntimeState,
@@ -22,7 +20,7 @@ import type {
 } from '../../types';
 import { api, errorMessage } from '../../api/client';
 
-interface WhatsAppSessionGroup {
+interface WhatsAppAccountGroup {
   id: string;
   displayLabel: string;
   whatsAppAccountId: string | null;
@@ -59,47 +57,41 @@ export function WhatsAppAccountsProvidersPage(props: RoutedPageProps): ReactElem
 
 function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const state = usePageData<LauncherState>('/api/v1/accounts', props.refreshKey, props.onAuthLost);
-  const [selectedSessionId, setSelectedSessionId] = useState('');
+  const [selectedAccountId, setSelectedAccountId] = useState('');
 
   return (
     <AsyncBoundary state={state}>
       {(data) => {
-        const sessions = whatsAppSessionGroups(data.accounts ?? [], data.runtimes, data.sessions ?? []);
-        const selectedSession = sessions.find((session) => session.id === selectedSessionId) ?? sessions[0] ?? null;
+        const accounts = whatsAppAccountGroups(data.accounts ?? [], data.runtimes, data.sessions ?? []);
+        const selectedAccount = accounts.find((account) => account.id === selectedAccountId) ?? accounts[0] ?? null;
         return (
           <>
             <WorkspaceStack>
               <WorkbenchLayout
                 rail={(
                   <EntityRail
-                    title="Primary Provider"
+                    title="WhatsApp Accounts"
                   >
                     <LinkPrimaryProviderForm
                       transportProviders={data.transportProviders ?? defaultTransportProviders()}
-                      onStarted={(sessionId) => {
-                        setSelectedSessionId(sessionId);
+                      onStarted={() => {
+                        setSelectedAccountId('');
                         state.reload();
                       }}
                     />
-                    <ResourceList
-                      rows={sessions}
-                      preferredColumns={['displayLabel', 'whatsAppAccountFormattedPhoneNumber', 'whatsAppAccountWid', 'sessionCount', 'runtimeCount', 'runningRuntimes', 'lastReadyAt']}
-                      hiddenColumns={['id', 'runtimes', 'sessions', 'whatsAppAccountId', 'whatsAppAccountPhoneNumber', 'providerLinks', 'whatsAppSessionId', 'whatsAppSessionDisplayName', 'wid', 'state', 'enabledRuntimes', 'whatsAppAccountDisplayName']}
-                      onInspect={(row) => {
-                        setSelectedSessionId(stringValue(asRecord(row).id));
-                      }}
-                      actions={(row) => (
-                        <AccountRailActions
-                          account={asRecord(row) as unknown as WhatsAppSessionGroup}
-                          onChanged={state.reload}
-                        />
+                    <WhatsAppAccountRailList
+                      accounts={accounts}
+                      selectedAccountId={selectedAccount?.id ?? ''}
+                      onInspect={(account) => setSelectedAccountId(account.id)}
+                      actions={(account) => (
+                        <AccountRailActions account={account} onChanged={state.reload} />
                       )}
                     />
                   </EntityRail>
                 )}
                 workspace={(
                   <SessionWorkspace
-                    account={selectedSession}
+                    account={selectedAccount}
                     transportProviders={data.transportProviders ?? defaultTransportProviders()}
                     onChanged={state.reload}
                     refreshKey={props.refreshKey}
@@ -112,6 +104,81 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+function WhatsAppAccountRailList(props: {
+  accounts: WhatsAppAccountGroup[];
+  selectedAccountId: string;
+  actions: (account: WhatsAppAccountGroup) => ReactElement;
+  onInspect: (account: WhatsAppAccountGroup) => void;
+}): ReactElement {
+  const [query, setQuery] = useState('');
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredAccounts = normalizedQuery
+    ? props.accounts.filter((account) => accountSearchText(account).toLowerCase().includes(normalizedQuery))
+    : props.accounts;
+  if (!props.accounts.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No WhatsApp accounts" />;
+  }
+  return (
+    <Space direction="vertical" size="middle" className="full-width resource-list-frame">
+      {props.accounts.length >= 8 ? (
+        <Input.Search
+          allowClear
+          value={query}
+          placeholder="Search by name, phone, or WID"
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      ) : null}
+      {filteredAccounts.length ? (
+        <div className="resource-list">
+          {filteredAccounts.map((account) => {
+            const selected = account.id === props.selectedAccountId;
+            return (
+              <article className="resource-list-item" key={account.id} aria-current={selected ? 'true' : undefined}>
+                <div className="resource-list-heading">
+                  <div className="resource-list-title">
+                    <Typography.Text strong>{account.displayLabel}</Typography.Text>
+                    <Typography.Text type="secondary">{accountSubtitle(account)}</Typography.Text>
+                  </div>
+                  <Space size={4} wrap>
+                    <Button
+                      type={selected ? 'primary' : 'text'}
+                      size="small"
+                      icon={<Eye size={16} />}
+                      aria-label={`Inspect ${account.displayLabel}`}
+                      onClick={() => props.onInspect(account)}
+                    />
+                    {props.actions(account)}
+                  </Space>
+                </div>
+                <dl className="resource-list-fields">
+                  <div className="resource-list-field">
+                    <dt>Phone</dt>
+                    <dd>{account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber ?? 'Unset'}</dd>
+                  </div>
+                  <div className="resource-list-field">
+                    <dt>WhatsApp WID</dt>
+                    <dd>{account.whatsAppAccountWid ?? 'Unset'}</dd>
+                  </div>
+                  <div className="resource-list-field">
+                    <dt>Runtime</dt>
+                    <dd>{runtimeSummary(account)}</dd>
+                  </div>
+                  <div className="resource-list-field">
+                    <dt>Last ready</dt>
+                    <dd>{account.lastReadyAt ?? 'Never'}</dd>
+                  </div>
+                </dl>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching WhatsApp accounts" />
+      )}
+    </Space>
   );
 }
 
@@ -164,10 +231,11 @@ function LinkPrimaryProviderForm(props: {
   );
 }
 
-function AccountRailActions(props: { account: WhatsAppSessionGroup; onChanged: () => void }): ReactElement {
+function AccountRailActions(props: { account: WhatsAppAccountGroup; onChanged: () => void }): ReactElement {
   const { message, modal } = App.useApp();
   const providerLinks = props.account.providerLinks ?? [];
-  const linked = providerLinks.filter((link) => link.status === 'LINKED');
+  const primary = providerLinks.find((link) => link.role === 'primary' && link.status === 'LINKED')
+    ?? providerLinks.find((link) => link.role === 'primary');
   const deleteAccount = () => {
     if (!props.account.whatsAppAccountId) {
       return;
@@ -196,10 +264,14 @@ function AccountRailActions(props: { account: WhatsAppSessionGroup; onChanged: (
   };
   return (
     <Space size={4} wrap>
-      {linked.length ? linked.map((link) => (
-        <StatusTag key={link.providerId} value={link.providerLabel} positive={[link.providerLabel.toLowerCase()]} />
-      )) : <StatusTag value="none" negative={['none']} />}
-      {props.account.providerLinks.some((link) => link.status === 'MISMATCHED' || link.status === 'ERROR') ? (
+      {primary ? (
+        <StatusTag
+          value={primary.status === 'LINKED' ? primary.providerLabel : 'primary unlinked'}
+          positive={[primary.providerLabel.toLowerCase()]}
+          negative={['primary unlinked']}
+        />
+      ) : <StatusTag value="primary missing" negative={['primary missing']} />}
+      {providerLinks.some((link) => link.role === 'primary' && (link.status === 'MISMATCHED' || link.status === 'ERROR')) ? (
         <StatusTag value="attention" negative={['attention']} />
       ) : null}
       {props.account.whatsAppAccountId ? (
@@ -216,7 +288,7 @@ function AccountRailActions(props: { account: WhatsAppSessionGroup; onChanged: (
 }
 
 function SessionWorkspace(props: {
-  account: WhatsAppSessionGroup | null;
+  account: WhatsAppAccountGroup | null;
   transportProviders: TransportProviderMetadata[];
   onChanged: () => void;
   refreshKey: number;
@@ -256,7 +328,7 @@ function SessionWorkspace(props: {
 }
 
 function SessionLinkingPanel(props: {
-  account: WhatsAppSessionGroup;
+  account: WhatsAppAccountGroup;
   transportProviders: TransportProviderMetadata[];
   linkState: AsyncState<WhatsAppSessionLinkState>;
   refreshKey: number;
@@ -264,7 +336,6 @@ function SessionLinkingPanel(props: {
   onChanged: () => void;
 }): ReactElement {
   const { message, modal } = App.useApp();
-  const [featureSetupOpen, setFeatureSetupOpen] = useState<Record<string, boolean>>({});
   const accountPrimaryProviderId = primaryProviderIdForAccount(props.account);
   const [primaryProviderDraft, setPrimaryProviderDraft] = useState(accountPrimaryProviderId);
 
@@ -274,10 +345,6 @@ function SessionLinkingPanel(props: {
     const timer = window.setInterval(() => props.linkState.reload(), 2500);
     return () => window.clearInterval(timer);
   }, [props.linkState, props.linkState.data?.session?.active]);
-
-  useEffect(() => {
-    setFeatureSetupOpen({});
-  }, [props.account.whatsAppSessionId]);
 
   useEffect(() => {
     setPrimaryProviderDraft(accountPrimaryProviderId);
@@ -409,12 +476,12 @@ function SessionLinkingPanel(props: {
         );
         const primaryProvider = providers.find((provider) => provider.providerId === primaryProviderId) ??
           decorateProviderRole(primaryProviderFallback(data.session, primaryProviderId, props.transportProviders), primaryProviderId, props.transportProviders);
-        const secondaryProviders = providers.filter((provider) => provider.providerId !== primaryProvider.providerId && providerShouldRenderAsSecondary(provider));
         const linked = primaryProvider.linked || Boolean(primaryProvider.userWid);
         const stale = !linked && isStaleLinkSession(data.session);
         const canCancel = data.session?.active && data.session.state !== 'UNLINKING';
         return (
           <Space direction="vertical" size="large" className="full-width whatsapp-link-panel">
+            <AccountRuntimeAlert account={props.account} session={data.session} />
             <PrimaryWhatsAppLinkPanel
               account={props.account}
               session={data}
@@ -431,22 +498,6 @@ function SessionLinkingPanel(props: {
               onUnlinkProvider={() => unlinkProvider(primaryProvider.providerId)}
               onRequestPairingCode={(phoneNumber) => requestProviderPairingCode(primaryProvider.providerId, phoneNumber, data.session.active)}
             />
-            <SecondaryProvidersPanel
-              session={data}
-              providers={secondaryProviders}
-              transportProviders={props.transportProviders}
-              accountPhoneNumber={props.account.whatsAppAccountPhoneNumber}
-              stale={stale}
-              setupOpen={featureSetupOpen}
-              canCancel={canCancel}
-              onOpenSetup={(providerId) => setFeatureSetupOpen((current) => ({ ...current, [providerId]: true }))}
-              onCloseSetup={(providerId) => setFeatureSetupOpen((current) => ({ ...current, [providerId]: false }))}
-              onCancelLinking={cancelLinking}
-              onRefresh={refresh}
-              onStartLink={startProviderLink}
-              onUnlinkProvider={unlinkProvider}
-              onRequestPairingCode={(providerId, phoneNumber) => requestProviderPairingCode(providerId, phoneNumber, data.session.active)}
-            />
             {data.session?.lastError && !stale && !linked ? <Alert type="error" showIcon message={data.session.lastError} /> : null}
           </Space>
         );
@@ -455,8 +506,26 @@ function SessionLinkingPanel(props: {
   );
 }
 
+function AccountRuntimeAlert(props: {
+  account: WhatsAppAccountGroup;
+  session: WhatsAppSessionLinkState['session'];
+}): ReactElement | null {
+  const readiness = accountReadiness(props.account, props.session.lastError);
+  if (readiness.ready) {
+    return null;
+  }
+  return (
+    <Alert
+      type={props.account.runtimeCount > 0 ? 'warning' : 'info'}
+      showIcon
+      message={readiness.message}
+      description={readiness.description}
+    />
+  );
+}
+
 function PrimaryWhatsAppLinkPanel(props: {
-  account: WhatsAppSessionGroup;
+  account: WhatsAppAccountGroup;
   session: WhatsAppSessionLinkState;
   provider: WhatsAppSessionProviderLinkState;
   primaryProviderId: string;
@@ -475,6 +544,7 @@ function PrimaryWhatsAppLinkPanel(props: {
   const providerActive = props.provider.active;
   const providerWid = props.provider.userWid ?? props.session.session.wid;
   const providerLabel = transportProviderLabel(props.provider.providerId, props.transportProviders);
+  const ready = accountWhatsappReady(props.account);
   return (
     <Card
       title="Primary Provider"
@@ -516,7 +586,16 @@ function PrimaryWhatsAppLinkPanel(props: {
         ) : null}
         {linked && !providerActive ? (
           <>
-            <Alert type="success" showIcon message="Primary WhatsApp account is linked." />
+            {ready ? (
+              <Alert type="success" showIcon message="Primary WhatsApp account is linked and ready." />
+            ) : (
+              <Alert
+                type="warning"
+                showIcon
+                message="Primary credentials are linked, but WhatsApp is not ready."
+                description={accountReadiness(props.account, props.session.session.lastError).description}
+              />
+            )}
             <Space wrap>
               <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
               {props.provider.canUnlink ? (
@@ -547,140 +626,6 @@ function PrimaryWhatsAppLinkPanel(props: {
             onCancelLinking={props.onCancelLinking}
             onRefresh={props.onRefresh}
             onRequestPairingCode={props.onRequestPairingCode}
-          />
-        ) : null}
-      </Space>
-    </Card>
-  );
-}
-
-function SecondaryProvidersPanel(props: {
-  session: WhatsAppSessionLinkState;
-  providers: WhatsAppSessionProviderLinkState[];
-  transportProviders: TransportProviderMetadata[];
-  accountPhoneNumber: string | null;
-  stale: boolean;
-  setupOpen: Record<string, boolean>;
-  canCancel: boolean;
-  onOpenSetup: (providerId: LinkableTransportProviderId) => void;
-  onCloseSetup: (providerId: LinkableTransportProviderId) => void;
-  onCancelLinking: () => Promise<void>;
-  onRefresh: () => void;
-  onStartLink: (providerId: LinkableTransportProviderId) => Promise<void>;
-  onUnlinkProvider: (providerId: LinkableTransportProviderId) => void;
-  onRequestPairingCode: (providerId: LinkableTransportProviderId, phoneNumber: string) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
-}): ReactElement {
-  const activeProvider = props.providers.find((provider) => provider.active)
-    ?? props.providers.find((provider) => props.setupOpen[provider.providerId]);
-  const setupQrCode = activeProvider ? qrCodeForProvider(props.session.session.qrCode, activeProvider.providerId) : null;
-  return (
-    <Card title="Secondary Providers" size="small">
-      <Space direction="vertical" size="middle" className="full-width">
-        <Table
-          className="secondary-providers-table"
-          size="small"
-          rowKey="providerId"
-          pagination={false}
-          tableLayout="fixed"
-          dataSource={props.providers}
-          columns={[
-            {
-              title: 'Type',
-              key: 'type',
-              width: 92,
-              className: 'provider-type-cell',
-              render: (_value, provider) => providerTypeLabel(provider.providerId, props.transportProviders)
-            },
-            {
-              title: 'Provider',
-              key: 'provider',
-              width: 150,
-              className: 'provider-name-cell',
-              render: (_value, provider) => transportProviderLabel(provider.providerId, props.transportProviders)
-            },
-            {
-              title: 'Features',
-              key: 'features',
-              className: 'provider-features-cell',
-              render: (_value, provider) => featureListLabel(provider.effectiveFeatures ?? [])
-            },
-            {
-              title: 'State',
-              key: 'state',
-              width: 94,
-              className: 'provider-state-cell',
-              render: (_value, provider) => (
-                <StatusTag
-                  value={providerStatusLabel(provider.status)}
-                  positive={['linked', 'on demand']}
-                  negative={['unlinked', 'unlinking']}
-                />
-              )
-            },
-            {
-              title: '',
-              key: 'actions',
-              width: 150,
-              className: 'provider-actions-cell',
-              render: (_value, provider) => (
-                <Space size={4} wrap>
-                  {provider.linked && !provider.active ? (
-                    <>
-                      <Button size="small" icon={<RefreshCw size={14} />} onClick={props.onRefresh}>Refresh</Button>
-                      {provider.canUnlink ? (
-                        <Button size="small" danger icon={<ShieldAlert size={14} />} onClick={() => props.onUnlinkProvider(provider.providerId)}>Unlink</Button>
-                      ) : null}
-                    </>
-                  ) : null}
-                  {!provider.linked && !provider.active ? (
-                    <>
-                      <Button size="small" icon={<Play size={14} />} onClick={() => props.onOpenSetup(provider.providerId)}>Set up</Button>
-                      <Button size="small" icon={<RefreshCw size={14} />} onClick={props.onRefresh}>Refresh</Button>
-                    </>
-                  ) : null}
-                </Space>
-              )
-            }
-          ]}
-        />
-        {activeProvider && !activeProvider.linked && !activeProvider.active && props.setupOpen[activeProvider.providerId] ? (
-          <Space direction="vertical" size="middle" className="full-width">
-            <div className="provider-link-qr">
-              {setupQrCode?.matrix?.length && !props.stale
-                ? <QrMatrixCanvas matrix={setupQrCode.matrix} />
-                : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Waiting for WhatsApp QR update" />}
-            </div>
-            <PairingCodeRequestForm
-              id={`session:${props.session.session.whatsAppSessionId}:${activeProvider.providerId}:setup`}
-              pairingCode={pairingCodeForProvider(props.session.session.pairingCode, activeProvider.providerId)}
-              successMessage={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} pairing code requested.`}
-              phoneNumber={props.accountPhoneNumber}
-              onRequestPairingCode={(phoneNumber) => props.onRequestPairingCode(activeProvider.providerId, phoneNumber)}
-            />
-            <Space wrap>
-              {activeProvider.canLink ? (
-                <Button icon={<Play size={15} />} onClick={() => void props.onStartLink(activeProvider.providerId)}>
-                  Start linking
-                </Button>
-              ) : null}
-              <Button onClick={() => props.onCloseSetup(activeProvider.providerId)}>Cancel setup</Button>
-            </Space>
-          </Space>
-        ) : null}
-        {activeProvider?.active ? (
-          <ActiveLinkingPanel
-            title={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} linking`}
-            provider={activeProvider}
-            qrCode={qrCodeForProvider(props.session.session.qrCode, activeProvider.providerId)}
-            pairingCode={pairingCodeForProvider(props.session.session.pairingCode, activeProvider.providerId)}
-            stale={props.stale}
-            canCancel={props.canCancel}
-            qrEmptyDescription="Waiting for WhatsApp QR update"
-            successMessage={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} pairing code requested.`}
-            phoneNumber={props.accountPhoneNumber}
-            onCancelLinking={props.onCancelLinking}
-            onRefresh={props.onRefresh}
-            onRequestPairingCode={(phoneNumber) => props.onRequestPairingCode(activeProvider.providerId, phoneNumber)}
           />
         ) : null}
       </Space>
@@ -781,7 +726,7 @@ function primaryProviderOptions(providers: TransportProviderMetadata[], current?
   return options;
 }
 
-function primaryProviderIdForAccount(account: WhatsAppSessionGroup): SocketTransportProviderId {
+function primaryProviderIdForAccount(account: WhatsAppAccountGroup): SocketTransportProviderId {
   const linkedPrimary = account.providerLinks.find((link) => link.role === 'primary' && link.status === 'LINKED')?.providerId;
   const knownPrimary = account.providerLinks.find((link) => link.role === 'primary')?.providerId;
   return normalizeProviderId(linkedPrimary ?? knownPrimary);
@@ -930,33 +875,12 @@ function providerCapabilityViews(
   return catalogs;
 }
 
-function providerShouldRenderAsSecondary(provider: WhatsAppSessionProviderLinkState): boolean {
-  return provider.active || Boolean(provider.effectiveFeatures?.length);
-}
-
-function providerTypeLabel(providerId: string, providers: TransportProviderMetadata[]): string {
-  const kind = providerMetadataOrDefault(providerId, providers).kind;
-  if (kind === 'socket') return 'Socket';
-  if (kind === 'web') return 'Browser';
-  return 'Other';
-}
-
 function uniqueTransportFeatures(capabilities: readonly string[]): string[] {
   return uniqueStrings(capabilities).filter((methodName) => !TRANSPORT_LIFECYCLE_METHOD_NAMES.has(methodName));
 }
 
 function uniqueStrings(values: readonly string[]): string[] {
   return values.filter((value, index, all) => value && all.indexOf(value) === index);
-}
-
-function featureListLabel(features: readonly string[]): string {
-  return features.length ? features.map(featureLabel).join(', ') : 'None';
-}
-
-function featureLabel(methodName: string): string {
-  return methodName
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/^./, (letter) => letter.toUpperCase());
 }
 
 function compareProviderMetadataForRuntimeOrder(
@@ -1178,108 +1102,188 @@ function QrMatrixCanvas(props: { matrix: string[] }): ReactElement | null {
   return <canvas ref={canvasRef} className="qr-canvas" aria-label="WhatsApp QR code" />;
 }
 
-function whatsAppSessionGroups(
+function whatsAppAccountGroups(
   accounts: WhatsAppAccountSummary[],
   runtimes: AccountRuntimeState[],
   sessions: WhatsAppSessionSummary[]
-): WhatsAppSessionGroup[] {
-  const groups = new Map<string, WhatsAppSessionGroup>();
-  for (const account of accounts) {
-    const firstSessionId = account.sessionIds[0] ?? account.whatsAppAccountId;
-    groups.set(account.whatsAppAccountId, {
-      id: account.whatsAppAccountId,
-      displayLabel: accountDisplayLabel(account.displayName, account.formattedPhoneNumber, account.wid, account.whatsAppAccountId),
-      whatsAppAccountId: account.whatsAppAccountId,
-      whatsAppAccountDisplayName: account.displayName,
-      whatsAppAccountWid: account.wid,
-      whatsAppAccountPhoneNumber: account.phoneNumber,
-      whatsAppAccountFormattedPhoneNumber: account.formattedPhoneNumber,
-      providerLinks: account.providerLinks,
-      whatsAppSessionId: firstSessionId,
-      whatsAppSessionDisplayName: account.displayName,
-      wid: account.wid,
-      state: null,
-      lastReadyAt: account.lastReadyAt,
-      sessionCount: account.sessionIds.length,
-      runtimeCount: 0,
-      runningRuntimes: 0,
-      enabledRuntimes: 0,
-      sessions: [],
-      runtimes: []
-    });
-  }
+): WhatsAppAccountGroup[] {
+  const sessionsByAccountId = new Map<string, WhatsAppSessionSummary[]>();
   for (const session of sessions) {
-    const groupId = session.whatsAppAccountId ?? session.whatsAppSessionId;
-    const existing = groups.get(groupId);
-    if (existing) {
-      existing.sessions.push(session);
-      existing.sessionCount = Math.max(existing.sessionCount, existing.sessions.length);
-      existing.lastReadyAt = latestTimestamp(existing.lastReadyAt, session.whatsAppSessionLastReadyAt);
-      existing.wid = existing.wid ?? session.whatsAppSessionWid;
-      existing.state = existing.state ?? session.whatsAppSessionState;
-      existing.whatsAppSessionId = existing.whatsAppSessionId || session.whatsAppSessionId;
-      existing.whatsAppSessionDisplayName = existing.whatsAppSessionDisplayName ?? session.whatsAppSessionDisplayName;
+    if (!session.whatsAppAccountId) {
       continue;
     }
-    groups.set(groupId, {
-      id: groupId,
-      displayLabel: accountDisplayLabel(
-        session.whatsAppAccountDisplayName ?? session.whatsAppSessionDisplayName,
-        session.whatsAppAccountFormattedPhoneNumber,
-        session.whatsAppAccountWid ?? session.whatsAppSessionWid,
-        session.whatsAppSessionId
-      ),
-      whatsAppAccountId: session.whatsAppAccountId,
-      whatsAppAccountDisplayName: session.whatsAppAccountDisplayName,
-      whatsAppAccountWid: session.whatsAppAccountWid,
-      whatsAppAccountPhoneNumber: session.whatsAppAccountPhoneNumber,
-      whatsAppAccountFormattedPhoneNumber: session.whatsAppAccountFormattedPhoneNumber,
-      providerLinks: [],
-      whatsAppSessionId: session.whatsAppSessionId,
-      whatsAppSessionDisplayName: session.whatsAppSessionDisplayName,
-      wid: session.whatsAppSessionWid,
-      state: session.whatsAppSessionState,
-      lastReadyAt: session.whatsAppSessionLastReadyAt,
-      sessionCount: 1,
-      runtimeCount: 0,
-      runningRuntimes: 0,
-      enabledRuntimes: 0,
-      sessions: [session],
-      runtimes: []
-    });
+    sessionsByAccountId.set(session.whatsAppAccountId, [
+      ...(sessionsByAccountId.get(session.whatsAppAccountId) ?? []),
+      session
+    ]);
   }
-  for (const runtime of runtimes) {
-    const groupId = runtime.whatsAppAccountId ?? runtime.whatsAppSessionId;
-    const group = groups.get(groupId);
-    if (!group) {
-      continue;
-    }
-    group.whatsAppAccountId = group.whatsAppAccountId ?? runtime.whatsAppAccountId;
-    group.whatsAppAccountDisplayName = group.whatsAppAccountDisplayName ?? runtime.whatsAppAccountDisplayName;
-    group.whatsAppAccountWid = group.whatsAppAccountWid ?? runtime.whatsAppAccountWid;
-    group.whatsAppAccountPhoneNumber = group.whatsAppAccountPhoneNumber ?? runtime.whatsAppAccountPhoneNumber;
-    group.whatsAppAccountFormattedPhoneNumber = group.whatsAppAccountFormattedPhoneNumber ?? runtime.whatsAppAccountFormattedPhoneNumber;
-    group.whatsAppSessionDisplayName = group.whatsAppSessionDisplayName ?? runtime.whatsAppSessionDisplayName;
-    group.wid = group.wid ?? runtime.whatsAppSessionWid;
-    group.state = group.state ?? runtime.whatsAppSessionState;
-    group.lastReadyAt = latestTimestamp(group.lastReadyAt, runtime.whatsAppSessionLastReadyAt);
-    group.runtimeCount += 1;
-    group.runningRuntimes += runtime.bot.running ? 1 : 0;
-    group.enabledRuntimes += 1;
-    group.runtimes.push(runtime);
-    group.displayLabel = sessionGroupDisplayLabel(group);
-    groups.set(groupId, group);
-  }
-  return [...groups.values()].map((group) => ({ ...group, displayLabel: sessionGroupDisplayLabel(group) }));
+  return accounts
+    .filter(visibleWhatsAppAccount)
+    .map((account) => {
+      const accountRuntimes = runtimes.filter((runtime) => runtime.whatsAppAccountId === account.whatsAppAccountId);
+      const accountSessions = uniqueSessionSummaries([
+        ...(sessionsByAccountId.get(account.whatsAppAccountId) ?? []),
+        ...sessions.filter((session) => account.sessionIds.includes(session.whatsAppSessionId))
+      ]);
+      const runtime = selectAccountRuntime(accountRuntimes);
+      const selectedSession = runtime
+        ? sessionSummaryForRuntime(runtime)
+        : selectAccountSession(accountSessions);
+      return {
+        id: account.whatsAppAccountId,
+        displayLabel: accountDisplayLabel(account.displayName, account.formattedPhoneNumber, account.wid, account.whatsAppAccountId),
+        whatsAppAccountId: account.whatsAppAccountId,
+        whatsAppAccountDisplayName: account.displayName,
+        whatsAppAccountWid: account.wid,
+        whatsAppAccountPhoneNumber: account.phoneNumber,
+        whatsAppAccountFormattedPhoneNumber: account.formattedPhoneNumber,
+        providerLinks: account.providerLinks,
+        whatsAppSessionId: selectedSession?.whatsAppSessionId ?? account.sessionIds[0] ?? account.whatsAppAccountId,
+        whatsAppSessionDisplayName: selectedSession?.whatsAppSessionDisplayName ?? account.displayName,
+        wid: selectedSession?.whatsAppSessionWid ?? account.wid,
+        state: selectedSession?.whatsAppSessionState ?? null,
+        lastReadyAt: latestTimestamp(
+          latestTimestamp(account.lastReadyAt, latestSessionReadyAt(accountSessions)),
+          latestRuntimeReadyAt(accountRuntimes)
+        ),
+        sessionCount: uniqueStrings([...account.sessionIds, ...accountSessions.map((session) => session.whatsAppSessionId)]).length,
+        runtimeCount: accountRuntimes.length,
+        runningRuntimes: accountRuntimes.filter((candidate) => candidate.bot.running).length,
+        enabledRuntimes: accountRuntimes.length,
+        sessions: accountSessions,
+        runtimes: accountRuntimes
+      };
+    })
+    .sort((left, right) => left.displayLabel.localeCompare(right.displayLabel) || left.id.localeCompare(right.id));
 }
 
-function sessionGroupDisplayLabel(group: WhatsAppSessionGroup): string {
-  return accountDisplayLabel(
-    group.whatsAppAccountDisplayName ?? group.whatsAppSessionDisplayName,
-    group.whatsAppAccountFormattedPhoneNumber,
-    group.whatsAppAccountWid ?? group.wid,
-    group.whatsAppAccountId ?? group.whatsAppSessionId
-  );
+function visibleWhatsAppAccount(account: WhatsAppAccountSummary): boolean {
+  return Boolean(account.phoneNumber?.trim() || account.formattedPhoneNumber?.trim() || account.wid?.trim());
+}
+
+function selectAccountRuntime(runtimes: AccountRuntimeState[]): AccountRuntimeState | null {
+  return [...runtimes].sort((left, right) =>
+    Number(right.bot.running) - Number(left.bot.running) ||
+    compareNullableTimestamp(right.whatsAppSessionLastReadyAt, left.whatsAppSessionLastReadyAt) ||
+    left.whatsAppSessionId.localeCompare(right.whatsAppSessionId)
+  )[0] ?? null;
+}
+
+function selectAccountSession(sessions: WhatsAppSessionSummary[]): WhatsAppSessionSummary | null {
+  return [...sessions].sort((left, right) =>
+    sessionStatePriority(right.whatsAppSessionState) - sessionStatePriority(left.whatsAppSessionState) ||
+    compareNullableTimestamp(right.whatsAppSessionLastReadyAt, left.whatsAppSessionLastReadyAt) ||
+    left.whatsAppSessionId.localeCompare(right.whatsAppSessionId)
+  )[0] ?? null;
+}
+
+function sessionStatePriority(state: string | null): number {
+  if (state === 'READY') return 4;
+  if (state === 'PAIRING_CODE_WAITING' || state === 'QR_WAITING' || state === 'STARTING') return 3;
+  if (state === 'DISCONNECTED') return 2;
+  if (state === 'UNLINKED') return 1;
+  return 0;
+}
+
+function sessionSummaryForRuntime(runtime: AccountRuntimeState): WhatsAppSessionSummary {
+  return {
+    whatsAppSessionId: runtime.whatsAppSessionId,
+    whatsAppAccountId: runtime.whatsAppAccountId,
+    whatsAppAccountDisplayName: runtime.whatsAppAccountDisplayName,
+    whatsAppAccountWid: runtime.whatsAppAccountWid,
+    whatsAppAccountPhoneNumber: runtime.whatsAppAccountPhoneNumber,
+    whatsAppAccountFormattedPhoneNumber: runtime.whatsAppAccountFormattedPhoneNumber,
+    whatsAppSessionRole: runtime.whatsAppSessionRole,
+    whatsAppSessionDisplayName: runtime.whatsAppSessionDisplayName,
+    whatsAppSessionWid: runtime.whatsAppSessionWid,
+    whatsAppSessionState: runtime.whatsAppSessionState,
+    whatsAppSessionLastReadyAt: runtime.whatsAppSessionLastReadyAt
+  };
+}
+
+function uniqueSessionSummaries(sessions: WhatsAppSessionSummary[]): WhatsAppSessionSummary[] {
+  const byId = new Map<string, WhatsAppSessionSummary>();
+  for (const session of sessions) {
+    byId.set(session.whatsAppSessionId, session);
+  }
+  return [...byId.values()];
+}
+
+function latestSessionReadyAt(sessions: WhatsAppSessionSummary[]): string | null {
+  return sessions.reduce((latest, session) => latestTimestamp(latest, session.whatsAppSessionLastReadyAt), null as string | null);
+}
+
+function latestRuntimeReadyAt(runtimes: AccountRuntimeState[]): string | null {
+  return runtimes.reduce((latest, runtime) => latestTimestamp(latest, runtime.whatsAppSessionLastReadyAt), null as string | null);
+}
+
+function compareNullableTimestamp(left: string | null, right: string | null): number {
+  if (!left && !right) return 0;
+  if (!left) return -1;
+  if (!right) return 1;
+  return left.localeCompare(right);
+}
+
+function accountSubtitle(account: WhatsAppAccountGroup): string {
+  return [
+    accountReadiness(account).shortLabel,
+    account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber,
+    account.whatsAppAccountWid
+  ].filter(Boolean).join(' / ');
+}
+
+function runtimeSummary(account: WhatsAppAccountGroup): string {
+  if (account.runtimeCount === 0) {
+    return 'Not configured';
+  }
+  if (accountWhatsappReady(account)) {
+    return account.runningRuntimes === 1 ? '1 ready runtime' : `${account.runningRuntimes} ready runtimes`;
+  }
+  return account.runtimeCount === 1
+    ? '1 configured runtime, WhatsApp not ready'
+    : `${account.runtimeCount} configured runtimes, WhatsApp not ready`;
+}
+
+function accountSearchText(account: WhatsAppAccountGroup): string {
+  return [
+    account.displayLabel,
+    account.whatsAppAccountFormattedPhoneNumber,
+    account.whatsAppAccountPhoneNumber,
+    account.whatsAppAccountWid,
+    account.whatsAppAccountId,
+    account.whatsAppSessionId
+  ].filter(Boolean).join(' ');
+}
+
+function accountWhatsappReady(account: WhatsAppAccountGroup): boolean {
+  return account.runningRuntimes > 0 && account.state === 'READY';
+}
+
+function accountReadiness(account: WhatsAppAccountGroup, lastError?: string | null | undefined): {
+  ready: boolean;
+  shortLabel: string;
+  message: string;
+  description: string;
+} {
+  if (accountWhatsappReady(account)) {
+    return {
+      ready: true,
+      shortLabel: 'WhatsApp ready',
+      message: 'WhatsApp is ready.',
+      description: 'The account bot runtime is healthy and the selected WhatsApp session is ready.'
+    };
+  }
+  const sessionState = account.state ? account.state.toLowerCase().replaceAll('_', ' ') : 'unknown';
+  const runtimeText = account.runtimeCount > 0
+    ? runtimeSummary(account)
+    : 'No bot runtime is configured';
+  const errorText = lastError ? ` Last error: ${lastError}` : '';
+  return {
+    ready: false,
+    shortLabel: account.state === 'DISCONNECTED' ? 'WhatsApp disconnected' : 'WhatsApp not ready',
+    message: 'WhatsApp is not ready for this account.',
+    description: `Selected session ${account.whatsAppSessionId} is ${sessionState}. ${runtimeText}.${errorText}`
+  };
 }
 
 function accountDisplayLabel(

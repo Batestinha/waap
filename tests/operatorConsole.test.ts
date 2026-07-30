@@ -1446,7 +1446,7 @@ describe('operator console', () => {
     expect(routeFallback.body).toBe(html.body);
   });
 
-  it('renders session-owned WhatsApp linking and session forget controls', () => {
+  it('renders account-owned WhatsApp linking and readiness controls', () => {
     const app = whatsAppAccountsPageSource();
 
     expect(app).toContain('WhatsAppAccountsProvidersPage');
@@ -1455,11 +1455,19 @@ describe('operator console', () => {
     expect(app).toContain('/pairing-code');
     expect(app).toContain("method: 'DELETE'");
     expect(app).toContain('Link Primary Provider');
-    expect(app).toContain('SecondaryProvidersPanel');
-    expect(app).toContain('Secondary Providers');
-    expect(app).toContain('providerTypeLabel');
-    expect(app).toContain("'Browser'");
-    expect(app).toContain("'Socket'");
+    expect(app).toContain('WhatsAppAccountRailList');
+    expect(app).toContain('WhatsApp Accounts');
+    expect(app).toContain('whatsAppAccountGroups');
+    expect(app).toContain('visibleWhatsAppAccount');
+    expect(app).toContain('selectAccountRuntime');
+    expect(app).toContain('accountReadiness');
+    expect(app).toContain('WhatsApp is not ready for this account.');
+    expect(app).toContain('Primary credentials are linked, but WhatsApp is not ready.');
+    expect(app).not.toContain('SecondaryProvidersPanel');
+    expect(app).not.toContain('Secondary Providers');
+    expect(app).not.toContain('providerTypeLabel');
+    expect(app).not.toContain("'Browser'");
+    expect(app).not.toContain("'Socket'");
     expect(app).not.toContain('/api/v1/whatsapp-accounts\', {');
     expect(app).not.toContain('Create runtime');
     expect(app).not.toContain('/api/v1/runtimes/templates');
@@ -1492,6 +1500,7 @@ describe('operator console', () => {
     expect(app).not.toContain('ProviderLinkCredentialPanel');
     expect(app).toContain('providerLinkRows');
     expect(app).toContain('primaryProviderIdForAccount');
+    expect(app).toContain('accountWhatsappReady');
     expect(app).not.toContain('runtimeConnection.data?.runtimeStatus?.transport');
     expect(app).not.toContain('live runtime provider is connected');
     expect(app).not.toContain("status: savedAuthIdle ? 'on_demand'");
@@ -1503,12 +1512,12 @@ describe('operator console', () => {
     expect(app).not.toContain("const linkedOnDemand = component.state === 'idle' && Boolean(props.linkProvider?.linked);");
     expect(app).not.toContain("component.connected ? 'connected' : linkedOnDemand ? 'linked' : 'not linked'");
     expect(app).toContain('Cancel linking');
-    expect(app).toContain('Set up');
+    expect(app).not.toContain('Set up');
     expect(app).toContain('Stop ${botText} for ${action}?');
     expect(app).not.toContain('Stop bot and ${action}?');
     expect(app).toContain('stopRunningRuntime: true');
     expect(app).toContain('This account link is not running.');
-    expect(app).toContain('Primary WhatsApp account is linked.');
+    expect(app).toContain('Primary WhatsApp account is linked and ready.');
     expect(app).not.toContain('Provider rows below show');
     expect(app).toContain('saved auth');
     expect(app).toContain('/providers/${providerId}');
