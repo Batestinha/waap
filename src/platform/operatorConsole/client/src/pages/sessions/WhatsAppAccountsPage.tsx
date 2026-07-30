@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { App, Alert, Button, Card, Descriptions, Empty, Input, Select, Space, Typography } from 'antd';
-import { Eye, Play, RefreshCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
+import { App, Alert, Button, Card, Descriptions, Empty, Input, List, Select, Space, Typography } from 'antd';
+import { Eye, Play, RefreshCw, RotateCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
@@ -19,6 +19,11 @@ import type {
   WhatsAppSessionLinkState
 } from '../../types';
 import { api, errorMessage } from '../../api/client';
+import {
+  whatsAppAccountOperationalState,
+  whatsAppAccountRecoveryAction,
+  type WhatsAppAccountRecoveryAction
+} from './whatsAppAccountState';
 
 interface WhatsAppAccountGroup {
   id: string;
@@ -338,6 +343,7 @@ function SessionLinkingPanel(props: {
   const { message, modal } = App.useApp();
   const accountPrimaryProviderId = primaryProviderIdForAccount(props.account);
   const [primaryProviderDraft, setPrimaryProviderDraft] = useState(accountPrimaryProviderId);
+  const [runtimeRecoveryAction, setRuntimeRecoveryAction] = useState<WhatsAppAccountRecoveryAction | null>(null);
 
   useEffect(() => {
     const active = props.linkState.data?.session?.active;
@@ -362,10 +368,13 @@ function SessionLinkingPanel(props: {
   const hasPriorPrimaryLink = accountHasPriorLinkedIdentity(props.account) || (
     primaryProvider ? providerIsConfirmedLinked(primaryProvider) : false
   );
+  const primaryProviderConfirmedLinked = primaryProvider
+    ? providerIsConfirmedLinked(primaryProvider)
+    : Boolean(props.linkState.data?.session.wid);
   const shouldResetPrimaryAuth = (providerId: LinkableTransportProviderId) => (
     isPrimaryProvider(providerId) &&
     hasPriorPrimaryLink &&
-    !accountWhatsappReady(props.account)
+    !primaryProviderConfirmedLinked
   );
 
   const confirmExternalLinkerRuntimeStop = (providerId: LinkableTransportProviderId, action: string): Promise<boolean> => new Promise((resolve) => {
@@ -419,6 +428,23 @@ function SessionLinkingPanel(props: {
       refresh();
     } catch (error) {
       message.error(errorMessage(error));
+    }
+  };
+
+  const requestRuntimeRecovery = async (action: WhatsAppAccountRecoveryAction) => {
+    const runtime = selectAccountRuntime(props.account.runtimes);
+    if (!runtime || runtimeRecoveryAction) {
+      return;
+    }
+    setRuntimeRecoveryAction(action);
+    try {
+      await api(`/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/${action}`, { method: 'POST' });
+      message.success(action === 'start' ? 'Bot start requested.' : 'Bot restart requested.');
+      refresh();
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setRuntimeRecoveryAction(null);
     }
   };
 
@@ -487,8 +513,13 @@ function SessionLinkingPanel(props: {
         );
         const primaryProvider = providers.find((provider) => provider.providerId === primaryProviderId) ??
           decorateProviderRole(primaryProviderFallback(data.session, primaryProviderId, props.transportProviders), primaryProviderId, props.transportProviders);
+        const additionalProviders = providers.filter((provider) => (
+          provider.providerId !== primaryProvider.providerId &&
+          Boolean(provider.effectiveFeatures?.length)
+        ));
         const linked = primaryProvider.linked || Boolean(primaryProvider.userWid);
-        const stale = !linked && isStaleLinkSession(data.session);
+        const staleSession = isStaleLinkSession(data.session);
+        const stale = !linked && staleSession;
         const canCancel = data.session?.active && data.session.state !== 'UNLINKING';
         return (
           <Space direction="vertical" size="large" className="full-width whatsapp-link-panel">
@@ -502,13 +533,30 @@ function SessionLinkingPanel(props: {
               accountPhoneNumber={props.account.whatsAppAccountPhoneNumber}
               stale={stale}
               canCancel={canCancel}
+              runtimeRecoveryAction={runtimeRecoveryAction}
               onPrimaryProviderChange={(providerId) => setPrimaryProviderDraft(normalizeProviderId(providerId))}
               onCancelLinking={cancelLinking}
               onRefresh={refresh}
+              onRuntimeRecovery={requestRuntimeRecovery}
               onStartLink={() => startProviderLink(primaryProvider.providerId)}
               onUnlinkProvider={() => unlinkProvider(primaryProvider.providerId)}
               onRequestPairingCode={(phoneNumber) => requestProviderPairingCode(primaryProvider.providerId, phoneNumber, data.session.active)}
             />
+            {linked && additionalProviders.length ? (
+              <AdditionalProvidersPanel
+                session={data}
+                providers={additionalProviders}
+                transportProviders={props.transportProviders}
+                accountPhoneNumber={props.account.whatsAppAccountPhoneNumber}
+                stale={staleSession}
+                canCancel={canCancel}
+                onCancelLinking={cancelLinking}
+                onRefresh={refresh}
+                onStartLink={startProviderLink}
+                onUnlinkProvider={unlinkProvider}
+                onRequestPairingCode={(providerId, phoneNumber) => requestProviderPairingCode(providerId, phoneNumber, data.session.active)}
+              />
+            ) : null}
             {data.session?.lastError && !stale && !linked ? <Alert type="error" showIcon message={data.session.lastError} /> : null}
           </Space>
         );
@@ -521,6 +569,16 @@ function AccountRuntimeAlert(props: {
   account: WhatsAppAccountGroup;
   session: WhatsAppSessionLinkState['session'];
 }): ReactElement | null {
+  if (props.session.active) {
+    return (
+      <Alert
+        type="info"
+        showIcon
+        message="WhatsApp provider setup is in progress."
+        description="The bot remains stopped until provider setup finishes."
+      />
+    );
+  }
   const readiness = accountReadiness(props.account, props.session.lastError);
   if (readiness.ready) {
     return null;
@@ -544,9 +602,11 @@ function PrimaryWhatsAppLinkPanel(props: {
   accountPhoneNumber: string | null;
   stale: boolean;
   canCancel: boolean;
+  runtimeRecoveryAction: WhatsAppAccountRecoveryAction | null;
   onPrimaryProviderChange: (providerId: string) => void;
   onCancelLinking: () => Promise<void>;
   onRefresh: () => void;
+  onRuntimeRecovery: (action: WhatsAppAccountRecoveryAction) => Promise<void>;
   onStartLink: () => Promise<void>;
   onUnlinkProvider: () => void;
   onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
@@ -556,6 +616,12 @@ function PrimaryWhatsAppLinkPanel(props: {
   const providerWid = props.provider.userWid ?? props.session.session.wid;
   const providerLabel = transportProviderLabel(props.provider.providerId, props.transportProviders);
   const ready = accountWhatsappReady(props.account);
+  const selectedRuntime = selectAccountRuntime(props.account.runtimes);
+  const recoveryAction = selectedRuntime && !props.session.session.active ? whatsAppAccountRecoveryAction({
+    sessionState: props.account.state,
+    runtimeCount: props.account.runtimeCount,
+    runningRuntimeCount: props.account.runningRuntimes
+  }) : null;
   const hasPriorPrimaryLink = accountHasPriorLinkedIdentity(props.account) || linked || Boolean(providerWid);
   const canStartPrimaryLink = props.provider.canLink || hasPriorPrimaryLink;
   const primaryLinkLabel = hasPriorPrimaryLink ? 'Relink primary provider' : 'Start linking';
@@ -604,16 +670,22 @@ function PrimaryWhatsAppLinkPanel(props: {
               <Alert type="success" showIcon message="Primary WhatsApp account is linked and ready." />
             ) : (
               <Alert
-                type="warning"
+                type="info"
                 showIcon
-                message="Primary credentials are linked, but WhatsApp is not ready."
-                description={accountReadiness(props.account, props.session.session.lastError).description}
+                message="Primary WhatsApp provider is linked."
+                description={linkedPrimaryProviderDescription(props.account, props.session.session.active)}
               />
             )}
             <Space wrap>
-              {!ready && hasPriorPrimaryLink ? (
-                <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>
-                  Relink primary provider
+              {recoveryAction ? (
+                <Button
+                  type="primary"
+                  icon={recoveryAction === 'start' ? <Play size={15} /> : <RotateCw size={15} />}
+                  loading={props.runtimeRecoveryAction === recoveryAction}
+                  disabled={props.runtimeRecoveryAction !== null}
+                  onClick={() => void props.onRuntimeRecovery(recoveryAction)}
+                >
+                  {recoveryAction === 'start' ? 'Start bot' : 'Restart bot'}
                 </Button>
               ) : null}
               <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
@@ -645,6 +717,115 @@ function PrimaryWhatsAppLinkPanel(props: {
             onCancelLinking={props.onCancelLinking}
             onRefresh={props.onRefresh}
             onRequestPairingCode={props.onRequestPairingCode}
+          />
+        ) : null}
+      </Space>
+    </Card>
+  );
+}
+
+function AdditionalProvidersPanel(props: {
+  session: WhatsAppSessionLinkState;
+  providers: WhatsAppSessionProviderLinkState[];
+  transportProviders: TransportProviderMetadata[];
+  accountPhoneNumber: string | null;
+  stale: boolean;
+  canCancel: boolean;
+  onCancelLinking: () => Promise<void>;
+  onRefresh: () => void;
+  onStartLink: (providerId: LinkableTransportProviderId) => Promise<void>;
+  onUnlinkProvider: (providerId: LinkableTransportProviderId) => void;
+  onRequestPairingCode: (
+    providerId: LinkableTransportProviderId,
+    phoneNumber: string
+  ) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
+}): ReactElement {
+  const activeProvider = props.providers.find((provider) => provider.active);
+  const linkedCount = props.providers.filter(providerIsConfirmedLinked).length;
+  return (
+    <Card
+      title="Additional Providers"
+      size="small"
+      extra={(
+        <Space size="small">
+          <StatusTag value={`${linkedCount} of ${props.providers.length} linked`} positive={[`${props.providers.length} of ${props.providers.length} linked`]} />
+          <Button
+            type="text"
+            size="small"
+            icon={<RefreshCw size={14} />}
+            aria-label="Refresh additional providers"
+            onClick={props.onRefresh}
+          />
+        </Space>
+      )}
+    >
+      <Space direction="vertical" size="middle" className="full-width">
+        <List
+          size="small"
+          dataSource={props.providers}
+          renderItem={(provider) => {
+            const linked = providerIsConfirmedLinked(provider);
+            const providerLabel = transportProviderLabel(provider.providerId, props.transportProviders);
+            return (
+              <List.Item
+                actions={[
+                  !provider.active && !linked ? (
+                    <Button
+                      key="link"
+                      size="small"
+                      type="primary"
+                      icon={<Play size={14} />}
+                      disabled={props.session.session.active || !provider.canLink}
+                      onClick={() => void props.onStartLink(provider.providerId)}
+                    >
+                      Link
+                    </Button>
+                  ) : null,
+                  !provider.active && linked && provider.canUnlink ? (
+                    <Button
+                      key="unlink"
+                      size="small"
+                      danger
+                      icon={<ShieldAlert size={14} />}
+                      disabled={props.session.session.active}
+                      onClick={() => props.onUnlinkProvider(provider.providerId)}
+                    >
+                      Unlink
+                    </Button>
+                  ) : null
+                ].filter((action): action is ReactElement => Boolean(action))}
+              >
+                <List.Item.Meta
+                  title={(
+                    <Space size="small" wrap>
+                      <Typography.Text strong>{providerLabel}</Typography.Text>
+                      <StatusTag
+                        value={providerStatusLabel(provider.status)}
+                        positive={['linked', 'on demand']}
+                        negative={['unlinked', 'unlinking']}
+                      />
+                    </Space>
+                  )}
+                  description={provider.userWid ?? 'Not linked'}
+                />
+              </List.Item>
+            );
+          }}
+        />
+        {activeProvider && !providerIsConfirmedLinked(activeProvider) ? (
+          <ActiveLinkingPanel
+            title={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} linking`}
+            provider={activeProvider}
+            qrCode={qrCodeForProvider(props.session.session.qrCode, activeProvider.providerId)}
+            pairingCode={pairingCodeForProvider(props.session.session.pairingCode, activeProvider.providerId)}
+            stale={props.stale}
+            canCancel={props.canCancel}
+            qrEmptyDescription="Waiting for WhatsApp QR update"
+            successMessage={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} pairing code requested.`}
+            phoneNumber={props.accountPhoneNumber}
+            onCancelLinking={props.onCancelLinking}
+            onRefresh={props.onRefresh}
+            onRequestPairingCode={(phoneNumber) => props.onRequestPairingCode(activeProvider.providerId, phoneNumber)}
           />
         ) : null}
       </Space>
@@ -1267,15 +1448,25 @@ function accountSubtitle(account: WhatsAppAccountGroup): string {
 }
 
 function runtimeSummary(account: WhatsAppAccountGroup): string {
-  if (account.runtimeCount === 0) {
+  const operationalState = whatsAppAccountOperationalState({
+    sessionState: account.state,
+    runtimeCount: account.runtimeCount,
+    runningRuntimeCount: account.runningRuntimes
+  });
+  if (operationalState === 'runtime_missing') {
     return 'Not configured';
   }
-  if (accountWhatsappReady(account)) {
+  if (operationalState === 'runtime_stopped') {
+    return account.runtimeCount === 1
+      ? '1 configured runtime, bot stopped'
+      : `${account.runtimeCount} configured runtimes, bots stopped`;
+  }
+  if (operationalState === 'ready') {
     return account.runningRuntimes === 1 ? '1 ready runtime' : `${account.runningRuntimes} ready runtimes`;
   }
-  return account.runtimeCount === 1
-    ? '1 configured runtime, WhatsApp not ready'
-    : `${account.runtimeCount} configured runtimes, WhatsApp not ready`;
+  return account.runningRuntimes === 1
+    ? '1 running runtime, WhatsApp not ready'
+    : `${account.runningRuntimes} running runtimes, WhatsApp not ready`;
 }
 
 function accountSearchText(account: WhatsAppAccountGroup): string {
@@ -1290,7 +1481,11 @@ function accountSearchText(account: WhatsAppAccountGroup): string {
 }
 
 function accountWhatsappReady(account: WhatsAppAccountGroup): boolean {
-  return account.runningRuntimes > 0 && account.state === 'READY';
+  return whatsAppAccountOperationalState({
+    sessionState: account.state,
+    runtimeCount: account.runtimeCount,
+    runningRuntimeCount: account.runningRuntimes
+  }) === 'ready';
 }
 
 function accountHasPriorLinkedIdentity(account: WhatsAppAccountGroup): boolean {
@@ -1306,7 +1501,12 @@ function accountReadiness(account: WhatsAppAccountGroup, lastError?: string | nu
   message: string;
   description: string;
 } {
-  if (accountWhatsappReady(account)) {
+  const operationalState = whatsAppAccountOperationalState({
+    sessionState: account.state,
+    runtimeCount: account.runtimeCount,
+    runningRuntimeCount: account.runningRuntimes
+  });
+  if (operationalState === 'ready') {
     return {
       ready: true,
       shortLabel: 'WhatsApp ready',
@@ -1315,16 +1515,47 @@ function accountReadiness(account: WhatsAppAccountGroup, lastError?: string | nu
     };
   }
   const sessionState = account.state ? account.state.toLowerCase().replaceAll('_', ' ') : 'unknown';
-  const runtimeText = account.runtimeCount > 0
-    ? runtimeSummary(account)
-    : 'No bot runtime is configured';
+  if (operationalState === 'runtime_missing') {
+    return {
+      ready: false,
+      shortLabel: 'Bot not configured',
+      message: 'No bot is configured for this account.',
+      description: `No bot runtime can bring selected session ${account.whatsAppSessionId} online.`
+    };
+  }
+  if (operationalState === 'runtime_stopped') {
+    return {
+      ready: false,
+      shortLabel: 'Bot stopped',
+      message: 'The bot is stopped for this account.',
+      description: `Selected session ${account.whatsAppSessionId} is ${sessionState}. Start the configured bot to bring WhatsApp online.`
+    };
+  }
   const errorText = lastError ? ` Last error: ${lastError}` : '';
   return {
     ready: false,
     shortLabel: account.state === 'DISCONNECTED' ? 'WhatsApp disconnected' : 'WhatsApp not ready',
     message: 'WhatsApp is not ready for this account.',
-    description: `Selected session ${account.whatsAppSessionId} is ${sessionState}. ${runtimeText}.${errorText}`
+    description: `Selected session ${account.whatsAppSessionId} is ${sessionState}. ${runtimeSummary(account)}.${errorText}`
   };
+}
+
+function linkedPrimaryProviderDescription(account: WhatsAppAccountGroup, providerSetupActive: boolean): string {
+  if (providerSetupActive) {
+    return 'Provider setup is in progress. Finish or cancel it before starting the bot.';
+  }
+  const operationalState = whatsAppAccountOperationalState({
+    sessionState: account.state,
+    runtimeCount: account.runtimeCount,
+    runningRuntimeCount: account.runningRuntimes
+  });
+  if (operationalState === 'runtime_missing') {
+    return 'No bot runtime is configured for this linked account.';
+  }
+  if (operationalState === 'runtime_stopped') {
+    return 'The bot runtime is stopped. Start the bot to bring WhatsApp online.';
+  }
+  return 'The bot is running, but WhatsApp is not ready. Restart the bot to retry the connection.';
 }
 
 function accountDisplayLabel(

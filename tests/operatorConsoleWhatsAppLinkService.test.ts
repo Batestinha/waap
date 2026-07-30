@@ -70,7 +70,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(vi.mocked(fork)).toHaveBeenCalled();
   });
 
-  it('keeps the linker alive when starting provider linking for an already linked session', async () => {
+  it('uses a one-shot linker when starting provider linking for an already linked session', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture();
     const profiles = {
@@ -83,16 +83,9 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       session: { whatsAppSessionId: 'session-a', state: WhatsAppSessionState.STARTING, active: true }
     });
 
-    expect(vi.mocked(fork)).toHaveBeenCalledWith(
-      expect.any(String),
-      [],
-      expect.objectContaining({
-        env: expect.objectContaining({
-          SESSION_LINKER_MODE: 'link',
-          SESSION_LINKER_EXIT_ON_READY: 'false'
-        })
-      })
-    );
+    const linkerEnv = vi.mocked(fork).mock.calls.at(-1)?.[2]?.env;
+    expect(linkerEnv).toMatchObject({ SESSION_LINKER_MODE: 'link' });
+    expect(linkerEnv).not.toHaveProperty('SESSION_LINKER_EXIT_ON_READY');
   });
 
   it('starts primary relinking with fresh whatsmeow auth for a known account', async () => {
@@ -192,17 +185,12 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       }
     });
 
-    expect(vi.mocked(fork)).toHaveBeenCalledWith(
-      expect.any(String),
-      [],
-      expect.objectContaining({
-        env: expect.objectContaining({
-          SESSION_LINKER_MODE: 'link',
-          SESSION_LINKER_PROVIDER_ID: 'web',
-          SESSION_LINKER_EXIT_ON_READY: 'false'
-        })
-      })
-    );
+    const linkerEnv = vi.mocked(fork).mock.calls.at(-1)?.[2]?.env;
+    expect(linkerEnv).toMatchObject({
+      SESSION_LINKER_MODE: 'link',
+      SESSION_LINKER_PROVIDER_ID: 'web'
+    });
+    expect(linkerEnv).not.toHaveProperty('SESSION_LINKER_EXIT_ON_READY');
   });
 
   it('rejects secondary-provider linking before a WhatsApp account exists', async () => {
@@ -628,17 +616,12 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       }
     });
 
-    expect(vi.mocked(fork)).toHaveBeenCalledWith(
-      expect.any(String),
-      [],
-      expect.objectContaining({
-        env: expect.objectContaining({
-          SESSION_LINKER_MODE: 'link',
-          SESSION_LINKER_PROVIDER_ID: 'baileys',
-          SESSION_LINKER_EXIT_ON_READY: 'true'
-        })
-      })
-    );
+    const linkerEnv = vi.mocked(fork).mock.calls.at(-1)?.[2]?.env;
+    expect(linkerEnv).toMatchObject({
+      SESSION_LINKER_MODE: 'link',
+      SESSION_LINKER_PROVIDER_ID: 'baileys'
+    });
+    expect(linkerEnv).not.toHaveProperty('SESSION_LINKER_EXIT_ON_READY');
     expect(child.send).toHaveBeenCalledWith({
       type: 'requestPairingCode',
       providerId: 'baileys',
@@ -681,16 +664,9 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       }
     });
 
-    expect(vi.mocked(fork)).toHaveBeenCalledWith(
-      expect.any(String),
-      [],
-      expect.objectContaining({
-        env: expect.objectContaining({
-          SESSION_LINKER_PROVIDER_ID: 'wppconnect',
-          SESSION_LINKER_EXIT_ON_READY: 'true'
-        })
-      })
-    );
+    const linkerEnv = vi.mocked(fork).mock.calls.at(-1)?.[2]?.env;
+    expect(linkerEnv).toMatchObject({ SESSION_LINKER_PROVIDER_ID: 'wppconnect' });
+    expect(linkerEnv).not.toHaveProperty('SESSION_LINKER_EXIT_ON_READY');
     expect(child.send).toHaveBeenCalledWith({
       type: 'requestPairingCode',
       providerId: 'wppconnect',

@@ -3,6 +3,7 @@ import { parseAppConfigInput } from '../../platform/config/runtimeConfig';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
 import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode, TransportReadyInfo } from '../../platform/transport/transportTypes';
+import { linkerTargetIsReady } from './targetProvider';
 
 type ParentMessage = {
   type: 'requestPairingCode';
@@ -57,7 +58,6 @@ let stopping = false;
 let lastPairingCodeEmission: string | undefined;
 let pairingCodeIntervalMs = 180000;
 const mode = process.env.SESSION_LINKER_MODE === 'unlink' ? 'unlink' : 'link';
-const exitOnReady = process.env.SESSION_LINKER_EXIT_ON_READY !== 'false';
 const targetProviderId = normalizeProviderId(process.env.SESSION_LINKER_PROVIDER_ID);
 
 async function main(): Promise<void> {
@@ -106,10 +106,11 @@ async function main(): Promise<void> {
         return;
       }
       send({ type: 'ready', botWid, ...readyInfoPayload(info) });
-      if (exitOnReady) {
-        await stopTransport();
-        process.exit(0);
+      if (!linkerTargetIsReady(targetProviderId, info?.providerId)) {
+        return;
       }
+      await stopTransport();
+      process.exit(0);
     },
     onDisconnected: (reason) => send({ type: 'disconnected', reason })
   });

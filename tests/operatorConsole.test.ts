@@ -1448,6 +1448,7 @@ describe('operator console', () => {
 
   it('renders account-owned WhatsApp linking and readiness controls', () => {
     const app = whatsAppAccountsPageSource();
+    const css = operatorClientStyles();
 
     expect(app).toContain('WhatsAppAccountsProvidersPage');
     expect(app).toContain("usePageData<LauncherState>('/api/v1/accounts'");
@@ -1465,8 +1466,10 @@ describe('operator console', () => {
     expect(app).toContain('accountReadiness');
     expect(app).toContain('accountHasPriorLinkedIdentity');
     expect(app).toContain('WhatsApp is not ready for this account.');
-    expect(app).toContain('Primary credentials are linked, but WhatsApp is not ready.');
+    expect(app).toContain('Primary WhatsApp provider is linked.');
     expect(app).toContain('Relink primary provider');
+    expect(app).toContain('AdditionalProvidersPanel');
+    expect(app).toContain('Additional Providers');
     expect(app).not.toContain('SecondaryProvidersPanel');
     expect(app).not.toContain('Secondary Providers');
     expect(app).not.toContain('providerTypeLabel');
@@ -1494,10 +1497,13 @@ describe('operator console', () => {
     expect(app).not.toContain('providerSupportsPairingCode');
     expect(app).not.toContain('PairingCodeRequestPanel');
     expect(app).not.toContain("label: 'Bot Settings'");
-    expect(app).not.toContain('Start bot');
-    expect(app).not.toContain("/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}/${action}");
-    expect(app).not.toContain("void requestRuntimeAction('start')");
-    expect(app).not.toContain('/api/v1/runtimes');
+    expect(app).toContain('Start bot');
+    expect(app).toContain('Restart bot');
+    expect(app).toContain('/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/${action}');
+    expect(app).toContain('onRuntimeRecovery');
+    expect(app).toContain('Provider setup is in progress.');
+    expect(app).toContain('!primaryProviderConfirmedLinked');
+    expect(app).not.toContain('!accountWhatsappReady(props.account)');
     expect(app).not.toContain('WhatsApp Link');
     expect(app).not.toContain('Bot name');
     expect(app).toContain('ActiveLinkingPanel');
@@ -1530,6 +1536,7 @@ describe('operator console', () => {
     expect(app).not.toContain('Provider Routing');
     expect(app).toContain('Primary Provider');
     expect(app).toContain('Waiting for WhatsApp QR update');
+    expect(css).toContain('.whatsapp-web-overlay-launcher {\n    display: none;');
     expect(app).not.toContain("data.account.wid ?? 'Unlinked'");
     expect(app).toContain('Request code');
     expect(app).not.toContain('Forget account');

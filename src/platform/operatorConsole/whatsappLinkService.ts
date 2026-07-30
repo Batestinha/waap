@@ -484,7 +484,6 @@ export class OperatorConsoleWhatsAppLinkService {
       clearPairingCode: true
     });
     const child = this.spawnLinker(sessionId, 'link', {
-      exitOnReady: featureProvider ? false : !session.wid,
       providerId,
       resetAuthOnStart: input.resetAuth && !featureProvider,
       ...(accountPhoneNumber ? { pairingPhoneNumber: accountPhoneNumber } : {})
@@ -605,7 +604,6 @@ export class OperatorConsoleWhatsAppLinkService {
   }
 
   private spawnLinker(sessionId: string, mode: 'link' | 'unlink', options: {
-    exitOnReady?: boolean | undefined;
     providerId?: TransportProviderRuntimeId | undefined;
     resetAuthOnStart?: boolean | undefined;
     pairingPhoneNumber?: string | null | undefined;
@@ -640,7 +638,6 @@ export class OperatorConsoleWhatsAppLinkService {
         ...(options.resetAuthOnStart ? { WA_WHATSMEOW_RESET_AUTH_ON_START: 'true' } : {}),
         WA_PAIRING_CODE_INTERVAL_MS: String(PAIRING_CODE_INTERVAL_MS),
         SESSION_LINKER_MODE: mode,
-        SESSION_LINKER_EXIT_ON_READY: options.exitOnReady === false ? 'false' : 'true',
         ...(options.providerId ? { SESSION_LINKER_PROVIDER_ID: options.providerId } : {})
       }
     });

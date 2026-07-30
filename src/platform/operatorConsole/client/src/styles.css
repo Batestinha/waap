@@ -2027,6 +2027,10 @@ select {
 }
 
 @media (max-width: 767px) {
+  .whatsapp-web-overlay-launcher {
+    display: none;
+  }
+
   html,
   body,
   #root,
