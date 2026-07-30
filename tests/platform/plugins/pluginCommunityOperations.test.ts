@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createPluginCommunityOperations } from '../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
+import {
+  createPluginCommunityOperations,
+  ManagedCommunitySubgroupProvisioningError
+} from '../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { TransportGroupNotFoundError } from '../../../src/platform/transport/transportErrors';
 import { defaultCommunitySubgroupCreationPolicy } from '../../../src/plugins/official/community-subgroups/creationPolicy';
 
@@ -100,11 +103,12 @@ describe('PluginCommunityOperations', () => {
       transport
     });
     expect(groups.syncGroupCommunityMetadata).not.toHaveBeenCalled();
-    expect(groups.attach).not.toHaveBeenCalled();
+    expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
     expect(calls).toEqual([
       'parent-group-create:community@g.us:false',
       'parent-member-add:community@g.us:true',
       'create',
+      'attach',
       'link',
       'register',
       'description:child@g.us:Coordination',
@@ -244,6 +248,9 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn(async () => undefined)
     };
     const groups = {
+      attach: vi.fn(async () => {
+        calls.push('attach');
+      }),
       registerLinkedCommunityChild: vi.fn(async () => {
         calls.push('register');
       }),
@@ -286,6 +293,7 @@ describe('PluginCommunityOperations', () => {
       'parent-group-create-failed',
       'parent-member-add-failed',
       'create',
+      'attach',
       'link',
       'register',
       'member-add:child@g.us:false'
@@ -327,6 +335,9 @@ describe('PluginCommunityOperations', () => {
     };
     const groups = {
       getGroupStatus: vi.fn(async () => ({ latestCapability: { botIsAdmin: true } })),
+      attach: vi.fn(async () => {
+        calls.push('attach');
+      }),
       registerLinkedCommunityChild: vi.fn(async () => {
         calls.push('register');
       }),
@@ -371,6 +382,7 @@ describe('PluginCommunityOperations', () => {
       'parent-group-create-failed',
       'parent-member-add-failed',
       'create',
+      'attach',
       'link',
       'register',
       'member-add:child@g.us:false'
@@ -414,6 +426,9 @@ describe('PluginCommunityOperations', () => {
       })
     };
     const groups = {
+      attach: vi.fn(async () => {
+        calls.push('attach');
+      }),
       registerLinkedCommunityChild: vi.fn(async () => {
         calls.push('register');
       }),
@@ -468,6 +483,7 @@ describe('PluginCommunityOperations', () => {
       'parent-group-create:community@g.us:false',
       'parent-member-add:community@g.us:true',
       'create-standalone',
+      'attach',
       'link',
       'register',
       'disappearing:child@g.us:0',
@@ -502,6 +518,9 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn(async () => undefined)
     };
     const groups = {
+      attach: vi.fn(async () => {
+        calls.push('attach');
+      }),
       registerLinkedCommunityChild: vi.fn(async () => undefined),
       syncCurrentGroupMembers: vi.fn(async () => undefined)
     };
@@ -546,7 +565,7 @@ describe('PluginCommunityOperations', () => {
       metadataSource: 'plugin.communitySubgroup.create',
       transport
     });
-    expect(calls).toEqual(['create-standalone', 'link']);
+    expect(calls).toEqual(['create-standalone', 'attach', 'link']);
   });
 
   it('prefers phone aliases when creating attendee groups from LID voters', async () => {
@@ -583,6 +602,7 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
+        attach: vi.fn(async () => undefined),
         registerLinkedCommunityChild: vi.fn(async () => undefined),
         syncCurrentGroupMembers: vi.fn(async () => undefined)
       } as never,
@@ -649,6 +669,7 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn(async () => undefined)
     };
     const groups = {
+      attach: vi.fn(async () => undefined),
       registerLinkedCommunityChild: vi.fn(async () => undefined),
       syncCurrentGroupMembers: vi.fn(async () => 2)
     };
@@ -686,6 +707,99 @@ describe('PluginCommunityOperations', () => {
     expect(transport.addParticipant).toHaveBeenCalledWith('child@g.us', 'creator@lid');
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
     expect(calls).toEqual(['create', 'add:creator@lid', 'link']);
+  });
+
+  it('keeps a post-create failure visible and exposes typed provisioning context for resumption', async () => {
+    const calls: string[] = [];
+    const created = {
+      chatId: 'child@g.us',
+      title: 'Launch Crew',
+      participants: {
+        'creator@lid': {
+          statusCode: 200,
+          message: 'added',
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      }
+    };
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => capabilities()),
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
+      setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
+      createGroup: vi.fn(async () => {
+        calls.push('create');
+        return created;
+      }),
+      addParticipant: vi.fn(),
+      getGroupParticipants: vi.fn(async () => participants('creator@lid')),
+      linkCommunityGroup: vi.fn(async () => {
+        calls.push('link');
+        throw new Error('provider link timed out');
+      }),
+      setGroupDescription: vi.fn(),
+      setGroupDisappearingMessages: vi.fn(),
+      setGroupInfoAdminsOnly: vi.fn(),
+      setGroupMessagesAdminsOnly: vi.fn(),
+      setGroupMembershipApprovalMode: vi.fn()
+    };
+    const groups = {
+      attach: vi.fn(async () => {
+        calls.push('attach');
+      }),
+      registerLinkedCommunityChild: vi.fn(),
+      syncCurrentGroupMembers: vi.fn()
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    let failure: unknown;
+    try {
+      await ops.createManagedCommunitySubgroup({
+        scopeId: 'scope-1',
+        actorWid: 'creator@c.us',
+        title: 'Launch Crew',
+        participantWids: ['creator@lid'],
+        parentCommunityWid: 'community@g.us',
+        creationPolicy: defaultCommunitySubgroupCreationPolicy
+      });
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(ManagedCommunitySubgroupProvisioningError);
+    expect(failure).toMatchObject({
+      code: 'managed_community_subgroup_provisioning_failed',
+      stage: 'link_parent',
+      provisioning: {
+        scopeId: 'scope-1',
+        parentCommunityWid: 'community@g.us',
+        created,
+        standaloneRegistered: true,
+        attendeesVerified: true,
+        communityLinkConfirmed: false,
+        linkedChildRegistered: false
+      }
+    });
+    expect((failure as ManagedCommunitySubgroupProvisioningError).created).toEqual(created);
+    expect((failure as Error).message).toBe(
+      'Managed community subgroup failed while linking standalone group to parent community: provider link timed out'
+    );
+    expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
+    expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
+    expect(transport.createGroup).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(['create', 'attach', 'link']);
   });
 
   it('fails instead of creating an invite-only subgroup when attendees cannot be added', async () => {

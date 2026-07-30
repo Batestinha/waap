@@ -20,6 +20,59 @@ export interface PluginCommunityOperationsDeps {
   chatArchive: ChatArchiveService;
 }
 
+export interface ManagedCommunitySubgroupProvisioningResult {
+  created: CreatedGroup;
+  participantCount?: number | undefined;
+}
+
+export type ManagedCommunitySubgroupProvisioningStage =
+  | 'register_standalone'
+  | 'verify_attendees'
+  | 'link_parent'
+  | 'register_linked_child'
+  | 'set_description'
+  | 'set_disappearing_messages'
+  | 'set_info_permission'
+  | 'set_message_permission'
+  | 'set_member_add_permission'
+  | 'set_membership_approval';
+
+export interface ManagedCommunitySubgroupProvisioningContext {
+  scopeId: string;
+  parentCommunityWid: string;
+  created: CreatedGroup;
+  standaloneRegistered: boolean;
+  attendeesVerified: boolean;
+  communityLinkConfirmed: boolean;
+  linkedChildRegistered: boolean;
+}
+
+export class ManagedCommunitySubgroupProvisioningError extends Error {
+  readonly code = 'managed_community_subgroup_provisioning_failed';
+
+  constructor(
+    readonly stage: ManagedCommunitySubgroupProvisioningStage,
+    readonly provisioning: ManagedCommunitySubgroupProvisioningContext,
+    cause: unknown
+  ) {
+    super(
+      `Managed community subgroup failed while ${managedCommunitySubgroupProvisioningStageLabel(stage)}: ${errorMessage(cause)}`,
+      { cause }
+    );
+    this.name = 'ManagedCommunitySubgroupProvisioningError';
+  }
+
+  get created(): CreatedGroup {
+    return this.provisioning.created;
+  }
+}
+
+export function isManagedCommunitySubgroupProvisioningError(
+  error: unknown
+): error is ManagedCommunitySubgroupProvisioningError {
+  return error instanceof ManagedCommunitySubgroupProvisioningError;
+}
+
 export interface PluginCommunityOperations {
   communityGroupWidForScope(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope(scopeId: string): Promise<string | undefined>;
@@ -34,10 +87,7 @@ export interface PluginCommunityOperations {
     participantWids: string[];
     parentCommunityWid: string;
     creationPolicy: ManagedCommunitySubgroupCreationPolicy;
-  }): Promise<{
-    created: CreatedGroup;
-    participantCount?: number | undefined;
-  }>;
+  }): Promise<ManagedCommunitySubgroupProvisioningResult>;
   createGroup(input: {
     title: string;
     participantWids: string[];
@@ -229,16 +279,49 @@ export function createPluginCommunityOperations(
         'creating standalone attendee group',
         () => deps.transport.createGroup(title, participantWids, childGroupOptions)
       );
-      const verifiedParticipantWids = await createSubgroupStage(
-        'verifying subgroup attendees',
+      if (!created.title.trim()) {
+        created = { ...created, title };
+      }
+      let provisioning: ManagedCommunitySubgroupProvisioningContext = {
+        scopeId: input.scopeId,
+        parentCommunityWid: input.parentCommunityWid,
+        created,
+        standaloneRegistered: false,
+        attendeesVerified: false,
+        communityLinkConfirmed: false,
+        linkedChildRegistered: false
+      };
+      await createPostCreateSubgroupStage(
+        'register_standalone',
+        provisioning,
+        () => deps.groups.attach(input.scopeId, created.chatId, created.title)
+      );
+      provisioning = {
+        ...provisioning,
+        standaloneRegistered: true
+      };
+
+      const verifiedParticipantWids = await createPostCreateSubgroupStage(
+        'verify_attendees',
+        provisioning,
         () => ensureSubgroupAttendees(deps.transport, created.chatId, participantTargets)
       );
       created = withVerifiedCreatedGroupParticipants(created, verifiedParticipantWids);
-      await createSubgroupStage(
-        'linking standalone group to parent community',
+      provisioning = {
+        ...provisioning,
+        created,
+        attendeesVerified: true
+      };
+      await createPostCreateSubgroupStage(
+        'link_parent',
+        provisioning,
         () => deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid)
       );
-      await createSubgroupStage('registering linked community child', () => deps.groups.registerLinkedCommunityChild({
+      provisioning = {
+        ...provisioning,
+        communityLinkConfirmed: true
+      };
+      await createPostCreateSubgroupStage('register_linked_child', provisioning, () => deps.groups.registerLinkedCommunityChild({
         childChatId: created.chatId,
         parentCommunityChatId: input.parentCommunityWid,
         displayName: created.title,
@@ -246,32 +329,42 @@ export function createPluginCommunityOperations(
         metadataSource: 'plugin.communitySubgroup.create',
         transport: deps.transport
       }));
+      provisioning = {
+        ...provisioning,
+        linkedChildRegistered: true
+      };
 
       const description = input.description?.trim();
       if (description) {
-        await createSubgroupStage(
-          'setting subgroup description',
+        await createPostCreateSubgroupStage(
+          'set_description',
+          provisioning,
           () => deps.transport.setGroupDescription(created.chatId, description)
         );
       }
-      await createSubgroupStage(
-        'setting subgroup disappearing messages',
+      await createPostCreateSubgroupStage(
+        'set_disappearing_messages',
+        provisioning,
         () => deps.transport.setGroupDisappearingMessages(created.chatId, disappearingSeconds)
       );
-      await createSubgroupStage(
-        'setting subgroup info permission',
+      await createPostCreateSubgroupStage(
+        'set_info_permission',
+        provisioning,
         () => deps.transport.setGroupInfoAdminsOnly(created.chatId, infoAdminsOnly)
       );
-      await createSubgroupStage(
-        'setting subgroup message permission',
+      await createPostCreateSubgroupStage(
+        'set_message_permission',
+        provisioning,
         () => deps.transport.setGroupMessagesAdminsOnly(created.chatId, messagesAdminsOnly)
       );
-      await createSubgroupStage(
-        'setting subgroup member-add permission',
+      await createPostCreateSubgroupStage(
+        'set_member_add_permission',
+        provisioning,
         () => deps.transport.setGroupAddMembersAdminsOnly(created.chatId, memberAddAdminsOnly)
       );
-      await createSubgroupStage(
-        'setting subgroup membership approval',
+      await createPostCreateSubgroupStage(
+        'set_membership_approval',
+        provisioning,
         () => deps.transport.setGroupMembershipApprovalMode(created.chatId, policy.joinApproval)
       );
 
@@ -512,9 +605,67 @@ async function createSubgroupStage<T>(stage: string, run: () => Promise<T>): Pro
   }
 }
 
+async function createPostCreateSubgroupStage<T>(
+  stage: ManagedCommunitySubgroupProvisioningStage,
+  provisioning: ManagedCommunitySubgroupProvisioningContext,
+  run: () => Promise<T>
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw new ManagedCommunitySubgroupProvisioningError(
+      stage,
+      snapshotManagedCommunitySubgroupProvisioningContext(provisioning),
+      error
+    );
+  }
+}
+
+function snapshotManagedCommunitySubgroupProvisioningContext(
+  provisioning: ManagedCommunitySubgroupProvisioningContext
+): ManagedCommunitySubgroupProvisioningContext {
+  return {
+    ...provisioning,
+    created: {
+      ...provisioning.created,
+      participants: { ...provisioning.created.participants }
+    }
+  };
+}
+
 function subgroupStageError(stage: string, error: unknown): Error {
-  const message = error instanceof Error ? error.message : String(error);
-  return new Error(`Managed community subgroup failed while ${stage}: ${message}`);
+  return new Error(`Managed community subgroup failed while ${stage}: ${errorMessage(error)}`);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function managedCommunitySubgroupProvisioningStageLabel(
+  stage: ManagedCommunitySubgroupProvisioningStage
+): string {
+  switch (stage) {
+    case 'register_standalone':
+      return 'registering standalone group in managed scope';
+    case 'verify_attendees':
+      return 'verifying subgroup attendees';
+    case 'link_parent':
+      return 'linking standalone group to parent community';
+    case 'register_linked_child':
+      return 'registering linked community child';
+    case 'set_description':
+      return 'setting subgroup description';
+    case 'set_disappearing_messages':
+      return 'setting subgroup disappearing messages';
+    case 'set_info_permission':
+      return 'setting subgroup info permission';
+    case 'set_message_permission':
+      return 'setting subgroup message permission';
+    case 'set_member_add_permission':
+      return 'setting subgroup member-add permission';
+    case 'set_membership_approval':
+      return 'setting subgroup membership approval';
+  }
 }
 
 function disappearingMessagesSeconds(value: ManagedCommunitySubgroupCreationPolicy['disappearingMessages']): number {
