@@ -60,6 +60,7 @@ import {
 import {
   isTransportProviderUnavailableError,
   TransportGroupNotFoundError,
+  TransportProviderRequestError,
   TransportProviderUnavailableError
 } from './transportErrors';
 import { splitTransportText } from './textChunking';
@@ -103,6 +104,14 @@ interface InviteCodeResponse {
 interface RpcErrorResponse {
   message?: string | undefined;
   code?: string | undefined;
+  iqError?: {
+    code: number;
+    text: string;
+    errorNodeTag?: string | undefined;
+    errorNodeAttributes?: Record<string, string> | undefined;
+    rawResponseTag?: string | undefined;
+    rawResponseAttributes?: Record<string, string> | undefined;
+  } | undefined;
 }
 
 interface RpcEvent {
@@ -1106,7 +1115,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         if (isRpcErrorResponse(parsed) && parsed.code === 'group_not_found') {
           throw new TransportGroupNotFoundError(message);
         }
-        throw new Error(message);
+        throw new TransportProviderRequestError('whatsmeow', message, {
+          httpStatus: response.status,
+          ...(isRpcErrorResponse(parsed) && parsed.code ? { rpcCode: parsed.code } : {}),
+          ...(isRpcErrorResponse(parsed) && parsed.iqError ? { iqError: parsed.iqError } : {})
+        });
       }
       return parsed as T;
     } finally {
