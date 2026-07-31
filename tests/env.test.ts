@@ -427,7 +427,7 @@ describe('runtime env loading', () => {
     await expect(service.primaryTransportProvider('whatsmeow')).resolves.toBe('baileys');
   });
 
-  it('filters stale provider policy for Baileys-owned community methods', async () => {
+  it('filters stale provider policy for fixed-owner transport methods', async () => {
     const service = new RuntimeConfigService({
       whatsAppProviderMethodPolicy: {
         findMany: vi.fn(async () => [{
@@ -454,9 +454,7 @@ describe('runtime env loading', () => {
 
     await expect(service.providerMethodPolicy()).resolves.toEqual({
       disabled: {},
-      preferences: {
-        pinMessage: ['web']
-      }
+      preferences: {}
     });
   });
 });

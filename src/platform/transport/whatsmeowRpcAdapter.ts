@@ -548,12 +548,12 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/messages/delete', { messageId });
   }
 
-  pinMessage(_messageId: string, _durationSeconds: number): Promise<void> {
-    return this.unsupported('pinMessage');
+  async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
+    await this.postOk('/v1/messages/pin', { messageId, durationSeconds });
   }
 
-  unpinMessage(_messageId: string): Promise<void> {
-    return this.unsupported('unpinMessage');
+  async unpinMessage(messageId: string): Promise<void> {
+    await this.postOk('/v1/messages/unpin', { messageId });
   }
 
   getContactAliases(wid: string): Promise<string[]> {

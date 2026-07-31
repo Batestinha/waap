@@ -7,7 +7,6 @@ import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFacto
 import {
   equivalentWhatsAppMessageIds,
   normalizeWhatsAppMessageId,
-  resolveWhatsAppGroupMessageActionCandidateIds,
   whatsAppMessageIdAliases
 } from './messageIds';
 import { normalizeWhatsappWebMessage } from './whatsappWebNormalizer';
@@ -821,34 +820,12 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await message.delete(true);
   }
 
-  async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
-    const candidateMessageIds = await this.messageActionCandidateIds(messageId);
-    const message = await this.resolveMessage(messageId, candidateMessageIds);
-    if (!message) {
-      throw new Error(`Transport cannot pin uncached message: ${messageId}`);
-    }
-    if (typeof message.pin !== 'function') {
-      throw new Error('Transport method not supported by current whatsapp-web.js Message: pin');
-    }
-    const result = await message.pin(durationSeconds);
-    if (result !== true) {
-      throw new Error('WhatsApp rejected the message pin request.');
-    }
+  pinMessage(_messageId: string, _durationSeconds: number): Promise<void> {
+    return Promise.reject(new Error('pinMessage is owned by whatsmeow.'));
   }
 
-  async unpinMessage(messageId: string): Promise<void> {
-    const candidateMessageIds = await this.messageActionCandidateIds(messageId);
-    const message = await this.resolveMessage(messageId, candidateMessageIds);
-    if (!message) {
-      throw new Error(`Transport cannot unpin uncached message: ${messageId}`);
-    }
-    if (typeof message.unpin !== 'function') {
-      throw new Error('Transport method not supported by current whatsapp-web.js Message: unpin');
-    }
-    const result = await message.unpin();
-    if (result !== true) {
-      throw new Error('WhatsApp rejected the message unpin request.');
-    }
+  unpinMessage(_messageId: string): Promise<void> {
+    return Promise.reject(new Error('unpinMessage is owned by whatsmeow.'));
   }
 
   async getCurrentBotWid(): Promise<string> {
@@ -1726,10 +1703,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       }
     }
     return undefined;
-  }
-
-  private async messageActionCandidateIds(messageId: string): Promise<string[]> {
-    return resolveWhatsAppGroupMessageActionCandidateIds(messageId, (participantWid) => this.getContactAliases(participantWid));
   }
 
   private async resolveMessage(messageId: string, candidateMessageIds = whatsAppMessageIdAliases(messageId)): Promise<any | undefined> {

@@ -98,8 +98,6 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'canSendGroupHistoryBundle',
   'addParticipantsWithHistory',
   'setGroupMemberTag',
-  'pinMessage',
-  'unpinMessage',
   'setGroupReportToAdminMode',
   'setCommunityMemberAddEveryoneAllowed',
   'setCommunityGroupCreateEveryoneAllowed',
@@ -123,8 +121,6 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'downloadMedia',
   'downloadProfilePicture',
   'deleteMessage',
-  'pinMessage',
-  'unpinMessage',
   'getCurrentBotWid',
   'setAccountDisplayName',
   'getKnownGroups',
@@ -186,6 +182,8 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'downloadMedia',
   'downloadProfilePicture',
   'deleteMessage',
+  'pinMessage',
+  'unpinMessage',
   'getCurrentBotWid',
   'setAccountDisplayName',
   'syncChatHistory',
@@ -237,6 +235,8 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'downloadMedia',
   'downloadProfilePicture',
   'deleteMessage',
+  'pinMessage',
+  'unpinMessage',
   'getCurrentBotWid',
   'setAccountDisplayName',
   'syncChatHistory',
@@ -292,6 +292,8 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'downloadMedia',
   'downloadProfilePicture',
   'deleteMessage',
+  'pinMessage',
+  'unpinMessage',
   'getCurrentBotWid',
   'setAccountDisplayName',
   'getContactAliases',
@@ -344,7 +346,19 @@ export const BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodNa
   BAILEYS_OWNED_TRANSPORT_METHOD_NAMES
 );
 
+export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
+  'pinMessage',
+  'unpinMessage'
+] as const satisfies readonly TransportMethodName[];
+
+export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(
+  WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES
+);
+
 export function transportMethodOwnerProviderId(methodName: TransportMethodName): TransportProviderId | undefined {
+  if (WHATSMEOW_OWNED_TRANSPORT_METHOD_NAME_SET.has(methodName)) {
+    return 'whatsmeow';
+  }
   return BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET.has(methodName) ? 'baileys' : undefined;
 }
 
@@ -356,10 +370,10 @@ export function fixedTransportMethodOwnership(): Array<{
   methodName: TransportMethodName;
   ownerProviderId: TransportProviderId;
 }> {
-  return BAILEYS_OWNED_TRANSPORT_METHOD_NAMES.map((methodName) => ({
-    methodName,
-    ownerProviderId: 'baileys'
-  }));
+  return TRANSPORT_METHOD_NAMES.flatMap((methodName) => {
+    const ownerProviderId = transportMethodOwnerProviderId(methodName);
+    return ownerProviderId ? [{ methodName, ownerProviderId }] : [];
+  });
 }
 
 export function transportCapabilitySet(methods: readonly TransportMethodName[]): ReadonlySet<TransportMethodName> {

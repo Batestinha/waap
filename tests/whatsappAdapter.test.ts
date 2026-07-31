@@ -2030,146 +2030,16 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
-  it('pins and unpins cached messages', async () => {
-    fake.client = new FakeWhatsappClient();
-    const pin = vi.fn(async () => true);
-    const unpin = vi.fn(async () => true);
-    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
-
-    await adapter.start({});
-    await fake.client.emit('message', {
-      ...rawMessage({
-        id: 'message-1',
-        from: 'group@g.us',
-        to: 'owner@c.us',
-        author: 'user@c.us',
-        fromMe: false,
-        body: 'pin me'
-      }),
-      pin,
-      unpin
-    });
-
-    await expect(adapter.pinMessage('false_group@g.us_message-1_user@c.us', 604800)).resolves.toBeUndefined();
-    await expect(adapter.unpinMessage('false_group@g.us_message-1_user@c.us')).resolves.toBeUndefined();
-    expect(pin).toHaveBeenCalledWith(604800);
-    expect(unpin).toHaveBeenCalledWith();
-  });
-
-  it('pins and unpins cached group messages through serialized id aliases', async () => {
-    fake.client = new FakeWhatsappClient();
-    const pin = vi.fn(async () => true);
-    const unpin = vi.fn(async () => true);
-    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
-
-    await adapter.start({});
-    await fake.client.emit('message', {
-      id: {
-        id: 'message-1',
-        fromMe: false,
-        remote: { _serialized: 'group@g.us' }
-      },
-      from: 'group@g.us',
-      to: 'owner@c.us',
-      fromMe: false,
-      timestamp: 1781059700,
-      type: 'chat',
-      body: 'pin me',
-      hasMedia: false,
-      links: [],
-      mentionedIds: [],
-      pin,
-      unpin
-    });
-
-    await expect(adapter.pinMessage('false_group@g.us_message-1_user@lid', 86400)).resolves.toBeUndefined();
-    await expect(adapter.unpinMessage('false_group@g.us_message-1_user@lid')).resolves.toBeUndefined();
-    expect(pin).toHaveBeenCalledWith(86400);
-    expect(unpin).toHaveBeenCalledWith();
-  });
-
-  it('fetches uncached messages by id before pinning and unpinning', async () => {
-    fake.client = new FakeWhatsappClient();
-    const pin = vi.fn(async () => true);
-    const unpin = vi.fn(async () => true);
-    fake.client.messagesById.set('false_group@g.us_message-1', {
-      id: {
-        id: 'message-1',
-        fromMe: false,
-        remote: { _serialized: 'group@g.us' }
-      },
-      from: 'group@g.us',
-      to: 'owner@c.us',
-      fromMe: false,
-      timestamp: 1781059700,
-      type: 'chat',
-      body: 'pin me',
-      hasMedia: false,
-      links: [],
-      mentionedIds: [],
-      pin,
-      unpin
-    });
-    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
-
-    await adapter.start({});
-    await expect(adapter.pinMessage('false_group@g.us_message-1_user@lid', 86400)).resolves.toBeUndefined();
-    await expect(adapter.unpinMessage('false_group@g.us_message-1_user@lid')).resolves.toBeUndefined();
-
-    expect(pin).toHaveBeenCalledWith(86400);
-    expect(unpin).toHaveBeenCalledWith();
-  });
-
-  it('fetches uncached group messages through participant aliases before pinning and unpinning', async () => {
-    fake.client = new FakeWhatsappClient();
-    const pin = vi.fn(async () => true);
-    const unpin = vi.fn(async () => true);
-    const phoneMessageId = 'false_group@g.us_message-1_351900000001@c.us';
-    const lidMessageId = 'false_group@g.us_message-1_118000720031768@lid';
-    fake.client.contactLidAndPhone.set('351900000001@c.us', {
-      lid: '118000720031768@lid',
-      pn: '351900000001@c.us'
-    });
-    fake.client.messagesById.set(lidMessageId, {
-      id: {
-        id: 'message-1',
-        fromMe: false,
-        remote: { _serialized: 'group@g.us' },
-        participant: { _serialized: '118000720031768@lid' }
-      },
-      from: 'group@g.us',
-      to: 'owner@c.us',
-      author: '118000720031768@lid',
-      fromMe: false,
-      timestamp: 1781059700,
-      type: 'chat',
-      body: 'pin me',
-      hasMedia: false,
-      links: [],
-      mentionedIds: [],
-      pin,
-      unpin
-    });
-    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
-
-    await adapter.start({});
-    await expect(adapter.pinMessage(phoneMessageId, 86400)).resolves.toBeUndefined();
-    await expect(adapter.unpinMessage(phoneMessageId)).resolves.toBeUndefined();
-
-    expect(pin).toHaveBeenCalledWith(86400);
-    expect(unpin).toHaveBeenCalledWith();
-  });
-
-  it('fails pinning uncached messages', async () => {
+  it('rejects direct pin and unpin calls because whatsmeow owns them', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
 
-    await expect(adapter.pinMessage('missing-message', 86400))
-      .rejects.toThrow('Transport cannot pin uncached message: missing-message');
-    await expect(adapter.unpinMessage('missing-message'))
-      .rejects.toThrow('Transport cannot unpin uncached message: missing-message');
+    await expect(adapter.pinMessage('false_group@g.us_message-1_user@lid', 86400))
+      .rejects.toThrow('pinMessage is owned by whatsmeow');
+    await expect(adapter.unpinMessage('false_group@g.us_message-1_user@lid'))
+      .rejects.toThrow('unpinMessage is owned by whatsmeow');
   });
 
   it('falls back to a text message for scheduled events when native support is unavailable', async () => {

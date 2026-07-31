@@ -37,10 +37,6 @@ import { isTransportProviderUnavailableError } from './transportErrors';
 import { logger } from '../logging/logger';
 import { acknowledgedPairingCodeValue } from './pairingCode';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
-import {
-  resolveWhatsAppGroupMessageActionCandidateIds,
-  type WhatsAppParticipantAliasResolver
-} from './messageIds';
 
 export type TransportProviderEventMode = 'full' | 'silent';
 
@@ -61,7 +57,6 @@ export interface TransportRouterOptions {
   primaryProviderId?: TransportProviderId | undefined;
   lazyProviderIdleTimeoutMs?: number | undefined;
   methodPolicy?: TransportProviderMethodPolicy | undefined;
-  messageActionParticipantAliasResolver?: WhatsAppParticipantAliasResolver | undefined;
 }
 
 export class TransportCapabilityError extends Error {
@@ -115,7 +110,6 @@ class TransportRouterCore {
   private readonly lazyProviderIdleTimeoutMs: number;
   private readonly disabledProviderMethods: Map<TransportProviderId, Set<TransportMethodName>>;
   private readonly methodProviderPreferences: Map<TransportMethodName, Map<TransportProviderId, number>>;
-  private readonly messageActionParticipantAliasResolver: WhatsAppParticipantAliasResolver | undefined;
   private startedProviders: TransportProviderBinding[] = [];
   private readonly startingProviders = new Map<TransportProviderBinding, Promise<void>>();
   private readonly stoppingProviders = new Map<TransportProviderBinding, Promise<void>>();
@@ -135,7 +129,6 @@ class TransportRouterCore {
     this.lazyProviderIdleTimeoutMs = Math.max(0, options.lazyProviderIdleTimeoutMs ?? 0);
     this.disabledProviderMethods = normalizeDisabledProviderMethods(options.methodPolicy);
     this.methodProviderPreferences = normalizeMethodProviderPreferences(options.methodPolicy);
-    this.messageActionParticipantAliasResolver = options.messageActionParticipantAliasResolver;
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -327,9 +320,6 @@ class TransportRouterCore {
     if (methodName === 'createGroup') {
       return this.createGroupWithSocketFallback(args);
     }
-    if (methodName === 'pinMessage' || methodName === 'unpinMessage') {
-      return this.groupMessageActionWithProviderFallback(methodName, args);
-    }
     if (methodName === 'linkCommunityGroup') {
       return this.communityLinkWithOwnedProvider(methodName, args, true);
     }
@@ -496,78 +486,6 @@ class TransportRouterCore {
       /info query returned status (?:400|429): (?:bad-request|rate-overlimit)/i.test(message) ||
       /CreateGroupError/i.test(message) ||
       /account_reachout_restricted/i.test(message);
-  }
-
-  private async groupMessageActionWithProviderFallback(
-    methodName: 'pinMessage' | 'unpinMessage',
-    args: readonly unknown[]
-  ): Promise<unknown> {
-    const originalMessageId = String(args[0] ?? '');
-    const candidateMessageIds = await resolveWhatsAppGroupMessageActionCandidateIds(
-      originalMessageId,
-      this.messageActionParticipantAliasResolver
-    );
-    const candidates = candidateMessageIds.length > 0 ? candidateMessageIds : [originalMessageId];
-    const providers = this.providersFor(methodName);
-    let unavailableError: unknown;
-    let operationError: unknown;
-    for (const provider of providers) {
-      const index = this.providers.indexOf(provider);
-      const attemptedCandidateIds: string[] = [];
-      let retryableProviderError: unknown;
-      for (const candidateMessageId of candidates) {
-        attemptedCandidateIds.push(candidateMessageId);
-        try {
-          const result = await this.invokeProviderMethod(provider, index, methodName, [
-            candidateMessageId,
-            ...args.slice(1)
-          ]);
-          if (candidateMessageId !== originalMessageId) {
-            logger.debug({
-              providerId: provider.id,
-              originalMessageId,
-              attemptedCandidateIds,
-              successfulCandidateId: candidateMessageId
-            }, 'WhatsApp group message action succeeded with an alias message id candidate');
-          }
-          return result;
-        } catch (error) {
-          if (isTransportProviderUnavailableError(error)) {
-            unavailableError = error;
-            retryableProviderError = undefined;
-            break;
-          }
-          if (!isMessageActionAddressabilityError(error)) {
-            logger.warn({
-              error,
-              providerId: provider.id,
-              originalMessageId,
-              attemptedCandidateIds,
-              errorMessage: normalizedErrorMessage(error)
-            }, 'WhatsApp group message action failed on provider');
-            throw error;
-          }
-          retryableProviderError = error;
-        }
-      }
-      if (retryableProviderError) {
-        operationError = retryableProviderError;
-        logger.warn({
-          error: retryableProviderError,
-          providerId: provider.id,
-          originalMessageId,
-          attemptedCandidateIds,
-          errorMessage: normalizedErrorMessage(retryableProviderError)
-        }, 'WhatsApp group message action failed for all message id candidates on provider; trying next provider');
-      }
-    }
-    if (operationError) {
-      throw operationError;
-    }
-    if (unavailableError) {
-      throw unavailableError;
-    }
-    throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
   }
 
   private async communityLinkWithOwnedProvider(
@@ -1236,26 +1154,6 @@ function providerMetadataForBinding(provider: TransportProviderBinding): Transpo
     defaultOrder: provider.defaultOrder ?? transportProviderDefaultOrder(provider.id),
     capabilities: sortedTransportMethodNames(provider.capabilities)
   };
-}
-
-function isMessageActionAddressabilityError(error: unknown): boolean {
-  const message = normalizedErrorMessage(error).toLowerCase();
-  if (!message) {
-    return false;
-  }
-  if (
-    /\b(?:not admin|admin only|forbidden|permission|not authorized|policy|not allowed)\b/i.test(message) ||
-    /\bwhatsapp rejected\b/i.test(message)
-  ) {
-    return false;
-  }
-  return /\b(?:message key|key is not addressable|not addressable|uncached message|message store|message cache)\b/i.test(message) ||
-    /\b(?:message|msg)\b.*\b(?:not found|missing|unavailable|not available|could not be found|cannot be found)\b/i.test(message) ||
-    /\b(?:pin|unpin)\b.*\b(?:not found|missing|unavailable|not available|cache|cached)\b/i.test(message);
-}
-
-function normalizedErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function communityLinkVerificationMessage(

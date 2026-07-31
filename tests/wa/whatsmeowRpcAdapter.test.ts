@@ -412,6 +412,24 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('pins and unpins messages through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const messageId = 'false_group@g.us_AC2B0224262DC714EF515FEBBE786FEE_351928338869@s.whatsapp.net';
+
+    await expect(adapter.pinMessage(messageId, 86_400)).resolves.toBeUndefined();
+    await expect(adapter.unpinMessage(messageId)).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenNthCalledWith(1, 'http://127.0.0.1:32145/v1/messages/pin', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ messageId, durationSeconds: 86_400 })
+    }));
+    expect(fetchImpl).toHaveBeenNthCalledWith(2, 'http://127.0.0.1:32145/v1/messages/unpin', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ messageId })
+    }));
+  });
+
   it('creates child groups through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       chatId: 'child@g.us',
@@ -890,6 +908,8 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(provider.capabilities.has('setAccountDisplayName')).toBe(true);
     expect(provider.capabilities.has('getQuotedMessageChain')).toBe(true);
     expect(provider.capabilities.has('deleteMessage')).toBe(true);
+    expect(provider.capabilities.has('pinMessage')).toBe(true);
+    expect(provider.capabilities.has('unpinMessage')).toBe(true);
     expect(provider.capabilities.has('getCurrentBotWid')).toBe(true);
   });
 });

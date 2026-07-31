@@ -371,23 +371,12 @@ export class BaileysAdapter implements TransportAdapter {
     await this.sendMessage(key.remoteJid ?? '', { delete: key });
   }
 
-  async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
-    const key = messageKeyFromSerializedId(messageId);
-    const baileys = await this.importBaileys();
-    await this.sendMessage(key.remoteJid ?? '', {
-      pin: key,
-      type: baileys.proto.PinInChat.Type.PIN_FOR_ALL,
-      time: normalizePinDuration(durationSeconds)
-    } as AnyMessageContent);
+  pinMessage(_messageId: string, _durationSeconds: number): Promise<void> {
+    return Promise.reject(new Error('pinMessage is owned by whatsmeow.'));
   }
 
-  async unpinMessage(messageId: string): Promise<void> {
-    const key = messageKeyFromSerializedId(messageId);
-    const baileys = await this.importBaileys();
-    await this.sendMessage(key.remoteJid ?? '', {
-      pin: key,
-      type: baileys.proto.PinInChat.Type.UNPIN_FOR_ALL
-    } as AnyMessageContent);
+  unpinMessage(_messageId: string): Promise<void> {
+    return Promise.reject(new Error('unpinMessage is owned by whatsmeow.'));
   }
 
   async getCurrentBotWid(): Promise<string> {
@@ -1522,16 +1511,6 @@ function errorMessage(error: unknown): string {
 
 function numberPollOptions(options: string[]): string[] {
   return options.map((option, index) => /^\s*\d+[).:-]\s+/.test(option) ? option : `${index + 1}) ${option}`);
-}
-
-function normalizePinDuration(durationSeconds: number): 86400 | 604800 | 2592000 {
-  if (durationSeconds <= 86400) {
-    return 86400;
-  }
-  if (durationSeconds <= 604800) {
-    return 604800;
-  }
-  return 2592000;
 }
 
 function latestMessage(messages: readonly WAMessage[]): WAMessage | undefined {

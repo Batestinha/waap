@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET,
   BAILEYS_OWNED_TRANSPORT_METHOD_NAMES,
+  WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET,
+  WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES,
   WEB_FEATURE_TRANSPORT_METHOD_NAME_SET,
   transportCapabilitySet
 } from '../../src/platform/transport/capabilities';
@@ -13,6 +15,14 @@ describe('Feature transport capabilities', () => {
   it('exposes Baileys-owned community mutations only through Baileys', () => {
     for (const methodName of BAILEYS_OWNED_TRANSPORT_METHOD_NAMES) {
       expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(true);
+      expect(WEB_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(false);
+    }
+  });
+
+  it('exposes whatsmeow-owned message pinning only through whatsmeow', () => {
+    for (const methodName of WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES) {
+      expect(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(true);
+      expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(false);
       expect(WEB_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(false);
     }
   });

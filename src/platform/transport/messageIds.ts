@@ -5,8 +5,6 @@ export interface WhatsAppMessageKeyParts {
   participantWid?: string | undefined;
 }
 
-export type WhatsAppParticipantAliasResolver = (participantWid: string) => readonly string[] | Promise<readonly string[]>;
-
 export interface NormalizeWhatsAppMessageIdInput {
   id?: unknown;
   fromMe?: boolean | undefined;
@@ -83,7 +81,30 @@ export function parseSerializedWhatsAppMessageId(value: string | undefined): Wha
 }
 
 export function whatsAppMessageIdAliases(value: string | undefined): string[] {
-  return whatsAppGroupMessageActionCandidateIds(value);
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const parsed = parseSerializedWhatsAppMessageId(trimmed);
+  if (!parsed) {
+    return [trimmed];
+  }
+  const aliases = new Set<string>([trimmed]);
+  const exact = serializeWhatsAppMessageKey(parsed);
+  if (exact) {
+    aliases.add(exact);
+  }
+  if (parsed.remoteChatId.endsWith('@g.us') && parsed.participantWid) {
+    const withoutParticipant = serializeWhatsAppMessageKey({
+      fromMe: parsed.fromMe,
+      remoteChatId: parsed.remoteChatId,
+      stanzaId: parsed.stanzaId
+    });
+    if (withoutParticipant) {
+      aliases.add(withoutParticipant);
+    }
+  }
+  return [...aliases];
 }
 
 export interface WhatsAppMessageIdLookup {
@@ -101,7 +122,7 @@ export function whatsAppMessageIdLookup(value: string | undefined): WhatsAppMess
     return { ids: [trimmed] };
   }
   return {
-    ids: whatsAppGroupMessageActionCandidateIds(trimmed),
+    ids: whatsAppMessageIdAliases(trimmed),
     ...(parsed.remoteChatId.endsWith('@g.us')
       ? { groupStanzaPrefix: `${parsed.fromMe ? 'true' : 'false'}_${parsed.remoteChatId}_${parsed.stanzaId}_` }
       : {})
@@ -117,117 +138,12 @@ export function matchesWhatsAppMessageIdLookup(candidate: string | undefined, lo
     Boolean(lookup.groupStanzaPrefix && trimmed.startsWith(lookup.groupStanzaPrefix));
 }
 
-export async function resolveWhatsAppGroupMessageActionCandidateIds(
-  value: string | undefined,
-  resolveParticipantAliases?: WhatsAppParticipantAliasResolver | undefined
-): Promise<string[]> {
-  const trimmed = value?.trim();
-  if (!trimmed) {
-    return [];
-  }
-  const parsed = parseSerializedWhatsAppMessageId(trimmed);
-  if (!parsed) {
-    return [trimmed];
-  }
-  if (!resolveParticipantAliases || !parsed.remoteChatId.endsWith('@g.us') || !parsed.participantWid) {
-    return whatsAppGroupMessageActionCandidateIds(trimmed);
-  }
-  let participantAliases: readonly string[] = [];
-  try {
-    participantAliases = await resolveParticipantAliases(canonicalParticipantWid(parsed.participantWid) ?? parsed.participantWid);
-  } catch {
-    participantAliases = [];
-  }
-  return whatsAppGroupMessageActionCandidateIds(trimmed, participantAliases);
-}
-
-export function whatsAppGroupMessageActionCandidateIds(
-  value: string | undefined,
-  participantAliases: readonly string[] = []
-): string[] {
-  const trimmed = value?.trim();
-  if (!trimmed) {
-    return [];
-  }
-  const parsed = parseSerializedWhatsAppMessageId(trimmed);
-  if (!parsed) {
-    return [trimmed];
-  }
-  const aliases = new Set<string>([trimmed]);
-  const participantWids = parsed.remoteChatId.endsWith('@g.us') && parsed.participantWid
-    ? groupMessageActionParticipantCandidates(parsed.participantWid, participantAliases)
-    : [parsed.participantWid];
-  for (const participantWid of participantWids) {
-    const exact = serializeWhatsAppMessageKey({
-      ...parsed,
-      ...(participantWid ? { participantWid } : {})
-    });
-    if (exact) {
-      aliases.add(exact);
-    }
-  }
-  if (parsed.remoteChatId.endsWith('@g.us') && parsed.participantWid) {
-    const withoutParticipant = serializeWhatsAppMessageKey({
-      fromMe: parsed.fromMe,
-      remoteChatId: parsed.remoteChatId,
-      stanzaId: parsed.stanzaId
-    });
-    if (withoutParticipant) {
-      aliases.add(withoutParticipant);
-    }
-  }
-  return [...aliases];
-}
-
 function canonicalParticipantWid(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   if (!trimmed) {
     return undefined;
   }
   return trimmed.replace(/^([^@:]+):\d+@(.+)$/, '$1@$2');
-}
-
-function groupMessageActionParticipantCandidates(
-  originalParticipantWid: string,
-  participantAliases: readonly string[]
-): string[] {
-  const original = canonicalParticipantWid(originalParticipantWid) ?? originalParticipantWid.trim();
-  const expanded = [
-    original,
-    ...participantAliases.flatMap((alias) => participantWidVariants(alias))
-  ].filter((wid) => wid.length > 0);
-  const lids = expanded.filter(isLidWid);
-  const phoneWids = expanded.filter(isPhoneWid);
-  const others = expanded.filter((wid) => !isLidWid(wid) && !isPhoneWid(wid));
-  return uniqueStrings([
-    original,
-    ...lids,
-    ...phoneWids,
-    ...others
-  ]);
-}
-
-function participantWidVariants(value: string): string[] {
-  const canonical = canonicalParticipantWid(value) ?? value.trim();
-  if (!canonical) {
-    return [];
-  }
-  if (/^\d+@s\.whatsapp\.net$/i.test(canonical)) {
-    return [canonical.replace(/@s\.whatsapp\.net$/i, '@c.us')];
-  }
-  return [canonical];
-}
-
-function isLidWid(value: string): boolean {
-  return value.endsWith('@lid');
-}
-
-function isPhoneWid(value: string): boolean {
-  return value.endsWith('@c.us');
-}
-
-function uniqueStrings(values: readonly string[]): string[] {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 export function equivalentWhatsAppMessageIds(left: string | undefined, right: string | undefined): boolean {

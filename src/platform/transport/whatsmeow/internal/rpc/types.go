@@ -96,6 +96,11 @@ type DeleteMessageRequest struct {
 	MessageID string `json:"messageId"`
 }
 
+type PinMessageRequest struct {
+	MessageID       string `json:"messageId"`
+	DurationSeconds int    `json:"durationSeconds"`
+}
+
 type DownloadedMediaResponse struct {
 	Found      bool   `json:"found"`
 	Filename   string `json:"filename,omitempty"`

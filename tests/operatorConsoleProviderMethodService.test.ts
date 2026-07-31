@@ -2,9 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { OperatorConsoleProviderMethodService } from '../src/platform/operatorConsole/providerMethodService';
 
 describe('OperatorConsoleProviderMethodService', () => {
-  it.each(['linkCommunityGroup', 'unlinkCommunityGroup'])(
-    'rejects provider policy overrides for Baileys-owned %s',
-    async (methodName) => {
+  it.each([
+    ['pinMessage', 'whatsmeow'],
+    ['unpinMessage', 'whatsmeow'],
+    ['linkCommunityGroup', 'baileys'],
+    ['unlinkCommunityGroup', 'baileys']
+  ] as const)(
+    'rejects provider policy overrides for fixed-owner %s',
+    async (methodName, ownerProviderId) => {
       const upsert = vi.fn();
       const service = new OperatorConsoleProviderMethodService({
         whatsAppAccount: {
@@ -27,7 +32,7 @@ describe('OperatorConsoleProviderMethodService', () => {
         preferenceOrder: 0
       })).rejects.toMatchObject({
         statusCode: 409,
-        message: `${methodName} is owned by baileys and cannot be overridden by provider policy.`
+        message: `${methodName} is owned by ${ownerProviderId} and cannot be overridden by provider policy.`
       });
       expect(upsert).not.toHaveBeenCalled();
     }
@@ -63,15 +68,14 @@ describe('OperatorConsoleProviderMethodService', () => {
 
     await expect(service.policy('account-a')).resolves.toEqual({
       whatsAppAccountId: 'account-a',
-      policies: [{
-        providerId: 'web',
-        methodName: 'pinMessage',
-        enabled: true,
-        preferenceOrder: 1,
-        fallbackOrder: null,
-        config: {}
-      }],
+      policies: [],
       ownership: [{
+        methodName: 'pinMessage',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'unpinMessage',
+        ownerProviderId: 'whatsmeow'
+      }, {
         methodName: 'linkCommunityGroup',
         ownerProviderId: 'baileys'
       }, {

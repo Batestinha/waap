@@ -54,6 +54,8 @@ var supportedMethods = []string{
 	"sendMedia",
 	"sendDocument",
 	"deleteMessage",
+	"pinMessage",
+	"unpinMessage",
 	"downloadMedia",
 	"downloadProfilePicture",
 	"getCurrentBotWid",
@@ -156,6 +158,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/send/media", s.handleSendMedia)
 	mux.HandleFunc("POST /v1/send/document", s.handleSendDocument)
 	mux.HandleFunc("POST /v1/messages/delete", s.handleDeleteMessage)
+	mux.HandleFunc("POST /v1/messages/pin", s.handlePinMessage)
+	mux.HandleFunc("POST /v1/messages/unpin", s.handleUnpinMessage)
 	mux.HandleFunc("GET /v1/messages/{messageId}/media", s.handleDownloadMedia)
 	mux.HandleFunc("GET /v1/contacts/{jid}/picture", s.handleProfilePicture)
 	mux.HandleFunc("POST /v1/chats/history-sync", s.handleSyncChatHistory)
@@ -472,6 +476,86 @@ func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if _, err := client.SendMessage(r.Context(), messageID.chat, client.BuildRevoke(messageID.chat, sender, types.MessageID(messageID.stanzaID))); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handlePinMessage(w http.ResponseWriter, r *http.Request) {
+	var request rpc.PinMessageRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	target, journalAuthoritative, err := s.canonicalGroupMessageActionTarget(request.MessageID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err = pinInChatDuration(waE2E.PinInChatMessage_PIN_FOR_ALL, request.DurationSeconds); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	target, err = resolveGroupMessageActionTarget(r.Context(), client, target, journalAuthoritative)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	message, err := buildPinInChatMessage(
+		client.BuildMessageKey(target.chat, target.sender, types.MessageID(target.stanzaID)),
+		waE2E.PinInChatMessage_PIN_FOR_ALL,
+		request.DurationSeconds,
+		time.Now(),
+	)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err = client.SendMessage(r.Context(), target.chat, message); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleUnpinMessage(w http.ResponseWriter, r *http.Request) {
+	var request rpc.DeleteMessageRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	target, journalAuthoritative, err := s.canonicalGroupMessageActionTarget(request.MessageID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	target, err = resolveGroupMessageActionTarget(r.Context(), client, target, journalAuthoritative)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	message, err := buildPinInChatMessage(
+		client.BuildMessageKey(target.chat, target.sender, types.MessageID(target.stanzaID)),
+		waE2E.PinInChatMessage_UNPIN_FOR_ALL,
+		0,
+		time.Now(),
+	)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err = client.SendMessage(r.Context(), target.chat, message); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1711,6 +1795,184 @@ func parseSerializedMessageID(raw string) (parsedSerializedMessageID, error) {
 		chat:     chat,
 		stanzaID: stanzaID,
 		sender:   sender,
+	}, nil
+}
+
+func (s *Server) canonicalGroupMessageActionTarget(raw string) (parsedSerializedMessageID, bool, error) {
+	target, err := parseSerializedMessageID(raw)
+	if err != nil {
+		return parsedSerializedMessageID{}, false, err
+	}
+	if target.chat.Server != types.GroupServer {
+		return parsedSerializedMessageID{}, false, fmt.Errorf("message action target must belong to a group chat: %q", raw)
+	}
+	journalAuthoritative := false
+	if canonicalID := s.journalCanonicalMessageID(target.chat.String(), target.stanzaID); canonicalID != "" {
+		target, err = parseSerializedMessageID(canonicalID)
+		if err != nil {
+			return parsedSerializedMessageID{}, false, fmt.Errorf("canonical journal message id is invalid: %w", err)
+		}
+		journalAuthoritative = true
+	}
+	if target.sender.IsEmpty() && !target.fromMe {
+		return parsedSerializedMessageID{}, false, fmt.Errorf("serialized group message id must include the sender participant")
+	}
+	return target, journalAuthoritative, nil
+}
+
+func resolveGroupMessageActionTarget(
+	ctx context.Context,
+	client *whatsmeow.Client,
+	target parsedSerializedMessageID,
+	journalAuthoritative bool,
+) (parsedSerializedMessageID, error) {
+	target.sender = target.sender.ToNonAD()
+	if target.fromMe && target.sender.IsEmpty() {
+		return target, nil
+	}
+	if journalAuthoritative {
+		return target, nil
+	}
+	if client == nil {
+		return parsedSerializedMessageID{}, errors.New("whatsmeow client is required to resolve the group message target")
+	}
+	groupInfo, err := client.GetGroupInfo(ctx, target.chat)
+	if err != nil {
+		return parsedSerializedMessageID{}, fmt.Errorf("get group addressing mode for message action: %w", err)
+	}
+	target.sender, err = groupMessageActionParticipantForAddressingMode(ctx, client, target.sender, groupInfo)
+	if err != nil {
+		return parsedSerializedMessageID{}, err
+	}
+	return target, nil
+}
+
+func groupMessageActionParticipantForAddressingMode(
+	ctx context.Context,
+	client *whatsmeow.Client,
+	sender types.JID,
+	groupInfo *types.GroupInfo,
+) (types.JID, error) {
+	if groupInfo == nil {
+		return types.EmptyJID, errors.New("group metadata is required to resolve the message participant")
+	}
+	sender = sender.ToNonAD()
+	useLID := groupInfo.AddressingMode == types.AddressingModeLID
+	if useLID && sender.Server == types.HiddenUserServer {
+		return sender, nil
+	}
+	if !useLID {
+		if pn := pnLookupJID(sender); !pn.IsEmpty() {
+			return pn, nil
+		}
+	}
+
+	aliases := jidAliases(sender)
+	for idx := range groupInfo.Participants {
+		participant := &groupInfo.Participants[idx]
+		if !groupParticipantMatchesAnyJIDAlias(participant, aliases) {
+			continue
+		}
+		if useLID {
+			lid := participant.LID
+			if lid.IsEmpty() && participant.JID.Server == types.HiddenUserServer {
+				lid = participant.JID
+			}
+			if !lid.IsEmpty() {
+				return lid.ToNonAD(), nil
+			}
+		} else {
+			pn := participant.PhoneNumber
+			if pn.IsEmpty() {
+				pn = pnLookupJID(participant.JID)
+			}
+			if !pn.IsEmpty() {
+				return pn.ToNonAD(), nil
+			}
+		}
+	}
+
+	if client == nil || client.Store == nil || client.Store.LIDs == nil {
+		return types.EmptyJID, errors.New("whatsmeow LID mapping store is unavailable")
+	}
+	if useLID {
+		pn := pnLookupJID(sender)
+		if pn.IsEmpty() {
+			return types.EmptyJID, fmt.Errorf("message participant %s is not a phone-number address", sender)
+		}
+		lid, err := client.Store.LIDs.GetLIDForPN(ctx, pn)
+		if err != nil {
+			return types.EmptyJID, fmt.Errorf("resolve message participant LID for %s: %w", pn, err)
+		}
+		if lid.IsEmpty() {
+			return types.EmptyJID, fmt.Errorf("no message participant LID mapping found for %s", pn)
+		}
+		return lid.ToNonAD(), nil
+	}
+	pn, err := client.Store.LIDs.GetPNForLID(ctx, sender)
+	if err != nil {
+		return types.EmptyJID, fmt.Errorf("resolve message participant phone number for %s: %w", sender, err)
+	}
+	pn = pnLookupJID(pn)
+	if pn.IsEmpty() {
+		return types.EmptyJID, fmt.Errorf("no message participant phone-number mapping found for %s", sender)
+	}
+	return pn.ToNonAD(), nil
+}
+
+func pinInChatDuration(action waE2E.PinInChatMessage_Type, durationSeconds int) (uint32, error) {
+	switch action {
+	case waE2E.PinInChatMessage_PIN_FOR_ALL:
+		switch durationSeconds {
+		case 86400, 604800, 2592000:
+			return uint32(durationSeconds), nil
+		default:
+			return 0, fmt.Errorf("pin duration must be exactly 86400, 604800, or 2592000 seconds")
+		}
+	case waE2E.PinInChatMessage_UNPIN_FOR_ALL:
+		if durationSeconds != 0 {
+			return 0, fmt.Errorf("unpin duration must be zero")
+		}
+		return 0, nil
+	default:
+		return 0, fmt.Errorf("unsupported pin action type: %d", action)
+	}
+}
+
+func buildPinInChatMessage(
+	key *waCommon.MessageKey,
+	action waE2E.PinInChatMessage_Type,
+	durationSeconds int,
+	senderTimestamp time.Time,
+) (*waE2E.Message, error) {
+	if key == nil {
+		return nil, fmt.Errorf("pin target key is required")
+	}
+	chat, err := parseJID(key.GetRemoteJID())
+	if err != nil || chat.Server != types.GroupServer {
+		return nil, fmt.Errorf("pin target must belong to a group chat")
+	}
+	if !key.GetFromMe() && strings.TrimSpace(key.GetParticipant()) == "" {
+		return nil, fmt.Errorf("pin target must include the sender participant")
+	}
+	if strings.TrimSpace(key.GetID()) == "" {
+		return nil, fmt.Errorf("pin target must include the stanza id")
+	}
+
+	duration, err := pinInChatDuration(action, durationSeconds)
+	if err != nil {
+		return nil, err
+	}
+
+	return &waE2E.Message{
+		PinInChatMessage: &waE2E.PinInChatMessage{
+			Key:               key,
+			Type:              action.Enum(),
+			SenderTimestampMS: proto.Int64(senderTimestamp.UnixMilli()),
+		},
+		MessageContextInfo: &waE2E.MessageContextInfo{
+			MessageAddOnDurationInSecs: proto.Uint32(duration),
+		},
 	}, nil
 }
 
@@ -3479,6 +3741,10 @@ func appendUniqueJID(values []types.JID, candidate types.JID) []types.JID {
 }
 
 func groupParticipantMatchesAnyBotAlias(participant *types.GroupParticipant, botAliases []types.JID) bool {
+	return groupParticipantMatchesAnyJIDAlias(participant, botAliases)
+}
+
+func groupParticipantMatchesAnyJIDAlias(participant *types.GroupParticipant, aliases []types.JID) bool {
 	if participant == nil {
 		return false
 	}
@@ -3488,7 +3754,7 @@ func groupParticipantMatchesAnyBotAlias(participant *types.GroupParticipant, bot
 		participant.LID,
 	}
 	for _, candidate := range candidates {
-		for _, alias := range botAliases {
+		for _, alias := range aliases {
 			if sameNonADJID(candidate, alias) {
 				return true
 			}

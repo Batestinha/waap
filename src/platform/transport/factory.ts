@@ -13,7 +13,6 @@ import { WhatsappWebJsAdapter } from './whatsappAdapter';
 import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
 import { transportProviderDefaultOrder, transportProviderKind, transportProviderLabel } from './providerRegistry';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
-import { IdentityResolver } from '../identity/identityResolver';
 
 export interface CreateRuntimeTransportOptions {
   webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
@@ -23,7 +22,6 @@ export interface CreateRuntimeTransportOptions {
 
 export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions = {}): TransportAdapter {
   const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
-  const identityResolver = new IdentityResolver();
   return createTransportRouter([
     createWhatsmeowTransportProvider(
       new WhatsmeowRpcAdapter(config),
@@ -42,8 +40,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     mode: 'hybrid',
     primaryProviderId,
     lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS,
-    methodPolicy: options.methodPolicy,
-    messageActionParticipantAliasResolver: (participantWid) => identityResolver.aliasesFor(participantWid)
+    methodPolicy: options.methodPolicy
   });
 }
 

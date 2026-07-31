@@ -126,6 +126,404 @@ func TestSupportedMethodsIncludesAccountDisplayName(t *testing.T) {
 	t.Fatalf("supportedMethods does not include setAccountDisplayName")
 }
 
+func TestSupportedMethodsIncludesNativeMessagePinning(t *testing.T) {
+	for _, want := range []string{"pinMessage", "unpinMessage"} {
+		found := false
+		for _, method := range supportedMethods {
+			if method == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("supportedMethods does not include %s", want)
+		}
+	}
+}
+
+func TestCanonicalGroupMessageActionTargetUsesJournalLIDForPNAlias(t *testing.T) {
+	const (
+		groupID        = "120363412307436643@g.us"
+		stanzaID       = "AC2B0224262DC714EF515FEBBE786FEE"
+		canonicalLID   = "118000720031768@lid"
+		quotedPhoneJID = "351928338869@s.whatsapp.net"
+	)
+	server := NewServer(Config{})
+	group := types.NewJID("120363412307436643", types.GroupServer)
+	sender := types.NewJID("118000720031768", types.HiddenUserServer)
+	canonicalID := serializeMessageID(false, groupID, stanzaID, canonicalLID)
+	server.messages[groupID] = []journalMessage{{
+		message: rpc.NormalizedMessage{ID: canonicalID, ChatID: groupID},
+		info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:    group,
+				Sender:  sender,
+				IsGroup: true,
+			},
+			ID: types.MessageID(stanzaID),
+		},
+	}}
+
+	target, journalAuthoritative, err := server.canonicalGroupMessageActionTarget(
+		serializeMessageID(false, groupID, stanzaID, quotedPhoneJID),
+	)
+	if err != nil {
+		t.Fatalf("canonicalGroupMessageActionTarget() error = %v", err)
+	}
+	if target.chat.String() != groupID {
+		t.Fatalf("target.chat = %s, want %s", target.chat, groupID)
+	}
+	if target.stanzaID != stanzaID {
+		t.Fatalf("target.stanzaID = %s, want %s", target.stanzaID, stanzaID)
+	}
+	if target.sender.String() != canonicalLID {
+		t.Fatalf("target.sender = %s, want journal LID %s", target.sender, canonicalLID)
+	}
+	if target.fromMe {
+		t.Fatalf("target.fromMe = true, want false")
+	}
+	if !journalAuthoritative {
+		t.Fatalf("journalAuthoritative = false, want true")
+	}
+}
+
+func TestResolveGroupMessageActionTargetPreservesJournalPN(t *testing.T) {
+	pn := types.NewJID("351928338869", types.DefaultUserServer)
+	lid := types.NewJID("118000720031768", types.HiddenUserServer)
+	const groupID = "120363412307436643@g.us"
+	const stanzaID = "AC2B0224262DC714EF515FEBBE786FEE"
+	server := NewServer(Config{})
+	server.messages[groupID] = []journalMessage{{
+		message: rpc.NormalizedMessage{
+			ID:     serializeMessageID(false, groupID, stanzaID, pn.String()),
+			ChatID: groupID,
+		},
+	}}
+	client := &whatsmeow.Client{Store: &store.Device{
+		LIDs: fakeLIDStore{lidByPN: map[types.JID]types.JID{pn: lid}},
+	}}
+	target, journalAuthoritative, err := server.canonicalGroupMessageActionTarget(
+		serializeMessageID(false, groupID, stanzaID, lid.String()),
+	)
+	if err != nil {
+		t.Fatalf("canonicalGroupMessageActionTarget() error = %v", err)
+	}
+
+	resolved, err := resolveGroupMessageActionTarget(context.Background(), client, target, journalAuthoritative)
+	if err != nil {
+		t.Fatalf("resolveGroupMessageActionTarget() error = %v", err)
+	}
+	if resolved.sender != pn {
+		t.Fatalf("resolved.sender = %s, want authoritative journal PN %s", resolved.sender, pn)
+	}
+}
+
+func TestGroupMessageActionTargetAllowsOwnMessageWithoutParticipant(t *testing.T) {
+	server := NewServer(Config{})
+	target, journalAuthoritative, err := server.canonicalGroupMessageActionTarget(
+		"true_120363412307436643@g.us_BOTAUTHOREDMESSAGE",
+	)
+	if err != nil {
+		t.Fatalf("canonicalGroupMessageActionTarget() error = %v", err)
+	}
+	botPN := types.NewJID("351920121402", types.DefaultUserServer)
+	client := &whatsmeow.Client{Store: &store.Device{ID: &botPN}}
+	resolved, err := resolveGroupMessageActionTarget(context.Background(), client, target, journalAuthoritative)
+	if err != nil {
+		t.Fatalf("resolveGroupMessageActionTarget() error = %v", err)
+	}
+	key := client.BuildMessageKey(resolved.chat, resolved.sender, types.MessageID(resolved.stanzaID))
+	if !key.GetFromMe() {
+		t.Fatalf("key.FromMe = false, want true")
+	}
+	if key.GetParticipant() != "" {
+		t.Fatalf("key.Participant = %q, want omitted", key.GetParticipant())
+	}
+	if _, err = buildPinInChatMessage(
+		key,
+		waE2E.PinInChatMessage_PIN_FOR_ALL,
+		86400,
+		time.Unix(1, 0),
+	); err != nil {
+		t.Fatalf("buildPinInChatMessage() error = %v", err)
+	}
+}
+
+func TestGroupMessageActionParticipantUsesGroupAddressingMode(t *testing.T) {
+	pn := types.NewJID("351928338869", types.DefaultUserServer)
+	lid := types.NewJID("118000720031768", types.HiddenUserServer)
+	client := &whatsmeow.Client{Store: &store.Device{LIDs: fakeLIDStore{err: errors.New("mapping store unavailable")}}}
+	participant := types.GroupParticipant{JID: lid, PhoneNumber: pn, LID: lid}
+
+	tests := []struct {
+		name   string
+		sender string
+		mode   types.AddressingMode
+		want   types.JID
+	}{
+		{name: "LID mode maps phone alias", sender: "351928338869@c.us", mode: types.AddressingModeLID, want: lid},
+		{name: "PN mode maps device LID alias", sender: "118000720031768:25@lid", mode: types.AddressingModePN, want: pn},
+		{name: "default mode follows PN envelope behavior", sender: "118000720031768@lid", mode: "", want: pn},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			sender, err := parseJID(test.sender)
+			if err != nil {
+				t.Fatalf("parseJID() error = %v", err)
+			}
+			resolved, err := groupMessageActionParticipantForAddressingMode(
+				context.Background(),
+				client,
+				sender,
+				&types.GroupInfo{AddressingMode: test.mode, Participants: []types.GroupParticipant{participant}},
+			)
+			if err != nil {
+				t.Fatalf("groupMessageActionParticipantForAddressingMode() error = %v", err)
+			}
+			if resolved != test.want {
+				t.Fatalf("resolved = %s, want %s", resolved, test.want)
+			}
+		})
+	}
+}
+
+func TestGroupMessageActionParticipantUsesPersistentMappingForFormerMember(t *testing.T) {
+	pn := types.NewJID("351928338869", types.DefaultUserServer)
+	lid := types.NewJID("118000720031768", types.HiddenUserServer)
+	client := &whatsmeow.Client{Store: &store.Device{LIDs: fakeLIDStore{
+		lidByPN: map[types.JID]types.JID{pn: lid},
+		pnByLID: map[types.JID]types.JID{lid: pn},
+	}}}
+
+	resolvedLID, err := groupMessageActionParticipantForAddressingMode(
+		context.Background(), client, pn, &types.GroupInfo{AddressingMode: types.AddressingModeLID},
+	)
+	if err != nil {
+		t.Fatalf("resolve persistent LID error = %v", err)
+	}
+	if resolvedLID != lid {
+		t.Fatalf("resolved LID = %s, want %s", resolvedLID, lid)
+	}
+	resolvedPN, err := groupMessageActionParticipantForAddressingMode(
+		context.Background(), client, lid, &types.GroupInfo{AddressingMode: types.AddressingModePN},
+	)
+	if err != nil {
+		t.Fatalf("resolve persistent PN error = %v", err)
+	}
+	if resolvedPN != pn {
+		t.Fatalf("resolved PN = %s, want %s", resolvedPN, pn)
+	}
+}
+
+func TestGroupMessageActionParticipantRejectsMissingAddressModeAlias(t *testing.T) {
+	pn := types.NewJID("351928338869", types.DefaultUserServer)
+	for _, test := range []struct {
+		name  string
+		store fakeLIDStore
+	}{
+		{name: "missing mapping", store: fakeLIDStore{}},
+		{name: "mapping store error", store: fakeLIDStore{err: errors.New("mapping lookup failed")}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &whatsmeow.Client{Store: &store.Device{LIDs: test.store}}
+			if _, err := groupMessageActionParticipantForAddressingMode(
+				context.Background(), client, pn, &types.GroupInfo{AddressingMode: types.AddressingModeLID},
+			); err == nil {
+				t.Fatalf("unresolvable LID mapping error = nil")
+			}
+		})
+	}
+}
+
+func TestPinMessageTargetKeyUsesCurrentIdentityAndBareParticipants(t *testing.T) {
+	botPN := types.NewJID("351920121402", types.DefaultUserServer)
+	botLID := types.NewJID("75570285142027", types.HiddenUserServer)
+	client := &whatsmeow.Client{Store: &store.Device{ID: &botPN, LID: botLID}}
+
+	tests := []struct {
+		name            string
+		messageID       string
+		wantFromMe      bool
+		wantParticipant string
+	}{
+		{
+			name:       "own PN overrides stale fromMe false",
+			messageID:  "false_group@g.us_message-pn_351920121402@s.whatsapp.net",
+			wantFromMe: true,
+		},
+		{
+			name:       "own device LID overrides stale fromMe false",
+			messageID:  "false_group@g.us_message-lid_75570285142027:25@lid",
+			wantFromMe: true,
+		},
+		{
+			name:            "other device LID overrides stale fromMe true",
+			messageID:       "true_group@g.us_message-other_118000720031768:25@lid",
+			wantFromMe:      false,
+			wantParticipant: "118000720031768@lid",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			target, err := parseSerializedMessageID(test.messageID)
+			if err != nil {
+				t.Fatalf("parseSerializedMessageID() error = %v", err)
+			}
+			key := client.BuildMessageKey(target.chat, target.sender, types.MessageID(target.stanzaID))
+			if key.GetFromMe() != test.wantFromMe {
+				t.Fatalf("key.FromMe = %t, want %t", key.GetFromMe(), test.wantFromMe)
+			}
+			if key.GetParticipant() != test.wantParticipant {
+				t.Fatalf("key.Participant = %q, want %q", key.GetParticipant(), test.wantParticipant)
+			}
+		})
+	}
+}
+
+func TestBuildPinInChatMessageUsesCanonicalTargetKeyAndDuration(t *testing.T) {
+	target, err := parseSerializedMessageID(
+		"false_120363412307436643@g.us_AC2B0224262DC714EF515FEBBE786FEE_118000720031768@lid",
+	)
+	if err != nil {
+		t.Fatalf("parseSerializedMessageID() error = %v", err)
+	}
+	timestamp := time.Date(2026, time.July, 31, 11, 31, 3, 378000000, time.UTC)
+
+	client := &whatsmeow.Client{Store: &store.Device{}}
+	key := client.BuildMessageKey(target.chat, target.sender, types.MessageID(target.stanzaID))
+	message, err := buildPinInChatMessage(
+		key,
+		waE2E.PinInChatMessage_PIN_FOR_ALL,
+		604800,
+		timestamp,
+	)
+	if err != nil {
+		t.Fatalf("buildPinInChatMessage() error = %v", err)
+	}
+	pin := message.GetPinInChatMessage()
+	if pin == nil {
+		t.Fatalf("PinInChatMessage = nil")
+	}
+	builtKey := pin.GetKey()
+	if builtKey.GetRemoteJID() != "120363412307436643@g.us" ||
+		builtKey.GetID() != "AC2B0224262DC714EF515FEBBE786FEE" ||
+		builtKey.GetParticipant() != "118000720031768@lid" || builtKey.GetFromMe() {
+		t.Fatalf("pin key = %#v", builtKey)
+	}
+	if pin.GetType() != waE2E.PinInChatMessage_PIN_FOR_ALL {
+		t.Fatalf("pin type = %s, want PIN_FOR_ALL", pin.GetType())
+	}
+	if pin.GetSenderTimestampMS() != timestamp.UnixMilli() {
+		t.Fatalf("sender timestamp = %d, want %d", pin.GetSenderTimestampMS(), timestamp.UnixMilli())
+	}
+	if got := message.GetMessageContextInfo().GetMessageAddOnDurationInSecs(); got != 604800 {
+		t.Fatalf("pin duration = %d, want 604800", got)
+	}
+}
+
+func TestBuildPinInChatMessageBuildsUnpinWithZeroDuration(t *testing.T) {
+	botPN := types.NewJID("351920121402", types.DefaultUserServer)
+	botLID := types.NewJID("75570285142027", types.HiddenUserServer)
+	client := &whatsmeow.Client{Store: &store.Device{ID: &botPN, LID: botLID}}
+	target, err := parseSerializedMessageID("false_group@g.us_message-1_75570285142027:25@lid")
+	if err != nil {
+		t.Fatalf("parseSerializedMessageID() error = %v", err)
+	}
+	key := client.BuildMessageKey(target.chat, target.sender, types.MessageID(target.stanzaID))
+
+	message, err := buildPinInChatMessage(
+		key,
+		waE2E.PinInChatMessage_UNPIN_FOR_ALL,
+		0,
+		time.Unix(1, 0),
+	)
+	if err != nil {
+		t.Fatalf("buildPinInChatMessage() error = %v", err)
+	}
+	pin := message.GetPinInChatMessage()
+	if pin.GetType() != waE2E.PinInChatMessage_UNPIN_FOR_ALL {
+		t.Fatalf("pin type = %s, want UNPIN_FOR_ALL", pin.GetType())
+	}
+	if !pin.GetKey().GetFromMe() {
+		t.Fatalf("unpin target key fromMe = false, want true")
+	}
+	if pin.GetKey().GetParticipant() != "" {
+		t.Fatalf("unpin target participant = %q, want omitted for own message", pin.GetKey().GetParticipant())
+	}
+	if got := message.GetMessageContextInfo().GetMessageAddOnDurationInSecs(); got != 0 {
+		t.Fatalf("unpin duration = %d, want 0", got)
+	}
+}
+
+func TestBuildPinInChatMessageRejectsInvalidDurations(t *testing.T) {
+	key := &waCommon.MessageKey{
+		RemoteJID:   proto.String("group@g.us"),
+		FromMe:      proto.Bool(false),
+		ID:          proto.String("message-1"),
+		Participant: proto.String("member@lid"),
+	}
+	for _, duration := range []int{0, 86401, 604799, 2592001} {
+		if _, err := buildPinInChatMessage(
+			key,
+			waE2E.PinInChatMessage_PIN_FOR_ALL,
+			duration,
+			time.Now(),
+		); err == nil {
+			t.Fatalf("buildPinInChatMessage(duration=%d) error = nil", duration)
+		}
+	}
+	if _, err := buildPinInChatMessage(
+		key,
+		waE2E.PinInChatMessage_UNPIN_FOR_ALL,
+		86400,
+		time.Now(),
+	); err == nil {
+		t.Fatalf("buildPinInChatMessage(unpin duration=86400) error = nil")
+	}
+}
+
+func TestMessagePinEndpointsValidateTargetsBeforeClientUse(t *testing.T) {
+	server := NewServer(Config{})
+	tests := []struct {
+		name string
+		path string
+		body string
+	}{
+		{
+			name: "malformed pin target",
+			path: "/v1/messages/pin",
+			body: `{"messageId":"not-serialized","durationSeconds":86400}`,
+		},
+		{
+			name: "private pin target",
+			path: "/v1/messages/pin",
+			body: `{"messageId":"false_user@s.whatsapp.net_message-1","durationSeconds":86400}`,
+		},
+		{
+			name: "invalid pin duration",
+			path: "/v1/messages/pin",
+			body: `{"messageId":"false_group@g.us_message-1_member@lid","durationSeconds":60}`,
+		},
+		{
+			name: "group target without participant",
+			path: "/v1/messages/unpin",
+			body: `{"messageId":"false_group@g.us_message-1"}`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(test.body))
+			recorder := httptest.NewRecorder()
+
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusBadRequest, recorder.Body.String())
+			}
+		})
+	}
+}
+
 func TestWriteGroupInfoErrorMapsWrappedGroupNotFound(t *testing.T) {
 	recorder := httptest.NewRecorder()
 
@@ -350,6 +748,7 @@ type fakeLIDStore struct {
 	pnByLID  map[types.JID]types.JID
 	lidByPN  map[types.JID]types.JID
 	mappings []store.LIDMapping
+	err      error
 }
 
 func (f fakeLIDStore) PutManyLIDMappings(_ context.Context, mappings []store.LIDMapping) error {
@@ -362,11 +761,11 @@ func (f fakeLIDStore) PutLIDMapping(context.Context, types.JID, types.JID) error
 }
 
 func (f fakeLIDStore) GetPNForLID(_ context.Context, lid types.JID) (types.JID, error) {
-	return f.pnByLID[lid], nil
+	return f.pnByLID[lid], f.err
 }
 
 func (f fakeLIDStore) GetLIDForPN(_ context.Context, pn types.JID) (types.JID, error) {
-	return f.lidByPN[pn], nil
+	return f.lidByPN[pn], f.err
 }
 
 func (f fakeLIDStore) GetManyLIDsForPNs(_ context.Context, pns []types.JID) (map[types.JID]types.JID, error) {
