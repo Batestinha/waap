@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { ChatContext, ChatHistoryPreparationResult, ChatHistorySyncResult, ChatHistorySyncSeedMessage, DownloadedMedia, JsonValue, NormalizedMessage, NormalizedMessageMention, TransportAdapter } from '../transport/transportTypes';
-import { isTransportUndecodedPlaceholder } from '../transport/messageSemantics';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 
@@ -12,8 +11,6 @@ export type ChatArchiveSkipReason =
   | 'private-chat'
   | 'bot-message'
   | 'command-message'
-  | 'undecoded-placeholder'
-  | 'empty-content'
   | 'community-root-group'
   | 'unmanaged-group'
   | 'unbound-scope';
@@ -276,12 +273,6 @@ export class ChatArchiveService {
     policy: ChatArchivePolicy = {},
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveEligibleWriteResult> {
-    if (isTransportUndecodedPlaceholder(message)) {
-      return skipped(message, 'undecoded-placeholder');
-    }
-    if (isProvisionalEmptyTextMessage(message)) {
-      return skipped(message, 'empty-content');
-    }
     const archiveAllManagedGroups = policy.archiveAllManagedGroups !== false;
     const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
     if (message.context === 'group' && boundScopeIds.length === 0 && !archiveAllManagedGroups) {
@@ -492,12 +483,6 @@ export class ChatArchiveService {
     message: NormalizedMessage,
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveWriteResult> {
-    if (isTransportUndecodedPlaceholder(message)) {
-      return skipped(message, 'undecoded-placeholder');
-    }
-    if (isProvisionalEmptyTextMessage(message)) {
-      return skipped(message, 'empty-content');
-    }
     const bodyText = archiveBodyText(message);
 
     const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);
@@ -2234,11 +2219,11 @@ function expirationPredicate(input: { includeExpired?: boolean | undefined; now?
   };
 }
 
-function archiveBodyText(message: Pick<NormalizedMessage, 'body' | 'type' | 'hasMedia'>): string {
-  return isCollapsedTransportBody(message.body) ? '' : message.body;
+function archiveBodyText(message: Pick<NormalizedMessage, 'body'>): string {
+  return message.body;
 }
 
-const PROVISIONAL_EMPTY_TEXT_TYPES = new Set([
+const LOW_INFORMATION_ARCHIVE_MESSAGE_TYPES = new Set([
   'chat',
   'conversation',
   'extended_text',
@@ -2249,25 +2234,6 @@ const PROVISIONAL_EMPTY_TEXT_TYPES = new Set([
   'text',
   'unknown'
 ]);
-
-function isProvisionalEmptyTextMessage(message: NormalizedMessage): boolean {
-  return !message.reaction &&
-    !message.hasMedia &&
-    PROVISIONAL_EMPTY_TEXT_TYPES.has(message.type.trim().toLowerCase()) &&
-    !archiveBodyText(message).trim();
-}
-
-const COLLAPSED_TRANSPORT_BODIES = new Set([
-  '[media]',
-  '[protocol]',
-  '[sticker]',
-  '[text]',
-  '[unknown]'
-]);
-
-function isCollapsedTransportBody(body: string): boolean {
-  return COLLAPSED_TRANSPORT_BODIES.has(body.trim().toLowerCase());
-}
 
 function archiveIdentityWids(messages: ChatArchiveSearchResult[]): string[] {
   return uniqueStrings(messages.flatMap((message) => [
@@ -2315,7 +2281,7 @@ function selectArchiveMessageType(input: {
 
 function archiveMessageTypeRank(type: string): number {
   const normalized = type.trim().toLowerCase();
-  if (PROVISIONAL_EMPTY_TEXT_TYPES.has(normalized)) {
+  if (LOW_INFORMATION_ARCHIVE_MESSAGE_TYPES.has(normalized)) {
     return 0;
   }
   if (normalized === 'protocol' || normalized === 'e2e_notification') {

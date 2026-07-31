@@ -82,7 +82,7 @@ describe('MessageLedger', () => {
     });
   });
 
-  it('does not persist empty protocol events', async () => {
+  it('persists messages explicitly admitted by the runtime without applying transport semantics', async () => {
     const upsert = vi.fn();
     const ledger = new MessageLedger({
       waMessage: { upsert }
@@ -94,7 +94,12 @@ describe('MessageLedger', () => {
       fromMe: true
     }));
 
-    expect(upsert).not.toHaveBeenCalled();
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        messageType: 'protocol',
+        bodyHash: null
+      })
+    }));
   });
 });
 

@@ -198,8 +198,7 @@ class ChatArchiveTransportCapture {
         fromMe: true,
         timestamp: this.options.now?.() ?? new Date(),
         links: [],
-        context: observation.chatId.endsWith('@g.us') ? 'group' : 'private',
-        decodeStatus: 'decoded'
+        context: observation.chatId.endsWith('@g.us') ? 'group' : 'private'
       };
       await this.options.archive.archiveMessageIfEligible(
         message,

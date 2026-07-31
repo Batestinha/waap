@@ -5,7 +5,12 @@ import {
   TransportGroupNotFoundError,
   TransportProviderUnavailableError
 } from '../../src/platform/transport/transportErrors';
-import { MockTransportAdapter, requiredQuotePolicy, type NormalizedMessage } from '../support/transportTypes';
+import {
+  MockTransportAdapter,
+  requiredQuotePolicy,
+  type NormalizedMessage,
+  type TransportMessageObservation
+} from '../support/transportTypes';
 import { WhatsmeowRpcAdapter, whatsmeowStoreDsn } from '../../src/platform/transport/whatsmeowRpcAdapter';
 
 describe('WhatsmeowRpcAdapter', () => {
@@ -185,6 +190,40 @@ describe('WhatsmeowRpcAdapter', () => {
         resetPhoneNumber: '351920121402'
       })
     }));
+  });
+
+  it('connects the event stream before starting the Whatsmeow client', async () => {
+    const calls: string[] = [];
+    let resolveEventStream: ((response: Response) => void) | undefined;
+    const eventStream = new Promise<Response>((resolve) => {
+      resolveEventStream = resolve;
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const path = String(input);
+      if (path.endsWith('/v1/events')) {
+        calls.push('events');
+        return eventStream;
+      }
+      if (path.endsWith('/v1/start')) {
+        calls.push('start');
+      }
+      return jsonResponse({
+        providerId: 'whatsmeow',
+        ready: true,
+        connected: true,
+        userJid: '351920121402@s.whatsapp.net'
+      });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    const started = adapter.start({});
+    await vi.waitFor(() => expect(calls).toContain('events'));
+    expect(calls).not.toContain('start');
+
+    resolveEventStream?.(sseResponse([]));
+    await started;
+    expect(calls.indexOf('events')).toBeLessThan(calls.indexOf('start'));
+    await adapter.stop();
   });
 
   it('reports the stored whatsmeow display name from ready events', async () => {
@@ -608,7 +647,7 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it('emits normalized daemon message events to handlers', async () => {
+  it.each(['content', 'update', 'system'] as const)('emits %s daemon message observations to handlers', async (kind) => {
     const fetchImpl = vi.fn<typeof fetch>();
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
     const onMessage = vi.fn();
@@ -619,6 +658,8 @@ describe('WhatsmeowRpcAdapter', () => {
     }).handleEvent({
       type: 'message',
       at: '2026-07-15T12:00:00.000Z',
+      sourceEventId: 'source-event-1',
+      messageKind: kind,
       normalizedMessage: {
         id: 'false_group@g.us_msg-1_member@lid',
         chatId: 'group@g.us',
@@ -636,9 +677,30 @@ describe('WhatsmeowRpcAdapter', () => {
     });
 
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'false_group@g.us_msg-1_member@lid',
-      timestamp: new Date('2026-07-15T12:00:00.000Z')
+      sourceEventId: 'source-event-1',
+      kind,
+      message: expect.objectContaining({
+        id: 'false_group@g.us_msg-1_member@lid',
+        timestamp: new Date('2026-07-15T12:00:00.000Z')
+      })
     }));
+  });
+
+  it.each([
+    [{ messageKind: 'content' }, 'sourceEventId'],
+    [{ sourceEventId: 'source-event-1' }, 'messageKind'],
+    [{ sourceEventId: 'source-event-1', messageKind: 'legacy' }, 'messageKind']
+  ])('rejects daemon message events without a valid required envelope field: %s', async (fields, expectedField) => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+
+    await expect((adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'message',
+      at: '2026-07-15T12:00:00.000Z',
+      ...fields,
+      normalizedMessage: rpcMessage({ id: 'false_group@g.us_msg-1_member@lid' })
+    })).rejects.toThrow(expectedField);
   });
 
   it('reconnects daemon event streams after an unexpected close', async () => {
@@ -657,6 +719,8 @@ describe('WhatsmeowRpcAdapter', () => {
         return sseResponse([{
           type: 'message',
           at: '2026-07-15T12:00:00.000Z',
+          sourceEventId: messageId,
+          messageKind: 'content',
           normalizedMessage: rpcMessage({ id: messageId })
         }]);
       }
@@ -671,8 +735,8 @@ describe('WhatsmeowRpcAdapter', () => {
       return jsonResponse({ providerId: 'whatsmeow', ready: true, connected: true });
     });
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
-    const onMessage = vi.fn((message: NormalizedMessage) => {
-      if (message.id === 'false_group@g.us_msg-2_member@lid') {
+    const onMessage = vi.fn((observation: TransportMessageObservation) => {
+      if (observation.message.id === 'false_group@g.us_msg-2_member@lid') {
         resolveSecondMessage();
       }
     });
@@ -682,8 +746,16 @@ describe('WhatsmeowRpcAdapter', () => {
     await adapter.stop();
 
     expect(eventRequests).toBeGreaterThanOrEqual(2);
-    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ id: 'false_group@g.us_msg-1_member@lid' }));
-    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ id: 'false_group@g.us_msg-2_member@lid' }));
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      sourceEventId: 'false_group@g.us_msg-1_member@lid',
+      kind: 'content',
+      message: expect.objectContaining({ id: 'false_group@g.us_msg-1_member@lid' })
+    }));
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      sourceEventId: 'false_group@g.us_msg-2_member@lid',
+      kind: 'content',
+      message: expect.objectContaining({ id: 'false_group@g.us_msg-2_member@lid' })
+    }));
   });
 
   it('emits daemon poll vote events to handlers', async () => {

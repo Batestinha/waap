@@ -898,8 +898,14 @@ export class BaileysAdapter implements TransportAdapter {
 
   private async handleMessagesUpsert(event: BaileysEventMap['messages.upsert']): Promise<void> {
     this.rememberMessages(event.messages);
+    const kind = baileysMessageObservationKind(event);
     for (const message of event.messages) {
-      await this.handlers.onMessage?.(normalizeBaileysMessage(message, this.currentWid));
+      const normalized = normalizeBaileysMessage(message, this.currentWid);
+      await this.handlers.onMessage?.({
+        sourceEventId: normalized.id,
+        kind,
+        message: normalized
+      });
     }
   }
 
@@ -1086,6 +1092,15 @@ function baileysPairingUpdateMessage(update: BaileysPairingUpdate): string {
   }
 }
 
+function baileysMessageObservationKind(
+  event: BaileysEventMap['messages.upsert']
+): 'content' | 'update' {
+  // Baileys documents `notify` as a newly received online message. `append`
+  // events belong to chat history, while a requestId identifies a recovered
+  // replacement fetched from the phone. Neither may enter live command routing.
+  return event.type === 'notify' && !event.requestId ? 'content' : 'update';
+}
+
 function normalizeBaileysMessage(message: WAMessage, currentBotWid: string | undefined): NormalizedMessage {
   const chatId = platformWid(message.key.remoteJid ?? '');
   const sender = platformWid(message.key.participant ?? (message.key.fromMe ? currentBotWid ?? '' : message.key.remoteJid ?? ''));
@@ -1114,7 +1129,6 @@ function normalizeBaileysMessage(message: WAMessage, currentBotWid: string | und
     ...(reaction ? { reaction } : {}),
     context: inferChatContext(chatId),
     transportProviderId: 'baileys',
-    decodeStatus: 'decoded',
     raw: message
   };
 }

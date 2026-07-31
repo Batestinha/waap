@@ -154,7 +154,6 @@ export function normalizeWhatsappWebMessage(
     ...(reaction ? { reaction } : {}),
     context: inferChatContext(chatId),
     transportProviderId: 'web',
-    decodeStatus: 'decoded',
     raw
   };
 }

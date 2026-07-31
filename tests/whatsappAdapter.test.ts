@@ -43,12 +43,16 @@ describe('WhatsappWebJsAdapter', () => {
     }));
 
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'true_owner@c.us_self-message-1',
-      chatId: 'owner@c.us',
-      senderWid: 'owner@c.us',
-      fromMe: true,
-      body: '1',
-      context: 'private'
+      sourceEventId: 'true_owner@c.us_self-message-1',
+      kind: 'content',
+      message: expect.objectContaining({
+        id: 'true_owner@c.us_self-message-1',
+        chatId: 'owner@c.us',
+        senderWid: 'owner@c.us',
+        fromMe: true,
+        body: '1',
+        context: 'private'
+      })
     }));
   });
 
@@ -438,12 +442,16 @@ describe('WhatsappWebJsAdapter', () => {
     }));
 
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'true_owner@c.us_self-message-1',
-      chatId: 'owner@c.us',
-      senderWid: 'owner@c.us',
-      fromMe: true,
-      body: '/help',
-      context: 'private'
+      sourceEventId: 'true_owner@c.us_self-message-1',
+      kind: 'content',
+      message: expect.objectContaining({
+        id: 'true_owner@c.us_self-message-1',
+        chatId: 'owner@c.us',
+        senderWid: 'owner@c.us',
+        fromMe: true,
+        body: '/help',
+        context: 'private'
+      })
     }));
   });
 
@@ -479,11 +487,15 @@ describe('WhatsappWebJsAdapter', () => {
     }));
 
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'false_user@c.us_incoming-message-1',
-      chatId: 'user@c.us',
-      senderWid: 'user@c.us',
-      fromMe: false,
-      body: '/help'
+      sourceEventId: 'false_user@c.us_incoming-message-1',
+      kind: 'content',
+      message: expect.objectContaining({
+        id: 'false_user@c.us_incoming-message-1',
+        chatId: 'user@c.us',
+        senderWid: 'user@c.us',
+        fromMe: false,
+        body: '/help'
+      })
     }));
   });
 

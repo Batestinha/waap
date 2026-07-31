@@ -430,7 +430,89 @@ describe('BaileysAdapter', () => {
 
     await expect(adapter.getContactAliases('351222222222@c.us')).resolves.toEqual(['351222222222@c.us']);
   });
+
+  it('emits only live notify upserts as content observations', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([]);
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    const onMessage = vi.fn();
+
+    await adapter.start({ onMessage });
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    socket.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [baileysTextMessage('live-1')]
+    });
+    await waitUntil(() => onMessage.mock.calls.length === 1);
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      sourceEventId: 'false_group@g.us_live-1_member@c.us',
+      kind: 'content'
+    }));
+  });
+
+  it.each([
+    ['append history', { type: 'append', messages: [baileysTextMessage('history-1')] }],
+    ['requested replacement', { type: 'notify', requestId: 'placeholder-request-1', messages: [baileysTextMessage('replacement-1')] }]
+  ])('emits %s upserts as archive-only updates', async (_label, event) => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([]);
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    const onMessage = vi.fn();
+
+    await adapter.start({ onMessage });
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (eventName: string, value: unknown) => void };
+    };
+    socket.ev.emit('messages.upsert', event);
+    await waitUntil(() => onMessage.mock.calls.length === 1);
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ kind: 'update' }));
+    expect(onMessage.mock.calls.some(([observation]) => observation.kind === 'content')).toBe(false);
+  });
+
+  it('stores bulk history without emitting a claimable message observation', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([]);
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    const onMessage = vi.fn();
+
+    await adapter.start({ onMessage });
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    socket.ev.emit('messaging-history.set', {
+      contacts: [],
+      messages: [baileysTextMessage('bulk-history-1')]
+    });
+
+    expect(onMessage).not.toHaveBeenCalled();
+  });
 });
+
+function baileysTextMessage(id: string) {
+  return {
+    key: {
+      id,
+      remoteJid: 'group@g.us',
+      participant: 'member@s.whatsapp.net',
+      fromMe: false
+    },
+    messageTimestamp: 1_725_000_000,
+    message: { conversation: '/pin' }
+  };
+}
 
 function fakeBaileysModule(
   seenAuthState: Array<{ exists: boolean; registered?: unknown }>,

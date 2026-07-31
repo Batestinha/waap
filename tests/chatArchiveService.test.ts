@@ -4,7 +4,7 @@ import { ChatArchiveService, type ChatArchiveMediaStore } from '../src/platform/
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('ChatArchiveService', () => {
-  it('skips plaintext archive for bot, command, placeholder, empty text, and unmanaged group messages by default', async () => {
+  it('skips bot, command, and unmanaged group messages by default', async () => {
     const service = new ChatArchiveService({
       groupRegistry: {
         findUnique: vi.fn(async () => ({
@@ -27,16 +27,6 @@ describe('ChatArchiveService', () => {
       { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
     ))
       .resolves.toMatchObject({ archived: false, reason: 'command-message' });
-    await expect(service.archiveMessageIfEligible(
-      message({ body: '[text]' }),
-      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
-    ))
-      .resolves.toMatchObject({ archived: false, reason: 'undecoded-placeholder' });
-    await expect(service.archiveMessageIfEligible(
-      message({ body: '' }),
-      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
-    ))
-      .resolves.toMatchObject({ archived: false, reason: 'empty-content' });
     const unmanagedService = new ChatArchiveService({
       groupRegistry: {
         findUnique: vi.fn(async () => null)
@@ -46,7 +36,7 @@ describe('ChatArchiveService', () => {
       .resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
   });
 
-  it('retains meaningful system messages and rejects opaque protocol shells', async () => {
+  it('archives transport-declared system and protocol messages without content inference', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({
       groupRegistry: {
@@ -84,10 +74,27 @@ describe('ChatArchiveService', () => {
       type: 'protocol',
       fromMe: true,
       body: ''
-    }), policy)).resolves.toMatchObject({ archived: false, reason: 'empty-content' });
+    }), policy)).resolves.toMatchObject({ archived: true });
 
-    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(2);
-    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledTimes(2);
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(3);
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledTimes(3);
+  });
+
+  it('archives a literal declared [text] body without rewriting it', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessage(message({
+      id: 'literal-token',
+      body: '[text]'
+    }), { groupId: 'group-1' })).resolves.toMatchObject({ archived: true });
+
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ bodyText: '[text]', bodyLength: 6 }),
+      update: expect.objectContaining({ bodyText: '[text]', bodyLength: 6 })
+    }));
   });
 
   it('enriches an empty archived observation when decoded content arrives later', async () => {
@@ -131,7 +138,7 @@ describe('ChatArchiveService', () => {
     }));
   });
 
-  it('skips an empty protocol echo before it can degrade decoded archive content', async () => {
+  it('archives an empty protocol observation without degrading decoded archive content', async () => {
     const tx = transactionHarness();
     tx.waMessage.findUnique.mockResolvedValue({
       chatId: 'group@g.us',
@@ -165,13 +172,12 @@ describe('ChatArchiveService', () => {
       fromMe: true,
       type: 'protocol',
       body: ''
-    }), { groupId: 'group-1' })).resolves.toMatchObject({
-      archived: false,
-      reason: 'empty-content'
-    });
+    }), { groupId: 'group-1' })).resolves.toMatchObject({ archived: true });
 
-    expect(tx.waMessage.upsert).not.toHaveBeenCalled();
-    expect(tx.waMessageSearchDocument.upsert).not.toHaveBeenCalled();
+    expect(tx.waMessage.upsert).toHaveBeenCalledOnce();
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({ bodyText: 'weather report' })
+    }));
     expect(tx.waMessageReply.deleteMany).not.toHaveBeenCalled();
   });
 
@@ -728,9 +734,9 @@ describe('ChatArchiveService', () => {
       chatId: 'group@g.us',
       fetched: 6,
       considered: 4,
-      archived: 2,
-      skipped: 2,
-      skippedReasons: { 'command-message': 1, 'undecoded-placeholder': 1 }
+      archived: 3,
+      skipped: 1,
+      skippedReasons: { 'command-message': 1 }
     });
     expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
       syncHistory: undefined,
@@ -738,7 +744,7 @@ describe('ChatArchiveService', () => {
       syncMessageCount: 25
     });
     expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
-    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(2);
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(3);
   });
 
   it('uses replay chat display name when archiving private chat history', async () => {

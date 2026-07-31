@@ -1,23 +1,51 @@
-import { Prisma, type PrismaClient, WhatsAppSessionRole } from '@prisma/client';
+import { createHash } from 'node:crypto';
+import { type PrismaClient, WhatsAppSessionRole } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import type { NormalizedMessage, PollVoteUpdate } from '../transport/transportTypes';
+import type { NormalizedMessage, PollVoteUpdate, TransportMessageObservation } from '../transport/transportTypes';
 import { resolveWhatsAppAccountId, resolveRuntimeBindingId, resolveWhatsAppSessionId } from '../tenancy/accountTenant';
 import { normalizedPlatformWid } from './accountService';
 
+export type AccountRouteDisposition = 'process' | 'archive-only' | 'ignore';
+
 export interface AccountRouteDecision {
-  handle: boolean;
+  disposition: AccountRouteDisposition;
   accountId?: string | undefined;
+  reason?: string | undefined;
+}
+
+export type AccountMessageClassificationDisposition = 'process-candidate' | 'archive-only' | 'ignore';
+
+export interface AccountMessageClassification {
+  disposition: AccountMessageClassificationDisposition;
+  accountId?: string | undefined;
+  reason?: string | undefined;
+}
+
+export interface AccountProcessingClaimDecision {
+  claimed: boolean;
+  accountId: string;
   reason?: string | undefined;
 }
 
 interface RuntimeSessionContext {
   sessionId: string;
+  bindingId?: string | undefined;
+  bindingAccountId?: string | null | undefined;
+  bindingSessionId?: string | null | undefined;
+  sessionFound: boolean;
   accountId?: string | null | undefined;
   role?: WhatsAppSessionRole | undefined;
   sessionWid?: string | null | undefined;
   accountWid?: string | null | undefined;
   widOwnerAccountId?: string | null | undefined;
 }
+
+interface RoutableSession {
+  accountId: string;
+  role: WhatsAppSessionRole;
+}
+
+type AccountIgnoreDecision = AccountRouteDecision & { disposition: 'ignore' };
 
 const DEFAULT_SESSION_CONTEXT_CACHE_TTL_MS = 5_000;
 
@@ -38,87 +66,152 @@ export class WhatsAppAccountRoutingService {
     private readonly options: WhatsAppAccountRoutingOptions = {}
   ) {}
 
-  async shouldProcessMessage(message: NormalizedMessage): Promise<AccountRouteDecision> {
-    const session = await this.cachedRuntimeSessionContext();
-    if (!session.accountId) {
-      return { handle: true, reason: 'legacy-session' };
+  async classifyMessage(observation: TransportMessageObservation): Promise<AccountMessageClassification> {
+    const route = await this.routableSession();
+    if ('disposition' in route) {
+      return route;
     }
-    if (session.role === WhatsAppSessionRole.DISABLED || session.role === WhatsAppSessionRole.ARCHIVE_ONLY) {
-      return { handle: false, accountId: session.accountId, reason: session.role.toLowerCase() };
-    }
-    const widConflictReason = sessionWidConflictReason(session);
-    if (widConflictReason) {
-      return { handle: false, accountId: session.accountId, reason: widConflictReason };
-    }
-    if (session.accountId !== this.whatsAppAccountId) {
+    if (route.role === WhatsAppSessionRole.ARCHIVE_ONLY) {
       return {
-        handle: false,
-        accountId: session.accountId,
-        reason: 'different-account'
+        disposition: 'archive-only',
+        accountId: route.accountId,
+        reason: 'archive_only'
+      };
+    }
+    if (observation.kind !== 'content') {
+      return {
+        disposition: 'archive-only',
+        accountId: route.accountId,
+        reason: `${observation.kind}-event`
       };
     }
 
+    return {
+      disposition: 'process-candidate',
+      accountId: route.accountId
+    };
+  }
+
+  async claimMessageProcessing(message: NormalizedMessage, accountId: string): Promise<AccountProcessingClaimDecision> {
     return this.claimProcessing({
-      accountId: session.accountId,
+      accountId,
       waMsgId: message.id,
       chatId: message.chatId
     });
   }
 
-  async shouldProcessPollVote(vote: PollVoteUpdate): Promise<AccountRouteDecision> {
-    const session = await this.cachedRuntimeSessionContext();
-    if (!session.accountId || !vote.pollChatId) {
-      return { handle: true, reason: 'legacy-session' };
+  async routePollVote(vote: PollVoteUpdate): Promise<AccountRouteDecision> {
+    const route = await this.routableSession();
+    if ('disposition' in route) {
+      return route;
     }
-    if (session.role === WhatsAppSessionRole.DISABLED || session.role === WhatsAppSessionRole.ARCHIVE_ONLY) {
-      return { handle: false, accountId: session.accountId, reason: session.role.toLowerCase() };
-    }
-    const widConflictReason = sessionWidConflictReason(session);
-    if (widConflictReason) {
-      return { handle: false, accountId: session.accountId, reason: widConflictReason };
-    }
-    if (session.accountId !== this.whatsAppAccountId) {
+    if (route.role !== WhatsAppSessionRole.ACTIVE_ROUTED) {
       return {
-        handle: false,
-        accountId: session.accountId,
+        disposition: 'ignore',
+        accountId: route.accountId,
+        reason: route.role.toLowerCase()
+      };
+    }
+    if (!vote.pollChatId) {
+      return {
+        disposition: 'ignore',
+        accountId: route.accountId,
+        reason: 'missing-poll-chat-id'
+      };
+    }
+    const claim = await this.claimProcessing({
+      accountId: route.accountId,
+      waMsgId: pollVoteProcessingKey(vote),
+      chatId: vote.pollChatId
+    });
+    return claim.claimed
+      ? { disposition: 'process', accountId: claim.accountId }
+      : {
+          disposition: 'archive-only',
+          accountId: claim.accountId,
+          reason: claim.reason
+        };
+  }
+
+  private async routableSession(): Promise<RoutableSession | AccountIgnoreDecision> {
+    const session = await this.cachedRuntimeSessionContext();
+    if (!session.bindingId) {
+      return { disposition: 'ignore', reason: 'missing-runtime-binding' };
+    }
+    if (!session.sessionFound) {
+      return { disposition: 'ignore', reason: 'missing-whatsapp-session' };
+    }
+    if (session.bindingSessionId !== this.whatsAppSessionId) {
+      return {
+        disposition: 'ignore',
+        accountId: session.accountId ?? undefined,
+        reason: 'runtime-binding-session-mismatch'
+      };
+    }
+    if (
+      !session.accountId ||
+      session.accountId !== this.whatsAppAccountId ||
+      session.bindingAccountId !== this.whatsAppAccountId
+    ) {
+      return {
+        disposition: 'ignore',
+        accountId: session.accountId ?? undefined,
         reason: 'different-account'
       };
     }
-    return this.claimProcessing({
+    if (session.role === WhatsAppSessionRole.DISABLED) {
+      return {
+        disposition: 'ignore',
+        accountId: session.accountId,
+        reason: 'disabled'
+      };
+    }
+    if (!session.role) {
+      return {
+        disposition: 'ignore',
+        accountId: session.accountId,
+        reason: 'missing-session-role'
+      };
+    }
+    const widConflictReason = sessionWidConflictReason(session);
+    if (widConflictReason) {
+      return {
+        disposition: 'ignore',
+        accountId: session.accountId,
+        reason: widConflictReason
+      };
+    }
+    return {
       accountId: session.accountId,
-      waMsgId: `poll:${vote.pollWaMsgId}:${vote.voterWid}:${vote.interactedAt?.toISOString() ?? ''}`,
-      chatId: vote.pollChatId
-    });
+      role: session.role
+    };
   }
 
   private async claimProcessing(input: {
     accountId: string;
     waMsgId: string;
     chatId: string;
-  }): Promise<AccountRouteDecision> {
-    try {
-      await this.db.whatsAppAccountProcessingReceipt.create({
-        data: {
-          whatsAppAccountId: input.accountId,
-          waMsgId: input.waMsgId,
-          chatId: input.chatId,
-          firstRuntimeBindingId: this.runtimeBindingId || null
-        }
-      });
+  }): Promise<AccountProcessingClaimDecision> {
+    const claimed = await this.db.whatsAppAccountProcessingReceipt.createMany({
+      data: [{
+        whatsAppAccountId: input.accountId,
+        waMsgId: input.waMsgId,
+        chatId: input.chatId,
+        firstRuntimeBindingId: this.runtimeBindingId || null
+      }],
+      skipDuplicates: true
+    });
+    if (claimed.count === 1) {
       return {
-        handle: true,
+        claimed: true,
         accountId: input.accountId
       };
-    } catch (error) {
-      if (isUniqueConstraint(error)) {
-        return {
-          handle: false,
-          accountId: input.accountId,
-          reason: 'duplicate-account-message'
-        };
-      }
-      throw error;
     }
+    return {
+      claimed: false,
+      accountId: input.accountId,
+      reason: 'duplicate-account-message'
+    };
   }
 
   clearRuntimeSessionCache(): void {
@@ -161,21 +254,32 @@ export class WhatsAppAccountRoutingService {
   }
 
   private async loadRuntimeSessionContext(): Promise<RuntimeSessionContext> {
-    if (!this.whatsAppSessionId) {
-      return { sessionId: '', role: WhatsAppSessionRole.ACTIVE_ROUTED };
-    }
-    const session = await this.db.whatsAppSession.findUnique({
-      where: { id: this.whatsAppSessionId },
-      select: {
-        id: true,
-        whatsAppAccountId: true,
-        role: true,
-        wid: true,
-        account: {
-          select: { wid: true }
-        }
-      }
-    });
+    const [binding, session] = await Promise.all([
+      this.runtimeBindingId
+        ? this.db.runtimeBinding.findUnique({
+            where: { id: this.runtimeBindingId },
+            select: {
+              id: true,
+              whatsAppAccountId: true,
+              whatsAppSessionId: true
+            }
+          })
+        : Promise.resolve(null),
+      this.whatsAppSessionId
+        ? this.db.whatsAppSession.findUnique({
+            where: { id: this.whatsAppSessionId },
+            select: {
+              id: true,
+              whatsAppAccountId: true,
+              role: true,
+              wid: true,
+              account: {
+                select: { wid: true }
+              }
+            }
+          })
+        : Promise.resolve(null)
+    ]);
     const sessionWid = session?.wid?.trim() || null;
     const normalizedSessionWid = normalizedPlatformWid(sessionWid) ?? sessionWid;
     const widOwner = normalizedSessionWid && this.db.whatsAppAccount?.findFirst
@@ -188,8 +292,12 @@ export class WhatsAppAccountRoutingService {
       : null;
     return {
       sessionId: this.whatsAppSessionId,
+      bindingId: binding?.id,
+      bindingAccountId: binding?.whatsAppAccountId,
+      bindingSessionId: binding?.whatsAppSessionId,
+      sessionFound: Boolean(session),
       accountId: session?.whatsAppAccountId,
-      role: session?.role ?? WhatsAppSessionRole.ACTIVE_ROUTED,
+      role: session?.role,
       sessionWid,
       accountWid: session?.account?.wid ?? null,
       widOwnerAccountId: widOwner?.id ?? null
@@ -203,10 +311,6 @@ export class WhatsAppAccountRoutingService {
   private now(): number {
     return this.options.now?.() ?? Date.now();
   }
-}
-
-function isUniqueConstraint(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }
 
 function sessionWidConflictReason(session: RuntimeSessionContext): string | undefined {
@@ -226,4 +330,18 @@ function sessionWidConflictReason(session: RuntimeSessionContext): string | unde
 
 function uniqueStrings(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
+}
+
+function pollVoteProcessingKey(vote: PollVoteUpdate): string {
+  const revision = vote.interactedAt?.toISOString() ?? `selection:${pollVoteSelectionRevision(vote)}`;
+  return `poll:${vote.pollWaMsgId}:${vote.voterWid}:${revision}`;
+}
+
+function pollVoteSelectionRevision(vote: PollVoteUpdate): string {
+  const selection = {
+    ids: [...vote.selectedOptionIds].map(String).sort(),
+    numbers: [...vote.selectedOptionNumbers].sort((left, right) => left - right),
+    names: [...vote.selectedOptionNames].map(String).sort()
+  };
+  return createHash('sha256').update(JSON.stringify(selection)).digest('hex');
 }

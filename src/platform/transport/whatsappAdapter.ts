@@ -239,7 +239,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         if (this.skipDeliveredMessage(normalized.id)) {
           return;
         }
-        await this.handlers.onMessage?.(normalized);
+        await this.handlers.onMessage?.({
+          sourceEventId: normalized.id,
+          kind: 'content',
+          message: normalized
+        });
       });
     });
 
@@ -251,7 +255,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           if (this.skipDeliveredMessage(normalized.id)) {
             return;
           }
-          await this.handlers.onMessage?.(normalized);
+          await this.handlers.onMessage?.({
+            sourceEventId: normalized.id,
+            kind: 'content',
+            message: normalized
+          });
         }
       });
     });

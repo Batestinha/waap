@@ -42,8 +42,7 @@ describe('chat archive transport capture', () => {
       replyTo: {
         messageId: 'question-1'
       },
-      context: 'group',
-      decodeStatus: 'decoded'
+      context: 'group'
     }), { scopeIds: ['scope-1'] }, {});
   });
 

@@ -89,8 +89,8 @@ import { actorMatchesWid, messageWithActor, resolveMessageActor, type MessageAct
 import { IdentityResolver } from '../../platform/identity/identityResolver';
 import { PrivateRecipientResolver } from '../../platform/identity/privateRecipientResolver';
 import { MessageLedger } from '../../platform/transport/messageLedger';
-import { isTransportEmptyProtocolMessage, isTransportUndecodedPlaceholder } from '../../platform/transport/messageSemantics';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
+import { admitInboundMessage } from './inboundMessageAdmission';
 import {
   ChatArchiveAccessService,
   ChatArchiveExportService,
@@ -345,8 +345,7 @@ async function main(): Promise<void> {
         links: [],
         ...(quotedMessageId ? { replyTo: { messageId: quotedMessageId } } : {}),
         mentions: [],
-        context: chatId.endsWith('@g.us') ? 'group' : 'private',
-        decodeStatus: 'decoded'
+        context: chatId.endsWith('@g.us') ? 'group' : 'private'
       };
       await messageLedger.remember(assistantMessage).catch((error) => {
         logger.debug({ error, messageId, chatId }, 'Unable to remember outbound assistant message in ledger');
@@ -2006,137 +2005,124 @@ async function main(): Promise<void> {
         stopCapabilityRefreshTimer();
         stopParticipantRefreshTimer();
       },
-      onMessage: async (message) => {
-        if (isTransportEmptyProtocolMessage(message)) {
-          logger.debug({
-            messageId: message.id,
-            chatId: message.chatId,
-            providerId: message.transportProviderId
-          }, 'Skipped empty WhatsApp protocol event');
-          return;
-        }
-        if (isTransportUndecodedPlaceholder(message)) {
-          logger.warn({
-            messageId: message.id,
-            chatId: message.chatId,
-            senderWid: message.senderWid,
-            authorWid: message.authorWid,
-            providerId: message.transportProviderId,
-            decodeStatus: message.decodeStatus,
-            type: message.type
-          }, 'Skipped undecoded WhatsApp transport placeholder');
-          return;
-        }
-        const archiveResult = await archiveIncomingMessage(message);
-        if (!archiveResult?.archived) {
-          await messageLedger.remember(message);
-        }
-        await rememberOutboundAssistantThreadMessage({
-          store: assistantThreadStore,
-          message,
-          source: 'self_message'
-        }).catch((error) => {
-          logger.debug({ error, messageId: message.id, chatId: message.chatId }, 'Unable to remember outbound assistant quote-thread message');
-        });
-        const routeDecision = await accountRouting.shouldProcessMessage(message);
-        if (!routeDecision.handle) {
-          logger.debug({
-            messageId: message.id,
-            chatId: message.chatId,
-            accountId: routeDecision.accountId,
-            reason: routeDecision.reason
-          }, 'Skipped account WhatsApp message');
-          return;
-        }
-        const actor = await resolveMessageActor(message, transport);
-        const actorMessage = messageWithActor(message, actor);
-        const ownerWid = await ownerManager.getOwnerWid();
-        const ownerSelfMessage =
-          actorMessage.fromMe &&
-          actorMessage.context === 'private' &&
-          actorMatchesWid(actor, ownerWid) &&
-          (message.chatId === message.senderWid || await identityResolver.matches(message.chatId, ownerWid));
-        if (await observeFlowPromptReply(actorMessage)) {
-          return;
-        }
-        if (actorMessage.fromMe && !ownerSelfMessage) {
-          return;
-        }
-        const normalizedBody = actorMessage.body.trim().toLowerCase();
-        if (actorMessage.context === 'private' && !(await anyActorWid(actor.aliases, (wid) => identityAccess.mayReceivePrivateMessage(wid)))) {
-          const classification = await classifyActorWids(actor.aliases, (wid) => knownAccounts.classify({ wid, transport }));
-          if (!classification.known) {
-            return;
-          }
-          const isHelpRequest = normalizedBody === '/help' || normalizedBody.startsWith('/help ');
-          const isOwnerOnboardingRequest = normalizedBody === '/om new-owner' || normalizedBody.startsWith('/om new-owner ');
-          if (classification.type === 'bot_contact' && !isHelpRequest && !isOwnerOnboardingRequest) {
-            return;
-          }
-        }
+      onMessage: async (observation) => {
+        const message = observation.message;
+        const admission = await admitInboundMessage({
+          observation,
+          classify: (candidate) => accountRouting.classifyMessage(candidate),
+          archive: (candidate) => archiveIncomingMessage(candidate),
+          remember: (candidate) => messageLedger.remember(candidate),
+          claim: (candidate, accountId) => accountRouting.claimMessageProcessing(candidate, accountId),
+          operate: async (message) => {
+            await rememberOutboundAssistantThreadMessage({
+              store: assistantThreadStore,
+              message,
+              source: 'self_message'
+            }).catch((error) => {
+              logger.debug({ error, messageId: message.id, chatId: message.chatId }, 'Unable to remember outbound assistant quote-thread message');
+            });
+            const actor = await resolveMessageActor(message, transport);
+            const actorMessage = messageWithActor(message, actor);
+            const ownerWid = await ownerManager.getOwnerWid();
+            const ownerSelfMessage =
+              actorMessage.fromMe &&
+              actorMessage.context === 'private' &&
+              actorMatchesWid(actor, ownerWid) &&
+              (message.chatId === message.senderWid || await identityResolver.matches(message.chatId, ownerWid));
+            if (await observeFlowPromptReply(actorMessage)) {
+              return;
+            }
+            if (actorMessage.fromMe && !ownerSelfMessage) {
+              return;
+            }
+            const normalizedBody = actorMessage.body.trim().toLowerCase();
+            if (actorMessage.context === 'private' && !(await anyActorWid(actor.aliases, (wid) => identityAccess.mayReceivePrivateMessage(wid)))) {
+              const classification = await classifyActorWids(actor.aliases, (wid) => knownAccounts.classify({ wid, transport }));
+              if (!classification.known) {
+                return;
+              }
+              const isHelpRequest = normalizedBody === '/help' || normalizedBody.startsWith('/help ');
+              const isOwnerOnboardingRequest = normalizedBody === '/om new-owner' || normalizedBody.startsWith('/om new-owner ');
+              if (classification.type === 'bot_contact' && !isHelpRequest && !isOwnerOnboardingRequest) {
+                return;
+              }
+            }
 
-        await identityAccess.rememberIdentityAliases({
-          wid: actorMessage.senderWid,
-          aliases: actor.aliases,
-          displayName: actorMessage.senderDisplayName,
-          source: actorMessage.fromMe ? 'self_message' : 'message'
-        });
-        const knownActor = await actorWithKnownAliases(actor);
+            await identityAccess.rememberIdentityAliases({
+              wid: actorMessage.senderWid,
+              aliases: actor.aliases,
+              displayName: actorMessage.senderDisplayName,
+              source: actorMessage.fromMe ? 'self_message' : 'message'
+            });
+            const knownActor = await actorWithKnownAliases(actor);
 
-        if (await handleCancelCommand(actorMessage, knownActor)) {
-          return;
-        }
+            if (await handleCancelCommand(actorMessage, knownActor)) {
+              return;
+            }
 
-        if (actorMessage.context === 'group') {
-          await groupManager.ensureCommunityInheritanceForGroup(actorMessage.chatId, transport);
-          await identityAccess.rememberManagedGroupParticipant({
-            wid: actorMessage.senderWid,
-            aliases: knownActor.aliases,
-            displayName: actorMessage.senderDisplayName,
-            chatId: actorMessage.chatId
-          });
-          const isQuoteReplyToBot = actorMessage.replyTo
-            ? await messageLedger.isKnownBotMessage({
-                waMsgId: actorMessage.replyTo.messageId,
+            if (actorMessage.context === 'group') {
+              await groupManager.ensureCommunityInheritanceForGroup(actorMessage.chatId, transport);
+              await identityAccess.rememberManagedGroupParticipant({
+                wid: actorMessage.senderWid,
+                aliases: knownActor.aliases,
+                displayName: actorMessage.senderDisplayName,
                 chatId: actorMessage.chatId
-              })
-            : false;
-          const botWids = currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined);
-          assistantAmbientStore.remember(actorMessage);
-          await pluginEventDispatcher.dispatchMessage({
-            message: actorMessage,
-            actorWid: actorMessage.senderWid,
-            actorAliases: knownActor.aliases,
-            isCommandLike: actorMessage.body.trim().startsWith('/'),
-            isQuoteReplyToBot,
-            ...(currentBotWid ? { botWid: currentBotWid } : {}),
-            ...(botWids ? { botWids } : {}),
-            receivedAt: new Date()
-          });
-        }
+              });
+              const isQuoteReplyToBot = actorMessage.replyTo
+                ? await messageLedger.isKnownBotMessage({
+                    waMsgId: actorMessage.replyTo.messageId,
+                    chatId: actorMessage.chatId
+                  })
+                : false;
+              const botWids = currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined);
+              assistantAmbientStore.remember(actorMessage);
+              await pluginEventDispatcher.dispatchMessage({
+                message: actorMessage,
+                actorWid: actorMessage.senderWid,
+                actorAliases: knownActor.aliases,
+                isCommandLike: actorMessage.body.trim().startsWith('/'),
+                isQuoteReplyToBot,
+                ...(currentBotWid ? { botWid: currentBotWid } : {}),
+                ...(botWids ? { botWids } : {}),
+                receivedAt: new Date()
+              });
+            }
 
-        await routeReplyOrCommand({
-          message: actorMessage,
-          actor: knownActor,
-          commandRouter: router,
-          flowLookup: flowEngine,
-          transport,
-          flowTranslator: async ({ message: flowMessage, actor: flowActor }) => {
-            const locale = await i18n.resolveLocale({ message: flowMessage, actor: flowActor });
-            return i18n.translator(locale.locale, locale.languagePackScopes);
-          },
-          outbox,
-          queue,
-          pluginActionExecutor,
-          pluginManifests: loadedPluginManifests,
-          privateManagedTargetFlow,
-          textFallback: ({ message, actor: fallbackActor, text }) =>
-            handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
+            await routeReplyOrCommand({
+              message: actorMessage,
+              actor: knownActor,
+              commandRouter: router,
+              flowLookup: flowEngine,
+              transport,
+              flowTranslator: async ({ message: flowMessage, actor: flowActor }) => {
+                const locale = await i18n.resolveLocale({ message: flowMessage, actor: flowActor });
+                return i18n.translator(locale.locale, locale.languagePackScopes);
+              },
+              outbox,
+              queue,
+              pluginActionExecutor,
+              pluginManifests: loadedPluginManifests,
+              privateManagedTargetFlow,
+              textFallback: ({ message, actor: fallbackActor, text }) =>
+                handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
+            });
+          }
         });
+        if (admission.outcome !== 'processed') {
+          logger.debug({
+            sourceEventId: observation.sourceEventId,
+            observationKind: observation.kind,
+            messageId: message.id,
+            chatId: message.chatId,
+            accountId: admission.accountId,
+            reason: admission.reason,
+            archived: admission.archived
+          }, 'Skipped operational handling for account WhatsApp message observation');
+        }
       },
       onPollVote: async (vote) => {
-        const routeDecision = await accountRouting.shouldProcessPollVote(vote);
-        if (!routeDecision.handle) {
+        const routeDecision = await accountRouting.routePollVote(vote);
+        if (routeDecision.disposition !== 'process') {
           logger.debug({
             pollWaMsgId: vote.pollWaMsgId,
             pollChatId: vote.pollChatId,

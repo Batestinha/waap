@@ -208,7 +208,7 @@ export type TransportRuntimeMode = 'hybrid';
 export type TransportProviderRuntimeId = string;
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature';
 export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected';
-export type TransportMessageDecodeStatus = 'decoded' | 'undecoded-placeholder';
+export type TransportMessageObservationKind = 'content' | 'update' | 'system';
 
 export interface TransportProviderStatus {
   providerId: TransportProviderRuntimeId;
@@ -509,8 +509,13 @@ export interface NormalizedMessage {
   reaction?: NormalizedMessageReaction | undefined;
   context: ChatContext;
   transportProviderId?: TransportProviderRuntimeId | undefined;
-  decodeStatus?: TransportMessageDecodeStatus | undefined;
   raw?: unknown | undefined;
+}
+
+export interface TransportMessageObservation {
+  sourceEventId: string;
+  kind: TransportMessageObservationKind;
+  message: NormalizedMessage;
 }
 
 export interface NormalizedParticipantChangeEvent {
@@ -544,7 +549,7 @@ export interface TransportEventHandlers {
   onPairingCodeError?(message: string): Promise<void> | void;
   onReady?(botWid: string, info?: TransportReadyInfo): Promise<void> | void;
   onDisconnected?(reason: string): Promise<void> | void;
-  onMessage?(message: NormalizedMessage): Promise<void> | void;
+  onMessage?(observation: TransportMessageObservation): Promise<void> | void;
   onPollVote?(vote: PollVoteUpdate): Promise<void> | void;
   onParticipantChange?(event: NormalizedParticipantChangeEvent): Promise<void> | void;
 }

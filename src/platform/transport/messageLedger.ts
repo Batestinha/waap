@@ -3,7 +3,6 @@ import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { NormalizedMessage } from './transportTypes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
-import { isTransportEmptyProtocolMessage } from './messageSemantics';
 import { whatsAppMessageIdLookup, type WhatsAppMessageIdLookup } from './messageIds';
 
 export class MessageLedger {
@@ -14,9 +13,6 @@ export class MessageLedger {
   ) {}
 
   async remember(message: NormalizedMessage): Promise<void> {
-    if (isTransportEmptyProtocolMessage(message)) {
-      return;
-    }
     await this.db.waMessage.upsert({
       where: {
         runtimeBindingId_waMsgId: {

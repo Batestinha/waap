@@ -33,6 +33,7 @@ import type {
   TransportAdapter,
   TransportEventHandlers,
   TransportFile,
+  TransportMessageObservationKind,
   TransportPrivateProbeHealthReport,
   TransportStatusSnapshot,
   QuotedMessageChainOptions
@@ -86,8 +87,12 @@ export class MockTransportAdapter implements TransportAdapter {
     };
   }
 
-  async injectMessage(message: NormalizedMessage): Promise<void> {
-    await this.handlers.onMessage?.(message);
+  async injectMessage(
+    message: NormalizedMessage,
+    kind: TransportMessageObservationKind = 'content',
+    sourceEventId: string = message.id
+  ): Promise<void> {
+    await this.handlers.onMessage?.({ sourceEventId, kind, message });
   }
 
   async injectPollVote(vote: PollVoteUpdate): Promise<void> {

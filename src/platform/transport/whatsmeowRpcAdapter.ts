@@ -4,7 +4,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { normalizePairingPhoneNumber } from './clientFactory';
-import { transportDecodeStatus } from './messageSemantics';
 import { acceptedPairingCode } from './pairingCode';
 import { whatsappOutboundMimeType } from './mediaMimeType';
 import {
@@ -49,6 +48,8 @@ import type {
   TransportAdapter,
   TransportEventHandlers,
   TransportFile,
+  TransportMessageObservation,
+  TransportMessageObservationKind,
   TransportPairingCode,
   TransportPrivateProbeHealthReport,
   TransportStatusSnapshot
@@ -114,6 +115,8 @@ interface RpcEvent {
   displayName?: string | undefined;
   reason?: string | undefined;
   message?: string | undefined;
+  sourceEventId?: string | undefined;
+  messageKind?: string | undefined;
   normalizedMessage?: RpcNormalizedMessage | undefined;
   pollVote?: RpcPollVoteUpdate | undefined;
   participantChange?: RpcParticipantChangeEvent | undefined;
@@ -205,7 +208,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   async start(handlers: TransportEventHandlers): Promise<void> {
     this.handlers = handlers;
     await this.ensureDaemon();
-    this.startEventStream();
+    await this.startEventStream();
     const health = await this.request<HealthResponse>('POST', '/v1/start', {
       emitQr: true,
       ...(this.config.WA_WHATSMEOW_RESET_AUTH_ON_START ? {
@@ -947,18 +950,33 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     throw new Error(`Whatsmeow daemon did not become ready at ${this.baseUrl}.`);
   }
 
-  private startEventStream(): void {
+  private async startEventStream(): Promise<void> {
     this.eventAbortController?.abort();
     const controller = new AbortController();
     this.eventAbortController = controller;
-    void this.consumeEventStreamLoop(controller);
+    let connected = false;
+    let resolveConnected: (() => void) | undefined;
+    const firstConnection = new Promise<void>((resolve) => {
+      resolveConnected = resolve;
+    });
+    void this.consumeEventStreamLoop(controller, () => {
+      if (connected) {
+        return;
+      }
+      connected = true;
+      resolveConnected?.();
+    });
+    await firstConnection;
   }
 
-  private async consumeEventStreamLoop(controller: AbortController): Promise<void> {
+  private async consumeEventStreamLoop(
+    controller: AbortController,
+    onConnected: () => void
+  ): Promise<void> {
     let reconnects = 0;
     while (!controller.signal.aborted) {
       try {
-        await this.consumeEventStream(controller);
+        await this.consumeEventStream(controller, onConnected);
         if (controller.signal.aborted) {
           return;
         }
@@ -978,7 +996,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
   }
 
-  private async consumeEventStream(controller: AbortController): Promise<void> {
+  private async consumeEventStream(
+    controller: AbortController,
+    onConnected: () => void
+  ): Promise<void> {
     const response = await this.fetchImpl(`${this.baseUrl}/v1/events`, {
       method: 'GET',
       signal: controller.signal
@@ -986,6 +1007,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (!response.ok || !response.body) {
       throw new Error(`Whatsmeow event stream failed with HTTP ${response.status}.`);
     }
+    onConnected();
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -1038,9 +1060,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       await this.emitReady(botWid, event.displayName);
       return;
     }
-    if (event.type === 'message' && event.normalizedMessage) {
-      const normalized = normalizeRpcMessage(event.normalizedMessage, event.normalizedMessage.chatId);
-      await this.handlers.onMessage?.(normalized);
+    if (event.type === 'message') {
+      const observation = normalizeRpcMessageObservation(event);
+      await this.handlers.onMessage?.(observation);
       return;
     }
     if (event.type === 'poll_vote' && event.pollVote) {
@@ -1264,10 +1286,29 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
       : {}),
     transportProviderId: 'whatsmeow'
   };
+  return normalized;
+}
+
+function normalizeRpcMessageObservation(event: RpcEvent): TransportMessageObservation {
+  const sourceEventId = event.sourceEventId?.trim();
+  if (!sourceEventId) {
+    throw new Error('Whatsmeow message event is missing sourceEventId.');
+  }
+  if (!isTransportMessageObservationKind(event.messageKind)) {
+    throw new Error('Whatsmeow message event has an invalid messageKind.');
+  }
+  if (!event.normalizedMessage) {
+    throw new Error('Whatsmeow message event is missing normalizedMessage.');
+  }
   return {
-    ...normalized,
-    decodeStatus: transportDecodeStatus(normalized)
+    sourceEventId,
+    kind: event.messageKind,
+    message: normalizeRpcMessage(event.normalizedMessage, event.normalizedMessage.chatId)
   };
+}
+
+function isTransportMessageObservationKind(value: unknown): value is TransportMessageObservationKind {
+  return value === 'content' || value === 'update' || value === 'system';
 }
 
 function normalizeRpcPollVote(vote: RpcPollVoteUpdate): PollVoteUpdate {
