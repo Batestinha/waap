@@ -124,13 +124,11 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'getCurrentBotWid',
   'setAccountDisplayName',
   'getKnownGroups',
-  'getCommunityLinkedGroups',
   'getKnownContacts',
   'isKnownContact',
   'createGroup',
   'createCommunity',
   'deactivateCommunity',
-  'getGroupMetadataSnapshot',
   'getGroupParticipants',
   'getGroupCapabilities',
   'addParticipant',
@@ -347,6 +345,8 @@ export const BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodNa
 );
 
 export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
+  'getCommunityLinkedGroups',
+  'getGroupMetadataSnapshot',
   'pinMessage',
   'unpinMessage'
 ] as const satisfies readonly TransportMethodName[];

@@ -5,6 +5,7 @@ import {
   WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET,
   WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES,
   WEB_FEATURE_TRANSPORT_METHOD_NAME_SET,
+  transportMethodOwnerProviderId,
   transportCapabilitySet
 } from '../../src/platform/transport/capabilities';
 import { createBaileysFeatureTransportProvider, createWebFeatureTransportProvider } from '../../src/platform/transport/factory';
@@ -19,8 +20,9 @@ describe('Feature transport capabilities', () => {
     }
   });
 
-  it('exposes whatsmeow-owned message pinning only through whatsmeow', () => {
+  it('exposes fixed whatsmeow-owned stable reads and message pinning only through whatsmeow', () => {
     for (const methodName of WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES) {
+      expect(transportMethodOwnerProviderId(methodName)).toBe('whatsmeow');
       expect(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(true);
       expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(false);
       expect(WEB_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(false);

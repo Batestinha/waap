@@ -487,6 +487,68 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
   });
 
+  it('ignores provider policy that attempts to disable or redirect whatsmeow-owned community reads', async () => {
+    const whatsmeow = new RecordingGroupReadTransport('whatsmeow@mock');
+    const baileys = new RecordingGroupReadTransport('baileys@mock');
+    await whatsmeow.linkCommunityGroup('child@g.us', 'community@g.us');
+    await baileys.linkCommunityGroup('child@g.us', 'wrong-community@g.us');
+    whatsmeow.calls.length = 0;
+    baileys.calls.length = 0;
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: whatsmeow,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: baileys,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'silent'
+      }
+    ], {
+      mode: 'hybrid',
+      methodPolicy: {
+        disabled: {
+          whatsmeow: ['getGroupMetadataSnapshot', 'getCommunityLinkedGroups']
+        },
+        preferences: {
+          getGroupMetadataSnapshot: ['baileys', 'whatsmeow'],
+          getCommunityLinkedGroups: ['baileys', 'whatsmeow']
+        }
+      }
+    });
+
+    await transport.start({});
+    await expect(transport.getGroupMetadataSnapshot('child@g.us')).resolves.toMatchObject({
+      chatId: 'child@g.us',
+      linkedParent: 'community@g.us'
+    });
+    await expect(transport.getCommunityLinkedGroups('community@g.us')).resolves.toEqual([
+      expect.objectContaining({ chatId: 'child@g.us' })
+    ]);
+    await transport.stop();
+
+    expect(whatsmeow.calls).toEqual([
+      'start',
+      'getGroupMetadataSnapshot:child@g.us',
+      'getCommunityLinkedGroups:community@g.us',
+      'stop'
+    ]);
+    expect(baileys.calls).toEqual([]);
+  });
+
   it('removes disabled provider methods from routing candidates', async () => {
     const primary = new RecordingTransport('primary@mock', { unavailableSendText: true });
     const webFeatures = new RecordingTransport('web@mock');
@@ -557,11 +619,25 @@ describe('createTransportRouter', () => {
 
   it('reissues a Baileys community link when the first mutation resolves without changing state', async () => {
     vi.useFakeTimers();
+    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const primary = new RecordingTransport('primary@mock', {
-      noopLinkCommunityGroupAttempts: 1
+      noopLinkCommunityGroupAttempts: 1,
+      onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
+        stableReader.observeLink(childGroupJid, parentCommunityJid)
     });
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stableReader,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
       {
         id: 'baileys',
         adapter: primary,
@@ -569,11 +645,9 @@ describe('createTransportRouter', () => {
           'start',
           'stop',
           'linkCommunityGroup',
-          'unlinkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'unlinkCommunityGroup'
         ]),
-        eventMode: 'full'
+        eventMode: 'silent'
       },
       {
         id: 'web',
@@ -582,9 +656,7 @@ describe('createTransportRouter', () => {
           'start',
           'stop',
           'linkCommunityGroup',
-          'unlinkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'unlinkCommunityGroup'
         ]),
         kind: 'web',
         eventMode: 'silent'
@@ -612,13 +684,28 @@ describe('createTransportRouter', () => {
 
   it('reissues a Baileys community unlink when the first mutation resolves without changing state', async () => {
     vi.useFakeTimers();
+    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
+    stableReader.observeLink('child@g.us', 'community@g.us');
     const primary = new RecordingTransport('primary@mock', {
-      noopUnlinkCommunityGroupAttempts: 1
+      noopUnlinkCommunityGroupAttempts: 1,
+      onCommunityUnlinkApplied: (childGroupJid, parentCommunityJid) =>
+        stableReader.observeUnlink(childGroupJid, parentCommunityJid)
     });
     const webFeatures = new RecordingTransport('web@mock');
     await primary.linkCommunityGroup('child@g.us', 'community@g.us');
     primary.calls.length = 0;
     const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stableReader,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
       {
         id: 'baileys',
         adapter: primary,
@@ -626,11 +713,9 @@ describe('createTransportRouter', () => {
           'start',
           'stop',
           'linkCommunityGroup',
-          'unlinkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'unlinkCommunityGroup'
         ]),
-        eventMode: 'full'
+        eventMode: 'silent'
       },
       {
         id: 'web',
@@ -639,9 +724,7 @@ describe('createTransportRouter', () => {
           'start',
           'stop',
           'linkCommunityGroup',
-          'unlinkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'unlinkCommunityGroup'
         ]),
         kind: 'web',
         eventMode: 'silent'
@@ -715,11 +798,23 @@ describe('createTransportRouter', () => {
 
   it('fails closed after bounded Baileys community link reissues remain unapplied', async () => {
     vi.useFakeTimers();
+    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const primary = new RecordingTransport('primary@mock', {
       noopLinkCommunityGroup: true
     });
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stableReader,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
       {
         id: 'baileys',
         adapter: primary,
@@ -727,11 +822,9 @@ describe('createTransportRouter', () => {
           'start',
           'stop',
           'linkCommunityGroup',
-          'unlinkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'unlinkCommunityGroup'
         ]),
-        eventMode: 'full'
+        eventMode: 'silent'
       },
       {
         id: 'web',
@@ -740,9 +833,7 @@ describe('createTransportRouter', () => {
           'start',
           'stop',
           'linkCommunityGroup',
-          'unlinkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'unlinkCommunityGroup'
         ]),
         kind: 'web',
         eventMode: 'silent'
@@ -771,23 +862,35 @@ describe('createTransportRouter', () => {
   });
 
   it('accepts an ambiguous Baileys link error when owner readback confirms the mutation', async () => {
+    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const primary = new RecordingTransport('primary@mock', {
       linkCommunityGroupError: new Error('request aborted after mutation'),
-      applyLinkBeforeError: true
+      applyLinkBeforeError: true,
+      onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
+        stableReader.observeLink(childGroupJid, parentCommunityJid)
     });
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stableReader,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
       {
         id: 'baileys',
         adapter: primary,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
-          'linkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'linkCommunityGroup'
         ]),
-        eventMode: 'full'
+        eventMode: 'silent'
       },
       {
         id: 'web',
@@ -795,9 +898,7 @@ describe('createTransportRouter', () => {
         capabilities: transportCapabilitySet([
           'start',
           'stop',
-          'linkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'linkCommunityGroup'
         ]),
         kind: 'web',
         eventMode: 'silent'
@@ -813,14 +914,29 @@ describe('createTransportRouter', () => {
   });
 
   it('accepts an ambiguous Baileys unlink error when owner readback confirms the mutation', async () => {
+    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
+    stableReader.observeLink('child@g.us', 'community@g.us');
     const primary = new RecordingTransport('primary@mock', {
       unlinkCommunityGroupError: new Error('request aborted after mutation'),
-      applyUnlinkBeforeError: true
+      applyUnlinkBeforeError: true,
+      onCommunityUnlinkApplied: (childGroupJid, parentCommunityJid) =>
+        stableReader.observeUnlink(childGroupJid, parentCommunityJid)
     });
     const webFeatures = new RecordingTransport('web@mock');
     await primary.linkCommunityGroup('child@g.us', 'community@g.us');
     primary.calls.length = 0;
     const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stableReader,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
       {
         id: 'baileys',
         adapter: primary,
@@ -828,11 +944,9 @@ describe('createTransportRouter', () => {
           'start',
           'stop',
           'linkCommunityGroup',
-          'unlinkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'unlinkCommunityGroup'
         ]),
-        eventMode: 'full'
+        eventMode: 'silent'
       },
       {
         id: 'web',
@@ -841,9 +955,7 @@ describe('createTransportRouter', () => {
           'start',
           'stop',
           'linkCommunityGroup',
-          'unlinkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'unlinkCommunityGroup'
         ]),
         kind: 'web',
         eventMode: 'silent'
@@ -859,20 +971,33 @@ describe('createTransportRouter', () => {
   });
 
   it('ignores provider policy that attempts to disable or redirect Baileys-owned community links', async () => {
-    const primary = new RecordingTransport('primary@mock');
+    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
+    const primary = new RecordingTransport('primary@mock', {
+      onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
+        stableReader.observeLink(childGroupJid, parentCommunityJid)
+    });
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stableReader,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
       {
         id: 'baileys',
         adapter: primary,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
-          'linkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'linkCommunityGroup'
         ]),
-        eventMode: 'full'
+        eventMode: 'silent'
       },
       {
         id: 'web',
@@ -880,9 +1005,7 @@ describe('createTransportRouter', () => {
         capabilities: transportCapabilitySet([
           'start',
           'stop',
-          'linkCommunityGroup',
-          'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'linkCommunityGroup'
         ]),
         kind: 'web',
         eventMode: 'silent'
@@ -1455,8 +1578,10 @@ interface RecordingTransportOptions {
   noopUnlinkCommunityGroupAttempts?: number | undefined;
   linkCommunityGroupError?: Error | undefined;
   applyLinkBeforeError?: boolean | undefined;
+  onCommunityLinkApplied?: ((childGroupJid: string, parentCommunityJid: string) => void | Promise<void>) | undefined;
   unlinkCommunityGroupError?: Error | undefined;
   applyUnlinkBeforeError?: boolean | undefined;
+  onCommunityUnlinkApplied?: ((childGroupJid: string, parentCommunityJid: string) => void | Promise<void>) | undefined;
   pollVotes?: PollVoteUpdate[] | undefined;
   pollCoverage?: PollVoteReadback['coverage'] | undefined;
   statusProviderId?: TransportProviderRuntimeId | undefined;
@@ -1540,6 +1665,7 @@ class RecordingTransport extends MockTransportAdapter {
     this.calls.push(`linkCommunityGroup:${childGroupJid}:${parentCommunityJid}`);
     if (this.options.applyLinkBeforeError) {
       await super.linkCommunityGroup(...args);
+      await this.options.onCommunityLinkApplied?.(childGroupJid, parentCommunityJid);
     }
     if (this.options.linkCommunityGroupError) {
       throw this.options.linkCommunityGroupError;
@@ -1553,7 +1679,8 @@ class RecordingTransport extends MockTransportAdapter {
     if (this.options.applyLinkBeforeError) {
       return undefined;
     }
-    return super.linkCommunityGroup(...args);
+    await super.linkCommunityGroup(...args);
+    await this.options.onCommunityLinkApplied?.(childGroupJid, parentCommunityJid);
   }
 
   override async unlinkCommunityGroup(...args: Parameters<MockTransportAdapter['unlinkCommunityGroup']>): ReturnType<MockTransportAdapter['unlinkCommunityGroup']> {
@@ -1562,6 +1689,7 @@ class RecordingTransport extends MockTransportAdapter {
     this.calls.push(`unlinkCommunityGroup:${childGroupJid}:${parentCommunityJid}`);
     if (this.options.applyUnlinkBeforeError) {
       await super.unlinkCommunityGroup(...args);
+      await this.options.onCommunityUnlinkApplied?.(childGroupJid, parentCommunityJid);
     }
     if (this.options.unlinkCommunityGroupError) {
       throw this.options.unlinkCommunityGroupError;
@@ -1572,7 +1700,8 @@ class RecordingTransport extends MockTransportAdapter {
     if (this.options.applyUnlinkBeforeError) {
       return undefined;
     }
-    return super.unlinkCommunityGroup(...args);
+    await super.unlinkCommunityGroup(...args);
+    await this.options.onCommunityUnlinkApplied?.(childGroupJid, parentCommunityJid);
   }
 
   async requestPairingCode(phoneNumber?: string) {
@@ -1626,6 +1755,54 @@ class RecordingTransport extends MockTransportAdapter {
   override async unpinMessage(messageId: string): Promise<void> {
     this.calls.push(`unpinMessage:${messageId}`);
     return super.unpinMessage(messageId);
+  }
+}
+
+class RecordingGroupReadTransport extends RecordingTransport {
+  override async getGroupMetadataSnapshot(
+    chatId: string
+  ): ReturnType<MockTransportAdapter['getGroupMetadataSnapshot']> {
+    this.calls.push(`getGroupMetadataSnapshot:${chatId}`);
+    return super.getGroupMetadataSnapshot(chatId);
+  }
+
+  override async getCommunityLinkedGroups(
+    parentCommunityJid: string
+  ): ReturnType<MockTransportAdapter['getCommunityLinkedGroups']> {
+    this.calls.push(`getCommunityLinkedGroups:${parentCommunityJid}`);
+    return super.getCommunityLinkedGroups(parentCommunityJid);
+  }
+}
+
+class StableCommunityReadTransport extends RecordingGroupReadTransport {
+  private readonly linkedParents = new Map<string, string>();
+
+  observeLink(childGroupJid: string, parentCommunityJid: string): void {
+    this.linkedParents.set(childGroupJid, parentCommunityJid);
+  }
+
+  observeUnlink(childGroupJid: string, parentCommunityJid: string): void {
+    if (this.linkedParents.get(childGroupJid) === parentCommunityJid) {
+      this.linkedParents.delete(childGroupJid);
+    }
+  }
+
+  override async getGroupMetadataSnapshot(chatId: string) {
+    this.calls.push(`getGroupMetadataSnapshot:${chatId}`);
+    const linkedParent = this.linkedParents.get(chatId);
+    return {
+      chatId,
+      ...(linkedParent ? { linkedParent } : {}),
+      metadataKeys: linkedParent ? ['linkedParent'] : [],
+      source: 'chat.groupMetadata' as const
+    };
+  }
+
+  override async getCommunityLinkedGroups(parentCommunityJid: string) {
+    this.calls.push(`getCommunityLinkedGroups:${parentCommunityJid}`);
+    return [...this.linkedParents.entries()]
+      .filter(([, parent]) => parent === parentCommunityJid)
+      .map(([chatId]) => ({ chatId, displayName: chatId }));
   }
 }
 

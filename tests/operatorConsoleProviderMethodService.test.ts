@@ -5,6 +5,8 @@ describe('OperatorConsoleProviderMethodService', () => {
   it.each([
     ['pinMessage', 'whatsmeow'],
     ['unpinMessage', 'whatsmeow'],
+    ['getCommunityLinkedGroups', 'whatsmeow'],
+    ['getGroupMetadataSnapshot', 'whatsmeow'],
     ['linkCommunityGroup', 'baileys'],
     ['unlinkCommunityGroup', 'baileys']
   ] as const)(
@@ -74,6 +76,12 @@ describe('OperatorConsoleProviderMethodService', () => {
         ownerProviderId: 'whatsmeow'
       }, {
         methodName: 'unpinMessage',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'getCommunityLinkedGroups',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'getGroupMetadataSnapshot',
         ownerProviderId: 'whatsmeow'
       }, {
         methodName: 'linkCommunityGroup',
