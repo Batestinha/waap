@@ -52,13 +52,20 @@ import {
   getEventWeatherDelivery,
   insertEvent,
   listCalendarEvents,
+  listCreatedGroupParticipants,
   listEventAnnouncementMessages,
   listVotes,
   newEventId,
   recordEventAnnouncementMessage,
+  saveCreatedGroupParticipants,
   upsertVote,
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
+import {
+  claimEventProvisioningRetry,
+  getEventProvisioningRetry,
+  requestEventProvisioningRetry
+} from '../../../../src/plugins/official/community-events/provisioningRetry';
 import {
   WEATHER_QUERY_METHOD,
   WEATHER_SERVICE_ID,
@@ -1998,7 +2005,7 @@ describe('official.community-events', () => {
             communityLinkConfirmed: false,
             linkedChildRegistered: false
           },
-          new Error('provider link timed out')
+          new Error('info query returned status 429: rate-overlimit')
         );
         const resumedCreated = {
           ...created,
@@ -2092,8 +2099,29 @@ describe('official.community-events', () => {
           calendarStatus: 'hidden',
           subgroupChatId,
           subgroupTitle,
-          error: expect.stringContaining('provider link timed out')
+          error: expect.stringContaining('rate-overlimit')
         });
+        expect(getEventProvisioningRetry(db, eventId)).toMatchObject({
+          eventId,
+          subgroupChatId,
+          generation: 1,
+          status: 'scheduled'
+        });
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.provisioningRetry,
+            payload: {
+              eventId,
+              subgroupChatId,
+              generation: 1
+            }
+          })
+        }, expect.objectContaining({
+          attempts: 1,
+          jobId: expect.stringContaining('generation-1')
+        }));
         expect(db.all<{
           wid: string;
           status_code: number;
@@ -3011,6 +3039,9 @@ describe('official.community-events', () => {
       });
       try {
         const db = eventsDatabase(registry);
+        const now = new Date();
+        const startsAt = new Date(now.getTime() + 24 * 3_600_000);
+        const cleanupAt = new Date(now.getTime() + 72 * 3_600_000);
         insertEvent(db, eventFixture({
           id: 'evt-failed-provisioning',
           pollWaMsgId: 'poll-failed-provisioning',
@@ -3019,12 +3050,12 @@ describe('official.community-events', () => {
           calendarStatus: 'hidden',
           subgroupChatId: 'persisted-event-group@g.us',
           subgroupTitle: 'Bouldering in Sintra',
-          startsAt: '2026-07-11T08:30:00.000Z',
-          startsAtUtc: '2026-07-11T08:30:00.000Z',
-          localDate: '2026-07-11',
-          closeAt: '2026-07-10T08:30:00.000Z',
-          cleanupAt: '2026-07-13T08:30:00.000Z',
-          error: 'linking failed after group creation'
+          startsAt: startsAt.toISOString(),
+          startsAtUtc: startsAt.toISOString(),
+          localDate: startsAt.toISOString().slice(0, 10),
+          closeAt: new Date(now.getTime() - 3_600_000).toISOString(),
+          cleanupAt: cleanupAt.toISOString(),
+          error: 'Managed community subgroup failed while linking standalone group to parent community: info query returned status 429: rate-overlimit'
         }));
         upsertVote(
           db,
@@ -3066,10 +3097,50 @@ describe('official.community-events', () => {
         });
 
         const recovered = await recoverEventProvisioningJobs(context, {
-          now: new Date('2026-07-12T00:00:00.000Z')
+          now
         });
 
         expect(recovered).toBe(1);
+        expect(serviceCall).not.toHaveBeenCalled();
+        expect(getEventProvisioningRetry(db, 'evt-failed-provisioning')).toMatchObject({
+          eventId: 'evt-failed-provisioning',
+          subgroupChatId: 'persisted-event-group@g.us',
+          generation: 1,
+          status: 'scheduled',
+          nextRetryAt: now.toISOString()
+        });
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.provisioningRetry,
+            payload: {
+              eventId: 'evt-failed-provisioning',
+              subgroupChatId: 'persisted-event-group@g.us',
+              generation: 1
+            }
+          })
+        }, expect.objectContaining({
+          jobId: expect.stringContaining(
+            'event.provisioningRetry%3Aevt-failed-provisioning%3Apersisted-event-group@g.us%3Ageneration-1'
+          )
+        }));
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          runAt: now,
+          jobName: EVENTS_JOBS.provisioningRetry,
+          payload: {
+            eventId: 'evt-failed-provisioning',
+            subgroupChatId: 'persisted-event-group@g.us',
+            generation: 1
+          }
+        });
+
         expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
           method: COMMUNITY_SUBGROUPS_RESUME_METHOD
@@ -3081,13 +3152,14 @@ describe('official.community-events', () => {
           subgroupChatId: 'persisted-event-group@g.us'
         });
         expect(getEvent(db, 'evt-failed-provisioning')?.error).toBeUndefined();
+        expect(getEventProvisioningRetry(db, 'evt-failed-provisioning')).toBeUndefined();
         expect(await recoverEventProvisioningJobs(context, {
-          now: new Date('2026-07-12T00:00:00.000Z')
+          now
         })).toBe(0);
 
         queueAdd.mockClear();
         const closeJobs = await recoverEventCloseJobs(context, {
-          now: new Date('2026-07-12T00:00:00.000Z')
+          now
         });
 
         expect(closeJobs).toBe(1);
@@ -3110,6 +3182,391 @@ describe('official.community-events', () => {
         registry.closeAll();
       }
     } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('backs off rate-limited subgroup links durably without resending a persisted private invite', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    vi.useFakeTimers();
+    try {
+      const failedAt = new Date('2026-07-31T00:32:39.000Z');
+      vi.setSystemTime(new Date('2026-07-31T00:40:00.000Z'));
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const eventId = 'evt-rate-limited-provisioning';
+        const subgroupChatId = 'existing-saturday-group@g.us';
+        const invitedPhoneWid = '351929123664@s.whatsapp.net';
+        const invitedLid = '56560625647847@lid';
+        const pendingInvite = {
+          statusCode: 403,
+          message: 'Participant privacy settings require a private group invitation.',
+          isGroupCreator: false,
+          isInviteV4Sent: true
+        };
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-rate-limited-provisioning',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          subgroupChatId,
+          subgroupTitle: 'Bouldering in Sintra',
+          startsAt: '2026-08-01T23:00:00.000Z',
+          startsAtUtc: '2026-08-01T23:00:00.000Z',
+          localDate: '2026-08-01',
+          closeAt: '2026-07-30T23:00:00.000Z',
+          cleanupAt: '2026-08-03T23:00:00.000Z',
+          error: 'Managed community subgroup failed while linking standalone group to parent community: info query returned status 429: rate-overlimit',
+          updatedAt: failedAt.toISOString()
+        }));
+        upsertVote(
+          db,
+          eventId,
+          pollVote('poll-rate-limited-provisioning', invitedLid, "I'm going", 1, 'going')
+        );
+        saveCreatedGroupParticipants(db, eventId, {
+          [invitedPhoneWid]: pendingInvite,
+          [invitedLid]: pendingInvite
+        });
+
+        const created = {
+          chatId: subgroupChatId,
+          title: 'Bouldering in Sintra',
+          participants: {
+            [invitedPhoneWid]: pendingInvite,
+            [invitedLid]: pendingInvite
+          }
+        };
+        const rateLimitFailure = new ManagedCommunitySubgroupProvisioningError(
+          'link_parent',
+          {
+            scopeId: 'scope-1',
+            parentCommunityWid: 'community@g.us',
+            created,
+            standaloneRegistered: true,
+            attendeesVerified: true,
+            communityLinkConfirmed: false,
+            linkedChildRegistered: false
+          },
+          new Error('info query returned status 429: rate-overlimit')
+        );
+        const createdWithStaleInviteFlag = {
+          ...created,
+          participants: {
+            ...created.participants,
+            [invitedPhoneWid]: {
+              statusCode: 200,
+              isGroupCreator: false,
+              isInviteV4Sent: false
+            }
+          }
+        };
+        const serviceCall = vi.fn()
+          .mockRejectedValueOnce(rateLimitFailure)
+          .mockResolvedValueOnce({ created: createdWithStaleInviteFlag, participantCount: 1 });
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined)
+          }
+        });
+
+        const startupAt = new Date('2026-07-31T00:40:00.000Z');
+        expect(await recoverEventProvisioningJobs(context, { now: startupAt })).toBe(1);
+        expect(await recoverEventProvisioningJobs(context, {
+          now: new Date('2026-07-31T01:00:00.000Z')
+        })).toBe(1);
+        expect(serviceCall).not.toHaveBeenCalled();
+        expect(getEventProvisioningRetry(db, eventId)).toMatchObject({
+          generation: 1,
+          status: 'scheduled',
+          nextRetryAt: '2026-07-31T01:32:39.000Z'
+        });
+        const generationOneCalls = queueAdd.mock.calls.filter((call) =>
+          String((call[2] as { jobId?: unknown } | undefined)?.jobId).includes('generation-1')
+        );
+        expect(generationOneCalls).toHaveLength(2);
+        expect(generationOneCalls[0]?.[2]).toEqual(generationOneCalls[1]?.[2]);
+        expect(generationOneCalls[0]?.[2]).toEqual(expect.objectContaining({ attempts: 1 }));
+
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        vi.setSystemTime(new Date('2026-07-31T01:32:39.000Z'));
+        const [, overlappingManualRequest] = await Promise.all([
+          hooks.onPluginJob?.({
+            pluginId: EVENTS_PLUGIN_ID,
+            scopeId: 'scope-1',
+            groupId: 'group-1',
+            groupWid: 'source@g.us',
+            receivedAt: new Date(),
+            runAt: new Date(),
+            jobName: EVENTS_JOBS.provisioningRetry,
+            payload: {
+              eventId,
+              subgroupChatId,
+              generation: 1
+            }
+          }),
+          requestEventProvisioningRetry({
+            context,
+            scopeId: 'scope-1',
+            eventId,
+            subgroupChatId,
+            actorWid: 'operator@system',
+            actorLabel: 'Operator'
+          })
+        ]);
+
+        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(overlappingManualRequest).toMatchObject({
+          status: 'retry_scheduled',
+          retry: {
+            eventId,
+            subgroupChatId,
+            generation: 1,
+            status: 'claimed'
+          }
+        });
+        expect(serviceCall).toHaveBeenLastCalledWith(expect.objectContaining({
+          serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
+          method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+          input: expect.objectContaining({
+            chatId: subgroupChatId,
+            participants: expect.objectContaining({
+              [invitedPhoneWid]: expect.objectContaining({ isInviteV4Sent: true }),
+              [invitedLid]: expect.objectContaining({ isInviteV4Sent: true })
+            })
+          })
+        }));
+        expect(getEventProvisioningRetry(db, eventId)).toMatchObject({
+          generation: 2,
+          status: 'scheduled',
+          nextRetryAt: '2026-07-31T03:32:39.000Z'
+        });
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          subgroupChatId
+        });
+        expect(listCreatedGroupParticipants(db, eventId)).toEqual(expect.arrayContaining([
+          expect.objectContaining({ wid: invitedPhoneWid, isInviteV4Sent: true }),
+          expect.objectContaining({ wid: invitedLid, isInviteV4Sent: true })
+        ]));
+
+        vi.setSystemTime(new Date('2026-07-31T03:32:39.000Z'));
+        await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          runAt: new Date(),
+          jobName: EVENTS_JOBS.provisioningRetry,
+          payload: {
+            eventId,
+            subgroupChatId,
+            generation: 2
+          }
+        });
+
+        expect(serviceCall).toHaveBeenCalledTimes(2);
+        expect(getEventProvisioningRetry(db, eventId)).toBeUndefined();
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
+          subgroupChatId
+        });
+        expect(getEvent(db, eventId)?.error).toBeUndefined();
+        expect(listCreatedGroupParticipants(db, eventId)).toEqual(expect.arrayContaining([
+          expect.objectContaining({ wid: invitedPhoneWid, isInviteV4Sent: true }),
+          expect.objectContaining({ wid: invitedLid, isInviteV4Sent: true })
+        ]));
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.close,
+            payload: { eventId }
+          })
+        }, expect.any(Object));
+
+        const terminalEventId = 'evt-terminal-provisioning-failure';
+        insertEvent(db, eventFixture({
+          id: terminalEventId,
+          pollWaMsgId: 'poll-terminal-provisioning-failure',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          subgroupChatId: 'terminal-event-group@g.us',
+          subgroupTitle: 'Terminal retry event',
+          startsAt: '2026-08-02T09:00:00.000Z',
+          startsAtUtc: '2026-08-02T09:00:00.000Z',
+          localDate: '2026-08-02',
+          closeAt: '2026-07-31T03:00:00.000Z',
+          cleanupAt: '2026-08-03T23:00:00.000Z',
+          error: 'Managed community subgroup failed while verifying attendees: participant lookup failed'
+        }));
+        queueAdd.mockClear();
+        const terminalRecoveryAt = new Date('2026-07-31T03:40:00.000Z');
+        vi.setSystemTime(terminalRecoveryAt);
+        expect(await recoverEventProvisioningJobs(context, { now: terminalRecoveryAt })).toBe(0);
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(getEventProvisioningRetry(db, terminalEventId)).toBeUndefined();
+
+        const cleanupBoundaryEventId = 'evt-cleanup-boundary-provisioning';
+        insertEvent(db, eventFixture({
+          id: cleanupBoundaryEventId,
+          pollWaMsgId: 'poll-cleanup-boundary-provisioning',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          subgroupChatId: 'cleanup-boundary-event-group@g.us',
+          subgroupTitle: 'Cleanup boundary retry event',
+          startsAt: '2026-08-01T10:00:00.000Z',
+          startsAtUtc: '2026-08-01T10:00:00.000Z',
+          localDate: '2026-08-01',
+          closeAt: '2026-07-31T03:00:00.000Z',
+          cleanupAt: '2026-07-31T04:00:00.000Z',
+          error: 'Managed community subgroup failed while linking standalone group to parent community: info query returned status 429: rate-overlimit',
+          updatedAt: '2026-07-31T03:00:00.000Z'
+        }));
+        expect(await recoverEventProvisioningJobs(context, {
+          now: terminalRecoveryAt
+        })).toBe(0);
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(getEventProvisioningRetry(db, cleanupBoundaryEventId)).toMatchObject({
+          generation: 1,
+          status: 'exhausted'
+        });
+        expect(
+          getEventProvisioningRetry(db, cleanupBoundaryEventId)?.nextRetryAt
+        ).toBeUndefined();
+
+        const claimedEventId = 'evt-claimed-provisioning-restart';
+        const claimedSubgroupChatId = 'claimed-event-group@g.us';
+        insertEvent(db, eventFixture({
+          id: claimedEventId,
+          pollWaMsgId: 'poll-claimed-provisioning-restart',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          subgroupChatId: claimedSubgroupChatId,
+          subgroupTitle: 'Claimed retry event',
+          startsAt: '2026-08-02T10:00:00.000Z',
+          startsAtUtc: '2026-08-02T10:00:00.000Z',
+          localDate: '2026-08-02',
+          closeAt: '2026-07-31T03:00:00.000Z',
+          cleanupAt: '2026-08-03T23:00:00.000Z',
+          error: 'Managed community subgroup failed while linking standalone group to parent community: info query returned status 429: rate-overlimit'
+        }));
+        const claimAt = new Date('2026-07-31T04:00:00.000Z');
+        vi.setSystemTime(claimAt);
+        expect(await recoverEventProvisioningJobs(context, { now: claimAt })).toBe(1);
+        expect(claimEventProvisioningRetry(db, {
+          eventId: claimedEventId,
+          subgroupChatId: claimedSubgroupChatId,
+          generation: 1,
+          now: claimAt
+        })).toBe(true);
+        await requestEventProvisioningRetry({
+          context,
+          scopeId: 'scope-1',
+          eventId: claimedEventId,
+          subgroupChatId: claimedSubgroupChatId,
+          participants: {
+            '351100000003@s.whatsapp.net': {
+              statusCode: 403,
+              message: 'private invitation sent',
+              isGroupCreator: false,
+              isInviteV4Sent: true
+            }
+          },
+          actorWid: 'operator@system',
+          actorLabel: 'Operator'
+        });
+        expect(listCreatedGroupParticipants(db, claimedEventId)).toContainEqual(
+          expect.objectContaining({
+            wid: '351100000003@s.whatsapp.net',
+            isInviteV4Sent: true
+          })
+        );
+
+        queueAdd.mockClear();
+        const restartAt = new Date('2026-07-31T04:01:00.000Z');
+        vi.setSystemTime(restartAt);
+        expect(await recoverEventProvisioningJobs(context, { now: restartAt })).toBe(1);
+        expect(serviceCall).toHaveBeenCalledTimes(2);
+        expect(getEventProvisioningRetry(db, claimedEventId)).toMatchObject({
+          generation: 1,
+          status: 'claimed',
+          claimedAt: claimAt.toISOString()
+        });
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.provisioningRetry,
+            payload: {
+              eventId: claimedEventId,
+              subgroupChatId: claimedSubgroupChatId,
+              generation: 1
+            }
+          })
+        }, expect.objectContaining({
+          attempts: 1,
+          jobId: expect.stringContaining('claim-lease')
+        }));
+
+        vi.setSystemTime(new Date('2026-07-31T04:15:00.000Z'));
+        await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          runAt: new Date(),
+          jobName: EVENTS_JOBS.provisioningRetry,
+          payload: {
+            eventId: claimedEventId,
+            subgroupChatId: claimedSubgroupChatId,
+            generation: 1
+          }
+        });
+
+        expect(serviceCall).toHaveBeenCalledTimes(2);
+        expect(getEventProvisioningRetry(db, claimedEventId)).toMatchObject({
+          generation: 2,
+          status: 'scheduled',
+          nextRetryAt: '2026-07-31T05:15:00.000Z'
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });

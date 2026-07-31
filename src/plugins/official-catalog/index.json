@@ -961,7 +961,7 @@
         "subgroups"
       ],
       "dataStored": [
-        "Plugin-owned SQLite event records, poll votes, event subgroup participants, and lifecycle logs."
+        "Plugin-owned SQLite event records, poll votes, event subgroup participants, provisioning retry checkpoints, and lifecycle logs."
       ],
       "versions": [
         {
@@ -991,7 +991,8 @@
           "backgroundJobs": [
             "event.close",
             "event.cleanup",
-            "event.weatherForecast"
+            "event.weatherForecast",
+            "event.provisioningRetry"
           ],
           "cancellation": {
             "workflows": [

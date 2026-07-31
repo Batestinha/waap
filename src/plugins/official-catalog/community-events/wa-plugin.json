@@ -29,7 +29,8 @@
   "backgroundJobs": [
     "event.close",
     "event.cleanup",
-    "event.weatherForecast"
+    "event.weatherForecast",
+    "event.provisioningRetry"
   ],
   "cancellation": {
     "workflows": [
