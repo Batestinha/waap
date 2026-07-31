@@ -1860,8 +1860,6 @@ async function main(): Promise<void> {
     const parsed = runtimeActionSchemas.officialEventsResumeProvisioning.parse(body);
     return resumeEventProvisioning({
       context: pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
-      linkCommunityGroup: (childGroupChatId, parentCommunityChatId) =>
-        transport.linkCommunityGroup(childGroupChatId, parentCommunityChatId),
       ...parsed,
       actorWid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
       actorLabel: parsed.actorLabel || 'Operator Console'
@@ -1872,10 +1870,7 @@ async function main(): Promise<void> {
       throw new Error('Plugin event dispatcher is not initialized.');
     }
     const context = pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID);
-    const enqueued = await recoverEventJobs(context, {
-      linkCommunityGroup: (childGroupChatId, parentCommunityChatId) =>
-        transport.linkCommunityGroup(childGroupChatId, parentCommunityChatId)
-    });
+    const enqueued = await recoverEventJobs(context);
     return { enqueued };
   };
   assistantTools.push(...loadedPlugins.flatMap((plugin) =>
@@ -2366,6 +2361,12 @@ const runtimeActionSchemas = {
     eventId: z.string().trim().min(1),
     subgroupChatId: runtimeGroupChatIdSchema,
     subgroupTitle: z.string().trim().min(1).optional(),
+    participants: z.record(z.object({
+      statusCode: z.number().int().optional(),
+      message: z.string().optional(),
+      isGroupCreator: z.boolean(),
+      isInviteV4Sent: z.boolean()
+    }).strict()).optional(),
     actorWid: z.string().trim().min(1).optional(),
     actorLabel: z.string().trim().min(1).optional()
   }).strict(),
