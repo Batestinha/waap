@@ -1,7 +1,7 @@
 # WhatsApp Private Probes Compatibility Matrix
 
 Private probes are the managed compatibility layer for WhatsApp Web internals. All raw `pupPage.evaluate(...)` usage in transport code must live under `src/platform/transport/privateProbes/`.
-Community group link and unlink are not private probes: they are stable whatsmeow-owned operations and must not route through WhatsApp Web.
+Community group link and unlink are not private probes: they are stable Baileys-owned operations and must not route through whatsmeow or WhatsApp Web.
 
 Run read-only status checks with:
 

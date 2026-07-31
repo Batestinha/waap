@@ -7,14 +7,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
-	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
@@ -159,163 +157,6 @@ func TestWriteGroupInfoErrorKeepsUnknownErrorsInternal(t *testing.T) {
 	}
 	if response.Code != "" {
 		t.Fatalf("response.Code = %q, want empty", response.Code)
-	}
-}
-
-func TestWriteWhatsmeowIQErrorPreservesSanitizedStructuredDetails(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	from := types.NewJID("120363409858426692", types.GroupServer)
-	iqError := &whatsmeow.IQError{
-		Code: 429,
-		Text: "rate-overlimit",
-		ErrorNode: &waBinary.Node{
-			Tag: "err\x00or",
-			Attrs: waBinary.Attrs{
-				"code":        "429",
-				"text":        "rate-overlimit",
-				"type":        "wait",
-				"retry_after": int64(3600),
-				"reason":      "slow\x00down",
-				"status":      []byte("secret-status-bytes"),
-				"token":       "secret-token",
-				"invite":      "secret-invite",
-			},
-			Content: []byte("secret-error-content"),
-		},
-		RawNode: &waBinary.Node{
-			Tag: "i\x00q",
-			Attrs: waBinary.Attrs{
-				"id":        "iq-123",
-				"type":      "error",
-				"from":      from,
-				"xmlns":     "w:g2",
-				"t":         int64(1785461412),
-				"auth":      "secret-auth",
-				"cookie":    "secret-cookie",
-				"signature": "secret-signature",
-			},
-			Content: []waBinary.Node{{
-				Tag:     "secret",
-				Content: []byte("secret-raw-content"),
-			}},
-		},
-	}
-
-	writeWhatsmeowIQError(recorder, http.StatusInternalServerError, iqError)
-
-	if recorder.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusInternalServerError)
-	}
-	var response rpc.ErrorResponse
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	if response.Message != "info query returned status 429: rate-overlimit" {
-		t.Fatalf("response.Message = %q, want the existing IQ error message", response.Message)
-	}
-	if response.IQError == nil {
-		t.Fatal("response.IQError = nil, want structured IQ details")
-	}
-	if response.IQError.Code != 429 || response.IQError.Text != "rate-overlimit" {
-		t.Fatalf("response.IQError = %#v, want code 429 and rate-overlimit text", response.IQError)
-	}
-	if response.IQError.ErrorNodeTag != "error" {
-		t.Fatalf("response.IQError.ErrorNodeTag = %q, want error", response.IQError.ErrorNodeTag)
-	}
-	wantErrorAttributes := map[string]string{
-		"code":        "429",
-		"text":        "rate-overlimit",
-		"type":        "wait",
-		"retry_after": "3600",
-		"reason":      "slowdown",
-	}
-	if !reflect.DeepEqual(response.IQError.ErrorNodeAttributes, wantErrorAttributes) {
-		t.Fatalf(
-			"response.IQError.ErrorNodeAttributes = %#v, want %#v",
-			response.IQError.ErrorNodeAttributes,
-			wantErrorAttributes,
-		)
-	}
-	if response.IQError.RawResponseTag != "iq" {
-		t.Fatalf("response.IQError.RawResponseTag = %q, want iq", response.IQError.RawResponseTag)
-	}
-	wantRawAttributes := map[string]string{
-		"id":    "iq-123",
-		"type":  "error",
-		"from":  from.String(),
-		"xmlns": "w:g2",
-		"t":     "1785461412",
-	}
-	if !reflect.DeepEqual(response.IQError.RawResponseAttributes, wantRawAttributes) {
-		t.Fatalf(
-			"response.IQError.RawResponseAttributes = %#v, want %#v",
-			response.IQError.RawResponseAttributes,
-			wantRawAttributes,
-		)
-	}
-	serialized := recorder.Body.String()
-	for _, secret := range []string{
-		"secret-status-bytes",
-		"secret-token",
-		"secret-invite",
-		"secret-error-content",
-		"secret-auth",
-		"secret-cookie",
-		"secret-signature",
-		"secret-raw-content",
-	} {
-		if strings.Contains(serialized, secret) {
-			t.Fatalf("serialized response exposed %q: %s", secret, serialized)
-		}
-	}
-}
-
-func TestWriteWhatsmeowIQErrorNeverRendersUnknownNodeContent(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	iqError := &whatsmeow.IQError{
-		ErrorNode: &waBinary.Node{
-			Tag: "error",
-			Attrs: waBinary.Attrs{
-				"token": "unknown-node-secret-attribute",
-			},
-			Content: []byte("unknown-node-secret-content"),
-		},
-	}
-
-	writeWhatsmeowIQError(recorder, http.StatusInternalServerError, iqError)
-
-	var response rpc.ErrorResponse
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	if response.Message != "info query returned unknown error" {
-		t.Fatalf("response.Message = %q, want safe unknown error message", response.Message)
-	}
-	if response.IQError == nil || response.IQError.ErrorNodeTag != "error" {
-		t.Fatalf("response.IQError = %#v, want the safe error node tag", response.IQError)
-	}
-	if strings.Contains(recorder.Body.String(), "unknown-node-secret") {
-		t.Fatalf("serialized response exposed IQ node data: %s", recorder.Body.String())
-	}
-}
-
-func TestWriteWhatsmeowIQErrorKeepsOrdinaryErrorsUnchanged(t *testing.T) {
-	recorder := httptest.NewRecorder()
-
-	writeWhatsmeowIQError(recorder, http.StatusInternalServerError, errors.New("network failed"))
-
-	if recorder.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusInternalServerError)
-	}
-	var response rpc.ErrorResponse
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	if response.Message != "network failed" {
-		t.Fatalf("response.Message = %q, want network failed", response.Message)
-	}
-	if response.IQError != nil {
-		t.Fatalf("response.IQError = %#v, want nil", response.IQError)
 	}
 }
 

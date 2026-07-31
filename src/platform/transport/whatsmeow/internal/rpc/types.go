@@ -47,18 +47,8 @@ type PairingCodeResponse struct {
 }
 
 type ErrorResponse struct {
-	Message string          `json:"message"`
-	Code    string          `json:"code,omitempty"`
-	IQError *IQErrorDetails `json:"iqError,omitempty"`
-}
-
-type IQErrorDetails struct {
-	Code                  int               `json:"code"`
-	Text                  string            `json:"text"`
-	ErrorNodeTag          string            `json:"errorNodeTag,omitempty"`
-	ErrorNodeAttributes   map[string]string `json:"errorNodeAttributes,omitempty"`
-	RawResponseTag        string            `json:"rawResponseTag,omitempty"`
-	RawResponseAttributes map[string]string `json:"rawResponseAttributes,omitempty"`
+	Message string `json:"message"`
+	Code    string `json:"code,omitempty"`
 }
 
 type SendTextRequest struct {
@@ -129,11 +119,6 @@ type ChatPictureRequest struct {
 	Filename   string `json:"filename,omitempty"`
 	MimeType   string `json:"mimeType,omitempty"`
 	DataBase64 string `json:"dataBase64"`
-}
-
-type CommunityLinkRequest struct {
-	ChildGroupJID      string `json:"childGroupJid"`
-	ParentCommunityJID string `json:"parentCommunityJid"`
 }
 
 type CreateGroupRequest struct {

@@ -665,12 +665,14 @@ export class BaileysAdapter implements TransportAdapter {
     return await socket.groupRevokeInvite(toBaileysJid(chatId)) ?? null;
   }
 
-  linkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
-    return this.unsupported('linkCommunityGroup (owned by whatsmeow)');
+  async linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.communityLinkGroup(toBaileysJid(childGroupJid), toBaileysJid(parentCommunityJid));
   }
 
-  unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
-    return this.unsupported('unlinkCommunityGroup (owned by whatsmeow)');
+  async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    const socket = await this.requireReadySocket();
+    await socket.communityUnlinkGroup(toBaileysJid(childGroupJid), toBaileysJid(parentCommunityJid));
   }
 
   async leaveGroup(chatId: string): Promise<void> {

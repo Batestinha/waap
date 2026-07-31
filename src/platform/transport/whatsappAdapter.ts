@@ -1423,11 +1423,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   linkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
-    return Promise.reject(new Error('linkCommunityGroup is owned by whatsmeow.'));
+    return Promise.reject(new Error('linkCommunityGroup is owned by baileys.'));
   }
 
   unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
-    return Promise.reject(new Error('unlinkCommunityGroup is owned by whatsmeow.'));
+    return Promise.reject(new Error('unlinkCommunityGroup is owned by baileys.'));
   }
 
   async leaveGroup(chatId: string): Promise<void> {

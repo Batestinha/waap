@@ -25,38 +25,6 @@ export function isTransportGroupNotFoundError(error: unknown): error is Transpor
   return error instanceof TransportGroupNotFoundError;
 }
 
-export interface TransportProviderIqErrorDetails {
-  code: number;
-  text: string;
-  errorNodeTag?: string | undefined;
-  errorNodeAttributes?: Record<string, string> | undefined;
-  rawResponseTag?: string | undefined;
-  rawResponseAttributes?: Record<string, string> | undefined;
-}
-
-export interface TransportProviderRequestErrorDetails {
-  httpStatus: number;
-  rpcCode?: string | undefined;
-  iqError?: TransportProviderIqErrorDetails | undefined;
-}
-
-export class TransportProviderRequestError extends Error {
-  constructor(
-    readonly providerId: string,
-    message: string,
-    readonly details: TransportProviderRequestErrorDetails
-  ) {
-    super(message);
-    this.name = 'TransportProviderRequestError';
-  }
-}
-
-export function isTransportProviderRequestError(
-  error: unknown
-): error is TransportProviderRequestError {
-  return error instanceof TransportProviderRequestError;
-}
-
 export class TransportPairingCodeNotAcknowledgedError extends Error {
   constructor(
     readonly providerId: string,

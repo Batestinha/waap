@@ -37,7 +37,6 @@ type ReqCreateGroup struct {
 	Participants []types.JID
 	// A create key can be provided to deduplicate the group create notification that will be triggered
 	// when the group is created. If provided, the JoinedGroup event will contain the same key.
-	// Deprecated: It seems like WhatsApp no longer sends this.
 	CreateKey types.MessageID
 
 	types.GroupEphemeral

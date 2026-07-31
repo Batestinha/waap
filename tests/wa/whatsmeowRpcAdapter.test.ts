@@ -3,7 +3,6 @@ import type { AppConfig } from '../../src/platform/config/runtimeConfig';
 import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
 import {
   TransportGroupNotFoundError,
-  TransportProviderRequestError,
   TransportProviderUnavailableError
 } from '../../src/platform/transport/transportErrors';
 import { MockTransportAdapter, requiredQuotePolicy, type NormalizedMessage } from '../support/transportTypes';
@@ -49,55 +48,6 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.getGroupMetadataSnapshot('missing@g.us')).rejects.toBeInstanceOf(
       TransportGroupNotFoundError
     );
-  });
-
-  it('preserves structured IQ rejection details in a typed transport error', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
-      JSON.stringify({
-        message: 'info query returned status 429: rate-overlimit',
-        iqError: {
-          code: 429,
-          text: 'rate-overlimit',
-          errorNodeTag: 'error',
-          errorNodeAttributes: {
-            code: '429',
-            retry_after: '3600',
-            type: 'wait'
-          },
-          rawResponseTag: 'iq',
-          rawResponseAttributes: {
-            from: '120363409858426692@g.us',
-            type: 'error',
-            xmlns: 'w:g2'
-          }
-        }
-      }),
-      { status: 500, headers: { 'content-type': 'application/json' } }
-    ));
-    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
-
-    const error = await adapter
-      .linkCommunityGroup('120363412307436643@g.us', '120363409858426692@g.us')
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(TransportProviderRequestError);
-    expect(error).toMatchObject({
-      providerId: 'whatsmeow',
-      message: 'info query returned status 429: rate-overlimit',
-      details: {
-        httpStatus: 500,
-        iqError: {
-          code: 429,
-          text: 'rate-overlimit',
-          errorNodeAttributes: {
-            retry_after: '3600'
-          },
-          rawResponseAttributes: {
-            xmlns: 'w:g2'
-          }
-        }
-      }
-    });
   });
 
   it('saves contacts through the daemon RPC API', async () => {
@@ -449,23 +399,19 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it.each([
-    ['linkCommunityGroup', '/v1/communities/link-group'],
-    ['unlinkCommunityGroup', '/v1/communities/unlink-group']
-  ] as const)('routes whatsmeow-owned %s through the daemon RPC API', async (methodName, path) => {
+  it.each(['linkCommunityGroup', 'unlinkCommunityGroup'] as const)(
+    'refuses Baileys-owned %s mutations',
+    async (methodName) => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter[methodName]('child@g.us', 'community@g.us')).resolves.toBeUndefined();
+    await expect(adapter[methodName]('child@g.us', 'community@g.us')).rejects.toThrow(
+      `${methodName} (owned by baileys)`
+    );
 
-    expect(fetchImpl).toHaveBeenCalledWith(`http://127.0.0.1:32145${path}`, expect.objectContaining({
-      method: 'POST',
-      body: JSON.stringify({
-        childGroupJid: 'child@g.us',
-        parentCommunityJid: 'community@g.us'
-      })
-    }));
-  });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  );
 
   it('sends documents with base64 file data and WhatsApp-safe MIME type through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({

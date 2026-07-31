@@ -60,7 +60,6 @@ import {
 import {
   isTransportProviderUnavailableError,
   TransportGroupNotFoundError,
-  TransportProviderRequestError,
   TransportProviderUnavailableError
 } from './transportErrors';
 import { splitTransportText } from './textChunking';
@@ -104,14 +103,6 @@ interface InviteCodeResponse {
 interface RpcErrorResponse {
   message?: string | undefined;
   code?: string | undefined;
-  iqError?: {
-    code: number;
-    text: string;
-    errorNodeTag?: string | undefined;
-    errorNodeAttributes?: Record<string, string> | undefined;
-    rawResponseTag?: string | undefined;
-    rawResponseAttributes?: Record<string, string> | undefined;
-  } | undefined;
 }
 
 interface RpcEvent {
@@ -752,12 +743,12 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return response.code;
   }
 
-  async linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
-    await this.postOk('/v1/communities/link-group', { childGroupJid, parentCommunityJid });
+  linkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
+    return this.unsupported('linkCommunityGroup (owned by baileys)');
   }
 
-  async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
-    await this.postOk('/v1/communities/unlink-group', { childGroupJid, parentCommunityJid });
+  unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
+    return this.unsupported('unlinkCommunityGroup (owned by baileys)');
   }
 
   async leaveGroup(chatId: string): Promise<void> {
@@ -1115,11 +1106,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         if (isRpcErrorResponse(parsed) && parsed.code === 'group_not_found') {
           throw new TransportGroupNotFoundError(message);
         }
-        throw new TransportProviderRequestError('whatsmeow', message, {
-          httpStatus: response.status,
-          ...(isRpcErrorResponse(parsed) && parsed.code ? { rpcCode: parsed.code } : {}),
-          ...(isRpcErrorResponse(parsed) && parsed.iqError ? { iqError: parsed.iqError } : {})
-        });
+        throw new Error(message);
       }
       return parsed as T;
     } finally {

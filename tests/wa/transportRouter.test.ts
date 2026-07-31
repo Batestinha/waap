@@ -555,7 +555,7 @@ describe('createTransportRouter', () => {
     expect(baileysFeatures.calls).toEqual(['start', 'createGroup:Event Crew:voter@lid']);
   });
 
-  it('fails closed on whatsmeow when a community link is not visible in owner readback', async () => {
+  it('fails closed on Baileys when a community link is not visible in owner readback', async () => {
     vi.useFakeTimers();
     const primary = new RecordingTransport('primary@mock', {
       noopLinkCommunityGroup: true
@@ -563,7 +563,7 @@ describe('createTransportRouter', () => {
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
       {
-        id: 'whatsmeow',
+        id: 'baileys',
         adapter: primary,
         capabilities: transportCapabilitySet([
           'start',
@@ -607,7 +607,7 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('accepts an ambiguous whatsmeow link error when owner readback confirms the mutation', async () => {
+  it('accepts an ambiguous Baileys link error when owner readback confirms the mutation', async () => {
     const primary = new RecordingTransport('primary@mock', {
       linkCommunityGroupError: new Error('request aborted after mutation'),
       applyLinkBeforeError: true
@@ -615,7 +615,7 @@ describe('createTransportRouter', () => {
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
       {
-        id: 'whatsmeow',
+        id: 'baileys',
         adapter: primary,
         capabilities: transportCapabilitySet([
           'start',
@@ -649,7 +649,7 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('accepts an ambiguous whatsmeow unlink error when owner readback confirms the mutation', async () => {
+  it('accepts an ambiguous Baileys unlink error when owner readback confirms the mutation', async () => {
     const primary = new RecordingTransport('primary@mock', {
       unlinkCommunityGroupError: new Error('request aborted after mutation'),
       applyUnlinkBeforeError: true
@@ -659,7 +659,7 @@ describe('createTransportRouter', () => {
     primary.calls.length = 0;
     const transport = createTransportRouter([
       {
-        id: 'whatsmeow',
+        id: 'baileys',
         adapter: primary,
         capabilities: transportCapabilitySet([
           'start',
@@ -695,12 +695,12 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('ignores provider policy that attempts to disable or redirect whatsmeow-owned community links', async () => {
+  it('ignores provider policy that attempts to disable or redirect Baileys-owned community links', async () => {
     const primary = new RecordingTransport('primary@mock');
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
       {
-        id: 'whatsmeow',
+        id: 'baileys',
         adapter: primary,
         capabilities: transportCapabilitySet([
           'start',
@@ -728,7 +728,7 @@ describe('createTransportRouter', () => {
       mode: 'hybrid',
       methodPolicy: {
         disabled: {
-          whatsmeow: ['linkCommunityGroup']
+          baileys: ['linkCommunityGroup']
         },
         preferences: {
           linkCommunityGroup: ['web', 'whatsmeow']

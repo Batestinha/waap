@@ -18,12 +18,12 @@ vi.mock('../src/platform/transport/clientFactory', () => ({
 
 describe('WhatsappWebJsAdapter', () => {
   it.each(['linkCommunityGroup', 'unlinkCommunityGroup'] as const)(
-    'refuses whatsmeow-owned %s mutations',
+    'refuses Baileys-owned %s mutations',
     async (methodName) => {
       const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
       await expect(adapter[methodName]('child@g.us', 'community@g.us')).rejects.toThrow(
-        `${methodName} is owned by whatsmeow`
+        `${methodName} is owned by baileys`
       );
     }
   );

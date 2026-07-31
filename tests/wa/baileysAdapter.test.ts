@@ -5,16 +5,25 @@ import { describe, expect, it, vi } from 'vitest';
 import { BaileysAdapter } from '../../src/platform/transport/baileysAdapter';
 
 describe('BaileysAdapter', () => {
-  it.each(['linkCommunityGroup', 'unlinkCommunityGroup'] as const)(
-    'refuses whatsmeow-owned %s mutations',
-    async (methodName) => {
-      const adapter = new BaileysAdapter({} as never);
+  it('owns community link and unlink mutations', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
 
-      await expect(adapter[methodName]('child@g.us', 'community@g.us')).rejects.toThrow(
-        `${methodName} (owned by whatsmeow)`
-      );
-    }
-  );
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as Record<string, unknown>;
+    socket.communityLinkGroup = vi.fn(async () => undefined);
+    socket.communityUnlinkGroup = vi.fn(async () => undefined);
+
+    await adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    await adapter.unlinkCommunityGroup('child@g.us', 'community@g.us');
+
+    expect(socket.communityLinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+    expect(socket.communityUnlinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+  });
 
   it('clears unregistered auth state before requesting a fresh pairing code', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));

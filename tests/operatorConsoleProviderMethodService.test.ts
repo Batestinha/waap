@@ -3,7 +3,7 @@ import { OperatorConsoleProviderMethodService } from '../src/platform/operatorCo
 
 describe('OperatorConsoleProviderMethodService', () => {
   it.each(['linkCommunityGroup', 'unlinkCommunityGroup'])(
-    'rejects provider policy overrides for whatsmeow-owned %s',
+    'rejects provider policy overrides for Baileys-owned %s',
     async (methodName) => {
       const upsert = vi.fn();
       const service = new OperatorConsoleProviderMethodService({
@@ -27,7 +27,7 @@ describe('OperatorConsoleProviderMethodService', () => {
         preferenceOrder: 0
       })).rejects.toMatchObject({
         statusCode: 409,
-        message: `${methodName} is owned by whatsmeow and cannot be overridden by provider policy.`
+        message: `${methodName} is owned by baileys and cannot be overridden by provider policy.`
       });
       expect(upsert).not.toHaveBeenCalled();
     }
@@ -73,10 +73,10 @@ describe('OperatorConsoleProviderMethodService', () => {
       }],
       ownership: [{
         methodName: 'linkCommunityGroup',
-        ownerProviderId: 'whatsmeow'
+        ownerProviderId: 'baileys'
       }, {
         methodName: 'unlinkCommunityGroup',
-        ownerProviderId: 'whatsmeow'
+        ownerProviderId: 'baileys'
       }]
     });
   });

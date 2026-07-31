@@ -62,7 +62,6 @@ export async function enqueuePluginJob(
     runAt?: Date | undefined;
     delayMs?: number | undefined;
     dedupeKey?: string | undefined;
-    attempts?: number | undefined;
   }
 ): Promise<void> {
   const delay = input.runAt
@@ -77,8 +76,7 @@ export async function enqueuePluginJob(
     payload: input.payload
   }, {
     ...(delay !== undefined ? { delay } : {}),
-    ...(input.dedupeKey ? { jobId: input.dedupeKey } : {}),
-    ...(input.attempts !== undefined ? { attempts: input.attempts } : {})
+    ...(input.dedupeKey ? { jobId: input.dedupeKey } : {})
   });
 }
 

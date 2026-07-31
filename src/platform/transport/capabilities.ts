@@ -157,6 +157,8 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
+  'linkCommunityGroup',
+  'unlinkCommunityGroup',
   'leaveGroup',
   'deleteChat',
   'sendScheduledEvent'
@@ -218,8 +220,6 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
-  'linkCommunityGroup',
-  'unlinkCommunityGroup',
   'leaveGroup'
 ] as const satisfies readonly TransportMethodName[];
 
@@ -271,8 +271,6 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
-  'linkCommunityGroup',
-  'unlinkCommunityGroup',
   'leaveGroup'
 ] as const satisfies readonly TransportMethodName[];
 
@@ -324,8 +322,6 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
-  'linkCommunityGroup',
-  'unlinkCommunityGroup',
   'leaveGroup'
 ] as const satisfies readonly TransportMethodName[];
 
@@ -339,17 +335,17 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET = new Set<TransportMetho
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES);
 
-export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
+export const BAILEYS_OWNED_TRANSPORT_METHOD_NAMES = [
   'linkCommunityGroup',
   'unlinkCommunityGroup'
 ] as const satisfies readonly TransportMethodName[];
 
-export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(
-  WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES
+export const BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(
+  BAILEYS_OWNED_TRANSPORT_METHOD_NAMES
 );
 
 export function transportMethodOwnerProviderId(methodName: TransportMethodName): TransportProviderId | undefined {
-  return WHATSMEOW_OWNED_TRANSPORT_METHOD_NAME_SET.has(methodName) ? 'whatsmeow' : undefined;
+  return BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET.has(methodName) ? 'baileys' : undefined;
 }
 
 export function transportMethodPolicyConfigurable(methodName: TransportMethodName): boolean {
@@ -360,9 +356,9 @@ export function fixedTransportMethodOwnership(): Array<{
   methodName: TransportMethodName;
   ownerProviderId: TransportProviderId;
 }> {
-  return WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES.map((methodName) => ({
+  return BAILEYS_OWNED_TRANSPORT_METHOD_NAMES.map((methodName) => ({
     methodName,
-    ownerProviderId: 'whatsmeow'
+    ownerProviderId: 'baileys'
   }));
 }
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET,
+  BAILEYS_OWNED_TRANSPORT_METHOD_NAMES,
   WEB_FEATURE_TRANSPORT_METHOD_NAME_SET,
-  WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES,
   transportCapabilitySet
 } from '../../src/platform/transport/capabilities';
 import { createBaileysFeatureTransportProvider, createWebFeatureTransportProvider } from '../../src/platform/transport/factory';
@@ -10,9 +10,9 @@ import { createTransportRouter } from '../../src/platform/transport/router';
 import { MockTransportAdapter, type PollVoteUpdate } from '../support/transportTypes';
 
 describe('Feature transport capabilities', () => {
-  it('does not expose whatsmeow-owned community mutations through feature providers', () => {
-    for (const methodName of WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES) {
-      expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(false);
+  it('exposes Baileys-owned community mutations only through Baileys', () => {
+    for (const methodName of BAILEYS_OWNED_TRANSPORT_METHOD_NAMES) {
+      expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(true);
       expect(WEB_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(false);
     }
   });
