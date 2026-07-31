@@ -128,7 +128,8 @@ import { cancelEventLifecycle } from '../../plugins/official/community-events/ca
 import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
 import { handleEventGroupTitleChangeIntent } from '../../plugins/official/community-events/commands';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
-import { requestEventProvisioningRetry } from '../../plugins/official/community-events/provisioningRetry';
+import { resumeEventProvisioning } from '../../plugins/official/community-events/provisioningRecovery';
+import { clearEventProvisioningRetry } from '../../plugins/official/community-events/provisioningRetry';
 import { eventsDatabase, getEvent } from '../../plugins/official/community-events/store';
 import { requireOfficialCommandRuntime } from '../../plugins/official/shared';
 import {
@@ -1858,12 +1859,17 @@ async function main(): Promise<void> {
       throw new Error('Plugin event dispatcher is not initialized.');
     }
     const parsed = runtimeActionSchemas.officialEventsResumeProvisioning.parse(body);
-    return requestEventProvisioningRetry({
-      context: pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
+    const context = pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID);
+    const result = await resumeEventProvisioning({
+      context,
       ...parsed,
       actorWid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
       actorLabel: parsed.actorLabel || 'Operator Console'
     });
+    if (result.status === 'queued' || result.status === 'already_completed') {
+      clearEventProvisioningRetry(eventsDatabase(context.databases), parsed.eventId);
+    }
+    return result;
   };
   officialEventsRecoverJobs = async (): Promise<unknown> => {
     if (!pluginEventDispatcher) {

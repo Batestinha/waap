@@ -1947,7 +1947,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('checkpoints a post-create subgroup failure and resumes without creating a duplicate group', async () => {
+  it('checkpoints a post-create subgroup failure and completes downstream work with its link pending', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -2014,25 +2014,13 @@ describe('official.community-events', () => {
             'bob@lid': pendingInvite
           }
         };
-        const resumeFailure = new ManagedCommunitySubgroupProvisioningError(
-          'link_parent',
-          {
-            scopeId: 'scope-1',
-            parentCommunityWid: 'community@g.us',
-            created: resumedCreated,
-            standaloneRegistered: true,
-            attendeesVerified: true,
-            communityLinkConfirmed: false,
-            linkedChildRegistered: false
-          },
-          new Error('rate-overlimit after invitation')
-        );
         const serviceCall = vi.fn()
           .mockRejectedValueOnce(provisioningFailure)
-          .mockRejectedValueOnce(resumeFailure)
           .mockResolvedValueOnce({
             created: resumedCreated,
-            participantCount: 1
+            participantCount: 1,
+            communityLinkStatus: 'pending',
+            communityLinkError: 'info query returned status 429: rate-overlimit'
           });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
         const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
@@ -2101,27 +2089,7 @@ describe('official.community-events', () => {
           subgroupTitle,
           error: expect.stringContaining('rate-overlimit')
         });
-        expect(getEventProvisioningRetry(db, eventId)).toMatchObject({
-          eventId,
-          subgroupChatId,
-          generation: 1,
-          status: 'scheduled'
-        });
-        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
-          type: 'plugin.job',
-          payload: expect.objectContaining({
-            pluginId: EVENTS_PLUGIN_ID,
-            jobName: EVENTS_JOBS.provisioningRetry,
-            payload: {
-              eventId,
-              subgroupChatId,
-              generation: 1
-            }
-          })
-        }, expect.objectContaining({
-          attempts: 1,
-          jobId: expect.stringContaining('generation-1')
-        }));
+        expect(getEventProvisioningRetry(db, eventId)).toBeUndefined();
         expect(db.all<{
           wid: string;
           status_code: number;
@@ -2174,7 +2142,7 @@ describe('official.community-events', () => {
           })
         }));
 
-        await expect(resumeEventProvisioning({
+        const recovery = await resumeEventProvisioning({
           context,
           scopeId: 'scope-1',
           eventId,
@@ -2182,15 +2150,20 @@ describe('official.community-events', () => {
           participants: {
             '351100000002@c.us': pendingInvite
           }
-        })).rejects.toThrow('rate-overlimit after invitation');
+        });
 
-        expect(getEvent(db, eventId)).toMatchObject({
-          eventStatus: 'failed',
-          groupLifecycleStatus: 'none',
-          calendarStatus: 'hidden',
-          subgroupChatId,
-          subgroupTitle,
-          error: expect.stringContaining('rate-overlimit after invitation')
+        expect(recovery).toMatchObject({
+          status: 'queued',
+          resumed: true,
+          communityLinkStatus: 'pending',
+          communityLinkError: 'info query returned status 429: rate-overlimit',
+          event: {
+            eventStatus: 'active',
+            groupLifecycleStatus: 'poll_open',
+            calendarStatus: 'included',
+            subgroupChatId,
+            subgroupTitle
+          }
         });
         expect(db.all<{ wid: string; is_invite_v4_sent: number }>(
           `SELECT wid, is_invite_v4_sent
@@ -2210,37 +2183,18 @@ describe('official.community-events', () => {
             participantWids: ['bob@lid'],
             participants: {
               '351100000002@c.us': pendingInvite
-            }
+            },
+            allowPendingCommunityLink: true
           })
         }));
-
-        const recovery = await resumeEventProvisioning({
-          context,
-          scopeId: 'scope-1',
-          eventId,
-          subgroupChatId
-        });
-
-        expect(recovery).toMatchObject({
-          status: 'queued',
-          resumed: true,
-          event: {
-            eventStatus: 'active',
-            groupLifecycleStatus: 'poll_open',
-            calendarStatus: 'included',
-            subgroupChatId,
-            subgroupTitle
-          }
-        });
         expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
           COMMUNITY_SUBGROUPS_CREATE_METHOD,
-          COMMUNITY_SUBGROUPS_RESUME_METHOD,
           COMMUNITY_SUBGROUPS_RESUME_METHOD
         ]);
 
         const resumedActions = await hooks.onPluginJob?.(closeJob);
 
-        expect(serviceCall).toHaveBeenCalledTimes(3);
+        expect(serviceCall).toHaveBeenCalledTimes(2);
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',

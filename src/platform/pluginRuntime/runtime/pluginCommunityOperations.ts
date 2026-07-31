@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { PrismaClient } from '@prisma/client';
-import { EnrollmentStatus } from '@prisma/client';
+import { EnrollmentStatus, ManagementMode } from '@prisma/client';
 import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
@@ -13,6 +13,7 @@ import type {
   CreatedGroupParticipantResult,
   TransportAdapter
 } from '../../transport/transportTypes';
+import { isTransportProviderRequestError } from '../../transport/transportErrors';
 
 export interface PluginCommunityOperationsDeps {
   db: PrismaClient;
@@ -28,6 +29,8 @@ export interface PluginCommunityOperationsDeps {
 export interface ManagedCommunitySubgroupProvisioningResult {
   created: CreatedGroup;
   participantCount?: number | undefined;
+  communityLinkStatus: 'linked' | 'pending';
+  communityLinkError?: string | undefined;
 }
 
 export interface ResumeManagedCommunitySubgroupInput {
@@ -40,6 +43,7 @@ export interface ResumeManagedCommunitySubgroupInput {
   participants?: CreatedGroup['participants'] | undefined;
   parentCommunityWid: string;
   creationPolicy: ManagedCommunitySubgroupCreationPolicy;
+  allowPendingCommunityLink?: boolean | undefined;
 }
 
 export type ManagedCommunitySubgroupProvisioningStage =
@@ -288,6 +292,7 @@ export function createPluginCommunityOperations(
       }
       const participantWids = uniqueStrings(participantTargets.map((target) => target.createWid));
       const childGroupOptions = {
+        parentGroupId: input.parentCommunityWid,
         messageTimer: disappearingSeconds,
         autoSendInviteV4: policy.autoSendInviteV4,
         memberAddMode: memberAddAdminsOnly,
@@ -296,7 +301,7 @@ export function createPluginCommunityOperations(
         isAnnounce: messagesAdminsOnly
       };
       let created = await createSubgroupStage(
-        'creating standalone attendee group',
+        'creating attendee group inside parent community',
         () => deps.transport.createGroup(title, participantWids, childGroupOptions)
       );
       if (!created.title.trim()) {
@@ -335,7 +340,8 @@ export function createPluginCommunityOperations(
         creationPolicy: input.creationPolicy,
         ...(input.description ? { description: input.description } : {}),
         linkMode: 'resume',
-        attendeeMode: 'allow_invited'
+        attendeeMode: 'allow_invited',
+        allowPendingCommunityLink: input.allowPendingCommunityLink === true
       });
     },
 
@@ -404,6 +410,7 @@ interface ManagedCommunitySubgroupProvisioningRunInput {
   creationPolicy: ManagedCommunitySubgroupCreationPolicy;
   linkMode: 'new' | 'resume';
   attendeeMode: 'require_present' | 'allow_invited';
+  allowPendingCommunityLink?: boolean | undefined;
 }
 
 async function provisionManagedCommunitySubgroup(
@@ -460,35 +467,62 @@ async function provisionManagedCommunitySubgroup(
     attendeesVerified: true
   };
 
-  await createPostCreateSubgroupStage(
-    'link_parent',
-    provisioning,
-    () => input.linkMode === 'resume'
-      ? ensureExpectedCommunityParent(deps.transport, created.chatId, input.parentCommunityWid)
-      : deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid)
-  );
-  provisioning = {
-    ...provisioning,
-    communityLinkConfirmed: true
-  };
-  await createPostCreateSubgroupStage(
-    'register_linked_child',
-    provisioning,
-    () => deps.groups.registerLinkedCommunityChild({
-      childChatId: created.chatId,
-      parentCommunityChatId: input.parentCommunityWid,
-      displayName: created.title,
-      scopeId: input.scopeId,
-      metadataSource: input.linkMode === 'resume'
-        ? 'plugin.communitySubgroup.resume'
-        : 'plugin.communitySubgroup.create',
-      transport: deps.transport
-    })
-  );
-  provisioning = {
-    ...provisioning,
-    linkedChildRegistered: true
-  };
+  let communityLinkError: string | undefined;
+  if (input.linkMode === 'new') {
+    provisioning = {
+      ...provisioning,
+      communityLinkConfirmed: true
+    };
+  } else {
+    try {
+      await ensureExpectedCommunityParent(
+        deps.transport,
+        created.chatId,
+        input.parentCommunityWid
+      );
+      provisioning = {
+        ...provisioning,
+        communityLinkConfirmed: true
+      };
+    } catch (error) {
+      if (
+        input.allowPendingCommunityLink !== true ||
+        !isProviderCommunityLinkRateLimit(error)
+      ) {
+        throw new ManagedCommunitySubgroupProvisioningError(
+          'link_parent',
+          snapshotManagedCommunitySubgroupProvisioningContext(provisioning),
+          error
+        );
+      }
+      communityLinkError = errorMessage(error);
+      await createPostCreateSubgroupStage(
+        'register_standalone',
+        provisioning,
+        () => deps.groups.setMode(created.chatId, ManagementMode.MANAGE)
+      );
+    }
+  }
+  if (provisioning.communityLinkConfirmed) {
+    await createPostCreateSubgroupStage(
+      'register_linked_child',
+      provisioning,
+      () => deps.groups.registerLinkedCommunityChild({
+        childChatId: created.chatId,
+        parentCommunityChatId: input.parentCommunityWid,
+        displayName: created.title,
+        scopeId: input.scopeId,
+        metadataSource: input.linkMode === 'resume'
+          ? 'plugin.communitySubgroup.resume'
+          : 'plugin.communitySubgroup.create',
+        transport: deps.transport
+      })
+    );
+    provisioning = {
+      ...provisioning,
+      linkedChildRegistered: true
+    };
+  }
 
   const policy = input.creationPolicy;
   const description = input.description?.trim();
@@ -540,7 +574,9 @@ async function provisionManagedCommunitySubgroup(
   const participantCount = await deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined);
   return {
     created,
-    ...(participantCount !== undefined ? { participantCount } : {})
+    ...(participantCount !== undefined ? { participantCount } : {}),
+    communityLinkStatus: provisioning.communityLinkConfirmed ? 'linked' : 'pending',
+    ...(communityLinkError ? { communityLinkError } : {})
   };
 }
 
@@ -951,6 +987,13 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function isProviderCommunityLinkRateLimit(error: unknown): boolean {
+  return isTransportProviderRequestError(error) &&
+    error.providerId === 'whatsmeow' &&
+    error.details.iqError?.code === 429 &&
+    error.details.iqError.text === 'rate-overlimit';
+}
+
 function managedCommunitySubgroupProvisioningStageLabel(
   stage: ManagedCommunitySubgroupProvisioningStage
 ): string {
@@ -960,7 +1003,7 @@ function managedCommunitySubgroupProvisioningStageLabel(
     case 'verify_attendees':
       return 'verifying subgroup attendees';
     case 'link_parent':
-      return 'linking standalone group to parent community';
+      return 'linking group to parent community';
     case 'register_linked_child':
       return 'registering linked community child';
     case 'set_description':
