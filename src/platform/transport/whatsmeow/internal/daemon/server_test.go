@@ -601,32 +601,6 @@ func TestNormalizeMessageProjectsProtocolEditsAsTheirOriginalMessage(t *testing.
 	}
 }
 
-func TestPlaceholderRerequestCandidateSuppressesIncomingTextShells(t *testing.T) {
-	event := &events.Message{}
-	message := rpc.NormalizedMessage{
-		ID:      "message-1",
-		ChatID:  "120363425587996803@g.us",
-		Type:    "chat",
-		Body:    "[text]",
-		Context: "group",
-	}
-
-	if !isPlaceholderRerequestCandidate(event, message, false) {
-		t.Fatalf("isPlaceholderRerequestCandidate() = false, want true")
-	}
-
-	message.Mentions = []rpc.NormalizedMessageMention{{WID: "219606660714619@lid", Token: "@219606660714619"}}
-	if !isPlaceholderRerequestCandidate(event, message, false) {
-		t.Fatalf("isPlaceholderRerequestCandidate() with mention = false, want true")
-	}
-
-	message.Mentions = nil
-	message.Body = "tudo ok?"
-	if isPlaceholderRerequestCandidate(event, message, false) {
-		t.Fatalf("isPlaceholderRerequestCandidate() with real text = true, want false")
-	}
-}
-
 func TestGroupParticipantInviteMessageUsesAddRequest(t *testing.T) {
 	groupJID := types.NewJID("120363412307436643", types.GroupServer)
 	phoneJID := types.NewJID("351929123664", types.DefaultUserServer)

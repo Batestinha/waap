@@ -24,6 +24,7 @@ import (
 	"github.com/lib/pq"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -108,28 +109,35 @@ type Server struct {
 	config Config
 	broker *Broker
 
-	mu                    sync.Mutex
-	container             *sqlstore.Container
-	polls                 pollRegistry
-	pollAccountID         string
-	client                *whatsmeow.Client
-	started               bool
-	messages              map[string][]journalMessage
-	placeholderRerequests map[string]time.Time
+	mu                  sync.Mutex
+	container           *sqlstore.Container
+	polls               pollRegistry
+	pollAccountID       string
+	client              *whatsmeow.Client
+	started             bool
+	messages            map[string][]journalMessage
+	messageObservations map[string]*messageObservationState
 }
 
 type journalMessage struct {
-	message rpc.NormalizedMessage
-	info    types.MessageInfo
-	raw     *waE2E.Message
+	message         rpc.NormalizedMessage
+	info            types.MessageInfo
+	raw             *waE2E.Message
+	sourceEventID   string
+	revision        string
+	mutation        messageMutationKind
+	mutationAt      time.Time
+	quality         int
+	liveEmitted     bool
+	everLiveEmitted bool
 }
 
 func NewServer(config Config) *Server {
 	return &Server{
-		config:                config,
-		broker:                NewBroker(),
-		messages:              map[string][]journalMessage{},
-		placeholderRerequests: map[string]time.Time{},
+		config:              config,
+		broker:              NewBroker(),
+		messages:            map[string][]journalMessage{},
+		messageObservations: map[string]*messageObservationState{},
 	}
 }
 
@@ -1376,31 +1384,49 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.LoggedOut:
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
-		normalized, ok := s.storeMessage(event, false)
-		if !ok {
+		ingested := s.ingestMessageObservation(event, messageObservationLive)
+		if ingested.action != messageIngestEmit {
 			return
 		}
+		normalized := ingested.message
 		if err := s.registerPollCreation(context.Background(), normalized, event, event.Message); err != nil {
 			fmt.Fprintf(os.Stderr, "persist incoming poll creation: %v\n", err)
+			s.releaseMessageEmission(ingested)
 			return
 		}
-		if vote := s.normalizePollVote(event); vote != nil {
-			s.publish(rpc.Event{
+		vote, isPollVote, err := s.normalizePollVote(event)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "process incoming poll vote: %v\n", err)
+			s.releaseMessageEmission(ingested)
+			return
+		}
+		if isPollVote {
+			if !s.publish(rpc.Event{
 				Type:      "poll_vote",
 				RawType:   "poll_vote",
 				ChatID:    vote.PollChatID,
 				MessageID: vote.PollWaMsgID,
 				PollVote:  vote,
-			})
+			}) {
+				s.releaseMessageEmission(ingested)
+				return
+			}
+			s.acknowledgeMessageEmission(ingested)
 			return
 		}
-		s.publish(rpc.Event{
+		if !s.publish(rpc.Event{
 			Type:              "message",
 			RawType:           "message",
 			ChatID:            normalized.ChatID,
 			MessageID:         normalized.ID,
+			SourceEventID:     ingested.sourceEventID,
+			MessageKind:       ingested.messageKind,
 			NormalizedMessage: &normalized,
-		})
+		}) {
+			s.releaseMessageEmission(ingested)
+			return
+		}
+		s.acknowledgeMessageEmission(ingested)
 	case *events.HistorySync:
 		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
@@ -1481,9 +1507,9 @@ func (s *Server) currentBotAliasStrings() []string {
 	return aliases
 }
 
-func (s *Server) publish(event rpc.Event) {
+func (s *Server) publish(event rpc.Event) bool {
 	event.At = time.Now().UTC().Format(time.RFC3339Nano)
-	s.broker.Publish(event)
+	return s.broker.Publish(event)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -1716,63 +1742,6 @@ func sendContextInfo(quotedMessageID string, quoteRequired bool, mentionedWIDs [
 	return contextInfo, nil
 }
 
-func (s *Server) storeMessage(event *events.Message, history bool) (rpc.NormalizedMessage, bool) {
-	normalized := s.normalizeMessage(event, history)
-	if normalized.ID == "" || normalized.ChatID == "" {
-		return rpc.NormalizedMessage{}, false
-	}
-	if s.requestPlaceholderRerequest(event, normalized, history) {
-		return normalized, false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	existing := s.messages[normalized.ChatID]
-	for idx, entry := range existing {
-		if entry.message.ID == normalized.ID {
-			existing[idx] = journalMessage{message: normalized, info: event.Info, raw: event.Message}
-			s.messages[normalized.ChatID] = existing
-			return normalized, true
-		}
-	}
-	existing = append(existing, journalMessage{message: normalized, info: event.Info, raw: event.Message})
-	if len(existing) > 2000 {
-		existing = existing[len(existing)-2000:]
-	}
-	s.messages[normalized.ChatID] = existing
-	return normalized, true
-}
-
-func (s *Server) requestPlaceholderRerequest(event *events.Message, normalized rpc.NormalizedMessage, history bool) bool {
-	if !isPlaceholderRerequestCandidate(event, normalized, history) {
-		return false
-	}
-	now := time.Now()
-	s.mu.Lock()
-	client := s.client
-	if client == nil {
-		s.mu.Unlock()
-		return false
-	}
-	if last, ok := s.placeholderRerequests[normalized.ID]; ok && now.Sub(last) < 2*time.Minute {
-		s.mu.Unlock()
-		return true
-	}
-	s.placeholderRerequests[normalized.ID] = now
-	s.mu.Unlock()
-
-	info := event.Info
-	go client.DangerousInternals().ImmediateRequestMessageFromPhone(context.Background(), &info)
-	return true
-}
-
-func isPlaceholderRerequestCandidate(event *events.Message, normalized rpc.NormalizedMessage, history bool) bool {
-	return event != nil &&
-		!history &&
-		!normalized.FromMe &&
-		normalized.Type == "chat" &&
-		isEmptyOrPlaceholderBody(normalized.Body)
-}
-
 func (s *Server) storeOutboundMessage(
 	chat types.JID,
 	messageID types.MessageID,
@@ -1795,7 +1764,8 @@ func (s *Server) storeOutboundMessage(
 		},
 		Message: raw,
 	}
-	return s.storeMessage(event, false)
+	ingested := s.ingestMessageObservation(event, messageObservationOutbound)
+	return ingested.message, ingested.stored
 }
 
 func (s *Server) storeHistorySync(event *events.HistorySync) {
@@ -1817,12 +1787,14 @@ func (s *Server) storeHistorySync(event *events.HistorySync) {
 			if err != nil {
 				continue
 			}
-			normalized, stored := s.storeMessage(parsed, true)
-			if !stored {
-				continue
-			}
+			normalized := s.normalizeMessage(parsed, true)
 			if err := s.registerPollCreation(context.Background(), normalized, parsed, parsed.Message); err != nil {
 				fmt.Fprintf(os.Stderr, "persist history poll creation: %v\n", err)
+				continue
+			}
+			ingested := s.ingestMessageObservation(parsed, messageObservationHistory)
+			if !ingested.stored {
+				continue
 			}
 		}
 	}
@@ -1850,50 +1822,57 @@ func (s *Server) chatMessages(chatID string, limit int, fromMe bool, hasFromMe b
 	return messages, nil
 }
 
-func (s *Server) normalizePollVote(event *events.Message) *rpc.PollVoteUpdate {
+func (s *Server) normalizePollVote(event *events.Message) (*rpc.PollVoteUpdate, bool, error) {
 	if event == nil {
-		return nil
+		return nil, false, nil
 	}
-	update := pollUpdateMessage(event.Message)
+	var update *waE2E.PollUpdateMessage
 	voteEvent := event
-	if update == nil {
-		update = pollUpdateMessage(event.RawMessage)
-		if update == nil {
-			return nil
+	for _, candidate := range eventMessageCandidates(event) {
+		if update = pollUpdateMessage(candidate); update != nil {
+			break
 		}
+	}
+	if update == nil {
+		return nil, false, nil
+	}
+	if pollUpdateMessage(event.Message) == nil {
 		clone := *event
 		clone.Message = &waE2E.Message{PollUpdateMessage: update}
 		voteEvent = &clone
 	}
 	client, err := s.requireClient()
 	if err != nil {
-		return nil
+		return nil, true, err
 	}
 	vote, err := client.DecryptPollVote(context.Background(), voteEvent)
-	if err != nil || vote == nil {
-		return nil
+	if err != nil {
+		return nil, true, fmt.Errorf("decrypt poll vote: %w", err)
+	}
+	if vote == nil {
+		return nil, true, errors.New("decrypt poll vote returned no vote")
 	}
 	key := update.GetPollCreationMessageKey()
+	if key == nil || strings.TrimSpace(key.GetID()) == "" {
+		return nil, true, errors.New("poll vote has no creation message key")
+	}
 	registry, accountID, err := s.pollRegistryAndAccount()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "resolve poll vote registry: %v\n", err)
-		return nil
+		return nil, true, fmt.Errorf("resolve poll vote registry: %w", err)
 	}
 	creation, found, err := registry.ResolveCreation(context.Background(), accountID, key.GetID())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "resolve poll creation for vote: %v\n", err)
-		return nil
+		return nil, true, fmt.Errorf("resolve poll creation for vote: %w", err)
 	}
 	if !found {
-		fmt.Fprintf(os.Stderr, "discard poll vote for unregistered poll stanza %q\n", key.GetID())
-		return nil
+		return nil, true, fmt.Errorf("poll creation stanza %q is not registered", key.GetID())
 	}
 	voter := platformUserWid(event.Info.Sender)
 	if voter == "" && event.Info.IsFromMe {
 		voter = s.currentBotWid()
 	}
 	if voter == "" {
-		return nil
+		return nil, true, errors.New("poll voter identity is unavailable")
 	}
 	interactedAt := event.Info.Timestamp
 	if interactedAt.IsZero() {
@@ -1902,10 +1881,9 @@ func (s *Server) normalizePollVote(event *events.Message) *rpc.PollVoteUpdate {
 	fromMe := event.Info.IsFromMe
 	normalized := buildPollVoteUpdate(creation, voter, fromMe, vote.GetSelectedOptions(), interactedAt)
 	if err := registry.UpsertVote(context.Background(), accountID, *normalized); err != nil {
-		fmt.Fprintf(os.Stderr, "persist poll vote: %v\n", err)
-		return nil
+		return nil, true, fmt.Errorf("persist poll vote: %w", err)
 	}
-	return normalized
+	return normalized, true, nil
 }
 
 func buildPollVoteUpdate(
@@ -2176,15 +2154,32 @@ func historySyncSeedMessageInfo(chatID string, seed *rpc.ChatHistorySyncMessage)
 func (s *Server) normalizeMessage(event *events.Message, history bool) rpc.NormalizedMessage {
 	currentBotWid := s.currentBotWid()
 	currentBotWids := s.currentBotAliasStrings()
-	return normalizeMessage(event, history, currentBotWid, currentBotWids)
+	return normalizeMessageWithTargetResolver(event, history, currentBotWid, currentBotWids, s.resolveMessageKeyTargetID)
 }
 
 func normalizeMessage(event *events.Message, history bool, currentBotWid string, currentBotWids []string) rpc.NormalizedMessage {
+	return normalizeMessageWithTargetResolver(event, history, currentBotWid, currentBotWids, nil)
+}
+
+type messageKeyTargetResolver func(*events.Message, *waCommon.MessageKey, string) string
+
+func normalizeMessageWithTargetResolver(
+	event *events.Message,
+	history bool,
+	currentBotWid string,
+	currentBotWids []string,
+	targetResolver messageKeyTargetResolver,
+) rpc.NormalizedMessage {
 	if event == nil {
 		return rpc.NormalizedMessage{}
 	}
 	if len(currentBotWids) == 0 && strings.TrimSpace(currentBotWid) != "" {
 		currentBotWids = []string{strings.TrimSpace(currentBotWid)}
+	}
+	if targetResolver == nil {
+		targetResolver = func(event *events.Message, key *waCommon.MessageKey, fallbackChatID string) string {
+			return resolveMessageKeyTargetID(event, key, fallbackChatID, currentBotWid, currentBotWids)
+		}
 	}
 	chatID := event.Info.Chat.String()
 	senderWid := event.Info.Sender.String()
@@ -2193,7 +2188,7 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string,
 	}
 	body := normalizedMessageBody(event)
 	messageType := messageType(event)
-	media, mediaMimeType := messageMedia(event.Message)
+	media, mediaMimeType := normalizedMessageMedia(event)
 	contextInfo := normalizedMessageContextInfo(event)
 	messageID := serializeMessageID(event.Info.IsFromMe, chatID, string(event.Info.ID), senderWid)
 	var payload map[string]any
@@ -2202,20 +2197,22 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string,
 		switch protocol.GetType() {
 		case waE2E.ProtocolMessage_MESSAGE_EDIT:
 			if edited := protocol.GetEditedMessage(); edited != nil {
+				targetID := targetResolver(event, protocol.GetKey(), chatID)
+				if targetID == "" {
+					break
+				}
 				body = messageBody(edited)
 				messageType = messageTypeForMessage(edited)
 				media, mediaMimeType = messageMedia(edited)
 				contextInfo = messageContextInfo(edited)
-				if targetID := serializedProtocolTargetID(protocol, chatID, senderWid); targetID != "" {
-					messageID = targetID
-				}
+				messageID = targetID
 				payload = map[string]any{"kind": "message_edit"}
 			}
 		case waE2E.ProtocolMessage_REVOKE:
-			messageType = "message_deleted"
-			body = "Message deleted"
-			payload = map[string]any{"kind": "message_deleted"}
-			if targetID := serializedProtocolTargetID(protocol, chatID, senderWid); targetID != "" {
+			if targetID := targetResolver(event, protocol.GetKey(), chatID); targetID != "" {
+				messageType = "message_deleted"
+				body = "Message deleted"
+				payload = map[string]any{"kind": "message_deleted"}
 				protocolReply = &rpc.NormalizedMessageReply{MessageID: targetID}
 			}
 		case waE2E.ProtocolMessage_EPHEMERAL_SETTING:
@@ -2257,7 +2254,7 @@ func normalizeMessage(event *events.Message, history bool, currentBotWid string,
 		MediaMimeType:     mediaMimeType,
 		ReplyTo:           firstNormalizedReply(protocolReply, normalizedMessageReply(contextInfo, chatID, currentBotWids)),
 		Mentions:          normalizedMessageMentions(body, contextInfo, currentBotWids, event.IsBotInvoke),
-		Reaction:          normalizedMessageReaction(event, chatID),
+		Reaction:          normalizedMessageReaction(event, chatID, targetResolver),
 		Context:           context,
 	}
 }
@@ -2266,22 +2263,99 @@ func firstProtocolMessage(event *events.Message) *waE2E.ProtocolMessage {
 	if event == nil {
 		return nil
 	}
-	for _, message := range []*waE2E.Message{event.Message, event.RawMessage, event.SourceWebMsg.GetMessage()} {
-		if message != nil && message.GetProtocolMessage() != nil {
-			return message.GetProtocolMessage()
+	for _, message := range eventMessageCandidates(event) {
+		if protocol := protocolMessage(message); protocol != nil {
+			return protocol
 		}
 	}
 	return nil
 }
 
-func serializedProtocolTargetID(protocol *waE2E.ProtocolMessage, fallbackChatID string, fallbackSenderWid string) string {
-	if protocol == nil || protocol.GetKey() == nil || strings.TrimSpace(protocol.GetKey().GetID()) == "" {
+func protocolMessage(message *waE2E.Message) *waE2E.ProtocolMessage {
+	if message == nil {
+		return nil
+	}
+	if protocol := message.GetProtocolMessage(); protocol != nil {
+		return protocol
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if protocol := protocolMessage(wrapped); protocol != nil {
+			return protocol
+		}
+	}
+	return nil
+}
+
+func (s *Server) resolveMessageKeyTargetID(event *events.Message, key *waCommon.MessageKey, fallbackChatID string) string {
+	if key == nil || strings.TrimSpace(key.GetID()) == "" {
 		return ""
 	}
-	key := protocol.GetKey()
 	chatID := firstNonEmpty(key.GetRemoteJID(), fallbackChatID)
-	participant := firstNonEmpty(key.GetParticipant(), fallbackSenderWid)
-	return serializeMessageID(key.GetFromMe(), chatID, key.GetID(), participant)
+	if canonicalID := s.journalCanonicalMessageID(chatID, key.GetID()); canonicalID != "" {
+		return canonicalID
+	}
+	return resolveMessageKeyTargetID(event, key, fallbackChatID, s.currentBotWid(), s.currentBotAliasStrings())
+}
+
+func (s *Server) journalCanonicalMessageID(chatID string, stanzaID string) string {
+	chatID = strings.TrimSpace(chatID)
+	stanzaID = strings.TrimSpace(stanzaID)
+	if chatID == "" || stanzaID == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries := s.messages[chatID]
+	for idx := len(entries) - 1; idx >= 0; idx-- {
+		entry := entries[idx]
+		if strings.TrimSpace(string(entry.info.ID)) == stanzaID {
+			return entry.message.ID
+		}
+		parsed, err := parseSerializedMessageID(entry.message.ID)
+		if err == nil && parsed.stanzaID == stanzaID {
+			return entry.message.ID
+		}
+	}
+	return ""
+}
+
+func resolveMessageKeyTargetID(
+	event *events.Message,
+	key *waCommon.MessageKey,
+	fallbackChatID string,
+	currentBotWid string,
+	currentBotWids []string,
+) string {
+	if event == nil || key == nil || strings.TrimSpace(key.GetID()) == "" {
+		return ""
+	}
+	chatID := firstNonEmpty(key.GetRemoteJID(), fallbackChatID)
+	if chatID == "" {
+		return ""
+	}
+	isGroup := event.Info.IsGroup || strings.HasSuffix(chatID, "@g.us")
+	if !isGroup {
+		return serializeMessageID(event.Info.IsFromMe == key.GetFromMe(), chatID, key.GetID(), "")
+	}
+	actorWid := strings.TrimSpace(event.Info.Sender.String())
+	if actorWid == "" && event.Info.IsFromMe {
+		actorWid = strings.TrimSpace(currentBotWid)
+	}
+	targetAuthorWid := strings.TrimSpace(key.GetParticipant())
+	targetFromMe := false
+	if key.GetFromMe() {
+		targetAuthorWid = actorWid
+		targetFromMe = event.Info.IsFromMe || containsString(currentBotWids, targetAuthorWid)
+	} else {
+		if targetAuthorWid == "" {
+			return ""
+		}
+		targetFromMe = containsString(currentBotWids, targetAuthorWid)
+	}
+	if targetAuthorWid == "" {
+		return ""
+	}
+	return serializeMessageID(targetFromMe, chatID, key.GetID(), targetAuthorWid)
 }
 
 func firstNormalizedReply(replies ...*rpc.NormalizedMessageReply) *rpc.NormalizedMessageReply {
@@ -2302,15 +2376,6 @@ func formatProtocolDuration(seconds uint32) string {
 		return fmt.Sprintf("%d hours", int(duration/time.Hour))
 	default:
 		return duration.String()
-	}
-}
-
-func isEmptyOrPlaceholderBody(body string) bool {
-	switch strings.TrimSpace(body) {
-	case "", "[text]", "[unknown]":
-		return true
-	default:
-		return false
 	}
 }
 
@@ -2392,7 +2457,7 @@ func messageBody(message *waE2E.Message) string {
 }
 
 func messageType(event *events.Message) string {
-	if event == nil || event.Message == nil {
+	if event == nil {
 		return "unknown"
 	}
 	if kind := messageTypeForMessage(event.Message); kind != "unknown" {
@@ -2401,10 +2466,22 @@ func messageType(event *events.Message) string {
 	if kind := messageTypeForMessage(event.RawMessage); kind != "unknown" {
 		return kind
 	}
+	if kind := messageTypeForMessage(event.SourceWebMsg.GetMessage()); kind != "unknown" {
+		return kind
+	}
 	if event.Info.Type != "" {
 		return event.Info.Type
 	}
 	return "unknown"
+}
+
+func normalizedMessageMedia(event *events.Message) (*rpc.NormalizedMessageMediaMetadata, string) {
+	for _, message := range eventMessageCandidates(event) {
+		if media, mimeType := messageMedia(message); media != nil {
+			return media, mimeType
+		}
+	}
+	return nil, ""
 }
 
 func messageTypeForMessage(message *waE2E.Message) string {
@@ -2681,7 +2758,7 @@ func normalizedMessageReply(
 	return reply
 }
 
-func normalizedMessageReaction(event *events.Message, chatID string) *rpc.NormalizedMessageReaction {
+func normalizedMessageReaction(event *events.Message, chatID string, targetResolver messageKeyTargetResolver) *rpc.NormalizedMessageReaction {
 	if event == nil {
 		return nil
 	}
@@ -2695,12 +2772,7 @@ func normalizedMessageReaction(event *events.Message, chatID string) *rpc.Normal
 		return nil
 	}
 	key := reaction.GetKey()
-	targetMessageID := serializeMessageID(
-		key.GetFromMe(),
-		firstNonEmpty(key.GetRemoteJID(), chatID),
-		key.GetID(),
-		key.GetParticipant(),
-	)
+	targetMessageID := targetResolver(event, key, chatID)
 	if targetMessageID == "" {
 		return nil
 	}

@@ -1,5 +1,13 @@
 package rpc
 
+type MessageKind string
+
+const (
+	MessageKindContent MessageKind = "content"
+	MessageKindUpdate  MessageKind = "update"
+	MessageKindSystem  MessageKind = "system"
+)
+
 type CapabilityResponse struct {
 	ProviderID string   `json:"providerId"`
 	Methods    []string `json:"methods"`
@@ -26,6 +34,8 @@ type Event struct {
 	RawType           string                            `json:"rawType,omitempty"`
 	ChatID            string                            `json:"chatId,omitempty"`
 	MessageID         string                            `json:"messageId,omitempty"`
+	SourceEventID     string                            `json:"sourceEventId,omitempty"`
+	MessageKind       MessageKind                       `json:"messageKind,omitempty"`
 	NormalizedMessage *NormalizedMessage                `json:"normalizedMessage,omitempty"`
 	PollVote          *PollVoteUpdate                   `json:"pollVote,omitempty"`
 	ParticipantChange *NormalizedParticipantChangeEvent `json:"participantChange,omitempty"`
