@@ -47,8 +47,18 @@ type PairingCodeResponse struct {
 }
 
 type ErrorResponse struct {
-	Message string `json:"message"`
-	Code    string `json:"code,omitempty"`
+	Message string          `json:"message"`
+	Code    string          `json:"code,omitempty"`
+	IQError *IQErrorDetails `json:"iqError,omitempty"`
+}
+
+type IQErrorDetails struct {
+	Code                  int               `json:"code"`
+	Text                  string            `json:"text"`
+	ErrorNodeTag          string            `json:"errorNodeTag,omitempty"`
+	ErrorNodeAttributes   map[string]string `json:"errorNodeAttributes,omitempty"`
+	RawResponseTag        string            `json:"rawResponseTag,omitempty"`
+	RawResponseAttributes map[string]string `json:"rawResponseAttributes,omitempty"`
 }
 
 type SendTextRequest struct {

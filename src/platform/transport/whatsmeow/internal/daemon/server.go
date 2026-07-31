@@ -19,11 +19,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lib/pq"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -38,6 +40,31 @@ import (
 const providerID = "whatsmeow"
 const pairingCodeConnectTimeout = 10 * time.Second
 const pairingCodeConnectSettleDelay = time.Second
+const iqErrorDiagnosticValueMaxRunes = 256
+
+var iqErrorNodeAttributeAllowlist = map[string]struct{}{
+	"backoff":     {},
+	"code":        {},
+	"duration":    {},
+	"rate-limit":  {},
+	"rate_limit":  {},
+	"reason":      {},
+	"retry":       {},
+	"retry-after": {},
+	"retry_after": {},
+	"status":      {},
+	"text":        {},
+	"type":        {},
+	"wait":        {},
+}
+
+var iqRawNodeAttributeAllowlist = map[string]struct{}{
+	"from":  {},
+	"id":    {},
+	"t":     {},
+	"type":  {},
+	"xmlns": {},
+}
 
 var messageLinkPattern = regexp.MustCompile(`\b(?:https?://|www\.)[^\s<>"']+`)
 var pollOptionNumberPattern = regexp.MustCompile(`^\s*(\d+)[).:-]\s+`)
@@ -1508,6 +1535,115 @@ func writeError(w http.ResponseWriter, status int, message string) {
 
 func writeCodedError(w http.ResponseWriter, status int, code string, message string) {
 	writeJSON(w, status, rpc.ErrorResponse{Message: message, Code: code})
+}
+
+func writeWhatsmeowIQError(w http.ResponseWriter, status int, err error) {
+	response := rpc.ErrorResponse{Message: err.Error()}
+	var iqError *whatsmeow.IQError
+	if errors.As(err, &iqError) && iqError != nil {
+		response.Message = safeIQErrorMessage(err, iqError)
+		response.IQError = &rpc.IQErrorDetails{
+			Code:                  iqError.Code,
+			Text:                  sanitizeIQErrorDiagnosticValue(iqError.Text),
+			ErrorNodeTag:          sanitizedIQNodeTag(iqError.ErrorNode),
+			ErrorNodeAttributes:   sanitizedIQNodeAttributes(iqError.ErrorNode, iqErrorNodeAttributeAllowlist),
+			RawResponseTag:        sanitizedIQNodeTag(iqError.RawNode),
+			RawResponseAttributes: sanitizedIQNodeAttributes(iqError.RawNode, iqRawNodeAttributeAllowlist),
+		}
+	}
+	writeJSON(w, status, response)
+}
+
+func safeIQErrorMessage(err error, iqError *whatsmeow.IQError) string {
+	if iqError.Code != 0 {
+		return err.Error()
+	}
+	if iqError.ErrorNode != nil {
+		return "info query returned unknown error"
+	}
+	if iqError.RawNode != nil {
+		return "info query returned unexpected response"
+	}
+	return "unknown info query error"
+}
+
+func sanitizedIQNodeTag(node *waBinary.Node) string {
+	if node == nil {
+		return ""
+	}
+	return sanitizeIQErrorDiagnosticValue(node.Tag)
+}
+
+func sanitizedIQNodeAttributes(node *waBinary.Node, allowlist map[string]struct{}) map[string]string {
+	if node == nil {
+		return nil
+	}
+	attributes := make(map[string]string)
+	for key, rawValue := range node.Attrs {
+		if _, allowed := allowlist[key]; !allowed {
+			continue
+		}
+		value, ok := scalarIQNodeAttribute(rawValue)
+		if !ok {
+			continue
+		}
+		attributes[key] = sanitizeIQErrorDiagnosticValue(value)
+	}
+	if len(attributes) == 0 {
+		return nil
+	}
+	return attributes
+}
+
+func scalarIQNodeAttribute(value any) (string, bool) {
+	switch typedValue := value.(type) {
+	case string:
+		return typedValue, true
+	case bool:
+		return strconv.FormatBool(typedValue), true
+	case int:
+		return strconv.FormatInt(int64(typedValue), 10), true
+	case int8:
+		return strconv.FormatInt(int64(typedValue), 10), true
+	case int16:
+		return strconv.FormatInt(int64(typedValue), 10), true
+	case int32:
+		return strconv.FormatInt(int64(typedValue), 10), true
+	case int64:
+		return strconv.FormatInt(typedValue, 10), true
+	case uint:
+		return strconv.FormatUint(uint64(typedValue), 10), true
+	case uint8:
+		return strconv.FormatUint(uint64(typedValue), 10), true
+	case uint16:
+		return strconv.FormatUint(uint64(typedValue), 10), true
+	case uint32:
+		return strconv.FormatUint(uint64(typedValue), 10), true
+	case uint64:
+		return strconv.FormatUint(typedValue, 10), true
+	case float32:
+		return strconv.FormatFloat(float64(typedValue), 'g', -1, 32), true
+	case float64:
+		return strconv.FormatFloat(typedValue, 'g', -1, 64), true
+	case types.JID:
+		return typedValue.String(), true
+	default:
+		return "", false
+	}
+}
+
+func sanitizeIQErrorDiagnosticValue(value string) string {
+	value = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, value)
+	runes := []rune(value)
+	if len(runes) > iqErrorDiagnosticValueMaxRunes {
+		runes = runes[:iqErrorDiagnosticValueMaxRunes]
+	}
+	return string(runes)
 }
 
 func decodeOptionalJSON(r *http.Request, out any) error {
@@ -3092,7 +3228,7 @@ func (s *Server) handleCommunityLink(w http.ResponseWriter, r *http.Request, lin
 		err = client.UnlinkGroup(r.Context(), parent, child)
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeWhatsmeowIQError(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
