@@ -3622,6 +3622,89 @@ describe('official.community-events', () => {
     }
   });
 
+  it('preserves a resolved location and schedules weather when adopting an event group', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const baseConfig = parseEventsConfig({});
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+        const eventLocation = {
+          source: 'question' as const,
+          displayLabel: 'Sintra',
+          resolvedLabel: 'Sintra, Lisbon, Portugal',
+          latitude: 38.8029,
+          longitude: -9.3817,
+          timezone: 'Europe/Lisbon',
+          query: 'Sintra',
+          provider: 'nominatim',
+          providerRef: 'relation:5400847'
+        };
+        const result = await adoptEventLifecycle({
+          context: adoptionContext({
+            rootDir,
+            registry,
+            enqueuePluginJob,
+            config: {
+              ...baseConfig,
+              eventProfiles: [{
+                ...baseConfig.eventProfiles[0]!,
+                weather: {
+                  ...baseConfig.eventProfiles[0]!.weather,
+                  enabled: true,
+                  sendOnPollClose: true
+                }
+              }]
+            },
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
+          }),
+          adoption: {
+            scopeId: 'scope-1',
+            mode: 'group',
+            profileId: 'climbing',
+            answers: {
+              place: 'Sintra',
+              ...eventInputDateHoursFromNow(24),
+              style: 'Bouldering'
+            },
+            subgroupChatId: 'event-group@g.us',
+            eventLocation,
+            actorWid: 'operator@c.us',
+            actorLabel: 'Operator'
+          }
+        });
+
+        expect(result.status).toBe('adopted');
+        if (result.status !== 'adopted') {
+          throw new Error(result.reason);
+        }
+        expect(result.event.eventLocation).toEqual(eventLocation);
+        expect(getEvent(eventsDatabase(registry), result.event.id)?.eventLocation).toEqual(eventLocation);
+        expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.weatherForecast,
+          scopeId: 'scope-1',
+          payload: expect.objectContaining({ eventId: result.event.id })
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('sends the configured event group hint after adopting an existing event group', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {

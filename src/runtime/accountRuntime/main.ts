@@ -2330,6 +2330,17 @@ const runtimeActionSchemas = {
     pollWaMsgId: z.string().trim().min(1).optional(),
     subgroupChatId: runtimeGroupChatIdSchema.optional(),
     subgroupTitle: z.string().trim().min(1).optional(),
+    eventLocation: z.object({
+      source: z.enum(['question', 'fixed']),
+      displayLabel: z.string().trim().min(1),
+      resolvedLabel: z.string().trim().min(1),
+      latitude: z.number().min(-90).max(90),
+      longitude: z.number().min(-180).max(180),
+      timezone: z.string().trim().min(1),
+      query: z.string().trim().min(1).optional(),
+      provider: z.string().trim().min(1).optional(),
+      providerRef: z.string().trim().min(1).optional()
+    }).strict().optional(),
     actorWid: z.string().trim().min(1).optional(),
     actorLabel: z.string().trim().min(1).optional()
   }).strict(),
