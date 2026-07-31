@@ -1450,6 +1450,79 @@ describe('official.nl-assistant', () => {
     }));
   });
 
+  it.each([
+    ['weather', '/weather São Pedro de Sintra 1'],
+    ['title', '/title Novo título'],
+    ['description', '/description Nova descrição'],
+    ['event', '/event --chat Grupo de Teste']
+  ])('executes inventory-visible wildcard /%s commands with arguments', async (namespace, body) => {
+    const executeCommand = vi.fn().mockResolvedValue({
+      commandBody: body,
+      handled: true,
+      responseText: 'command completed',
+      metadata: { plane: 'group_operation', invocation: 'group_only', conversation: 'same_chat', mutation: 'none' }
+    });
+    const harness = assistantHarness({
+      config: { enabled: true, allowCommandExecution: true },
+      executeCommand,
+      model: fakeModel({
+        kind: 'tool_calls',
+        calls: [{
+          id: 'call-1',
+          name: 'command.execute',
+          input: { body }
+        }]
+      })
+    });
+    harness.router.register(namespace, '*', {
+      plane: 'group_operation',
+      mutation: 'none'
+    }, async () => ({ handled: true, text: 'command completed' }));
+
+    await harness.ask(`run ${namespace}`);
+
+    expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
+      body,
+      dispatchResponse: true
+    }));
+  });
+
+  it('does not let a visible wildcard route authorize a filtered exact route', async () => {
+    const executeCommand = vi.fn();
+    const harness = assistantHarness({
+      config: { enabled: true, allowCommandExecution: true },
+      executeCommand,
+      catalogEnabled: { 'vendor.hidden': false },
+      model: fakeModel({
+        kind: 'tool_calls',
+        calls: [{
+          id: 'call-1',
+          name: 'command.execute',
+          input: { body: '/event status' }
+        }]
+      })
+    });
+    harness.router.register('event', '*', {
+      plane: 'group_operation',
+      mutation: 'none'
+    }, async () => ({ handled: true, text: 'wildcard' }));
+    harness.router.register('event', 'status', {
+      plane: 'group_operation',
+      pluginId: 'vendor.hidden',
+      mutation: 'none'
+    }, async () => ({ handled: true, text: 'hidden exact route' }));
+
+    const result = await harness.ask('show event status');
+
+    expect(result.text).toContain('command is not available in the filtered assistant command inventory');
+    expect(executeCommand).not.toHaveBeenCalled();
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.command.blocked',
+      targetJson: expect.objectContaining({ namespace: 'event', subcommand: 'status' })
+    }));
+  });
+
   it('covers refusal and clarification paths', async () => {
     const harness = assistantHarness({ config: { enabled: true } });
 
@@ -1477,8 +1550,11 @@ describe('official.nl-assistant', () => {
     const result = await harness.ask('lock the group');
 
     expect(result.text).toContain('command.execute: ok');
-    expect(result.text).toContain('command is not available');
-    expect(result.pluginActions).toContainEqual(expect.objectContaining({ type: 'audit.record' }));
+    expect(result.text).toContain('command is not registered in the runtime command inventory');
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.command.blocked'
+    }));
   });
 
   it('answers platform-admin private direct operations questions with curated platform context', async () => {

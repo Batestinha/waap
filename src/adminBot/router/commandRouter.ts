@@ -19,6 +19,7 @@ import type { ResolvedCommandTargets } from './commandTargets';
 import type { PrivateManagedTargetSelection } from './commandGuard';
 import { isAssistantCancellation, throwIfAborted } from '../../platform/nlAssistant/cancellation';
 import { isReservedCoreCommandNamespace } from '../../platform/commands/reservedCommands';
+import { commandRouteCandidates } from './commandRoute';
 
 export interface CommandRouteInput {
   message: NormalizedMessage;
@@ -140,10 +141,9 @@ export class CommandRouter {
       scopeId: context.scopeId
     });
     const t = this.i18n.translator(resolvedLocale.locale, resolvedLocale.languagePackScopes);
-    const { namespace, subcommand } = context.command;
-    const registration =
-      (subcommand ? this.handlers.get(commandKey(namespace, subcommand)) : undefined) ??
-      this.handlers.get(commandKey(namespace, '*'));
+    const registration = commandRouteCandidates(context.command)
+      .map((route) => this.handlers.get(commandKey(route.namespace, route.subcommand)))
+      .find((candidate): candidate is CommandRegistration => Boolean(candidate));
 
     if (!registration) {
       return {

@@ -1,4 +1,5 @@
 import type { RegisteredCommand } from '../../adminBot/router/commandRouter';
+import type { CommandRouteIdentity } from '../../adminBot/router/commandRoute';
 import type { CommandAssistantMetadata, CommandHelpMetadata } from '../../adminBot/router/commandMetadata';
 import type { PluginAssistantMetadata, PluginManifest } from '../pluginRuntime/manifest';
 import type { ControlDescriptor } from '../operatorConsole/controlCatalog/types';
@@ -109,6 +110,7 @@ export interface AssistantPluginSummary {
 }
 
 export interface AssistantCommandSummary {
+  route: CommandRouteIdentity;
   usage: string;
   pluginId?: string | undefined;
   permission?: string | undefined;
@@ -206,7 +208,7 @@ export async function buildAssistantContext(input: {
     plugins: await Promise.all(manifests.map((manifest) =>
       summarizePlugin(manifest, input.scopeId, input.catalog, input.summarizePluginConfig)
     )),
-    commands: input.commandInventory ?? commandInventoryFromManifests(manifests)
+    commands: input.commandInventory ?? []
   };
 }
 
@@ -232,6 +234,7 @@ function summarizeResponseLocale(
 
 export function commandInventoryFromRouter(commands: RegisteredCommand[]): AssistantCommandSummary[] {
   return commands.map((command) => ({
+    route: commandRouteIdentity(command),
     usage: formatRegisteredCommand(command),
     ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
     ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
@@ -286,6 +289,7 @@ export async function commandInventoryForAssistant(input: {
       continue;
     }
     summaries.push({
+      route: commandRouteIdentity(command),
       usage: formatRegisteredCommand(command),
       ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
       ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
@@ -297,27 +301,6 @@ export async function commandInventoryForAssistant(input: {
     });
   }
   return summaries;
-}
-
-export function commandInventoryFromManifests(manifests: PluginManifest[]): AssistantCommandSummary[] {
-  return manifests.flatMap((manifest) =>
-    manifest.commands.map((usage) => {
-      const permission = manifest.requiredPermissions[0];
-      return {
-        usage,
-        pluginId: manifest.pluginId,
-        ...(permission ? { permission } : {}),
-        help: {
-          familyKey: `${manifest.messageNamespace}.help.family`,
-          descriptionKey: `${manifest.messageNamespace}.help.command`
-        },
-        ...(manifest.assistant ? { assistant: { summary: manifest.assistant.summary } } : {}),
-        dangerous: false,
-        mutation: 'durable' as const,
-        requiredBotCapabilities: [...manifest.requiredBotCapabilities]
-      };
-    })
-  );
 }
 
 function summarizeCommandHelp(help: CommandHelpMetadata): CommandHelpSummary {
@@ -354,14 +337,6 @@ function summarizeMessage(
 
 function uniqueWids(wids: Array<string | undefined>): string[] {
   return [...new Set(wids.filter((wid): wid is string => Boolean(wid)))];
-}
-
-export function knownCommandUsages(context: AssistantContext): Set<string> {
-  return new Set(context.commands.map((command) => normalizeCommandUsage(command.usage)));
-}
-
-export function normalizeCommandUsage(command: string): string {
-  return command.trim().split(/\s+/).slice(0, 2).join(' ').toLowerCase();
 }
 
 function commandVisibleForPlane(command: RegisteredCommand, plane: AssistantPlane): boolean {
@@ -487,6 +462,13 @@ export function summarizePluginConfigFromControls(
 
 function formatRegisteredCommand(command: RegisteredCommand): string {
   return command.subcommand === '*' ? `/${command.namespace}` : `/${command.namespace} ${command.subcommand}`;
+}
+
+function commandRouteIdentity(command: RegisteredCommand): CommandRouteIdentity {
+  return {
+    namespace: command.namespace,
+    subcommand: command.subcommand
+  };
 }
 
 async function safeBoolean(read: () => Promise<boolean>): Promise<boolean> {

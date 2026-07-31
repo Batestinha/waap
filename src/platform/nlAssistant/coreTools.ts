@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { parseCommand } from '../../adminBot/router/commandParser';
-import { normalizeCommandUsage } from './context';
+import { resolveCommandRoute, sameCommandRoute, type CommandRouteIdentity } from '../../adminBot/router/commandRoute';
 import { memberInvocationPolicyLines } from './invocationPolicy';
 import type { AssistantTool, AssistantToolContext } from './tools';
 import {
@@ -25,6 +25,7 @@ const linesOutputSchema = z.object({
 
 const commandExecuteOutputSchema = z.object({
   commandBody: z.string(),
+  outcome: z.enum(['executed', 'blocked', 'unhandled']),
   handled: z.boolean(),
   responseText: z.string().optional(),
   [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: z.boolean().optional()
@@ -280,10 +281,11 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
       }, ['body']),
       outputSchema: jsonSchemaForZodObject({
         commandBody: { type: 'string' },
+        outcome: { type: 'string', enum: ['executed', 'blocked', 'unhandled'] },
         handled: { type: 'boolean' },
         responseText: { type: 'string' },
         [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: { type: 'boolean' }
-      }, ['commandBody', 'handled']),
+      }, ['commandBody', 'outcome', 'handled']),
       mutation: 'durable',
       dangerous: true,
       approval: 'never'
@@ -301,18 +303,23 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
         return {
           content: {
             commandBody: input.body,
+            outcome: 'blocked' as const,
             handled: false,
-            responseText: `Command execution blocked: ${rejection}`
-          }
+            responseText: `Command execution blocked: ${rejection.reason}`
+          },
+          pluginActions: [commandBlockedAuditAction(ctx, rejection)]
         };
       }
       if (!ctx.executeCommand) {
+        const unavailable = { reason: 'command execution is unavailable in this runtime' };
         return {
           content: {
             commandBody: input.body,
+            outcome: 'blocked' as const,
             handled: false,
             responseText: 'Command execution is unavailable in this runtime.'
-          }
+          },
+          pluginActions: [commandBlockedAuditAction(ctx, unavailable)]
         };
       }
       const result = await ctx.executeCommand({
@@ -327,6 +334,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
       return {
         content: {
           commandBody: result.commandBody,
+          outcome: result.handled ? 'executed' as const : 'unhandled' as const,
           handled: result.handled,
           ...(result.responseText ? {
             responseText: result.responseText,
@@ -379,26 +387,57 @@ function memberManagementMode(mode: AssistantToolContext['context']['scope']['ma
   }
 }
 
-function commandExecutionRejection(ctx: AssistantToolContext, command: string): string | undefined {
+interface CommandExecutionRejection {
+  reason: string;
+  route?: CommandRouteIdentity | undefined;
+}
+
+function commandExecutionRejection(ctx: AssistantToolContext, command: string): CommandExecutionRejection | undefined {
   const parsed = parseCommand(command);
   if (!parsed) {
-    return 'command does not parse';
+    return { reason: 'command does not parse' };
   }
-  if (parsed.namespace === 'assistant') {
-    return parsed.subcommand === 'status' ? undefined : 'assistant self-configuration and recursive assistant commands are not executable';
+  if (parsed.namespace === 'assistant' && parsed.subcommand !== 'status') {
+    return { reason: 'assistant self-configuration and recursive assistant commands are not executable' };
   }
   if (['pm', 'om', 'so'].includes(parsed.namespace)) {
-    return 'permission, owner, and subowner administration commands are not assistant-executable';
+    return { reason: 'permission, owner, and subowner administration commands are not assistant-executable' };
   }
   if (parsed.namespace === 'plugin' && (!parsed.subcommand || !['list', 'registry', 'status', 'verify', 'test'].includes(parsed.subcommand))) {
-    return 'plugin lifecycle, trust, and configuration mutations are not assistant-executable';
+    return { reason: 'plugin lifecycle, trust, and configuration mutations are not assistant-executable' };
   }
 
-  const usage = normalizeCommandUsage(command);
-  if (!new Set(ctx.context.commands.map((candidate) => normalizeCommandUsage(candidate.usage))).has(usage)) {
-    return 'command is not available in the filtered assistant command inventory';
+  const registered = ctx.commandInventory ? resolveCommandRoute(ctx.commandInventory(), parsed) : undefined;
+  if (!registered) {
+    return { reason: 'command is not registered in the runtime command inventory' };
+  }
+  if (!ctx.context.commands.some((candidate) => sameCommandRoute(candidate.route, registered))) {
+    return {
+      reason: 'command is not available in the filtered assistant command inventory',
+      route: registered
+    };
   }
   return undefined;
+}
+
+function commandBlockedAuditAction(
+  ctx: AssistantToolContext,
+  rejection: CommandExecutionRejection
+) {
+  return {
+    type: 'audit.record' as const,
+    action: 'assistant.command.blocked',
+    targetJson: {
+      scopeId: ctx.scopeId,
+      ...(rejection.route ? {
+        namespace: rejection.route.namespace,
+        subcommand: rejection.route.subcommand
+      } : {})
+    },
+    metadataJson: {
+      reason: rejection.reason
+    }
+  };
 }
 
 function executionMessage(ctx: AssistantToolContext, command: string) {
