@@ -555,7 +555,165 @@ describe('createTransportRouter', () => {
     expect(baileysFeatures.calls).toEqual(['start', 'createGroup:Event Crew:voter@lid']);
   });
 
-  it('fails closed on Baileys when a community link is not visible in owner readback', async () => {
+  it('reissues a Baileys community link when the first mutation resolves without changing state', async () => {
+    vi.useFakeTimers();
+    const primary = new RecordingTransport('primary@mock', {
+      noopLinkCommunityGroupAttempts: 1
+    });
+    const webFeatures = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'baileys',
+        adapter: primary,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    try {
+      await transport.start({});
+      const linked = transport.linkCommunityGroup('child@g.us', 'community@g.us');
+      await vi.advanceTimersByTimeAsync(4_000);
+      await expect(linked).resolves.toBeUndefined();
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
+
+    expect(primary.calls).toEqual([
+      'start',
+      'linkCommunityGroup:child@g.us:community@g.us',
+      'linkCommunityGroup:child@g.us:community@g.us',
+      'stop'
+    ]);
+    expect(webFeatures.calls).toEqual([]);
+  });
+
+  it('reissues a Baileys community unlink when the first mutation resolves without changing state', async () => {
+    vi.useFakeTimers();
+    const primary = new RecordingTransport('primary@mock', {
+      noopUnlinkCommunityGroupAttempts: 1
+    });
+    const webFeatures = new RecordingTransport('web@mock');
+    await primary.linkCommunityGroup('child@g.us', 'community@g.us');
+    primary.calls.length = 0;
+    const transport = createTransportRouter([
+      {
+        id: 'baileys',
+        adapter: primary,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    try {
+      await transport.start({});
+      const unlinked = transport.unlinkCommunityGroup('child@g.us', 'community@g.us');
+      await vi.advanceTimersByTimeAsync(4_000);
+      await expect(unlinked).resolves.toBeUndefined();
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
+
+    expect(primary.calls).toEqual([
+      'start',
+      'unlinkCommunityGroup:child@g.us:community@g.us',
+      'unlinkCommunityGroup:child@g.us:community@g.us',
+      'stop'
+    ]);
+    expect(webFeatures.calls).toEqual([]);
+  });
+
+  it('accepts stable whatsmeow verification while keeping the community mutation Baileys-only', async () => {
+    const stableReader = new RecordingTransport('whatsmeow@mock');
+    await stableReader.linkCommunityGroup('child@g.us', 'community@g.us');
+    stableReader.calls.length = 0;
+    const baileysOwner = new RecordingTransport('baileys@mock', {
+      noopLinkCommunityGroup: true
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stableReader,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysOwner,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+    await expect(
+      transport.linkCommunityGroup('child@g.us', 'community@g.us')
+    ).resolves.toBeUndefined();
+    await transport.stop();
+
+    expect(baileysOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toEqual([
+      'linkCommunityGroup:child@g.us:community@g.us'
+    ]);
+    expect(stableReader.calls).toContain('start');
+  });
+
+  it('fails closed after bounded Baileys community link reissues remain unapplied', async () => {
     vi.useFakeTimers();
     const primary = new RecordingTransport('primary@mock', {
       noopLinkCommunityGroup: true
@@ -596,14 +754,19 @@ describe('createTransportRouter', () => {
       const linked = expect(
         transport.linkCommunityGroup('child@g.us', 'community@g.us')
       ).rejects.toThrow('is not linked to');
-      await vi.advanceTimersByTimeAsync(4_000);
+      await vi.advanceTimersByTimeAsync(8_000);
       await linked;
     } finally {
       await transport.stop();
       vi.useRealTimers();
     }
 
-    expect(primary.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(primary.calls).toEqual([
+      'start',
+      'linkCommunityGroup:child@g.us:community@g.us',
+      'linkCommunityGroup:child@g.us:community@g.us',
+      'stop'
+    ]);
     expect(webFeatures.calls).toEqual([]);
   });
 
@@ -1288,6 +1451,8 @@ interface RecordingTransportOptions {
   pinMessageError?: Error | undefined;
   createGroupError?: Error | undefined;
   noopLinkCommunityGroup?: boolean | undefined;
+  noopLinkCommunityGroupAttempts?: number | undefined;
+  noopUnlinkCommunityGroupAttempts?: number | undefined;
   linkCommunityGroupError?: Error | undefined;
   applyLinkBeforeError?: boolean | undefined;
   unlinkCommunityGroupError?: Error | undefined;
@@ -1304,6 +1469,8 @@ interface RecordingTransportOptions {
 
 class RecordingTransport extends MockTransportAdapter {
   readonly calls: string[] = [];
+  private linkCommunityGroupAttempts = 0;
+  private unlinkCommunityGroupAttempts = 0;
 
   constructor(
     private readonly recordingBotWid: string,
@@ -1369,6 +1536,7 @@ class RecordingTransport extends MockTransportAdapter {
 
   override async linkCommunityGroup(...args: Parameters<MockTransportAdapter['linkCommunityGroup']>): ReturnType<MockTransportAdapter['linkCommunityGroup']> {
     const [childGroupJid, parentCommunityJid] = args;
+    this.linkCommunityGroupAttempts += 1;
     this.calls.push(`linkCommunityGroup:${childGroupJid}:${parentCommunityJid}`);
     if (this.options.applyLinkBeforeError) {
       await super.linkCommunityGroup(...args);
@@ -1376,7 +1544,10 @@ class RecordingTransport extends MockTransportAdapter {
     if (this.options.linkCommunityGroupError) {
       throw this.options.linkCommunityGroupError;
     }
-    if (this.options.noopLinkCommunityGroup) {
+    if (
+      this.options.noopLinkCommunityGroup ||
+      this.linkCommunityGroupAttempts <= (this.options.noopLinkCommunityGroupAttempts ?? 0)
+    ) {
       return undefined;
     }
     if (this.options.applyLinkBeforeError) {
@@ -1387,12 +1558,16 @@ class RecordingTransport extends MockTransportAdapter {
 
   override async unlinkCommunityGroup(...args: Parameters<MockTransportAdapter['unlinkCommunityGroup']>): ReturnType<MockTransportAdapter['unlinkCommunityGroup']> {
     const [childGroupJid, parentCommunityJid] = args;
+    this.unlinkCommunityGroupAttempts += 1;
     this.calls.push(`unlinkCommunityGroup:${childGroupJid}:${parentCommunityJid}`);
     if (this.options.applyUnlinkBeforeError) {
       await super.unlinkCommunityGroup(...args);
     }
     if (this.options.unlinkCommunityGroupError) {
       throw this.options.unlinkCommunityGroupError;
+    }
+    if (this.unlinkCommunityGroupAttempts <= (this.options.noopUnlinkCommunityGroupAttempts ?? 0)) {
+      return undefined;
     }
     if (this.options.applyUnlinkBeforeError) {
       return undefined;
