@@ -16,6 +16,7 @@ import type { PluginCommandContext } from '../../../../src/platform/pluginRuntim
 import type { GroupCapabilities, PollVoteUpdate } from '../../../../src/platform/transport/transportTypes';
 import {
   COMMUNITY_SUBGROUPS_CREATE_METHOD,
+  COMMUNITY_SUBGROUPS_RESUME_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import { adoptEventLifecycle } from '../../../../src/plugins/official/community-events/adoption';
@@ -1762,12 +1763,23 @@ describe('official.community-events', () => {
           }]
         });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
-        const serviceCall = vi.fn();
-        const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
-        const linkCommunityGroup = vi.fn().mockResolvedValue(undefined);
         let linkedParent: string | undefined;
-        linkCommunityGroup.mockImplementation(async (_childChatId: string, parentChatId: string) => {
-          linkedParent = parentChatId;
+        const serviceCall = vi.fn(async (_request: PluginServiceCallInput) => {
+          linkedParent = 'community@g.us';
+          return {
+            created: {
+              chatId: 'existing-event-group@g.us',
+              title: 'Bouldering in Sintra',
+              participants: {
+                'voter@lid': {
+                  statusCode: 200,
+                  isGroupCreator: false,
+                  isInviteV4Sent: false
+                }
+              }
+            },
+            participantCount: 2
+          };
         });
         const context = eventRecoveryRuntimeContext({
           rootDir,
@@ -1794,7 +1806,6 @@ describe('official.community-events', () => {
               aliases: ['voter@lid', '351100000001@c.us'],
               dedupeKey: 'identity:voter'
             }),
-            registerManagedGroup,
             getGroupInviteCode: vi.fn().mockResolvedValue('resume-invite-code'),
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId: 'poll-resume',
@@ -1807,7 +1818,6 @@ describe('official.community-events', () => {
 
         const recovery = await resumeEventProvisioning({
           context,
-          linkCommunityGroup,
           scopeId: 'scope-1',
           eventId: 'evt-resume',
           subgroupChatId: 'existing-event-group@g.us',
@@ -1831,12 +1841,18 @@ describe('official.community-events', () => {
           }
         });
         expect(getEvent(db, 'evt-resume')?.error).toBeUndefined();
-        expect(linkCommunityGroup).toHaveBeenCalledWith('existing-event-group@g.us', 'community@g.us');
-        expect(registerManagedGroup).toHaveBeenCalledWith({
+        expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
+          method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
           scopeId: 'scope-1',
-          chatId: 'existing-event-group@g.us',
-          displayName: 'Bouldering in Sintra'
-        });
+          groupWid: 'community@g.us',
+          input: expect.objectContaining({
+            chatId: 'existing-event-group@g.us',
+            title: 'Bouldering in Sintra',
+            participantWids: ['voter@lid'],
+            parentCommunityWid: 'community@g.us'
+          })
+        }));
         expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
           type: 'plugin.job',
           payload: expect.objectContaining({
@@ -1862,7 +1878,7 @@ describe('official.community-events', () => {
         } as const;
         const closeActions = await hooks.onPluginJob?.(closeJob);
 
-        expect(serviceCall).not.toHaveBeenCalled();
+        expect(serviceCall).toHaveBeenCalledTimes(1);
         expect(getEvent(db, 'evt-resume')).toMatchObject({
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
@@ -1915,7 +1931,7 @@ describe('official.community-events', () => {
             action: 'events.job.skipped'
           })
         ]);
-        expect(serviceCall).not.toHaveBeenCalled();
+        expect(serviceCall).toHaveBeenCalledTimes(1);
       } finally {
         registry.closeAll();
       }
@@ -1945,19 +1961,30 @@ describe('official.community-events', () => {
         const pollWaMsgId = 'poll-post-create-checkpoint';
         const subgroupChatId = 'checkpointed-event-group@g.us';
         const subgroupTitle = 'Bouldering in Sintra';
+        const now = new Date();
+        const startsAt = new Date(now.getTime() + 2 * 3_600_000);
         const db = eventsDatabase(registry);
-        insertEvent(db, eventFixture({ id: eventId, pollWaMsgId }));
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId,
+          startsAt: startsAt.toISOString(),
+          startsAtUtc: startsAt.toISOString(),
+          closeAt: new Date(now.getTime() - 3_600_000).toISOString(),
+          cleanupAt: new Date(now.getTime() + 72 * 3_600_000).toISOString(),
+          localDate: startsAt.toISOString().slice(0, 10)
+        }));
 
+        const pendingInvite = {
+          statusCode: 403,
+          message: 'private invitation sent',
+          isGroupCreator: false,
+          isInviteV4Sent: true
+        };
         const created = {
           chatId: subgroupChatId,
           title: subgroupTitle,
           participants: {
-            'bob@c.us': {
-              statusCode: 200,
-              message: 'added',
-              isGroupCreator: false,
-              isInviteV4Sent: false
-            }
+            '351100000002@c.us': pendingInvite
           }
         };
         const provisioningFailure = new ManagedCommunitySubgroupProvisioningError(
@@ -1973,13 +2000,51 @@ describe('official.community-events', () => {
           },
           new Error('provider link timed out')
         );
-        const serviceCall = vi.fn().mockRejectedValue(provisioningFailure);
+        const resumedCreated = {
+          ...created,
+          participants: {
+            ...created.participants,
+            'bob@lid': pendingInvite
+          }
+        };
+        const resumeFailure = new ManagedCommunitySubgroupProvisioningError(
+          'link_parent',
+          {
+            scopeId: 'scope-1',
+            parentCommunityWid: 'community@g.us',
+            created: resumedCreated,
+            standaloneRegistered: true,
+            attendeesVerified: true,
+            communityLinkConfirmed: false,
+            linkedChildRegistered: false
+          },
+          new Error('rate-overlimit after invitation')
+        );
+        const serviceCall = vi.fn()
+          .mockRejectedValueOnce(provisioningFailure)
+          .mockRejectedValueOnce(resumeFailure)
+          .mockResolvedValueOnce({
+            created: resumedCreated,
+            participantCount: 1
+          });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
-        const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
-        let linkedParent: string | undefined;
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const profile = baseConfig.eventProfiles[0]!;
+        const currentConfig = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...profile,
+            weather: {
+              ...profile.weather,
+              enabled: true,
+              sendOnPollClose: true
+            }
+          }]
+        });
         const context = eventRecoveryRuntimeContext({
           rootDir,
           registry,
+          config: currentConfig,
           queueAdd,
           overrides: {
             services: {
@@ -1990,15 +2055,20 @@ describe('official.community-events', () => {
               pollWaMsgId,
               coverage: 'complete',
               source: 'mock',
-              votes: [pollVote(pollWaMsgId, 'bob@c.us', "I'm going", 1, 'going')]
+              votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
             }),
             communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
-            communityParentGroupWidForGroup: vi.fn(async () => linkedParent),
+            communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
-            getGroupParticipants: vi.fn().mockResolvedValue([
-              { wid: 'bob@c.us', isAdmin: false, isSuperAdmin: false }
-            ]),
-            registerManagedGroup
+            getGroupParticipants: vi.fn().mockResolvedValue([]),
+            resolvePrivateRecipient: vi.fn().mockResolvedValue({
+              originalWid: 'bob@lid',
+              chatId: '351100000002@c.us',
+              deliveryChatIds: ['351100000002@c.us', 'bob@lid'],
+              canonicalWid: '351100000002@c.us',
+              aliases: ['bob@lid', '351100000002@c.us'],
+              dedupeKey: 'identity:bob'
+            })
           }
         });
         const hooks = createEventsHooks(context, { recoverJobs: false });
@@ -2037,11 +2107,11 @@ describe('official.community-events', () => {
             ORDER BY wid ASC`,
           eventId
         )).toEqual([{
-          wid: 'bob@c.us',
-          status_code: 200,
-          message: 'added',
+          wid: '351100000002@c.us',
+          status_code: 403,
+          message: 'private invitation sent',
           is_group_creator: 0,
-          is_invite_v4_sent: 0
+          is_invite_v4_sent: 1
         }]);
         const failureLog = db.get<{ metadata_json: string }>(
           `SELECT metadata_json
@@ -2076,12 +2146,48 @@ describe('official.community-events', () => {
           })
         }));
 
-        const linkCommunityGroup = vi.fn(async (_childChatId: string, parentChatId: string) => {
-          linkedParent = parentChatId;
+        await expect(resumeEventProvisioning({
+          context,
+          scopeId: 'scope-1',
+          eventId,
+          subgroupChatId,
+          participants: {
+            '351100000002@c.us': pendingInvite
+          }
+        })).rejects.toThrow('rate-overlimit after invitation');
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          subgroupChatId,
+          subgroupTitle,
+          error: expect.stringContaining('rate-overlimit after invitation')
         });
+        expect(db.all<{ wid: string; is_invite_v4_sent: number }>(
+          `SELECT wid, is_invite_v4_sent
+             FROM event_group_participants
+            WHERE event_id = ?
+            ORDER BY wid ASC`,
+          eventId
+        )).toEqual([
+          { wid: '351100000002@c.us', is_invite_v4_sent: 1 },
+          { wid: 'bob@lid', is_invite_v4_sent: 1 }
+        ]);
+        expect(serviceCall).toHaveBeenNthCalledWith(2, expect.objectContaining({
+          serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
+          method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+          input: expect.objectContaining({
+            chatId: subgroupChatId,
+            participantWids: ['bob@lid'],
+            participants: {
+              '351100000002@c.us': pendingInvite
+            }
+          })
+        }));
+
         const recovery = await resumeEventProvisioning({
           context,
-          linkCommunityGroup,
           scopeId: 'scope-1',
           eventId,
           subgroupChatId
@@ -2098,16 +2204,15 @@ describe('official.community-events', () => {
             subgroupTitle
           }
         });
-        expect(linkCommunityGroup).toHaveBeenCalledWith(subgroupChatId, 'community@g.us');
-        expect(registerManagedGroup).toHaveBeenCalledWith({
-          scopeId: 'scope-1',
-          chatId: subgroupChatId,
-          displayName: subgroupTitle
-        });
+        expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CREATE_METHOD,
+          COMMUNITY_SUBGROUPS_RESUME_METHOD,
+          COMMUNITY_SUBGROUPS_RESUME_METHOD
+        ]);
 
         const resumedActions = await hooks.onPluginJob?.(closeJob);
 
-        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(serviceCall).toHaveBeenCalledTimes(3);
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
@@ -2120,6 +2225,19 @@ describe('official.community-events', () => {
           action: 'events.closed',
           metadataJson: expect.objectContaining({ eventId, subgroupChatId })
         }));
+        expect(resumedActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.weatherForecast,
+          payload: expect.objectContaining({
+            eventId,
+            scheduleKind: 'poll-close'
+          })
+        }));
+        const jsonLog = readFileSync(eventJsonLogPath({
+          WHATSAPP_ACCOUNT_ID: 'profile-1',
+          PLUGIN_DATABASE_DIR: rootDir
+        } as never, 'scope-1'), 'utf8');
+        expect(jsonLog).toContain('"pendingInviteWids":["bob@lid"]');
       } finally {
         registry.closeAll();
       }
@@ -2160,8 +2278,6 @@ describe('official.community-events', () => {
           pollVote('poll-recovery-rejected', 'missing@lid', "I'm going", 1, 'going')
         );
         const queueAdd = vi.fn().mockResolvedValue(undefined);
-        const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
-        const linkCommunityGroup = vi.fn().mockResolvedValue(undefined);
         const context = eventRecoveryRuntimeContext({
           rootDir,
           registry,
@@ -2170,14 +2286,12 @@ describe('official.community-events', () => {
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
             communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('other-community@g.us'),
-            getGroupParticipants: vi.fn().mockResolvedValue([]),
-            registerManagedGroup
+            getGroupParticipants: vi.fn().mockResolvedValue([])
           }
         });
 
         const wrongParent = await resumeEventProvisioning({
           context,
-          linkCommunityGroup,
           scopeId: 'scope-1',
           eventId: 'evt-recovery-rejected',
           subgroupChatId: 'existing-event-group@g.us'
@@ -2187,8 +2301,6 @@ describe('official.community-events', () => {
           status: 'rejected',
           reason: expect.stringContaining('belongs to other-community@g.us')
         });
-        expect(linkCommunityGroup).not.toHaveBeenCalled();
-        expect(registerManagedGroup).not.toHaveBeenCalled();
         expect(queueAdd).not.toHaveBeenCalled();
         expect(getEvent(db, 'evt-recovery-rejected')).toMatchObject({
           eventStatus: 'failed',
@@ -2197,27 +2309,6 @@ describe('official.community-events', () => {
           error: 'partial subgroup provisioning'
         });
         expect(getEvent(db, 'evt-recovery-rejected')?.subgroupChatId).toBeUndefined();
-
-        context.communityParentGroupWidForGroup = vi.fn().mockResolvedValue('community@g.us');
-        const missingAttendee = await resumeEventProvisioning({
-          context,
-          linkCommunityGroup,
-          scopeId: 'scope-1',
-          eventId: 'evt-recovery-rejected',
-          subgroupChatId: 'existing-event-group@g.us'
-        });
-
-        expect(missingAttendee).toMatchObject({
-          status: 'rejected',
-          missingAttendeeWids: ['missing@lid']
-        });
-        expect(registerManagedGroup).not.toHaveBeenCalled();
-        expect(queueAdd).not.toHaveBeenCalled();
-        expect(getEvent(db, 'evt-recovery-rejected')).toMatchObject({
-          eventStatus: 'failed',
-          groupLifecycleStatus: 'none',
-          calendarStatus: 'hidden'
-        });
       } finally {
         registry.closeAll();
       }
@@ -2941,12 +3032,29 @@ describe('official.community-events', () => {
           pollVote('poll-failed-provisioning', 'bob@c.us', "I'm going", 1, 'going')
         );
         const queueAdd = vi.fn().mockResolvedValue(undefined);
-        const linkCommunityGroup = vi.fn().mockResolvedValue(undefined);
+        const serviceCall = vi.fn().mockResolvedValue({
+          created: {
+            chatId: 'persisted-event-group@g.us',
+            title: 'Bouldering in Sintra',
+            participants: {
+              'bob@c.us': {
+                statusCode: 200,
+                isGroupCreator: false,
+                isInviteV4Sent: false
+              }
+            }
+          },
+          participantCount: 1
+        });
         const context = eventRecoveryRuntimeContext({
           rootDir,
           registry,
           queueAdd,
           overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
             communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
@@ -2958,12 +3066,14 @@ describe('official.community-events', () => {
         });
 
         const recovered = await recoverEventProvisioningJobs(context, {
-          now: new Date('2026-07-12T00:00:00.000Z'),
-          linkCommunityGroup
+          now: new Date('2026-07-12T00:00:00.000Z')
         });
 
         expect(recovered).toBe(1);
-        expect(linkCommunityGroup).not.toHaveBeenCalled();
+        expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
+          method: COMMUNITY_SUBGROUPS_RESUME_METHOD
+        }));
         expect(getEvent(db, 'evt-failed-provisioning')).toMatchObject({
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_open',
@@ -2972,8 +3082,7 @@ describe('official.community-events', () => {
         });
         expect(getEvent(db, 'evt-failed-provisioning')?.error).toBeUndefined();
         expect(await recoverEventProvisioningJobs(context, {
-          now: new Date('2026-07-12T00:00:00.000Z'),
-          linkCommunityGroup
+          now: new Date('2026-07-12T00:00:00.000Z')
         })).toBe(0);
 
         queueAdd.mockClear();
