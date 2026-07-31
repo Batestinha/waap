@@ -8,6 +8,7 @@ import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import { I18nService } from '../../../../src/platform/i18n';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
+import { ManagedCommunitySubgroupProvisioningError } from '../../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../support/transportTypes';
@@ -15,9 +16,18 @@ import { eventsPlugin } from '../../../../src/plugins/official/community-events'
 import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
-import { eventsDatabase, getEvent, insertEvent, listCalendarEvents, newEventId, type StoredEventRecord } from '../../../../src/plugins/official/community-events/store';
+import {
+  eventsDatabase,
+  getEvent,
+  insertEvent,
+  listCalendarEvents,
+  listCreatedGroupParticipants,
+  newEventId,
+  type StoredEventRecord
+} from '../../../../src/plugins/official/community-events/store';
 import {
   COMMUNITY_SUBGROUPS_CREATE_METHOD,
+  COMMUNITY_SUBGROUPS_RESUME_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import { DOAS_POLL_PUBLISH_METHOD, DOAS_POLL_SERVICE_ID } from '../../../../src/plugins/official/doas/serviceApi';
@@ -515,6 +525,221 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('persists the exact unplanned subgroup when link provisioning and its resume both fail', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    const exactCreated = {
+      chatId: 'exact-failed-event-group@g.us',
+      title: 'Exact Bouldering Group',
+      participants: {
+        'creator@lid': {
+          statusCode: 403,
+          message: 'private invitation sent',
+          isGroupCreator: false,
+          isInviteV4Sent: true
+        }
+      }
+    };
+    const createFailure = new ManagedCommunitySubgroupProvisioningError(
+      'link_parent',
+      {
+        scopeId: 'scope-1',
+        parentCommunityWid: 'community@g.us',
+        created: exactCreated,
+        standaloneRegistered: true,
+        attendeesVerified: true,
+        communityLinkConfirmed: false,
+        linkedChildRegistered: false
+      },
+      new Error('link verification failed')
+    );
+    const resumeFailure = new ManagedCommunitySubgroupProvisioningError(
+      'link_parent',
+      {
+        scopeId: 'scope-1',
+        parentCommunityWid: 'community@g.us',
+        created: exactCreated,
+        standaloneRegistered: true,
+        attendeesVerified: true,
+        communityLinkConfirmed: false,
+        linkedChildRegistered: false
+      },
+      new Error('link still not confirmed')
+    );
+    const subgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
+      if (request.method === COMMUNITY_SUBGROUPS_CREATE_METHOD) {
+        throw createFailure;
+      }
+      if (request.method === COMMUNITY_SUBGROUPS_RESUME_METHOD) {
+        throw resumeFailure;
+      }
+      throw new Error(`Unexpected subgroup service method ${request.method}.`);
+    });
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnUnplannedCreated: false }),
+        new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+        { subgroupServiceCall }
+      );
+      try {
+        await harness.completeEventFlow(2);
+
+        expect(subgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CREATE_METHOD,
+          COMMUNITY_SUBGROUPS_RESUME_METHOD
+        ]);
+        expect(subgroupServiceCall.mock.calls[1]?.[0]).toMatchObject({
+          method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+          input: {
+            chatId: exactCreated.chatId,
+            title: exactCreated.title,
+            participants: exactCreated.participants,
+            parentCommunityWid: 'community@g.us'
+          }
+        });
+        const db = eventsDatabase(harness.registry);
+        const rows = db.all<{ id: string }>('SELECT id FROM event_records');
+        expect(rows).toHaveLength(1);
+        expect(getEvent(db, rows[0]!.id)).toMatchObject({
+          origin: 'unplanned',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          subgroupChatId: exactCreated.chatId,
+          subgroupTitle: exactCreated.title,
+          error: expect.stringContaining('link still not confirmed')
+        });
+        expect(listCreatedGroupParticipants(db, rows[0]!.id)).toEqual([
+          expect.objectContaining({ wid: 'creator@lid', ...exactCreated.participants['creator@lid'] })
+        ]);
+        const failureLogs = db.all<{ metadata_json: string }>(
+          `SELECT metadata_json
+             FROM event_logs
+            WHERE event_id = ? AND action = 'events.unplanned.provisioning_failed'`,
+          rows[0]!.id
+        );
+        expect(failureLogs).toHaveLength(2);
+        expect(failureLogs.map((row) => JSON.parse(row.metadata_json))).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            subgroupChatId: exactCreated.chatId,
+            stage: 'link_parent'
+          })
+        ]));
+        expect(harness.activeTransport.sentMessages.some((entry) =>
+          entry.chatId === 'creator@lid' &&
+          sentTextIncludes(entry, 'Could not create the unplanned event group:')
+        )).toBe(true);
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('completes an unplanned event by resuming the checkpointed subgroup without creating another group', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    const checkpointedCreated = {
+      chatId: 'checkpointed-event-group@g.us',
+      title: 'Checkpointed Bouldering Group',
+      participants: {
+        'creator@lid': {
+          statusCode: 403,
+          message: 'private invitation sent',
+          isGroupCreator: false,
+          isInviteV4Sent: true
+        }
+      }
+    };
+    const provisioningFailure = new ManagedCommunitySubgroupProvisioningError(
+      'link_parent',
+      {
+        scopeId: 'scope-1',
+        parentCommunityWid: 'community@g.us',
+        created: checkpointedCreated,
+        standaloneRegistered: true,
+        attendeesVerified: true,
+        communityLinkConfirmed: false,
+        linkedChildRegistered: false
+      },
+      new Error('initial link verification failed')
+    );
+    const completedCreated = {
+      ...checkpointedCreated,
+      participants: {
+        'creator@lid': {
+          statusCode: 200,
+          message: 'added',
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      }
+    };
+    const subgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
+      if (request.method === COMMUNITY_SUBGROUPS_CREATE_METHOD) {
+        throw provisioningFailure;
+      }
+      if (request.method === COMMUNITY_SUBGROUPS_RESUME_METHOD) {
+        return { created: completedCreated, participantCount: 1 };
+      }
+      throw new Error(`Unexpected subgroup service method ${request.method}.`);
+    });
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnUnplannedCreated: false }),
+        new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+        { subgroupServiceCall }
+      );
+      try {
+        await harness.completeEventFlow(2);
+
+        expect(subgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CREATE_METHOD,
+          COMMUNITY_SUBGROUPS_RESUME_METHOD
+        ]);
+        expect(subgroupServiceCall.mock.calls[1]?.[0]).toMatchObject({
+          method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+          input: {
+            chatId: checkpointedCreated.chatId,
+            title: checkpointedCreated.title,
+            participants: checkpointedCreated.participants,
+            parentCommunityWid: 'community@g.us'
+          }
+        });
+        const db = eventsDatabase(harness.registry);
+        const rows = db.all<{ id: string }>('SELECT id FROM event_records');
+        expect(rows).toHaveLength(1);
+        expect(getEvent(db, rows[0]!.id)).toMatchObject({
+          origin: 'unplanned',
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
+          subgroupChatId: checkpointedCreated.chatId,
+          subgroupTitle: checkpointedCreated.title,
+          closedAt: expect.any(String)
+        });
+        expect(getEvent(db, rows[0]!.id)?.error).toBeUndefined();
+        expect(listCreatedGroupParticipants(db, rows[0]!.id)).toEqual([
+          expect.objectContaining({ wid: 'creator@lid', ...completedCreated.participants['creator@lid'] })
+        ]);
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'creator@lid',
+            kind: 'text',
+            payload: {
+              text: eventsManifest.defaultMessages['official.community-events.unplannedPublished']
+            }
+          })
+        ]));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('sends the configured calendar hint after publishing an event poll', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -816,6 +1041,8 @@ describe('official.community-events command flow startup', () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
       ok: true,
+      scope_id: 'scope-1',
+      calendar_id: 'events',
       subscription_url: 'https://topomare.example/plugins/local_event_calendar/feed.php?token=feed-token',
       calendar_url: 'https://topomare.example/index.php?/calendar',
       updated_on: '2026-07-16 21:18:54'
@@ -1241,7 +1468,10 @@ function eventsConfigWithCalendarHint(
 async function createCreationHarness(
   rootDir: string,
   config: ReturnType<typeof parseEventsConfig>,
-  ephemeralStore = new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID)
+  ephemeralStore = new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+  options: {
+    subgroupServiceCall?: ReturnType<typeof vi.fn> | undefined;
+  } = {}
 ) {
   await migratePluginDatabases({
     rootDir,
@@ -1277,7 +1507,7 @@ async function createCreationHarness(
   };
   const activeTransport = new MockTransportAdapter();
   const doasPollServiceCall = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
-  const createSubgroupServiceCall = vi.fn(async (request: { input: { title: string; participantWids: string[] } }) => ({
+  const createSubgroupServiceCall = options.subgroupServiceCall ?? vi.fn(async (request: { input: { title: string; participantWids: string[] } }) => ({
     created: {
       chatId: 'event-group@g.us',
       title: request.input.title,

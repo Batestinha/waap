@@ -19,8 +19,13 @@ import {
   COMMUNITY_SUBGROUPS_RESUME_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
-import { adoptEventLifecycle } from '../../../../src/plugins/official/community-events/adoption';
+import {
+  adoptEventLifecycle,
+  sendAdoptedEventGroupHint
+} from '../../../../src/plugins/official/community-events/adoption';
+import { sendClaimedEventAnnouncement } from '../../../../src/plugins/official/community-events/announcementDelivery';
 import { cancelEventLifecycle } from '../../../../src/plugins/official/community-events/cancellation';
+import { sendEventCalendarHint } from '../../../../src/plugins/official/community-events/calendarHint';
 import { eventsCalendarSubscriptionUrl } from '../../../../src/plugins/official/community-events/calendarSubscription';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 import {
@@ -48,14 +53,18 @@ import {
 import {
   eventsDatabase,
   getEvent,
+  getEventAnnouncementDeliveryClaim,
   getEventByPoll,
   getEventWeatherDelivery,
   insertEvent,
   listCalendarEvents,
   listEventAnnouncementMessages,
   listVotes,
+  markEventAnnouncementMessageDeleted,
   newEventId,
+  recordCalendarPublicationStatus,
   recordEventAnnouncementMessage,
+  recordEventWeatherDelivery,
   upsertVote,
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
@@ -931,7 +940,7 @@ describe('official.community-events', () => {
       }]
     });
 
-    const ics = renderScopeCalendar(config, 'events', [eventFixture({
+    const ics = renderScopeCalendar(config, 'scope-1', 'events', [eventFixture({
       groupTitle: "Bloco em 'Praia da Califórnia': sexta-feira, 31-07-26",
       answers: {
         place: 'Praia da Califórnia',
@@ -943,6 +952,25 @@ describe('official.community-events', () => {
 
     expect(ics).toContain('SUMMARY:Bloco em Praia da Califórnia');
     expect(ics).not.toContain('sexta-feira');
+  });
+
+  it('excludes events from other scopes even when a caller supplies a mixed event list', () => {
+    const config = parseEventsConfig({});
+    const ics = renderScopeCalendar(config, 'scope-topo', 'events', [
+      eventFixture({
+        id: 'evt-topo',
+        scopeId: 'scope-topo',
+        groupTitle: 'Topo event'
+      }),
+      eventFixture({
+        id: 'evt-testing',
+        scopeId: 'scope-testing',
+        groupTitle: 'Testing event'
+      })
+    ]);
+
+    expect(ics).toContain('evt-topo@official.community-events.whatsapp-bot-platform');
+    expect(ics).not.toContain('evt-testing@official.community-events.whatsapp-bot-platform');
   });
 
   it('records poll votes whose group poll id omits the sender participant suffix', async () => {
@@ -3605,7 +3633,7 @@ describe('official.community-events', () => {
         expect(registerManagedGroup).toHaveBeenCalledWith({
           scopeId: 'scope-1',
           chatId: 'event-group@g.us',
-          displayName: expect.stringContaining('Bouldering in Sintra')
+          displayName: 'Bouldering in Sintra'
         });
         expect(pollVoteReadbackFor).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
@@ -3757,7 +3785,6 @@ describe('official.community-events', () => {
               style: 'Bouldering'
             },
             subgroupChatId: 'event-group@g.us',
-            subgroupTitle: 'Existing Bouldering Group',
             actorWid: 'operator@c.us',
             actorLabel: 'Operator'
           }
@@ -3774,12 +3801,423 @@ describe('official.community-events', () => {
         );
         expect(activeTransport.sendText).toHaveBeenCalledWith(
           'announce@g.us',
-          expect.stringContaining('Existing Bouldering Group')
+          expect.stringContaining('Bouldering in Sintra')
         );
       } finally {
         registry.closeAll();
       }
     } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps adopted hint deliveries uncertain and does not resend when message ids are missing', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const baseConfig = parseEventsConfig({});
+        const baseProfile = baseConfig.eventProfiles[0]!;
+        const baseCalendar = baseConfig.calendars[0]!;
+        const profile = {
+          ...baseProfile,
+          announcementGroupWid: 'announce@g.us',
+          eventGroupHint: {
+            ...baseProfile.eventGroupHint,
+            sendForAdoptedEvents: true
+          },
+          calendar: {
+            ...baseProfile.calendar,
+            hint: {
+              ...baseProfile.calendar.hint,
+              sendOnUnplannedCreated: true,
+              template: 'Subscribe to {calendarDisplayName}: {calendarSubscriptionUrl}'
+            }
+          }
+        };
+        const config = {
+          ...baseConfig,
+          calendars: [{
+            ...baseCalendar,
+            subscriptionToken: 'calendar-token',
+            publication: {
+              ...baseCalendar.publication,
+              enabled: true,
+              endpointUrl: 'https://calendar.example/publish'
+            }
+          }],
+          eventProfiles: [profile]
+        };
+        const event = eventFixture({
+          id: 'evt-no-provider-message-id',
+          origin: 'adopted_group',
+          groupLifecycleStatus: 'poll_closed',
+          announcementGroupWid: 'announce@g.us',
+          pollWaMsgId: undefined,
+          pollQuestion: undefined,
+          pollOptions: [],
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra'
+        });
+        insertEvent(db, event);
+        const context = adoptionContext({
+          rootDir,
+          registry,
+          config,
+          getGroupInviteCode: vi.fn().mockResolvedValue('invite-code')
+        });
+        const activeTransport = {
+          sendText: vi.fn().mockResolvedValue({})
+        };
+
+        const groupHintInput = {
+          context,
+          db,
+          activeTransport,
+          event,
+          profile,
+          announcementGroupWid: 'announce@g.us',
+          locale: 'en',
+          creatorDisplayName: 'Alice'
+        };
+        const calendarHintInput = {
+          context,
+          runtime: eventsRuntime({ rootDir, registry, config }),
+          activeTransport,
+          trigger: 'unplanned_recovery' as const,
+          scopeId: event.scopeId,
+          announcementGroupWid: 'announce@g.us',
+          event,
+          profile,
+          calendars: config.calendars,
+          timezone: event.timezone,
+          locale: 'en',
+          creatorDisplayName: 'Alice',
+          subgroupChatId: 'event-group@g.us'
+        };
+
+        await expect(sendAdoptedEventGroupHint(groupHintInput)).resolves.not.toBe('sent');
+        await expect(sendEventCalendarHint(calendarHintInput)).resolves.not.toBe('sent');
+        expect(listEventAnnouncementMessages(db, event.id)).toEqual([]);
+        expect(getEventAnnouncementDeliveryClaim(db, event.id, 'event_group_hint')).toMatchObject({
+          status: 'uncertain'
+        });
+        expect(getEventAnnouncementDeliveryClaim(db, event.id, 'calendar_hint')).toMatchObject({
+          status: 'uncertain'
+        });
+
+        await expect(sendAdoptedEventGroupHint(groupHintInput)).resolves.toBe('already_claimed');
+        await expect(sendEventCalendarHint(calendarHintInput)).resolves.toBe('already_claimed');
+        expect(listEventAnnouncementMessages(db, event.id)).toEqual([]);
+        expect(activeTransport.sendText).toHaveBeenCalledTimes(2);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('serializes concurrent event hint delivery around one durable claim', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const event = eventFixture({ id: 'evt-concurrent-hint' });
+        insertEvent(db, event);
+
+        let releaseSend!: () => void;
+        let markSendStarted!: () => void;
+        const sendStarted = new Promise<void>((resolve) => {
+          markSendStarted = resolve;
+        });
+        const sendReleased = new Promise<void>((resolve) => {
+          releaseSend = resolve;
+        });
+        const transport = {
+          sendText: vi.fn(async () => {
+            markSendStarted();
+            await sendReleased;
+            return { messageId: 'concurrent-hint-message' };
+          })
+        };
+        const delivery = () => sendClaimedEventAnnouncement({
+          db,
+          eventId: event.id,
+          scopeId: event.scopeId,
+          kind: 'calendar_hint',
+          chatId: 'announce@g.us',
+          text: 'Subscribe',
+          sender: transport
+        });
+
+        const first = delivery();
+        await sendStarted;
+        await expect(delivery()).resolves.toEqual({ status: 'already_claimed' });
+        expect(transport.sendText).toHaveBeenCalledOnce();
+
+        releaseSend();
+        await expect(first).resolves.toEqual({
+          status: 'sent',
+          messageId: 'concurrent-hint-message'
+        });
+        await expect(delivery()).resolves.toEqual({ status: 'already_sent' });
+        expect(transport.sendText).toHaveBeenCalledOnce();
+        expect(listEventAnnouncementMessages(db, event.id)).toEqual([
+          expect.objectContaining({
+            kind: 'calendar_hint',
+            messageId: 'concurrent-hint-message'
+          })
+        ]);
+        const message = listEventAnnouncementMessages(db, event.id)[0]!;
+        markEventAnnouncementMessageDeleted(db, message.id, '2026-07-31T16:00:00.000Z');
+        await expect(delivery()).resolves.toEqual({ status: 'already_sent' });
+        expect(transport.sendText).toHaveBeenCalledOnce();
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reconciles an exact adopted group without duplicating completed side effects', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const baseConfig = parseEventsConfig({});
+        const baseProfile = baseConfig.eventProfiles[0]!;
+        const baseCalendar = baseConfig.calendars[0]!;
+        const config = {
+          ...baseConfig,
+          calendars: [{
+            ...baseCalendar,
+            subscriptionToken: 'calendar-token',
+            publication: {
+              ...baseCalendar.publication,
+              enabled: true,
+              endpointUrl: 'https://calendar.example/publish'
+            }
+          }],
+          eventProfiles: [{
+            ...baseProfile,
+            announcementGroupWid: 'announce@g.us',
+            eventGroupHint: {
+              ...baseProfile.eventGroupHint,
+              sendForAdoptedEvents: true
+            },
+            calendar: {
+              ...baseProfile.calendar,
+              hint: {
+                ...baseProfile.calendar.hint,
+                sendOnUnplannedCreated: true,
+                template: '{creatorDisplayName}: subscribe to {calendarDisplayName}: {calendarSubscriptionUrl}'
+              }
+            }
+          }]
+        };
+        const eventId = 'evt-reconcile-adoption';
+        insertEvent(db, eventFixture({
+          id: eventId,
+          origin: 'adopted_group',
+          groupLifecycleStatus: 'poll_closed',
+          pollWaMsgId: undefined,
+          pollQuestion: undefined,
+          pollOptions: [],
+          announcementGroupWid: 'announce@g.us',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: undefined,
+          closedAt: '2026-07-01T00:00:00.000Z'
+        }));
+        recordEventAnnouncementMessage(db, {
+          eventId,
+          scopeId: 'scope-1',
+          kind: 'event_group_hint',
+          chatId: 'announce@g.us',
+          messageId: 'group-hint-existing'
+        });
+        recordCalendarPublicationStatus(db, {
+          scopeId: 'scope-1',
+          calendarId: baseProfile.calendar.calendarId,
+          generatedAt: '2026-07-31T14:00:00.000Z',
+          generatedEventCount: 1,
+          publication: {
+            enabled: true,
+            attempted: true,
+            ok: true,
+            endpointUrl: 'https://operator.example/publish',
+            feedId: 'events',
+            label: 'Events',
+            subscriptionUrl: 'https://operator.example/events.ics?token=calendar-token',
+            updatedAt: '2026-07-31T14:00:00.000Z'
+          }
+        });
+        recordEventWeatherDelivery(db, {
+          eventId,
+          kind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          scheduledAt: '2026-07-29T23:00:00.000Z',
+          status: 'queued',
+          at: '2026-07-31T14:00:01.000Z'
+        });
+        const getGroupInviteCode = vi.fn().mockResolvedValue('must-not-be-requested');
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+        const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
+        const activeTransport = {
+          sendText: vi.fn().mockResolvedValue({ messageId: 'calendar-hint-new' })
+        };
+        const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+          const body = init?.body as URLSearchParams;
+          expect(body.get('scope_id')).toBe('scope-1');
+          expect(body.get('calendar_id')).toBe('events');
+          expect(body.get('activate')).toBe('0');
+          return new Response(JSON.stringify({
+            ok: true,
+            result: {
+              scope_id: 'scope-1',
+              calendar_id: 'events',
+              subscription_url: 'https://operator.example/events.ics?token=calendar-token'
+            }
+          }));
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const context = adoptionContext({
+          rootDir,
+          registry,
+          config,
+          botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
+          getGroupInviteCode,
+          enqueuePluginJob,
+          registerManagedGroup
+        });
+        const adoption = {
+          eventId,
+          scopeId: 'scope-1',
+          mode: 'group' as const,
+          profileId: 'climbing',
+          answers: {},
+          subgroupChatId: 'event-group@g.us',
+          actorWid: 'operator@c.us',
+          actorLabel: 'Operator'
+        };
+
+        const mismatched = await adoptEventLifecycle({
+          context,
+          activeTransport,
+          adoption: { ...adoption, eventId: 'evt-different' }
+        });
+        expect(mismatched).toMatchObject({
+          status: 'failed',
+          reason: expect.stringContaining('does not match')
+        });
+        expect(getEvent(db, eventId)?.subgroupTitle).toBeUndefined();
+        expect(activeTransport.sendText).not.toHaveBeenCalled();
+
+        const first = await adoptEventLifecycle({ context, activeTransport, adoption });
+
+        expect(first).toMatchObject({
+          status: 'adopted',
+          reconciled: true,
+          event: {
+            id: eventId,
+            subgroupTitle: 'Bouldering in Sintra'
+          },
+          effects: {
+            subgroupTitle: 'backfilled',
+            calendarPublication: 'published',
+            eventGroupHint: 'already_sent',
+            calendarHint: 'sent',
+            weather: 'already_queued',
+            cleanup: 'ensured'
+          }
+        });
+        expect(activeTransport.sendText).toHaveBeenCalledOnce();
+        expect(activeTransport.sendText).toHaveBeenCalledWith(
+          'announce@g.us',
+          'Alice: subscribe to Events: https://operator.example/events.ics?token=calendar-token'
+        );
+        expect(getGroupInviteCode).not.toHaveBeenCalled();
+        expect(enqueuePluginJob).toHaveBeenCalledOnce();
+        expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.cleanup,
+          scopeId: 'scope-1',
+          payload: { eventId, attempt: 0 },
+          dedupeKey: `${EVENTS_JOBS.cleanup}:${eventId}:adopted`
+        }));
+        expect(registerManagedGroup).toHaveBeenCalledOnce();
+        expect(registerManagedGroup).toHaveBeenCalledWith({
+          scopeId: 'scope-1',
+          chatId: 'event-group@g.us',
+          displayName: 'Bouldering in Sintra'
+        });
+        expect(listEventAnnouncementMessages(db, eventId).map((message) => message.kind)).toEqual([
+          'event_group_hint',
+          'calendar_hint'
+        ]);
+
+        const second = await adoptEventLifecycle({ context, activeTransport, adoption });
+
+        expect(second).toMatchObject({
+          status: 'adopted',
+          reconciled: true,
+          effects: {
+            subgroupTitle: 'preserved',
+            calendarPublication: 'published',
+            eventGroupHint: 'already_sent',
+            calendarHint: 'already_sent',
+            weather: 'already_queued',
+            cleanup: 'ensured'
+          }
+        });
+        expect(activeTransport.sendText).toHaveBeenCalledOnce();
+        expect(enqueuePluginJob).toHaveBeenCalledTimes(2);
+        expect(registerManagedGroup).toHaveBeenCalledTimes(2);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(db.all('SELECT id FROM event_records')).toHaveLength(1);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      vi.unstubAllGlobals();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
@@ -3843,6 +4281,89 @@ describe('official.community-events', () => {
         expect(registerManagedGroup).not.toHaveBeenCalled();
         expect(enqueuePluginJob).not.toHaveBeenCalled();
         expect(db.all('SELECT id FROM event_records')).toEqual([]);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects group adoption when live native metadata links it to another community', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+        const activeTransport = { sendText: vi.fn().mockResolvedValue({ messageId: 'unexpected' }) };
+        const result = await adoptEventLifecycle({
+          context: adoptionContext({
+            rootDir,
+            registry,
+            registerManagedGroup,
+            enqueuePluginJob,
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
+            getGroupMetadataSnapshot: vi.fn(async (groupWid: string) =>
+              groupWid === 'community@g.us'
+                ? {
+                    chatId: groupWid,
+                    displayName: 'Community',
+                    isCommunity: true,
+                    metadataKeys: [],
+                    source: 'whatsmeow.GetGroupInfo' as const
+                  }
+                : {
+                    chatId: groupWid,
+                    displayName: 'Bouldering in Sintra',
+                    linkedParent: 'another-community@g.us',
+                    isCommunity: false,
+                    isCommunityAnnounce: false,
+                    metadataKeys: [],
+                    source: 'whatsmeow.GetGroupInfo' as const
+                  }
+            )
+          }),
+          activeTransport,
+          adoption: {
+            scopeId: 'scope-1',
+            mode: 'group',
+            profileId: 'climbing',
+            answers: {
+              place: 'Sintra',
+              ...eventInputDateHoursFromNow(24),
+              style: 'Bouldering'
+            },
+            subgroupChatId: 'event-group@g.us',
+            actorWid: 'operator@c.us',
+            actorLabel: 'Operator'
+          }
+        });
+
+        expect(result).toMatchObject({
+          status: 'failed',
+          groupValidation: {
+            expectedParentChatId: 'community@g.us',
+            linkedParentChatId: 'another-community@g.us'
+          }
+        });
+        expect(db.all('SELECT id FROM event_records')).toEqual([]);
+        expect(registerManagedGroup).not.toHaveBeenCalled();
+        expect(enqueuePluginJob).not.toHaveBeenCalled();
+        expect(activeTransport.sendText).not.toHaveBeenCalled();
       } finally {
         registry.closeAll();
       }
@@ -4404,7 +4925,9 @@ function eventsRuntime(input: {
     manifest: eventsManifest,
     config: {
       WHATSAPP_ACCOUNT_ID: 'profile-1',
-      PLUGIN_DATABASE_DIR: input.rootDir
+      PLUGIN_DATABASE_DIR: input.rootDir,
+      RUNTIME_BINDING_ID: 'runtime-1',
+      OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
     } as never,
     dataStore: new MemoryPluginDataStore(),
     ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
@@ -4457,6 +4980,9 @@ function adoptionContext(input: {
   registry: ReturnType<typeof createPluginDatabaseRegistry>;
   config?: Record<string, unknown> | undefined;
   botCapabilitiesFor?: PluginCommandContext['botCapabilitiesFor'] | undefined;
+  getGroupMetadataSnapshot?: PluginCommandContext['getGroupMetadataSnapshot'] | undefined;
+  getCommunityLinkedGroups?: PluginCommandContext['getCommunityLinkedGroups'] | undefined;
+  communityGroupWidForScope?: PluginCommandContext['communityGroupWidForScope'] | undefined;
   getGroupInviteCode?: PluginCommandContext['getGroupInviteCode'] | undefined;
   pollVoteReadbackFor?: PluginCommandContext['pollVoteReadbackFor'] | undefined;
   registerManagedGroup?: PluginCommandContext['registerManagedGroup'] | undefined;
@@ -4469,7 +4995,9 @@ function adoptionContext(input: {
     permissions: {} as never,
     config: {
       WHATSAPP_ACCOUNT_ID: 'profile-1',
-      PLUGIN_DATABASE_DIR: input.rootDir
+      PLUGIN_DATABASE_DIR: input.rootDir,
+      RUNTIME_BINDING_ID: 'runtime-1',
+      OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
     } as never,
     flowEngine: {} as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -4484,6 +5012,29 @@ function adoptionContext(input: {
     setConfig: vi.fn().mockResolvedValue(undefined),
     enqueuePluginJob: input.enqueuePluginJob ?? vi.fn().mockResolvedValue(undefined),
     ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
+    getGroupMetadataSnapshot: input.getGroupMetadataSnapshot ?? vi.fn(async (groupWid: string) =>
+      groupWid === 'community@g.us'
+        ? {
+            chatId: groupWid,
+            displayName: 'Community',
+            isCommunity: true,
+            metadataKeys: [],
+            source: 'whatsmeow.GetGroupInfo' as const
+          }
+        : {
+            chatId: groupWid,
+            displayName: 'Bouldering in Sintra',
+            linkedParent: 'community@g.us',
+            isCommunity: false,
+            isCommunityAnnounce: false,
+            metadataKeys: [],
+            source: 'whatsmeow.GetGroupInfo' as const
+          }
+    ),
+    getCommunityLinkedGroups: input.getCommunityLinkedGroups ?? vi.fn().mockResolvedValue([
+      { chatId: 'event-group@g.us', displayName: 'Bouldering in Sintra' }
+    ]),
+    communityGroupWidForScope: input.communityGroupWidForScope ?? vi.fn().mockResolvedValue('community@g.us'),
     ...(input.getGroupInviteCode ? { getGroupInviteCode: input.getGroupInviteCode } : {}),
     ...(input.pollVoteReadbackFor ? { pollVoteReadbackFor: input.pollVoteReadbackFor } : {}),
     ...(input.registerManagedGroup ? { registerManagedGroup: input.registerManagedGroup } : {})

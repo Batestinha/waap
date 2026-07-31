@@ -1347,7 +1347,7 @@ function EventsProfileCalendarSubscription(props: {
   );
 }
 
-type EventAdoptionMode = 'poll' | 'group';
+type EventAdoptionMode = 'poll' | 'group' | 'completion';
 
 function OfficialEventsAdoptionPanel(props: {
   control: ControlValueResponse;
@@ -1365,7 +1365,6 @@ function OfficialEventsAdoptionPanel(props: {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [pollWaMsgId, setPollWaMsgId] = useState('');
   const [subgroupChatId, setSubgroupChatId] = useState('');
-  const [subgroupTitle, setSubgroupTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<JsonRecord | undefined>();
 
@@ -1381,27 +1380,27 @@ function OfficialEventsAdoptionPanel(props: {
     : null;
   const adoptionOptions = useOptionalPageData<JsonRecord>(optionsPath, props.refreshKey, props.onAuthLost);
   const requiresPoll = mode === 'poll';
-  const requiresGroup = mode === 'group';
+  const requiresGroup = mode !== 'poll';
+  const isCompletionMode = mode === 'completion';
   const adoptionOptionsData = adoptionOptions.data ?? {};
   const pollOptions = adoptionSelectOptions(adoptionOptionsData.pollOptions);
   const groupOptions = adoptionSelectOptions(adoptionOptionsData.groupOptions);
-  const selectedGroup = adoptionOptionForValue(groupOptions, subgroupChatId);
+  const normalGroupOptions = groupOptions.filter((option) => !option.eventId);
+  const completionGroupOptions = groupOptions.filter((option) => Boolean(option.eventId));
+  const displayedGroupOptions = isCompletionMode ? completionGroupOptions : normalGroupOptions;
+  const selectedGroup = adoptionOptionForValue(displayedGroupOptions, subgroupChatId);
+  const reconciliationEventId = isCompletionMode ? selectedGroup?.eventId : undefined;
+  const isReconciliation = isCompletionMode && Boolean(reconciliationEventId);
   const profileOptions = profiles.map((profile) => ({
     value: profile.id,
     label: profile.label && profile.label !== profile.id ? `${profile.label} / ${profile.id}` : profile.id
   }));
 
   useEffect(() => {
-    setAnswers((current) => reconcileAdoptionAnswers(current, selectedProfile));
-  }, [selectedProfile]);
-
-  const selectedGroupLabel = selectedGroup?.label ?? '';
-
-  useEffect(() => {
-    if (selectedGroupLabel) {
-      setSubgroupTitle(selectedGroupLabel);
+    if (!isCompletionMode) {
+      setAnswers((current) => reconcileAdoptionAnswers(current, selectedProfile));
     }
-  }, [selectedGroupLabel]);
+  }, [isCompletionMode, selectedProfile]);
 
   const updateAnswer = (key: string, value: string) => {
     setAnswers((current) => ({ ...current, [key]: value }));
@@ -1417,10 +1416,14 @@ function OfficialEventsAdoptionPanel(props: {
       return;
     }
     if (requiresGroup && !subgroupChatId.trim()) {
-      message.error('Select an event group.');
+      message.error(isCompletionMode ? 'Select an attached adopted event.' : 'Select an event group.');
       return;
     }
-    const missing = selectedProfile.questions
+    if (isCompletionMode && !reconciliationEventId) {
+      message.error('The selected group does not have an exact active adopted event to complete. Refresh the options and try again.');
+      return;
+    }
+    const missing = isCompletionMode ? [] : selectedProfile.questions
       .filter((question) => question.required && !stringValue(answers[question.key]).trim())
       .map((question) => question.prompt || question.key);
     if (missing.length) {
@@ -1435,21 +1438,20 @@ function OfficialEventsAdoptionPanel(props: {
         bodyJson: {
           runtimeBindingId: props.runtimeBindingId,
           scopeId: props.scopeId,
-          mode,
+          mode: isCompletionMode ? 'group' : mode,
           profileId: selectedProfile.id,
           locale: navigator.language || 'en',
-          answers,
+          ...(isReconciliation ? { eventId: reconciliationEventId } : { answers }),
           ...(requiresPoll ? { pollWaMsgId: pollWaMsgId.trim() } : {}),
-          ...(requiresGroup ? { subgroupChatId: subgroupChatId.trim() } : {}),
-          ...(requiresGroup && (selectedGroup?.label || subgroupTitle.trim()) ? { subgroupTitle: selectedGroup?.label ?? subgroupTitle.trim() } : {})
+          ...(requiresGroup ? { subgroupChatId: subgroupChatId.trim() } : {})
         }
       });
       setResult(payload);
       if (stringValue(payload.status) === 'adopted') {
-        message.success('Event adopted.');
+        message.success(isReconciliation ? 'Event adoption completed.' : 'Event adopted.');
         props.onChanged();
       } else {
-        message.error(stringValue(payload.reason, 'Event adoption failed.'));
+        message.error(stringValue(payload.reason, isReconciliation ? 'Event adoption could not be completed.' : 'Event adoption failed.'));
       }
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -1463,7 +1465,7 @@ function OfficialEventsAdoptionPanel(props: {
   };
 
   return (
-    <Card title="Adopt Existing Event">
+    <Card title={isCompletionMode ? 'Complete Event Lifecycle' : 'Adopt Existing Event'}>
       <Space direction="vertical" size="middle" className="full-width">
         <div className="page-grid two-column">
           <label className="events-field">
@@ -1472,9 +1474,15 @@ function OfficialEventsAdoptionPanel(props: {
               value={mode}
               options={[
                 { value: 'poll', label: 'Poll only' },
-                { value: 'group', label: 'Group only' }
+                { value: 'group', label: 'Group only' },
+                { value: 'completion', label: 'Complete lifecycle' }
               ]}
-              onChange={(value) => setMode(value)}
+              onChange={(value) => {
+                setMode(value);
+                setPollWaMsgId('');
+                setSubgroupChatId('');
+                setResult(undefined);
+              }}
             />
           </label>
           <label className="events-field">
@@ -1486,7 +1494,6 @@ function OfficialEventsAdoptionPanel(props: {
                 setProfileId(value ?? '');
                 setPollWaMsgId('');
                 setSubgroupChatId('');
-                setSubgroupTitle('');
                 setResult(undefined);
               }}
             />
@@ -1516,19 +1523,20 @@ function OfficialEventsAdoptionPanel(props: {
         {requiresGroup ? (
           <div className="page-grid single-column">
             <label className="events-field">
-              <span>Event group</span>
+              <span>{isCompletionMode ? 'Attached adopted event' : 'Event group'}</span>
               <Select
                 allowClear
                 showSearch
                 value={subgroupChatId || undefined}
-                options={groupOptions.map(({ value, label }) => ({ value, label }))}
+                options={displayedGroupOptions.map(({ value, label, eventId }) => ({
+                  value,
+                  label: eventId ? `${label} — ${eventId}` : label
+                }))}
                 optionFilterProp="label"
-                placeholder="Select a child group"
+                placeholder={isCompletionMode ? 'Select an attached event' : 'Select a child group'}
                 onChange={(value) => {
                   const next = value ?? '';
                   setSubgroupChatId(next);
-                  const option = adoptionOptionForValue(groupOptions, next);
-                  setSubgroupTitle(option?.label ?? '');
                   setResult(undefined);
                 }}
               />
@@ -1541,7 +1549,21 @@ function OfficialEventsAdoptionPanel(props: {
           <Alert key={index} type="warning" showIcon message={stringValue(warning)} />
         ))}
 
-        {selectedProfile ? (
+        {isCompletionMode ? (
+          <Alert
+            type="info"
+            showIcon
+            message="Complete lifecycle"
+            description={isReconciliation ? (
+              <Space direction="vertical" size={0}>
+                <Typography.Text>This child group is already attached to an active adopted event. Completion uses that event's stored answers and repairs only missing lifecycle effects.</Typography.Text>
+                <Typography.Text type="secondary" copyable={{ text: reconciliationEventId ?? '' }}>Event {reconciliationEventId}</Typography.Text>
+              </Space>
+            ) : 'Select an attached active adopted event. No event answers are required or reconstructed for lifecycle completion.'}
+          />
+        ) : null}
+
+        {selectedProfile && !isCompletionMode ? (
           <BuilderSection
             title="Event Answers"
             description="Values to store on the adopted event. These answers fill event templates, calendar fields, and subgroup titles for the imported poll or group."
@@ -1557,15 +1579,21 @@ function OfficialEventsAdoptionPanel(props: {
               ))}
             </div>
           </BuilderSection>
-        ) : (
+        ) : !selectedProfile ? (
           <Empty description="No event profiles configured" />
-        )}
+        ) : null}
 
         {result ? <EventAdoptionResultSummary result={result} /> : null}
 
         <Space wrap>
-          <Button type="primary" icon={<Plus size={15} />} loading={submitting} onClick={() => void submit()}>
-            Adopt event
+          <Button
+            type="primary"
+            icon={isCompletionMode ? <RefreshCw size={15} /> : <Plus size={15} />}
+            loading={submitting}
+            disabled={isCompletionMode && !isReconciliation}
+            onClick={() => void submit()}
+          >
+            {isCompletionMode ? 'Complete lifecycle' : 'Adopt event'}
           </Button>
         </Space>
       </Space>
@@ -1610,6 +1638,7 @@ interface AdoptionSelectOption {
   value: string;
   label: string;
   chatId?: string | undefined;
+  eventId?: string | undefined;
 }
 
 function adoptionSelectOptions(value: unknown): AdoptionSelectOption[] {
@@ -1617,10 +1646,12 @@ function adoptionSelectOptions(value: unknown): AdoptionSelectOption[] {
     .map(asRecord)
     .map((option) => {
       const chatId = stringValue(option.chatId);
+      const eventId = stringValue(option.eventId);
       const item: AdoptionSelectOption = {
         value: stringValue(option.value),
         label: stringValue(option.label),
-        ...(chatId ? { chatId } : {})
+        ...(chatId ? { chatId } : {}),
+        ...(eventId ? { eventId } : {})
       };
       return item.value && item.label ? item : undefined;
     })
@@ -1640,6 +1671,7 @@ function EventAdoptionResultSummary(props: { result: JsonRecord }): ReactElement
       <Descriptions.Item label="Status">
         <StatusTag value={stringValue(props.result.status, 'unknown')} positive={['adopted']} negative={['failed']} />
       </Descriptions.Item>
+      {props.result.reconciled === true ? <Descriptions.Item label="Operation">Lifecycle completed</Descriptions.Item> : null}
       {adopted ? <Descriptions.Item label="Event">{stringValue(event.groupTitle, stringValue(event.id, 'Created'))}</Descriptions.Item> : null}
       {adopted ? <Descriptions.Item label="Event ID">{stringValue(event.id)}</Descriptions.Item> : null}
       {adopted ? <Descriptions.Item label="Origin"><StatusTag value={stringValue(event.origin)} positive={['adopted_poll', 'adopted_group', 'adopted_pair']} /></Descriptions.Item> : null}

@@ -11,8 +11,10 @@ import type { FlowEngine, FlowSessionSnapshot } from '../../adminBot/flows/flowE
 import type { BotJobQueue } from '../jobs/queue';
 import type { CommandContext, CommandResult, CommandRouter } from '../../adminBot/router/commandRouter';
 import type {
+  CommunityLinkedGroup,
   CreatedGroup,
   GroupCapabilities,
+  GroupMetadataSnapshot,
   GroupParticipant,
   NormalizedMessage,
   PollVoteReadback,
@@ -76,6 +78,8 @@ export interface PluginCommandContext {
   ): Promise<PluginIdentityConfigMutationResult>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
+  getGroupMetadataSnapshot?(groupWid: string): Promise<GroupMetadataSnapshot>;
+  getCommunityLinkedGroups?(parentCommunityWid: string): Promise<CommunityLinkedGroup[]>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;

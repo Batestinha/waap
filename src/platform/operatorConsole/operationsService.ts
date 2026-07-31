@@ -233,14 +233,14 @@ const eventCalendarSubscriptionQuerySchema = z.object({
   token: z.preprocess(firstQueryValue, z.string().trim().min(1))
 }).strict();
 const eventAdoptionInputSchema = selectedRuntimeSchema.extend({
+  eventId: z.string().trim().min(1).optional(),
   scopeId: z.string().trim().min(1),
   mode: z.enum(['poll', 'group']),
   profileId: z.string().trim().min(1),
   answers: z.record(z.string()).default({}),
   locale: z.string().trim().min(1).optional(),
   pollWaMsgId: z.string().trim().min(1).optional(),
-  subgroupChatId: groupChatIdSchema.optional(),
-  subgroupTitle: z.string().trim().min(1).optional()
+  subgroupChatId: groupChatIdSchema.optional()
 }).strict();
 const sendGroupHistoryScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
@@ -257,6 +257,7 @@ interface OfficialEventsAdoptionOption {
   label: string;
   chatId?: string | undefined;
   timestamp?: string | undefined;
+  eventId?: string | undefined;
 }
 
 interface OfficialEventsScopeEventSummary {
@@ -2063,6 +2064,66 @@ export class OperatorConsoleOperationsService {
       .map((group) => eventsGroupOption(group.chatId, group.displayName));
   }
 
+  private eventsAdoptionReconciliationEvents(
+    context: SelectedRuntimeContext,
+    scopeId: string,
+    profileId: string
+  ): { eventIdBySubgroupChatId: Map<string, string>; warnings: string[] } {
+    const selectedConfig = this.configForRuntime(context);
+    const registry = createPluginDatabaseRegistry({
+      rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
+      whatsAppAccountId: context.whatsAppAccountId,
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    });
+    try {
+      let events: StoredEventRecord[];
+      try {
+        events = listScopeEvents(eventsDatabase(registry), scopeId);
+      } catch (error) {
+        if (!isMissingPluginDatabaseTable(error)) {
+          throw error;
+        }
+        return {
+          eventIdBySubgroupChatId: new Map(),
+          warnings: ['Adopted event reconciliation records are not available until the events plugin database is initialized.']
+        };
+      }
+
+      const matchesBySubgroupChatId = new Map<string, string[]>();
+      for (const event of events) {
+        const subgroupChatId = event.subgroupChatId?.trim().toLowerCase() ?? '';
+        if (
+          event.scopeId !== scopeId
+          || event.profileId !== profileId
+          || event.origin !== 'adopted_group'
+          || event.eventStatus !== 'active'
+          || event.groupLifecycleStatus !== 'poll_closed'
+          || !subgroupChatId
+        ) {
+          continue;
+        }
+        matchesBySubgroupChatId.set(subgroupChatId, [
+          ...(matchesBySubgroupChatId.get(subgroupChatId) ?? []),
+          event.id
+        ]);
+      }
+
+      const eventIdBySubgroupChatId = new Map<string, string>();
+      const warnings: string[] = [];
+      for (const [subgroupChatId, eventIds] of matchesBySubgroupChatId) {
+        if (eventIds.length === 1) {
+          eventIdBySubgroupChatId.set(subgroupChatId, eventIds[0]!);
+          continue;
+        }
+        warnings.push(`Multiple active adopted events match child group ${subgroupChatId}; resolve the duplicate records before completing adoption.`);
+      }
+      return { eventIdBySubgroupChatId, warnings };
+    } finally {
+      registry.closeAll();
+    }
+  }
+
   private async eventsCommunityChildGroupOptions(
     context: SelectedRuntimeContext,
     communityGroup: OfficialEventsAdoptionOption | null
@@ -2953,11 +3014,17 @@ export class OperatorConsoleOperationsService {
       this.eventsAdoptionPollOptions(context, announcementGroup),
       this.eventsAdoptionGroupOptions(context, communityGroup, announcementGroup)
     ]);
+    const reconciliation = this.eventsAdoptionReconciliationEvents(context, scopeId, profileId);
+    const annotatedGroupOptions = groupOptions.map((option) => {
+      const eventId = reconciliation.eventIdBySubgroupChatId.get(option.value.trim().toLowerCase());
+      return eventId ? { ...option, eventId } : option;
+    });
     const warnings = [
       !communityGroup ? 'No scoped community group is registered for this scope.' : '',
       !announcementGroup ? 'No announcement group is registered for this scope.' : '',
       announcementGroup && pollOptions.length === 0 ? 'No archived poll messages were found in the announcement group.' : '',
-      communityGroup && groupOptions.length === 0 ? 'No child event groups were found under the scoped community.' : ''
+      communityGroup && groupOptions.length === 0 ? 'No child event groups were found under the scoped community.' : '',
+      ...reconciliation.warnings
     ].filter(Boolean);
     return {
       scopeId,
@@ -2966,7 +3033,7 @@ export class OperatorConsoleOperationsService {
       communityGroup,
       announcementGroup,
       pollOptions,
-      groupOptions,
+      groupOptions: annotatedGroupOptions,
       warnings
     };
   }
@@ -2975,14 +3042,16 @@ export class OperatorConsoleOperationsService {
     const parsed = eventAdoptionInputSchema.parse(input ?? {});
     const { runtimeBindingId, ...runtimeBody } = parsed;
     const result = await this.executeRuntimeBridgeActionForBinding('official.community-events.adopt', runtimeBody, runtimeBindingId);
+    const reconciliationAuditTarget = parsed.eventId ? { eventId: parsed.eventId } : {};
     await this.auditOperatorConsoleAction('official.community-events.adopted', {
       runtimeBindingId,
       scopeId: parsed.scopeId,
       mode: parsed.mode,
       profileId: parsed.profileId,
+      ...reconciliationAuditTarget,
       pollWaMsgId: parsed.pollWaMsgId,
       subgroupChatId: parsed.subgroupChatId
-    });
+    }, reconciliationAuditTarget);
     return result;
   }
 
@@ -3178,7 +3247,7 @@ export class OperatorConsoleOperationsService {
     });
     try {
       const events = calendarEventsOrEmpty(registry, scopeId);
-      const eventCount = scopeCalendarEvents(config, calendarId, events).length;
+      const eventCount = scopeCalendarEvents(config, scopeId, calendarId, events).length;
       const filePath = await writeScopeCalendar({
         appConfig: selectedConfig,
         config,
@@ -3323,7 +3392,12 @@ export class OperatorConsoleOperationsService {
       const fileUpdatedAt = await calendarFileUpdatedAt(selectedConfig, config, scopeId, calendarId);
       return {
         generatedAt: publicationStatus?.generatedAt ?? fileUpdatedAt,
-        generatedEventCount: publicationStatus?.generatedEventCount ?? scopeCalendarEvents(config, calendarId, events).length,
+        generatedEventCount: publicationStatus?.generatedEventCount ?? scopeCalendarEvents(
+          config,
+          scopeId,
+          calendarId,
+          events
+        ).length,
         icsFileUpdatedAt: fileUpdatedAt,
         ...(publicationStatus ? { publicationStatus } : {})
       };
@@ -3525,7 +3599,11 @@ export class OperatorConsoleOperationsService {
     await this.auditOperatorConsoleAction(actionId, body);
   }
 
-  private async auditOperatorConsoleAction(actionId: string, body: unknown): Promise<void> {
+  private async auditOperatorConsoleAction(
+    actionId: string,
+    body: unknown,
+    target: Record<string, unknown> = {}
+  ): Promise<void> {
     const actor = await this.db.waIdentity.upsert({
       where: { wid: OPERATOR_CONSOLE_ACTOR_WID },
       create: {
@@ -3540,7 +3618,7 @@ export class OperatorConsoleOperationsService {
     await new PrismaAuditLogger(this.db).record({
       actorIdentityId: actor.id,
       action: 'operator_console.action',
-      targetJson: { actionId },
+      targetJson: { actionId, ...target },
       metadataJson: {
         source: 'operator-console',
         inputKeys: body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : []

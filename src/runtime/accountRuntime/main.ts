@@ -1629,6 +1629,9 @@ async function main(): Promise<void> {
           (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
       },
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
+      getGroupMetadataSnapshot: (groupWid: string) => transport.getGroupMetadataSnapshot(groupWid),
+      getCommunityLinkedGroups: (parentCommunityWid: string) =>
+        transport.getCommunityLinkedGroups(parentCommunityWid),
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
@@ -2322,6 +2325,7 @@ const runtimeActionSchemas = {
     pollWaMsgId: z.string().trim().min(1)
   }).strict(),
   officialEventsAdopt: z.object({
+    eventId: z.string().trim().min(1).optional(),
     scopeId: z.string().trim().min(1),
     mode: z.enum(['poll', 'group']),
     profileId: z.string().trim().min(1),
@@ -2329,7 +2333,6 @@ const runtimeActionSchemas = {
     locale: z.string().trim().min(1).optional(),
     pollWaMsgId: z.string().trim().min(1).optional(),
     subgroupChatId: runtimeGroupChatIdSchema.optional(),
-    subgroupTitle: z.string().trim().min(1).optional(),
     eventLocation: z.object({
       source: z.enum(['question', 'fixed']),
       displayLabel: z.string().trim().min(1),

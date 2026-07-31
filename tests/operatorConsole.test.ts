@@ -2212,6 +2212,7 @@ describe('operator console', () => {
     expect(publishBody.get('calendar_id')).toBe('events-published');
     expect(publishBody.get('label')).toBe('Events Feed');
     expect(publishBody.get('ics_body')).toContain('BEGIN:VCALENDAR');
+    expect(publishBody.get('activate')).toBe('0');
     expect(PluginStoreService.prototype.createPluginManager).toHaveBeenCalledWith(expect.objectContaining({
       runtimeBindingId: 'runtime-1',
       whatsAppAccountId: 'account-1'
@@ -2222,6 +2223,119 @@ describe('operator console', () => {
         subscriptionToken: expect.any(String)
       })]
     }));
+  });
+
+  it('marks only exact active adopted child groups as lifecycle completion options', async () => {
+    const repoRoot = makeTempDir();
+    await migratePluginDatabases({
+      rootDir: repoRoot,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases,
+      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+    });
+    const eventRegistry = createPluginDatabaseRegistry({
+      rootDir: repoRoot,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    });
+    try {
+      insertEvent(eventsDatabase(eventRegistry), operatorCalendarEventFixture({
+        id: 'evt-incomplete-adoption',
+        origin: 'adopted_group',
+        groupLifecycleStatus: 'poll_closed',
+        pollWaMsgId: undefined,
+        subgroupChatId: 'event-group@g.us'
+      }));
+      insertEvent(eventsDatabase(eventRegistry), operatorCalendarEventFixture({
+        id: 'evt-other-profile',
+        profileId: 'walking',
+        origin: 'adopted_group',
+        groupLifecycleStatus: 'poll_closed',
+        pollWaMsgId: undefined,
+        subgroupChatId: 'event-group@g.us'
+      }));
+      insertEvent(eventsDatabase(eventRegistry), operatorCalendarEventFixture({
+        id: 'evt-completed',
+        origin: 'adopted_group',
+        eventStatus: 'completed',
+        groupLifecycleStatus: 'cleaned',
+        pollWaMsgId: undefined,
+        subgroupChatId: 'normal-group@g.us'
+      }));
+    } finally {
+      eventRegistry.closeAll();
+    }
+
+    const defaultEventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
+    const manager = {
+      resolveConfig: vi.fn(async () => ({
+        config: {
+          ...defaultEventsConfig,
+          eventProfiles: defaultEventsConfig.eventProfiles.map((profile) => profile.id === 'climbing'
+            ? { ...profile, announcementGroupWid: 'announce@g.us' }
+            : profile)
+        }
+      }))
+    };
+    vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue(manager as never);
+    const db = {
+      ...runtimeBindingDb({
+        runtimeBindingId: 'runtime-1',
+        whatsAppSessionId: 'session-1',
+        whatsAppAccountId: 'account-1',
+        envFile: null
+      }),
+      scope: {
+        findFirst: vi.fn(async () => ({ id: 'scope-1' }))
+      },
+      groupRegistry: {
+        findFirst: vi.fn(async () => ({ chatId: 'community@g.us', displayName: 'Topo & Maré' })),
+        findUnique: vi.fn(async () => ({ chatId: 'announce@g.us', displayName: 'Announcements' })),
+        findMany: vi.fn(async () => [
+          {
+            chatId: 'event-group@g.us',
+            displayName: 'Friday event',
+            communityMetadata: { isCommunityAnnounce: false }
+          },
+          {
+            chatId: 'normal-group@g.us',
+            displayName: 'Available child group',
+            communityMetadata: { isCommunityAnnounce: false }
+          }
+        ])
+      },
+      waMessageSearchDocument: {
+        findMany: vi.fn(async () => [])
+      }
+    };
+    const operations = new OperatorConsoleOperationsService(
+      db as never,
+      appConfig({
+        WHATSAPP_ACCOUNT_ID: 'operator-console',
+        PLUGIN_DATABASE_DIR: repoRoot
+      }),
+      repoRoot
+    );
+
+    await expect(operations.officialEventsAdoptionOptions({
+      scopeId: 'scope-1',
+      profileId: 'climbing',
+      runtimeBindingId: 'runtime-1'
+    })).resolves.toMatchObject({
+      groupOptions: [
+        {
+          value: 'event-group@g.us',
+          label: 'Friday event',
+          eventId: 'evt-incomplete-adoption'
+        },
+        {
+          value: 'normal-group@g.us',
+          label: 'Available child group'
+        }
+      ]
+    });
   });
 
   it('updates cancelled official event calendar disposition and regenerates the feed', async () => {
@@ -2372,7 +2486,7 @@ describe('operator console', () => {
         runtimeBindingId: 'runtime-1',
         announcementGroup: { value: 'announce@g.us', label: 'Announcements', chatId: 'announce@g.us' },
         pollOptions: [{ value: 'poll-1', label: 'Bouldering in Sintra', chatId: 'announce@g.us' }],
-        groupOptions: [{ value: 'event-group@g.us', label: 'Bouldering Crew', chatId: 'event-group@g.us' }],
+        groupOptions: [{ value: 'event-group@g.us', label: 'Bouldering Crew', chatId: 'event-group@g.us', eventId: 'evt-incomplete-adoption' }],
         warnings: []
       })),
       terminateOfficialEvent: vi.fn(async () => ({
@@ -2511,7 +2625,7 @@ describe('operator console', () => {
     });
     expect(adoptionOptionsResponse.json()).toMatchObject({
       pollOptions: [{ value: 'poll-1', label: 'Bouldering in Sintra' }],
-      groupOptions: [{ value: 'event-group@g.us', label: 'Bouldering Crew' }]
+      groupOptions: [{ value: 'event-group@g.us', label: 'Bouldering Crew', eventId: 'evt-incomplete-adoption' }]
     });
     expect(terminateResponse.json()).toMatchObject({
       eventId: 'evt-1',
@@ -2880,7 +2994,7 @@ describe('operator console', () => {
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
     expect(assistantControls).toContain("test: '/api/v1/plugins/official.nl-assistant/model-provider/test'");
     expect(builderHost).toContain('builderEndpoint(props.control');
-    expect(builderHost).toContain("type EventAdoptionMode = 'poll' | 'group'");
+    expect(builderHost).toContain("type EventAdoptionMode = 'poll' | 'group' | 'completion'");
     expect(builderHost).toContain('Allow current and future scope members');
     expect(builderHost).toContain('key={operatorControlBuilderKey(builderId, props.context)}');
     expect(builderHost).toContain('const saved = await saveProfileDraft(nextDraft);');
@@ -2940,6 +3054,10 @@ describe('operator console', () => {
     expect(scopesPage).toContain('throw error;');
     expect(builderHost).toContain('onBlur={(event) => void props.onCalendarSaved');
     expect(builderHost).toContain('adoptionSelectOptions');
+    expect(builderHost).toContain("{ value: 'completion', label: 'Complete lifecycle' }");
+    expect(builderHost).toContain("...(isReconciliation ? { eventId: reconciliationEventId } : { answers })");
+    expect(builderHost).toContain('No event answers are required or reconstructed for lifecycle completion.');
+    expect(builderHost).not.toContain('setSubgroupTitle');
     expect(builderHost).toContain('function OfficialEventsCardsPanel');
     expect(builderHost).toContain('Terminate event');
     expect(builderHost).toContain('Remove from calendar');
@@ -2951,6 +3069,8 @@ describe('operator console', () => {
     expect(builderHost).not.toContain('Poll and group');
     expect(operationsService).toContain("mode: z.enum(['poll', 'group'])");
     expect(operationsService).toContain('officialEventsAdoptionOptions');
+    expect(operationsService).toContain('const reconciliationAuditTarget = parsed.eventId ? { eventId: parsed.eventId } : {}');
+    expect(operationsService).toContain("event.origin !== 'adopted_group'");
     expect(operationsService).toContain('officialEventsProfileOptions');
     expect(operationsService).toContain('terminateOfficialEvent');
     expect(operationsService).toContain('setOfficialEventCalendarDisposition');
@@ -4596,6 +4716,90 @@ describe('operator console', () => {
       }),
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bot-a-token'
+      })
+    }));
+  });
+
+  it('sends and audits the exact event ID when completing an adopted event lifecycle', async () => {
+    const fetchMock = vi.fn(async (url: URL, _init?: RequestInit) => new Response(JSON.stringify(
+      String(url).includes('/internal/runtime/status')
+        ? { ok: true, whatsAppSessionId: 'account-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'bot-a' }
+        : {
+            ok: true,
+            actionId: 'official.community-events.adopt',
+            result: {
+              status: 'adopted',
+              reconciled: true,
+              event: { id: 'evt-incomplete-adoption' }
+            }
+          }
+    ), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const db = {
+      ...runtimeBindingDb({
+        runtimeBindingId: 'binding-a',
+        whatsAppSessionId: 'account-a',
+        whatsAppAccountId: 'bot-a',
+        envFile: '.env.bot-a'
+      }),
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
+      WHATSAPP_SESSION_ID: 'docker-local',
+      RUNTIME_BINDING_ID: 'docker-local',
+      WHATSAPP_ACCOUNT_ID: 'docker-local',
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
+    } as never, process.cwd(), {
+      runtimeBridgeTarget: (envFile) => ({
+        envFile,
+        whatsAppSessionId: 'account-a',
+        runtimeBindingId: 'binding-a',
+        whatsAppAccountId: 'bot-a',
+        appBaseUrl: 'http://host.docker.internal:3210',
+        token: 'bot-a-token'
+      })
+    });
+
+    await expect(runtimeOperations.adoptOfficialEvent({
+      eventId: 'evt-incomplete-adoption',
+      scopeId: 'scope-1',
+      mode: 'group',
+      profileId: 'climbing',
+      subgroupChatId: 'event-group@g.us',
+      runtimeBindingId: 'binding-a'
+    })).resolves.toMatchObject({
+      status: 'adopted',
+      reconciled: true,
+      event: { id: 'evt-incomplete-adoption' }
+    });
+
+    const actionInit = fetchMock.mock.calls[1]?.[1] as RequestInit | undefined;
+    expect(JSON.parse(String(actionInit?.body))).toEqual({
+      eventId: 'evt-incomplete-adoption',
+      scopeId: 'scope-1',
+      mode: 'group',
+      profileId: 'climbing',
+      answers: {},
+      subgroupChatId: 'event-group@g.us'
+    });
+    expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        targetJson: {
+          actionId: 'official.community-events.adopted',
+          eventId: 'evt-incomplete-adoption'
+        },
+        metadataJson: expect.objectContaining({
+          inputKeys: expect.arrayContaining(['eventId'])
+        })
       })
     }));
   });
