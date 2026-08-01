@@ -218,11 +218,17 @@ async function askAssistantWithSignal(
     ...(input.runtime.explainPermission ? { explainPermission: input.runtime.explainPermission } : {})
   });
   throwIfAborted(signal);
+  const pluginAssistantTools = await enabledAssistantTools(
+    input.runtime.assistantTools ?? [],
+    input.runtime.catalog,
+    input.scopeId
+  );
+  throwIfAborted(signal);
   const toolRegistry = new StaticAssistantToolRegistry([
     ...createCoreAssistantTools().filter((tool) =>
       assistantConfig.allowCommandExecution || tool.descriptor.name !== 'command.execute'
     ),
-    ...(input.runtime.assistantTools ?? [])
+    ...pluginAssistantTools
   ]);
   const tools = toolRegistry.list().map((tool) => tool.descriptor);
   const assistantContext = await buildAssistantContext({
@@ -368,6 +374,24 @@ async function askAssistantWithSignal(
       ...toolPluginActions
     ]
   };
+}
+
+async function enabledAssistantTools(
+  tools: AssistantTool[],
+  catalog: PluginRuntimeCatalog | undefined,
+  scopeId: string
+): Promise<AssistantTool[]> {
+  const visibility = await Promise.all(tools.map(async (tool) => {
+    if (!tool.descriptor.pluginId || !catalog) {
+      return true;
+    }
+    try {
+      return await catalog.enabledFor(tool.descriptor.pluginId, scopeId);
+    } catch {
+      return false;
+    }
+  }));
+  return tools.filter((_tool, index) => visibility[index]);
 }
 
 function assistantResultShouldReply(result: AssistantRunResult): boolean {

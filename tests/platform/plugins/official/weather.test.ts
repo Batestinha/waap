@@ -23,10 +23,73 @@ describe('official.weather', () => {
   it('exposes one command and one unified query service', () => {
     expect(weatherPlugin.manifest.commands).toEqual(['/weather']);
     expect(weatherPlugin.registerCommands).toBeTypeOf('function');
+    expect(weatherPlugin.registerAssistantTools).toBeTypeOf('function');
     expect(weatherPlugin.manifest.services).toEqual([{
       serviceId: WEATHER_SERVICE_ID,
       methods: [{ name: WEATHER_QUERY_METHOD, access: 'read' }]
     }]);
+  });
+
+  it('exposes a typed read-only assistant forecast tool with numeric day offsets', async () => {
+    const callMock = vi.fn(async (input: PluginServiceCallInput): Promise<WeatherQueryOutput> =>
+      forecastQueryOutput((input.input as { selection: { startDay: number; endDay: number } }).selection)
+    );
+    const { tool, toolContext } = assistantToolHarness({
+      call: <Output = unknown>(input: PluginServiceCallInput): Promise<Output> =>
+        callMock(input) as Promise<Output>
+    });
+
+    expect(tool.descriptor).toMatchObject({
+      name: 'official.weather.query',
+      pluginId: 'official.weather',
+      mutation: 'none',
+      dangerous: false,
+      approval: 'never'
+    });
+    expect(tool.inputSchema.safeParse({ location: 'Sintra', endDay: 2 }).success).toBe(false);
+    expect(tool.inputSchema.safeParse({ location: 'Sintra', startDay: 5, endDay: 2 }).success).toBe(false);
+
+    const result = await tool.run(toolContext, {
+      location: 'São Pedro de Sintra',
+      startDay: 1
+    });
+
+    expect(result.content).toMatchObject({
+      ok: true,
+      text: expect.stringContaining('Forecast for Sintra, Portugal')
+    });
+    expect(callMock).toHaveBeenCalledWith(expect.objectContaining({
+      serviceId: WEATHER_SERVICE_ID,
+      method: WEATHER_QUERY_METHOD,
+      scopeId: 'scope-1',
+      actorWid: 'user@c.us',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE',
+      input: {
+        location: 'São Pedro de Sintra',
+        selection: { startDay: 1, endDay: 1 },
+        includeMarine: 'auto',
+        language: 'en'
+      }
+    }));
+  });
+
+  it('returns the localized weather failure response from the assistant tool', async () => {
+    const { tool, toolContext } = assistantToolHarness({
+      call: vi.fn().mockRejectedValue(new Error('provider unavailable'))
+    });
+
+    await expect(tool.run(toolContext, {
+      location: 'Sintra',
+      startDay: 1,
+      endDay: 1
+    })).resolves.toEqual({
+      content: {
+        ok: false,
+        text: 'The weather lookup failed. Check the location and try again.'
+      }
+    });
   });
 
   it.each([
@@ -696,6 +759,45 @@ function commandHarness(services: { call: <Output = unknown>(input: PluginServic
         actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false }
       });
     }
+  };
+}
+
+function assistantToolHarness(services: { call: <Output = unknown>(input: PluginServiceCallInput) => Promise<Output> }) {
+  const i18n = new I18nService();
+  i18n.registerDefaultCatalog(
+    i18n.getDefaultLocale(),
+    weatherPlugin.manifest.messageNamespace,
+    weatherPlugin.manifest.defaultMessages
+  );
+  const tools = weatherPlugin.registerAssistantTools?.({
+    router: new CommandRouter(),
+    permissions: {} as never,
+    config: {} as never,
+    flowEngine: {} as never,
+    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    i18n,
+    pluginId: weatherPlugin.manifest.pluginId,
+    manifest: weatherPlugin.manifest,
+    logger: { warn: vi.fn() } as never,
+    services
+  } as never) ?? [];
+  const tool = tools[0];
+  if (!tool) {
+    throw new Error('Expected official.weather.query assistant tool.');
+  }
+  return {
+    tool,
+    toolContext: {
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE',
+      actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false },
+      context: {
+        responseLocale: { locale: 'en', source: 'DEFAULT' }
+      },
+      translate: i18n.translator('en')
+    } as never
   };
 }
 

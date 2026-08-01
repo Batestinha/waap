@@ -836,6 +836,7 @@ function assistantDeveloperPrompt(): string {
     'Long final text may be split into multiple WhatsApp messages by the runtime; prioritize a complete answer and never stop mid-sentence.',
     'Do not translate command names, URLs, or tool/API output values. Technical identifiers may appear only in platform-admin answers.',
     'Request tool calls only from the supplied tool descriptors, with JSON inputs matching the descriptor schemas.',
+    'Prefer a plugin-specific read-only tool over command.execute when both can satisfy the request; use command.execute for command-driven workflows that have no dedicated tool.',
     'For tool_calls, encode each tool input as calls[].inputJson: a JSON string containing the exact tool input object.',
     'Durable mutations, automation, deletes, locks, member changes, invite revocation, permission changes, plugin lifecycle/trust/config changes, and platform-admin actions require runtime approval unless the runtime says otherwise.',
     'If a tool result says approval is required, stop. The runtime will request confirmation before any approved tool execution continues.',

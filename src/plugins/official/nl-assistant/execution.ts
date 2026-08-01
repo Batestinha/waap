@@ -403,6 +403,22 @@ async function permissionForTool(
   context: AssistantToolContext,
   tool: AssistantTool
 ): Promise<{ allowed: boolean; reasons: string[] }> {
+  if (tool.descriptor.pluginId && context.catalog) {
+    try {
+      const enabled = await context.catalog.enabledFor(tool.descriptor.pluginId, context.scopeId);
+      if (!enabled) {
+        return {
+          allowed: false,
+          reasons: [`Plugin ${tool.descriptor.pluginId} is not enabled for this scope.`]
+        };
+      }
+    } catch {
+      return {
+        allowed: false,
+        reasons: [`Plugin ${tool.descriptor.pluginId} enablement could not be verified.`]
+      };
+    }
+  }
   if (!tool.descriptor.permission) {
     return { allowed: true, reasons: ['Tool declares no standalone permission.'] };
   }

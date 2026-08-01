@@ -1821,6 +1821,44 @@ describe('official.nl-assistant', () => {
     ]);
   });
 
+  it('does not expose plugin-owned assistant tools when their plugin is disabled for the scope', async () => {
+    const run = vi.fn().mockResolvedValue({ content: { text: 'should not run' } });
+    const assistantTool: AssistantTool<Record<string, never>, { text: string }> = {
+      descriptor: {
+        name: 'vendor.disabled.read',
+        description: 'Disabled plugin tool.',
+        pluginId: 'vendor.disabled',
+        inputSchema: { type: 'object', additionalProperties: false },
+        outputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['text'],
+          properties: { text: { type: 'string' } }
+        },
+        mutation: 'none',
+        dangerous: false,
+        approval: 'never'
+      },
+      inputSchema: z.object({}).strict(),
+      outputSchema: z.object({ text: z.string() }).strict(),
+      run
+    };
+    const harness = assistantHarness({
+      config: { enabled: true },
+      assistantTools: [assistantTool],
+      catalogEnabled: { 'vendor.disabled': false },
+      model: fakeModel({
+        kind: 'tool_calls',
+        calls: [{ id: 'call-1', name: 'vendor.disabled.read', input: {} }]
+      })
+    });
+
+    const result = await harness.ask('run disabled tool');
+
+    expect(result.text).toContain('Unknown assistant tool');
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('executes read-only command tools immediately when confirmation is disabled', async () => {
     const executeCommand = vi.fn().mockResolvedValue({
       commandBody: '/assistant status',
@@ -2269,6 +2307,9 @@ function assistantHarness(input: {
   const catalogEnabled: Record<string, boolean> = {
     'official.nl-assistant': true,
     'official.doas': true,
+    ...Object.fromEntries((input.assistantTools ?? []).flatMap((tool) =>
+      tool.descriptor.pluginId ? [[tool.descriptor.pluginId, true]] : []
+    )),
     ...(input.catalogEnabled ?? {})
   };
   const catalogConfigs: Record<string, Record<string, unknown>> = {
@@ -2641,6 +2682,7 @@ function assistantContextForModel() {
     tools: [],
     plugins: [],
     commands: [{
+      route: { namespace: 'doas', subcommand: 'lock' },
       usage: '/doas lock',
       pluginId: 'official.doas',
       permission: 'doas.moderate',
