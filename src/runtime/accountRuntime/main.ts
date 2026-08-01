@@ -27,6 +27,7 @@ import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '../../adminBot/router/replyRouter';
 import { parseCommand } from '../../adminBot/router/commandParser';
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
+import { HelpNavigationPrompt } from '../../adminBot/router/helpNavigationPrompt';
 import {
   privateManagedTargetLabels,
   PrivateManagedTargetResolver,
@@ -646,6 +647,39 @@ async function main(): Promise<void> {
     },
     i18n.translator('en')
   );
+  const helpNavigationPrompt = new HelpNavigationPrompt(
+    flowEngine,
+    async (input) => {
+      const result = await executeParsedCommand({
+        message: input.message,
+        command: input.command,
+        actor: input.actor,
+        ...(input.privateManagedTargetId
+          ? { privateManagedTargetId: input.privateManagedTargetId }
+          : {}),
+        commandRouter: router,
+        transport,
+        outbox,
+        queue,
+        pluginActionExecutor,
+        pluginManifests: loadedPluginManifests
+      });
+      if (result.privateManagedTargetSelection) {
+        const locale = await i18n.resolveLocale({
+          message: input.message,
+          actor: input.actor
+        });
+        await privateManagedTargetFlow.start({
+          message: input.message,
+          actor: input.actor,
+          command: input.command,
+          selection: result.privateManagedTargetSelection,
+          t: i18n.translator(locale.locale, locale.languagePackScopes)
+        });
+      }
+    },
+    config.RUNTIME_BINDING_ID
+  );
   const assistantTools: AssistantTool[] = [];
   pluginEventDispatcher = new PluginEventDispatcher({
     plugins: loadedPlugins,
@@ -900,6 +934,10 @@ async function main(): Promise<void> {
     delete runtimeStatus.qrCode;
     delete runtimeStatus.lastError;
     const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid);
+    const recoveredHelpPrompts = await helpNavigationPrompt.recoverPending().catch((error) => {
+      logger.warn({ error: describeRuntimeError(error) }, 'Unable to recover pending help navigation prompts');
+      return 0;
+    });
     startEmbeddedWorker();
     await enqueueOutboxSendIfNeeded(queue, outbox, {
       limit: 25,
@@ -910,7 +948,12 @@ async function main(): Promise<void> {
     });
     startCapabilityRefreshTimer();
     startParticipantRefreshTimer();
-    logger.info({ botWid: normalizedBotWid, source, readyHooks: runReadyHooks }, 'WhatsApp runtime ready');
+    logger.info({
+      botWid: normalizedBotWid,
+      source,
+      readyHooks: runReadyHooks,
+      recoveredHelpPrompts
+    }, 'WhatsApp runtime ready');
   };
 
   const verifyRuntimeAccountIdentity = async (botWid: string, source: string, info?: TransportReadyInfo | undefined): Promise<string> => {
@@ -2080,6 +2123,18 @@ async function main(): Promise<void> {
     explainPermission: (input) => pluginPolicy.explain(input),
     hasCurrentManagedGroupMembership: (input) => identityAccess.hasCurrentManagedGroupMembership(input),
     privateManagedTargetResolver,
+    presentNavigation: (input) => helpNavigationPrompt.start(input),
+    resolveScopedTranslation: async ({ context, scopeId }) => {
+      const locale = await i18n.resolveLocale({
+        message: context.message,
+        actor: context.actor,
+        scopeId
+      });
+      return {
+        locale: locale.locale,
+        t: i18n.translator(locale.locale, locale.languagePackScopes)
+      };
+    },
     resolveNaturalLanguageHelp: async (input) => {
       const scopeId = input.target.scopeId;
       const actor = input.context.actor ?? {

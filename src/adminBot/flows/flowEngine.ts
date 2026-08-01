@@ -93,8 +93,8 @@ export class FlowEngine {
     private readonly fallbackT: TranslateFn = defaultCoreT,
     private readonly resolveSessionTranslator?: FlowSessionTranslator | undefined
   ) {
-    this.prompts = new FlowPromptManager(db, audit, queue, fallbackT);
     this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId);
+    this.prompts = new FlowPromptManager(db, audit, queue, fallbackT, this.runtimeBindingId);
   }
 
   register(definition: FlowDefinition): void {
@@ -169,6 +169,31 @@ export class FlowEngine {
 
   reconcilePrompt(flowPromptId: string, transport: TransportAdapter = this.transport): Promise<FlowPromptObservationResult[]> {
     return this.prompts.reconcile(flowPromptId, transport);
+  }
+
+  listOpenPromptIds(input: {
+    purpose: string;
+    subjectType?: string | undefined;
+    messageKind?: string | undefined;
+    limit?: number | undefined;
+  }): Promise<string[]> {
+    return this.prompts.listOpenPromptIds(input);
+  }
+
+  getLockedPromptLock(flowPromptId: string): Promise<FlowPromptLock | undefined> {
+    return this.prompts.getLockedPromptLock(flowPromptId);
+  }
+
+  listLockedPromptLocks(input: {
+    purpose: string;
+    subjectType?: string | undefined;
+    limit?: number | undefined;
+  }): Promise<FlowPromptLock[]> {
+    return this.prompts.listLockedPromptLocks(input);
+  }
+
+  acknowledgePromptLock(flowPromptId: string): Promise<boolean> {
+    return this.prompts.acknowledgePromptLock(flowPromptId);
   }
 
   async dispatchPromptObservationResults(

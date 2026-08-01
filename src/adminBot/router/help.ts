@@ -33,7 +33,7 @@ import {
   type HelpQuerySelection,
   type ParsedHelpQuery
 } from './helpQuery';
-import { renderHelpSelection } from './helpRenderer';
+import { helpNavigationPage, renderHelpSelection } from './helpRenderer';
 import { actorIdentityWids } from '../../platform/identity/messageActor';
 import { accessPlaneAvailable, requiredPrincipalAvailable } from './helpAvailability';
 import {
@@ -44,6 +44,7 @@ import {
   type PrivateManagedTargetSelection
 } from './privateManagedTargetResolver';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
+import type { HelpNavigationPromptStartInput } from './helpNavigationPrompt';
 
 interface HelpVisibility {
   classification: KnownAccountClassification;
@@ -58,6 +59,7 @@ interface HelpVisibility {
   botCapabilities?: GroupCapabilities | undefined;
   unavailableReason?: string | undefined;
   privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
+  privateManagedTargetId?: string | undefined;
 }
 
 export interface HelpAudience {
@@ -124,6 +126,11 @@ export interface HelpCommandOptions {
   }) => Promise<boolean>) | undefined;
   privateManagedTargetResolver?: PrivateManagedTargetResolver | undefined;
   resolveNaturalLanguageHelp?: ResolveScopedAssistantHelp | undefined;
+  presentNavigation?: ((input: HelpNavigationPromptStartInput) => Promise<void>) | undefined;
+  resolveScopedTranslation?: ((input: {
+    context: CommandContext;
+    scopeId: string;
+  }) => Promise<{ locale: string; t: TranslateFn }>) | undefined;
 }
 
 export function registerHelpCommand(router: CommandRouter, options: HelpCommandOptions = {}): void {
@@ -283,10 +290,11 @@ export class HelpCommand {
       };
     }
 
+    const localizedContext = await this.localizedContext(context, visibility.scopeId);
     const catalog = await buildHelpCatalog({
       commands: this.router.listCommands(),
       manifests: this.options.catalog?.listManifests() ?? [],
-      t: context.t,
+      t: localizedContext.t,
       availability: {
         surface: visibility.surface,
         knownType: visibility.classification.type,
@@ -305,19 +313,59 @@ export class HelpCommand {
     });
     const deterministicSelection = resolveHelpQuery(catalog, visibility.query);
     const assistant = await this.resolveNaturalLanguageSelection(
-      context,
+      localizedContext,
       visibility,
       catalog,
       deterministicSelection
     );
     const selection = assistant?.selection ?? deterministicSelection;
-    const rendered = renderHelpSelection(catalog, selection, context.t);
+    const rendered = renderHelpSelection(catalog, selection, localizedContext.t);
     const text = assistant?.intro
       ? `${assistant.intro}\n\n${rendered}`
       : rendered;
+    const navigation = helpNavigationPage(catalog, selection, localizedContext.t);
+    if (navigation && this.options.presentNavigation) {
+      const page = assistant?.intro
+        ? { ...navigation, question: `${assistant.intro}\n\n${navigation.question}` }
+        : navigation;
+      try {
+        await this.options.presentNavigation({
+          message: localizedContext.message,
+          actor: localizedContext.actor ?? {
+            wid: localizedContext.message.senderWid,
+            aliases: [localizedContext.message.senderWid],
+            fromMe: localizedContext.message.fromMe
+          },
+          page,
+          t: localizedContext.t,
+          ...(visibility.privateManagedTargetId
+            ? { privateManagedTargetId: visibility.privateManagedTargetId }
+            : {})
+        } satisfies HelpNavigationPromptStartInput);
+        return {
+          handled: true,
+          response: { kind: 'none' },
+          ...(assistant?.pluginActions?.length ? { pluginActions: assistant.pluginActions } : {})
+        };
+      } catch {
+        if (localizedContext.message.context === 'group') {
+          return {
+            handled: true,
+            response: {
+              kind: 'text',
+              text: localizedContext.t('core.help.privateDeliveryFailed'),
+              chatId: localizedContext.message.chatId,
+              disablePrivateDeliveryFallback: true
+            },
+            ...(assistant?.pluginActions?.length ? { pluginActions: assistant.pluginActions } : {})
+          };
+        }
+        // Deterministic text remains the authoritative fallback when prompt delivery fails.
+      }
+    }
     return {
       handled: true,
-      response: { kind: 'text', text },
+      response: { kind: 'text', text, disablePrivateDeliveryFallback: true },
       ...(assistant?.pluginActions?.length ? { pluginActions: assistant.pluginActions } : {})
     };
   }
@@ -557,8 +605,28 @@ export class HelpCommand {
       scopeId: target.scopeId,
       groupId: target.groupId,
       groupWid: target.groupWid,
+      privateManagedTargetId: target.id,
       ...(botCapabilities ? { botCapabilities } : {})
     };
+  }
+
+  private async localizedContext(
+    context: CommandContext,
+    scopeId: string | undefined
+  ): Promise<CommandContext> {
+    if (!scopeId || !this.options.resolveScopedTranslation) {
+      return context;
+    }
+    try {
+      const translation = await this.options.resolveScopedTranslation({ context, scopeId });
+      return {
+        ...context,
+        locale: translation.locale,
+        t: translation.t
+      };
+    } catch {
+      return context;
+    }
   }
 
   private async classifyActor(

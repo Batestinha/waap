@@ -2,6 +2,7 @@ import { FlowPromptStatus, FlowSessionStatus, OutboxStatus, type PrismaClient } 
 import { describe, expect, it, vi } from 'vitest';
 import { recoverStartupJobs } from '../src/platform/jobs/startupRecovery';
 import type { BotJobQueue } from '../src/platform/jobs/queue';
+import { runtimeBoundPromptSubjectType } from '../src/adminBot/flows/runtimeBoundPrompt';
 
 describe('recoverStartupJobs', () => {
   it('does not enqueue jobs when there is no durable work to recover', async () => {
@@ -126,5 +127,47 @@ describe('recoverStartupJobs', () => {
       { type: 'outbox.send', payload: { limit: 25 } },
       expect.objectContaining({ jobId: 'startup%3Aoutbox.send' })
     );
+  });
+
+  it('leaves local prompt reconciliation to its owning account runtime', async () => {
+    const expiresAt = new Date(Date.now() + 10 * 60_000);
+    const genericCurrent = runtimeBoundPromptSubjectType({
+      runtimeBindingId: 'runtime-1',
+      subjectType: 'GenericPrompt'
+    });
+    const localCurrent = runtimeBoundPromptSubjectType({
+      runtimeBindingId: 'runtime-1',
+      subjectType: 'HelpNavigation',
+      reconciliation: 'local'
+    });
+    const genericOther = runtimeBoundPromptSubjectType({
+      runtimeBindingId: 'runtime-2',
+      subjectType: 'GenericPrompt'
+    });
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const db = {
+      outboxMessage: { count: vi.fn().mockResolvedValue(0) },
+      flowPrompt: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'generic-current', expiresAt, subjectType: genericCurrent },
+          { id: 'local-current', expiresAt, subjectType: localCurrent },
+          { id: 'generic-other', expiresAt, subjectType: genericOther }
+        ])
+      },
+      flowSession: { findMany: vi.fn().mockResolvedValue([]) }
+    };
+
+    const result = await recoverStartupJobs(
+      queue as unknown as BotJobQueue,
+      db as unknown as PrismaClient,
+      'runtime-1'
+    );
+
+    expect(result.openFlowPrompts).toBe(1);
+    const promptJobs = queue.add.mock.calls.filter(([name]) => name === 'flowPrompt.reconcile');
+    expect(promptJobs).not.toHaveLength(0);
+    expect(promptJobs.every(([, data]) =>
+      (data as { payload: { flowPromptId: string } }).payload.flowPromptId === 'generic-current'
+    )).toBe(true);
   });
 });

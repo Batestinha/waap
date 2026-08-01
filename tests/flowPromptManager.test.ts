@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FlowPromptStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditLog';
 import { FlowPromptManager } from '../src/adminBot/flows/flowPromptManager';
+import { runtimeBoundPromptSubjectType } from '../src/adminBot/flows/runtimeBoundPrompt';
 import {
   MockTransportAdapter,
   type PollVoteReadback,
@@ -96,6 +97,23 @@ describe('FlowPromptManager', () => {
         jobId: `flowPrompt.reconcile%3A${prompt.flowPromptId}%3A0`
       })
     );
+  });
+
+  it('does not enqueue generic reconciliation when a prompt owns local readback', async () => {
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const fixture = createFlowPromptFixture(queue);
+
+    await fixture.manager.prompt({
+      purpose: 'core.help.navigation',
+      subjectId: 'help-subject',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE,
+      scheduleReconciliation: false
+    }, new MockTransportAdapter());
+
+    expect(queue.add).not.toHaveBeenCalled();
   });
 
   it('cancels the prompt and fails when dispatch returns no message ids', async () => {
@@ -531,6 +549,81 @@ describe('FlowPromptManager', () => {
     });
   });
 
+  it('registers a combined one-message text choice and can suppress the lock notice', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'core.help.navigation',
+      subjectId: 'help-subject',
+      question: 'Help\nFeatures available here:',
+      options: [
+        { id: 'assistant', label: 'Assistant' },
+        { id: 'events', label: 'Community events' }
+      ],
+      recipientWids: ['owner@c.us'],
+      eligibleVoterWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE,
+      presentation: 'text',
+      combineTextEntries: true,
+      announceLock: false
+    }, transport);
+
+    expect(prompt.messageIds).toEqual([mockMessageId('owner@c.us', 'mock-text-1')]);
+    expect(transport.sentMessages).toMatchObject([{
+      chatId: 'owner@c.us',
+      kind: 'text',
+      payload: {
+        text: 'Help\nFeatures available here:\n1) Assistant\n2) Community events'
+      }
+    }]);
+    expect(fixture.messages).toMatchObject([{
+      pollWaMsgId: prompt.messageIds[0],
+      messageKind: 'text'
+    }]);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: prompt.messageIds[0]!,
+      voterWid: 'owner@c.us',
+      body: '1',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }]
+      }
+    });
+    expect(transport.sentMessages).toHaveLength(1);
+  });
+
+  it('does not consume a runtime-bound plain reply owned by another account runtime', async () => {
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    await fixture.manager.prompt({
+      purpose: 'core.help.navigation',
+      subjectType: runtimeBoundPromptSubjectType({
+        runtimeBindingId: 'runtime-2',
+        subjectType: 'HelpNavigation',
+        reconciliation: 'local'
+      }),
+      subjectId: 'runtime-2-help',
+      question: 'Help',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, new MockTransportAdapter());
+
+    await expect(fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '1'
+    })).resolves.toEqual({ handled: false });
+    expect(fixture.flowPrompts[0]?.status).toBe(FlowPromptStatus.OPEN);
+  });
+
   it('uses a single text message for free-text-only prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
@@ -957,6 +1050,48 @@ describe('FlowPromptManager', () => {
     ]);
   });
 
+  it('rebuilds and acknowledges a persisted lock for durable continuation dispatch', async () => {
+    const subjectType = runtimeBoundPromptSubjectType({
+      runtimeBindingId: 'runtime-1',
+      subjectType: 'HelpNavigation',
+      reconciliation: 'local'
+    });
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    const transport = new MockTransportAdapter();
+    const prompt = await fixture.manager.prompt({
+      purpose: 'core.help.navigation',
+      subjectType,
+      subjectId: 'help-subject',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+    await fixture.manager.observeQuotedReply({
+      quotedMessageId: prompt.messageIds[0] ?? '',
+      voterWid: 'owner@c.us',
+      body: '2',
+      transport
+    });
+
+    await expect(fixture.manager.listLockedPromptLocks({
+      purpose: 'core.help.navigation',
+      subjectType
+    })).resolves.toMatchObject([{
+      flowPromptId: prompt.flowPromptId,
+      purpose: 'core.help.navigation',
+      subjectType,
+      subjectId: 'help-subject',
+      voterWid: 'owner@c.us',
+      selectedOptions: [{ id: 'o2', label: 'Option 2', number: 2 }]
+    }]);
+    await expect(fixture.manager.getLockedPromptLock(prompt.flowPromptId))
+      .resolves.toMatchObject({ flowPromptId: prompt.flowPromptId });
+    await expect(fixture.manager.acknowledgePromptLock(prompt.flowPromptId)).resolves.toBe(true);
+    expect(fixture.flowPrompts[0]?.status).toBe(FlowPromptStatus.CANCELLED);
+    await expect(fixture.manager.getLockedPromptLock(prompt.flowPromptId)).resolves.toBeUndefined();
+  });
+
   it('does not lock a private flow when poll readback coverage is incomplete', async () => {
     const fixture = createFlowPromptFixture();
     class IncompleteReadbackTransport extends MockTransportAdapter {
@@ -986,7 +1121,7 @@ describe('FlowPromptManager', () => {
   });
 });
 
-function createFlowPromptFixture(queue?: unknown) {
+function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
   const flowPrompts: any[] = [];
   const messages: any[] = [];
   const votes: any[] = [];
@@ -1040,6 +1175,24 @@ function createFlowPromptFixture(queue?: unknown) {
           );
         });
         return row ? withFlowPromptIncludes(row, args.include) : null;
+      },
+      findMany: async (args: any) => {
+        const rows = flowPrompts
+          .filter((row) => {
+            const where = args.where ?? {};
+            return (
+              (!where.purpose || row.purpose === where.purpose) &&
+              (!where.subjectType || row.subjectType === where.subjectType) &&
+              (!where.status || row.status === where.status)
+            );
+          })
+          .sort((left, right) => {
+            const field = args.orderBy ? Object.keys(args.orderBy)[0] : 'createdAt';
+            const leftValue = left[field ?? 'createdAt'] as Date | null | undefined;
+            const rightValue = right[field ?? 'createdAt'] as Date | null | undefined;
+            return (leftValue?.getTime() ?? 0) - (rightValue?.getTime() ?? 0);
+          });
+        return args.take ? rows.slice(0, args.take) : rows;
       }
     },
     flowPromptMessage: {
@@ -1155,7 +1308,15 @@ function createFlowPromptFixture(queue?: unknown) {
   };
 
   return {
-    manager: new FlowPromptManager(db as PrismaClient, audit, queue as never),
+    manager: new FlowPromptManager(
+      db as PrismaClient,
+      audit,
+      queue as never,
+      undefined,
+      runtimeBindingId
+    ),
+    db,
+    audit,
     flowPrompts,
     messages,
     votes,

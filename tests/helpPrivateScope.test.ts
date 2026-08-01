@@ -1,13 +1,16 @@
+import { PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { CommandRouter } from '../src/adminBot/router/commandRouter';
-import { HelpCommand } from '../src/adminBot/router/help';
+import { CommandRouter, type CommandContext } from '../src/adminBot/router/commandRouter';
+import { HelpCommand, type HelpCommandOptions } from '../src/adminBot/router/help';
+import { HelpNavigationPrompt, HELP_NAVIGATION_PROMPT_PURPOSE } from '../src/adminBot/router/helpNavigationPrompt';
+import type { FlowEngine, FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import { PrivateManagedTargetResolver } from '../src/adminBot/router/privateManagedTargetResolver';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 describe('private scoped help target selection', () => {
   it('keeps deterministic core help available with zero managed targets', async () => {
     const helper = helpFixture([]);
-    const result = await helper.command.handle(context(['status']));
+    const result = await helper.command.handle(context(['/status']));
     expect(result.response).toMatchObject({ kind: 'text', text: expect.stringContaining('Usage: /status') });
   });
 
@@ -15,7 +18,7 @@ describe('private scoped help target selection', () => {
     const helper = helpFixture([
       group('family', 'family@g.us', 'Family Dinner', 'scope-family')
     ]);
-    const result = await helper.command.handle(context(['status']));
+    const result = await helper.command.handle(context(['/status']));
     expect(result.response).toMatchObject({ kind: 'text', text: expect.stringContaining('Usage: /status') });
     expect(helper.scopes.resolveGroupScopes).toHaveBeenCalledWith('family@g.us');
   });
@@ -27,7 +30,7 @@ describe('private scoped help target selection', () => {
       group('work', 'work@g.us', 'Work Team', 'scope-work')
     ], ['announcements', 'work']);
 
-    const ambiguous = await helper.command.handle(context(['status']));
+    const ambiguous = await helper.command.handle(context(['/status']));
     expect(ambiguous).toMatchObject({
       handled: true,
       response: { kind: 'none' },
@@ -40,7 +43,7 @@ describe('private scoped help target selection', () => {
     });
 
     const selectedFromPoll = await helper.command.handle(context(
-      ['status'],
+      ['/status'],
       ambiguous.privateManagedTargetSelection?.choices[0]?.id
     ));
     expect(selectedFromPoll.response).toMatchObject({
@@ -48,12 +51,12 @@ describe('private scoped help target selection', () => {
       text: expect.stringContaining('Usage: /status')
     });
 
-    const selectedCommunity = await helper.command.handle(context(['Neighbourhood', 'status']));
+    const selectedCommunity = await helper.command.handle(context(['Neighbourhood', '/status']));
     expect(selectedCommunity.response).toMatchObject({
       kind: 'text',
       text: expect.stringContaining('Usage: /status')
     });
-    const selectedChildAlias = await helper.command.handle(context(['Announcements', 'status']));
+    const selectedChildAlias = await helper.command.handle(context(['Announcements', '/status']));
     expect(selectedChildAlias.response).toMatchObject({
       kind: 'text',
       text: expect.stringContaining('Usage: /status')
@@ -66,7 +69,7 @@ describe('private scoped help target selection', () => {
       group('work', 'work@g.us', 'Work Team', 'scope-work')
     ]);
 
-    const result = await helper.command.handle(context(['status'], 'scope-stale:stale@g.us'));
+    const result = await helper.command.handle(context(['/status'], 'scope-stale:stale@g.us'));
 
     expect(result.text).toBe('That managed group or community is no longer available.');
     expect(result.privateManagedTargetSelection).toBeUndefined();
@@ -77,13 +80,165 @@ describe('private scoped help target selection', () => {
       group('family', 'family@g.us', 'Family Dinner', 'scope-family')
     ], undefined, ['bot_admin', 'group_member']);
 
-    const platform = await helper.command.handle(context(['status']));
+    const platform = await helper.command.handle(context(['/status']));
     expect(platform.response).toMatchObject({ kind: 'text', text: expect.stringContaining('Usage: /status') });
 
     helper.scopes.resolveGroupScopes.mockClear();
-    const scoped = await helper.command.handle(context(['Family', 'Dinner', 'status']));
+    const scoped = await helper.command.handle(context(['Family', 'Dinner', '/status']));
     expect(scoped.response).toMatchObject({ kind: 'text', text: expect.stringContaining('Usage: /status') });
     expect(helper.scopes.resolveGroupScopes).toHaveBeenCalledWith('family@g.us');
+  });
+
+  it('continues a selected multi-scope help poll as localized hierarchical navigation', async () => {
+    const presentNavigation = vi.fn().mockResolvedValue(undefined);
+    const resolveScopedTranslation = vi.fn(async () => ({
+      locale: 'pt-PT',
+      t: translatePt
+    }));
+    const helper = helpFixture([
+      group('family', 'family@g.us', 'Family Dinner', 'scope-family'),
+      group('work', 'work@g.us', 'Work Team', 'scope-work')
+    ], undefined, ['group_member'], {
+      presentNavigation,
+      resolveScopedTranslation
+    });
+
+    const initial = await helper.command.handle(context([]));
+    const selectedTargetId = initial.privateManagedTargetSelection?.choices
+      .find((choice) => choice.label === 'Work Team')?.id;
+    expect(selectedTargetId).toBe('scope-work:work@g.us');
+
+    const result = await helper.command.handle(context([], selectedTargetId));
+
+    expect(result.response).toEqual({ kind: 'none' });
+    expect(resolveScopedTranslation).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-work'
+    }));
+    expect(presentNavigation).toHaveBeenCalledWith(expect.objectContaining({
+      privateManagedTargetId: 'scope-work:work@g.us',
+      t: translatePt,
+      page: {
+        question: 'Ajuda\nFuncionalidades disponíveis aqui:',
+        choices: [{
+          label: 'Estado — Ver o estado.',
+          query: '--feature status'
+        }]
+      }
+    }));
+  });
+
+  it('keeps the selected scope and locale when a quoted catalog number opens the next page', async () => {
+    let promptHandler: ((
+      lock: FlowPromptLock,
+      transport: MockTransportAdapter
+    ) => Promise<boolean | void> | boolean | void) | undefined;
+    const promptChoice = vi.fn().mockImplementation(async () => ({
+      flowPromptId: `help-prompt-${promptChoice.mock.calls.length}`,
+      messageIds: [`help-message-${promptChoice.mock.calls.length}`]
+    }));
+    const engine = {
+      registerPromptHandler: vi.fn((
+        _purpose: string,
+        handler: typeof promptHandler
+      ) => {
+        promptHandler = handler;
+      }),
+      cancelPromptBySubject: vi.fn().mockResolvedValue(0),
+      promptChoice,
+      listOpenPromptIds: vi.fn().mockResolvedValue([]),
+      listLockedPromptLocks: vi.fn().mockResolvedValue([]),
+      getLockedPromptLock: vi.fn().mockResolvedValue(undefined),
+      acknowledgePromptLock: vi.fn().mockResolvedValue(true),
+      reconcilePrompt: vi.fn().mockResolvedValue([]),
+      dispatchPromptObservationResults: vi.fn().mockResolvedValue(undefined)
+    } as unknown as FlowEngine;
+    const navigatedTargets: Array<string | undefined> = [];
+    let helper!: ReturnType<typeof helpFixture>;
+    const navigation = new HelpNavigationPrompt(engine, async (input) => {
+      navigatedTargets.push(input.privateManagedTargetId);
+      const wildcardCommand = input.command.subcommand
+        ? {
+            ...input.command,
+            subcommand: undefined,
+            args: [input.command.subcommand, ...input.command.args]
+          }
+        : input.command;
+      await helper.command.handle({
+        ...context(wildcardCommand.args, input.privateManagedTargetId),
+        message: input.message,
+        actor: input.actor,
+        command: wildcardCommand
+      });
+    }, 'runtime-1');
+    helper = helpFixture([
+      group('family', 'family@g.us', 'Family Dinner', 'scope-family'),
+      group('work', 'work@g.us', 'Work Team', 'scope-work')
+    ], undefined, ['group_member'], {
+      presentNavigation: (input) => navigation.start(input),
+      resolveScopedTranslation: async () => ({ locale: 'pt-PT', t: translatePt })
+    });
+
+    const initial = await helper.command.handle(context([]));
+    const selectedTargetId = initial.privateManagedTargetSelection?.choices
+      .find((choice) => choice.label === 'Work Team')?.id;
+    await helper.command.handle(context([], selectedTargetId));
+    const rootPrompt = promptChoice.mock.calls[0]?.[0];
+
+    expect(rootPrompt).toMatchObject({
+      question: 'Ajuda\nFuncionalidades disponíveis aqui:',
+      options: [{ id: '--feature status', label: 'Estado — Ver o estado.' }]
+    });
+    await promptHandler?.({
+      flowPromptId: 'help-prompt-1',
+      purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+      subjectType: rootPrompt?.subjectType,
+      subjectId: rootPrompt?.subjectId,
+      voterWid: 'person@c.us',
+      selectedOptions: [{
+        id: '--feature status',
+        label: 'Estado — Ver o estado.',
+        number: 1,
+        suppressLockNotice: true
+      }],
+      selectionRule: PollSelectionRule.SINGLE
+    }, new MockTransportAdapter());
+
+    expect(navigatedTargets).toEqual(['scope-work:work@g.us']);
+    expect(promptChoice).toHaveBeenCalledTimes(2);
+    expect(promptChoice.mock.calls[1]?.[0]).toMatchObject({
+      question: 'Estado\nVer o estado.',
+      options: [{
+        id: '--topic status test.status.family:test.status.family',
+        label: 'Estado — Ver o estado.'
+      }]
+    });
+  });
+
+  it('does not expose a caller-specific group catalog when private delivery fails', async () => {
+    const helper = helpFixture([
+      group('work', 'work@g.us', 'Work Team', 'scope-work')
+    ], undefined, ['group_member'], {
+      presentNavigation: vi.fn().mockRejectedValue(new Error('private delivery failed')),
+      resolveScopedTranslation: async () => ({ locale: 'pt-PT', t: translatePt })
+    });
+    const groupMessage: NormalizedMessage = {
+      ...message(),
+      chatId: 'work@g.us',
+      context: 'group'
+    };
+
+    const result = await helper.command.handle({
+      ...context([]),
+      message: groupMessage
+    });
+
+    expect(result.response).toEqual({
+      kind: 'text',
+      text: 'Não consegui enviar a tua ajuda contextualizada em privado. Envia /help numa mensagem direta para este bot.',
+      chatId: 'work@g.us',
+      disablePrivateDeliveryFallback: true
+    });
+    expect(JSON.stringify(result)).not.toContain('Estado');
   });
 });
 
@@ -98,7 +253,8 @@ interface GroupFixture {
 function helpFixture(
   groups: GroupFixture[],
   accessibleIds = groups.map((candidate) => candidate.id),
-  accessPlanes: Array<'bot_admin' | 'group_member'> = ['group_member']
+  accessPlanes: Array<'bot_admin' | 'group_member'> = ['group_member'],
+  options: Pick<HelpCommandOptions, 'presentNavigation' | 'resolveScopedTranslation'> = {}
 ) {
   const byChatId = new Map(groups.map((candidate) => [candidate.chatId, candidate]));
   const db = {
@@ -111,6 +267,8 @@ function helpFixture(
           id: candidate.id,
           chatId: candidate.chatId,
           displayName: candidate.displayName,
+          enrollmentStatus: 'ENROLLED',
+          scopes: [{ scopeId: candidate.scopeId }],
           communityMetadata: candidate.linkedParentChatId
             ? { linkedParentChatId: candidate.linkedParentChatId }
             : null
@@ -126,7 +284,8 @@ function helpFixture(
         groupWid: candidate.chatId,
         displayName: candidate.displayName
       }))),
-    hasCurrentManagedGroupMembership: vi.fn(async () => true)
+    hasCurrentManagedGroupMembership: vi.fn(async () => true),
+    rememberManagedGroupParticipant: vi.fn(async () => undefined)
   };
   const scopes = {
     resolveGroupScopes: vi.fn(async (groupWid: string) => {
@@ -166,12 +325,13 @@ function helpFixture(
     runtimeBindingId: 'runtime-1',
     privateManagedTargetResolver: resolver,
     explainPermission: async () => ({ allowed: false, reasons: [] }),
-    hasCurrentManagedGroupMembership: async () => true
+    hasCurrentManagedGroupMembership: async () => true,
+    ...options
   });
   return { command, db, access, scopes };
 }
 
-function context(args: string[], privateManagedTargetId?: string) {
+function context(args: string[], privateManagedTargetId?: string): CommandContext {
   return {
     message: message(),
     actor: { wid: 'person@c.us', aliases: ['person@lid', 'person@c.us'], fromMe: false },
@@ -188,7 +348,7 @@ function context(args: string[], privateManagedTargetId?: string) {
     targets: {},
     remainingArgs: args,
     ...(privateManagedTargetId ? { privateManagedTargetId } : {})
-  } as never;
+  } as CommandContext;
 }
 
 function message(): NormalizedMessage {
@@ -227,6 +387,34 @@ function translate(key: string, params: Record<string, unknown> = {}): string {
     'core.help.nextPagePath': 'Next {path} {page}',
     'core.help.matchesTitle': 'Matches {query}',
     'core.guard.privateManagedTargetUnavailable': 'That managed group or community is no longer available.'
+  };
+  return Object.entries(params).reduce(
+    (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)),
+    messages[key] ?? key
+  );
+}
+
+function translatePt(key: string, params: Record<string, unknown> = {}): string {
+  const messages: Record<string, string> = {
+    'test.status.family': 'Estado',
+    'test.status.description': 'Ver o estado.',
+    'core.help.noneAvailable': 'Sem ajuda.',
+    'core.help.indexTitle': 'Ajuda',
+    'core.help.indexIntro': 'Funcionalidades disponíveis aqui:',
+    'core.help.fallbackTopicTitle': 'Comandos',
+    'core.help.fallbackTopicSummary': 'Comandos disponíveis.',
+    'core.help.usageLabel': 'Utilização',
+    'core.help.instructionsLabel': 'Requisitos',
+    'core.help.examplesLabel': 'Exemplos',
+    'core.help.dangerousLabel': 'perigoso',
+    'core.help.confirmationLabel': 'confirmação obrigatória',
+    'core.help.pageLabel': 'Página {page}/{pages}.',
+    'core.help.nextPageRoot': 'Seguinte {page}',
+    'core.help.nextPagePath': 'Seguinte {path} {page}',
+    'core.help.previousPageChoice': 'Página anterior ({page})',
+    'core.help.nextPageChoice': 'Página seguinte ({page})',
+    'core.help.privateDeliveryFailed': 'Não consegui enviar a tua ajuda contextualizada em privado. Envia /help numa mensagem direta para este bot.',
+    'core.help.matchesTitle': 'Resultados {query}'
   };
   return Object.entries(params).reduce(
     (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)),

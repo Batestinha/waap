@@ -5,6 +5,10 @@ import {
 } from '../../adminBot/flows/flowPromptManager';
 import { scheduleFlowSessionExpirationJob } from '../../adminBot/flows/flowEngine';
 import { enqueueJob, type BotJobQueue } from './queue';
+import {
+  promptSubjectBelongsToRuntime,
+  promptUsesLocalReconciliation
+} from '../../adminBot/flows/runtimeBoundPrompt';
 
 export interface StartupRecoveryResult {
   pendingOutboxMessages: number;
@@ -35,7 +39,8 @@ export async function recoverStartupJobs(
       },
       select: {
         id: true,
-        expiresAt: true
+        expiresAt: true,
+        subjectType: true
       }
     }),
     db.flowSession.findMany({
@@ -48,6 +53,10 @@ export async function recoverStartupJobs(
       }
     })
   ]);
+  const recoverableFlowPrompts = openFlowPrompts.filter((flowPrompt) =>
+    promptSubjectBelongsToRuntime(flowPrompt.subjectType, runtimeBindingId) &&
+    !promptUsesLocalReconciliation(flowPrompt.subjectType)
+  );
 
   if (pendingOutboxMessages > 0) {
     await enqueueJob(queue, 'outbox.send', { limit: 25 }, {
@@ -55,7 +64,7 @@ export async function recoverStartupJobs(
     });
   }
 
-  for (const flowPrompt of openFlowPrompts) {
+  for (const flowPrompt of recoverableFlowPrompts) {
     await enqueueJob(queue, 'flowPrompt.reconcile', { flowPromptId: flowPrompt.id }, {
       jobId: `startup:flowPrompt.reconcile:${flowPrompt.id}`
     });
@@ -68,7 +77,7 @@ export async function recoverStartupJobs(
 
   return {
     pendingOutboxMessages,
-    openFlowPrompts: openFlowPrompts.length,
+    openFlowPrompts: recoverableFlowPrompts.length,
     expiredFlowSessions: activeFlowSessions.filter((session) => session.expiresAt < now).length
   };
 }

@@ -4,6 +4,16 @@ import type { HelpQuerySelection, HelpRankedMatch } from './helpQuery';
 
 export const HELP_PAGE_SIZE = 8;
 
+export interface HelpNavigationChoice {
+  label: string;
+  query: string;
+}
+
+export interface HelpNavigationPage {
+  question: string;
+  choices: HelpNavigationChoice[];
+}
+
 export function renderHelpSelection(catalog: HelpCatalog, selection: HelpQuerySelection, t: TranslateFn): string {
   switch (selection.kind) {
     case 'root':
@@ -19,6 +29,72 @@ export function renderHelpSelection(catalog: HelpCatalog, selection: HelpQuerySe
   }
 }
 
+export function helpNavigationPage(
+  catalog: HelpCatalog,
+  selection: HelpQuerySelection,
+  t: TranslateFn
+): HelpNavigationPage | undefined {
+  switch (selection.kind) {
+    case 'root': {
+      const page = paginate(catalog.features, selection.page);
+      return navigationPage(
+        [t('core.help.indexTitle'), t('core.help.indexIntro')],
+        page,
+        '',
+        (feature) => ({
+          label: `${feature.title} — ${feature.summary}`,
+          query: featureNavigationQuery(feature)
+        }),
+        t
+      );
+    }
+    case 'feature': {
+      const page = paginate(selection.feature.topics, selection.page);
+      return navigationPage(
+        [selection.feature.title, selection.feature.summary],
+        page,
+        featureNavigationQuery(selection.feature),
+        (topic) => ({
+          label: `${topic.title}${topicLabels(topic, t)} — ${topic.summary}`,
+          query: topicNavigationQuery(selection.feature, topic)
+        }),
+        t
+      );
+    }
+    case 'topic': {
+      const page = paginate(selection.topic.leaves, selection.page);
+      const question = [
+        `${selection.feature.title} · ${selection.topic.title}${topicLabels(selection.topic, t)}`,
+        selection.topic.summary
+      ];
+      appendSection(question, t('core.help.instructionsLabel'), selection.topic.instructions);
+      appendSection(question, t('core.help.examplesLabel'), selection.topic.examples.slice(0, 3));
+      return navigationPage(
+        question,
+        page,
+        topicNavigationQuery(selection.feature, selection.topic),
+        (leaf) => ({
+          label: `${leaf.usage}${leafLabels(leaf, t)} — ${leaf.description}`,
+          query: leaf.route
+        }),
+        t
+      );
+    }
+    case 'matches': {
+      const page = paginate(selection.matches, selection.page);
+      return navigationPage(
+        [t('core.help.matchesTitle', { query: selection.query })],
+        page,
+        selection.query,
+        (match) => navigationChoiceForMatch(match, t),
+        t
+      );
+    }
+    case 'leaf':
+      return undefined;
+  }
+}
+
 function renderRoot(
   catalog: HelpCatalog,
   requestedPage: number,
@@ -30,7 +106,7 @@ function renderRoot(
   const page = paginate(catalog.features, requestedPage);
   const lines = [t('core.help.indexTitle'), t('core.help.indexIntro')];
   for (const [offset, feature] of page.entries.entries()) {
-    lines.push(`${page.start + offset + 1}. ${feature.title} — ${feature.summary}`);
+    lines.push(`${offset + 1}. ${feature.title} — ${feature.summary}`);
     lines.push(`   /help ${feature.queryName}`);
   }
   lines.push(...pageFooter(page.page, page.pages, '', t));
@@ -42,7 +118,7 @@ function renderFeature(feature: HelpFeatureNode, requestedPage: number, t: Trans
   const lines = [feature.title, feature.summary];
   for (const [offset, topic] of page.entries.entries()) {
     lines.push(
-      `${page.start + offset + 1}. ${topic.title}${topicLabels(topic, t)} — ${topic.summary}`
+      `${offset + 1}. ${topic.title}${topicLabels(topic, t)} — ${topic.summary}`
     );
     lines.push(`   /help ${feature.queryName} ${topic.queryName}`);
   }
@@ -61,7 +137,7 @@ function renderTopic(
   appendSection(lines, t('core.help.instructionsLabel'), topic.instructions);
   if (page.entries.length > 0) {
     for (const [offset, leaf] of page.entries.entries()) {
-      lines.push(`${page.start + offset + 1}. ${leaf.usage}${leafLabels(leaf, t)} — ${leaf.description}`);
+      lines.push(`${offset + 1}. ${leaf.usage}${leafLabels(leaf, t)} — ${leaf.description}`);
     }
   }
   appendSection(lines, t('core.help.examplesLabel'), topic.examples.slice(0, 3));
@@ -98,7 +174,7 @@ function renderMatches(
   const page = paginate(matches, requestedPage);
   const lines = [t('core.help.matchesTitle', { query })];
   for (const [offset, match] of page.entries.entries()) {
-    lines.push(`${page.start + offset + 1}. ${matchSummary(match, t)}`);
+    lines.push(`${offset + 1}. ${matchSummary(match, t)}`);
   }
   lines.push(...pageFooter(page.page, page.pages, query, t));
   return lines.join('\n');
@@ -152,6 +228,81 @@ function pageFooter(page: number, pages: number, path: string, t: TranslateFn): 
       : t('core.help.nextPageRoot', { page: page + 1 }));
   }
   return lines;
+}
+
+function navigationPage<T>(
+  questionLines: string[],
+  page: ReturnType<typeof paginate<T>>,
+  path: string,
+  choiceFor: (entry: T) => HelpNavigationChoice,
+  t: TranslateFn
+): HelpNavigationPage | undefined {
+  if (page.entries.length === 0) {
+    return undefined;
+  }
+  if (page.pages > 1) {
+    questionLines.push(t('core.help.pageLabel', { page: page.page, pages: page.pages }));
+  }
+  const choices = page.entries.map(choiceFor);
+  if (page.page > 1) {
+    choices.push({
+      label: t('core.help.previousPageChoice', { page: page.page - 1 }),
+      query: pageQuery(path, page.page - 1)
+    });
+  }
+  if (page.page < page.pages) {
+    choices.push({
+      label: t('core.help.nextPageChoice', { page: page.page + 1 }),
+      query: pageQuery(path, page.page + 1)
+    });
+  }
+  return {
+    question: questionLines.join('\n'),
+    choices: uniqueNavigationChoices(choices)
+  };
+}
+
+function navigationChoiceForMatch(match: HelpRankedMatch, t: TranslateFn): HelpNavigationChoice {
+  switch (match.kind) {
+    case 'feature':
+      return {
+        label: `${match.feature.title} — ${match.feature.summary}`,
+        query: featureNavigationQuery(match.feature)
+      };
+    case 'topic':
+      return {
+        label: `${match.feature.title} · ${match.topic.title}${topicLabels(match.topic, t)} — ${match.topic.summary}`,
+        query: topicNavigationQuery(match.feature, match.topic)
+      };
+    case 'leaf':
+      return {
+        label: `${match.leaf.usage}${leafLabels(match.leaf, t)} — ${match.leaf.description}`,
+        query: match.leaf.route
+      };
+  }
+}
+
+function featureNavigationQuery(feature: HelpFeatureNode): string {
+  return `--feature ${feature.queryName}`;
+}
+
+function topicNavigationQuery(feature: HelpFeatureNode, topic: HelpTopicNode): string {
+  return `--topic ${feature.queryName} ${topic.topicId}`;
+}
+
+function pageQuery(path: string, page: number): string {
+  return [path, `--page ${page}`].filter(Boolean).join(' ');
+}
+
+function uniqueNavigationChoices(choices: HelpNavigationChoice[]): HelpNavigationChoice[] {
+  const queries = new Set<string>();
+  return choices.filter((choice) => {
+    if (queries.has(choice.query)) {
+      return false;
+    }
+    queries.add(choice.query);
+    return true;
+  });
 }
 
 function paginate<T>(entries: readonly T[], requestedPage: number): {

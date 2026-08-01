@@ -14,7 +14,13 @@ import type { MessageActor } from '../../platform/identity/messageActor';
 
 export type CommandResponse =
   | { kind: 'none' }
-  | { kind: 'text'; text: UserFacingText; chatId?: string | undefined; quotedMessageId?: string | undefined }
+  | {
+      kind: 'text';
+      text: UserFacingText;
+      chatId?: string | undefined;
+      quotedMessageId?: string | undefined;
+      disablePrivateDeliveryFallback?: boolean | undefined;
+    }
   | { kind: 'multi'; responses: CommandResponse[] };
 
 export async function dispatchCommandResponse(input: {
@@ -49,12 +55,14 @@ export async function dispatchCommandResponse(input: {
   const text = await new UserLabelService().render(response.text, input.transport);
   const quotePolicy = commandResponseQuotePolicy(input.message, chatId, response.quotedMessageId);
   const quotedMessageId = quotePolicy?.mode !== 'none' ? quotePolicy?.messageId : undefined;
-  const privateDeliveryFallback = buildPrivateDeliveryFallback({
-    targetChatId: chatId,
-    fallbackChatId: input.privateDeliveryFallbackChatId,
-    message: input.message,
-    actor: input.actor
-  });
+  const privateDeliveryFallback = response.disablePrivateDeliveryFallback
+    ? undefined
+    : buildPrivateDeliveryFallback({
+        targetChatId: chatId,
+        fallbackChatId: input.privateDeliveryFallbackChatId,
+        message: input.message,
+        actor: input.actor
+      });
   if (input.outbox) {
     await input.outbox.enqueue({
       dedupeKey: buildDedupeKey(input.message, chatId, input.responsePath ?? '0', input.dedupeKeyPrefix),

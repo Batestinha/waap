@@ -11,7 +11,7 @@ describe('HelpCommand assistant selection boundary', () => {
     const resolveNaturalLanguageHelp = vi.fn<ResolveScopedAssistantHelp>();
     const helper = fixture(resolveNaturalLanguageHelp);
 
-    const result = await helper.handle(context(['status']));
+    const result = await helper.handle(context(['/status']));
 
     expect(resolveNaturalLanguageHelp).not.toHaveBeenCalled();
     expect(responseText(result)).toContain('Usage: /status');

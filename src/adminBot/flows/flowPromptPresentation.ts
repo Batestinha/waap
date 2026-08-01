@@ -3,6 +3,7 @@ export type FlowPromptPresentationMode = 'poll' | 'text' | 'text_then_poll';
 export type FlowPromptPresentationReason =
   | 'private_preferred'
   | 'group_chat'
+  | 'requested_text'
   | 'not_enough_poll_options'
   | 'title_too_long'
   | 'options_too_long';

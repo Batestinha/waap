@@ -20,6 +20,7 @@ import {
   resolveFlowPromptPresentation,
   type FlowPromptPresentationDecision
 } from './flowPromptPresentation';
+import { promptSubjectBelongsToRuntime } from './runtimeBoundPrompt';
 
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
 const CONTINUATION_POLL_TITLE = '⬇️';
@@ -37,6 +38,7 @@ export interface FlowPromptOption {
   label: string;
   number: number;
   isFreeText?: boolean | undefined;
+  suppressLockNotice?: true | undefined;
 }
 
 export interface FlowPromptFreeTextOptionInput {
@@ -62,6 +64,10 @@ export interface FlowPromptPromptInput {
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
   maxOptionsPerPoll?: number | undefined;
+  presentation?: 'auto' | 'text' | undefined;
+  combineTextEntries?: boolean | undefined;
+  announceLock?: boolean | undefined;
+  scheduleReconciliation?: boolean | undefined;
   expiresAt?: Date | undefined;
   t?: TranslateFn | undefined;
 }
@@ -69,6 +75,7 @@ export interface FlowPromptPromptInput {
 export interface FlowPromptPromptResult {
   flowPromptId: string;
   messageIds: string[];
+  hasPollMessages: boolean;
   privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
 }
 
@@ -115,6 +122,9 @@ interface NormalizedFlowPromptPromptInput {
   minSelections: number;
   maxSelections: number;
   maxOptionsPerPoll: number;
+  presentation: 'auto' | 'text';
+  combineTextEntries: boolean;
+  scheduleReconciliation: boolean;
   expiresAt?: Date | undefined;
   t?: TranslateFn | undefined;
 }
@@ -127,7 +137,8 @@ export class FlowPromptManager {
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly queue?: BotJobQueue | undefined,
-    private readonly fallbackT: TranslateFn = defaultCoreT
+    private readonly fallbackT: TranslateFn = defaultCoreT,
+    private readonly runtimeBindingId?: string | undefined
   ) {
     this.userLabels = new UserLabelService(db);
   }
@@ -159,17 +170,48 @@ export class FlowPromptManager {
     let privateDeliveryFallback: PrivateDeliveryFallbackResult | undefined;
     const presentationDecisions: FlowPromptPresentationDecision[] = [];
     const optionChunks = chunkOptions(normalized.visibleOptions, normalized.maxOptionsPerPoll);
-    const pollContent = await transport.validatePollContent(normalized.question, normalized.visibleOptions.map(renderPollOption));
+    const pollContent = normalized.presentation === 'text'
+      ? { titleFits: false, optionsFit: false }
+      : await transport.validatePollContent(normalized.question, normalized.visibleOptions.map(renderPollOption));
     for (const recipientWid of normalized.recipientWids) {
-      const decision = resolveFlowPromptPresentation({
-        recipientWid,
-        optionCount: normalized.visibleOptions.length,
-        titleFits: pollContent.titleFits,
-        optionsFit: pollContent.optionsFit
-      });
-      presentationDecisions.push(decision);
-      const promptRequiresText = decision.mode !== 'poll';
-      const useTextEntries = decision.mode === 'text';
+      const decision: FlowPromptPresentationDecision = normalized.presentation === 'text'
+        ? { recipientWid, mode: 'text', reason: 'requested_text' }
+        : resolveFlowPromptPresentation({
+            recipientWid,
+            optionCount: normalized.visibleOptions.length,
+            titleFits: pollContent.titleFits,
+            optionsFit: pollContent.optionsFit
+          });
+      const effectiveDecision = normalized.combineTextEntries && decision.mode !== 'poll'
+        ? { ...decision, mode: 'text' as const }
+        : decision;
+      presentationDecisions.push(effectiveDecision);
+      if (normalized.combineTextEntries && effectiveDecision.mode === 'text') {
+        const sent = await transport.sendText(
+          recipientWid,
+          renderCombinedTextPrompt(normalized.question, normalized.visibleOptions),
+          {
+            ...(normalized.questionSendOptions ? normalized.questionSendOptions : {}),
+            ...(normalized.mentionedWids.length ? { mentionedWids: normalized.mentionedWids } : {}),
+            ...(normalized.privateDeliveryFallback ? { privateDeliveryFallback: normalized.privateDeliveryFallback } : {})
+          }
+        );
+        privateDeliveryFallback ??= sent.privateDeliveryFallback;
+        if (sent.messageId) {
+          messageIds.push(sent.messageId);
+          await this.db.flowPromptMessage.create({
+            data: {
+              flowPromptId: flowPrompt.id,
+              chatId: sent.deliveryChatId ?? sent.privateDeliveryFallback?.chatId ?? recipientWid,
+              pollWaMsgId: sent.messageId,
+              messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT
+            }
+          });
+        }
+        continue;
+      }
+      const promptRequiresText = effectiveDecision.mode !== 'poll';
+      const useTextEntries = effectiveDecision.mode === 'text';
       if (promptRequiresText || useTextEntries) {
         const sent = await transport.sendText(recipientWid, normalized.question, {
           ...(normalized.questionSendOptions ? normalized.questionSendOptions : {}),
@@ -236,7 +278,7 @@ export class FlowPromptManager {
       });
       throw new Error('Flow prompt dispatch did not produce a WhatsApp message id.');
     }
-    if (pollMessageIds.length > 0) {
+    if (pollMessageIds.length > 0 && normalized.scheduleReconciliation) {
       await scheduleFlowPromptReconciliationJobs(this.queue, flowPrompt.id, normalized.expiresAt);
     }
 
@@ -260,6 +302,7 @@ export class FlowPromptManager {
     return {
       flowPromptId: flowPrompt.id,
       messageIds,
+      hasPollMessages: pollMessageIds.length > 0,
       ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
     };
   }
@@ -273,7 +316,7 @@ export class FlowPromptManager {
       where: { pollWaMsgId: vote.pollWaMsgId },
       include: { flowPrompt: true }
     }) as FlowPromptMessageWithPoll | null;
-    if (!message) {
+    if (!message || !promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)) {
       return { handled: false };
     }
     const context = message.chatId.endsWith('@g.us') ? 'group' : 'private';
@@ -318,7 +361,7 @@ export class FlowPromptManager {
       orderBy: { createdAt: 'asc' },
       include: { messages: true }
     }) as FlowPromptWithMessages | null;
-    if (!flowPrompt) {
+    if (!flowPrompt || !promptSubjectBelongsToRuntime(flowPrompt.subjectType, this.runtimeBindingId)) {
       return { handled: false };
     }
 
@@ -371,6 +414,13 @@ export class FlowPromptManager {
   }
 
   async reconcile(flowPromptId: string, transport: TransportAdapter): Promise<FlowPromptObservationResult[]> {
+    const flowPrompt = await this.db.flowPrompt.findUnique({
+      where: { id: flowPromptId },
+      select: { subjectType: true }
+    });
+    if (!flowPrompt || !promptSubjectBelongsToRuntime(flowPrompt.subjectType, this.runtimeBindingId)) {
+      return [];
+    }
     const messages = await this.db.flowPromptMessage.findMany({
       where: {
         flowPromptId,
@@ -388,6 +438,85 @@ export class FlowPromptManager {
     return results;
   }
 
+  async listOpenPromptIds(input: {
+    purpose: string;
+    subjectType?: string | undefined;
+    messageKind?: string | undefined;
+    limit?: number | undefined;
+  }): Promise<string[]> {
+    const prompts = await this.db.flowPrompt.findMany({
+      where: {
+        purpose: input.purpose,
+        status: FlowPromptStatus.OPEN,
+        OR: [
+          { expiresAt: null },
+          { expiresAt: { gt: new Date() } }
+        ],
+        ...(input.subjectType ? { subjectType: input.subjectType } : {}),
+        ...(input.messageKind ? {
+          messages: { some: { messageKind: input.messageKind } }
+        } : {})
+      },
+      select: {
+        id: true,
+        subjectType: true
+      },
+      orderBy: { createdAt: 'asc' },
+      ...(input.limit ? { take: input.limit } : {})
+    });
+    return prompts
+      .filter((prompt) => promptSubjectBelongsToRuntime(prompt.subjectType, this.runtimeBindingId))
+      .map((prompt) => prompt.id);
+  }
+
+  async getLockedPromptLock(flowPromptId: string): Promise<FlowPromptLock | undefined> {
+    const flowPrompt = await this.db.flowPrompt.findUnique({
+      where: { id: flowPromptId }
+    });
+    if (
+      !flowPrompt ||
+      flowPrompt.status !== FlowPromptStatus.LOCKED ||
+      !promptSubjectBelongsToRuntime(flowPrompt.subjectType, this.runtimeBindingId)
+    ) {
+      return undefined;
+    }
+    return lockFromPersistedPrompt(flowPrompt);
+  }
+
+  async listLockedPromptLocks(input: {
+    purpose: string;
+    subjectType?: string | undefined;
+    limit?: number | undefined;
+  }): Promise<FlowPromptLock[]> {
+    const prompts = await this.db.flowPrompt.findMany({
+      where: {
+        purpose: input.purpose,
+        status: FlowPromptStatus.LOCKED,
+        ...(input.subjectType ? { subjectType: input.subjectType } : {})
+      },
+      orderBy: { lockedAt: 'asc' },
+      ...(input.limit ? { take: input.limit } : {})
+    });
+    return prompts.flatMap((prompt) => {
+      if (!promptSubjectBelongsToRuntime(prompt.subjectType, this.runtimeBindingId)) {
+        return [];
+      }
+      const lock = lockFromPersistedPrompt(prompt);
+      return lock ? [lock] : [];
+    });
+  }
+
+  async acknowledgePromptLock(flowPromptId: string): Promise<boolean> {
+    const result = await this.db.flowPrompt.updateMany({
+      where: {
+        id: flowPromptId,
+        status: FlowPromptStatus.LOCKED
+      },
+      data: { status: FlowPromptStatus.CANCELLED }
+    });
+    return result.count === 1;
+  }
+
   async observeQuotedReply(input: {
     quotedMessageId: string;
     voterWid: string;
@@ -400,7 +529,7 @@ export class FlowPromptManager {
       where: { pollWaMsgId: input.quotedMessageId },
       include: { flowPrompt: true }
     }) as FlowPromptMessageWithPoll | null;
-    if (!message) {
+    if (!message || !promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)) {
       return { handled: false };
     }
     const options = readOptions(message.flowPrompt);
@@ -460,6 +589,9 @@ export class FlowPromptManager {
     }) as FlowPromptMessageWithPoll[];
     const seenFlowPromptIds = new Set<string>();
     for (const message of messages) {
+      if (!promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)) {
+        continue;
+      }
       if (seenFlowPromptIds.has(message.flowPrompt.id)) {
         continue;
       }
@@ -705,7 +837,10 @@ export class FlowPromptManager {
     transport?: TransportAdapter | undefined,
     t?: TranslateFn | undefined
   ): Promise<void> {
-    if (!transport) {
+    if (!transport || (
+      lock.selectedOptions.length > 0 &&
+      lock.selectedOptions.every((option) => option.suppressLockNotice === true)
+    )) {
       return;
     }
     const text = await renderLockNotice(lock, transport, this.userLabels, t ?? this.fallbackT);
@@ -729,8 +864,13 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     throw new Error('FlowPrompt requires at least one recipient.');
   }
 
-  const visibleOptions = normalizeOptions(input.options, { allowEmpty: Boolean(input.freeTextOption) });
-  const freeTextOption = normalizeFreeTextOption(input.freeTextOption, visibleOptions);
+  const suppressLockNotice = input.announceLock === false;
+  const visibleOptions = normalizeOptions(input.options, { allowEmpty: Boolean(input.freeTextOption) })
+    .map((option) => suppressLockNotice ? { ...option, suppressLockNotice: true as const } : option);
+  const rawFreeTextOption = normalizeFreeTextOption(input.freeTextOption, visibleOptions);
+  const freeTextOption = rawFreeTextOption && suppressLockNotice
+    ? { ...rawFreeTextOption, suppressLockNotice: true as const }
+    : rawFreeTextOption;
   const options = freeTextOption ? [...visibleOptions, freeTextOption] : visibleOptions;
   const selectionRule = input.selectionRule ?? PollSelectionRule.SINGLE;
   const { minSelections, maxSelections } = normalizeSelectionConstraints({
@@ -755,6 +895,9 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     minSelections,
     maxSelections,
     maxOptionsPerPoll,
+    presentation: input.presentation ?? 'auto',
+    combineTextEntries: input.combineTextEntries === true,
+    scheduleReconciliation: input.scheduleReconciliation !== false,
     ...(input.t ? { t: input.t } : {}),
     ...(input.flowSessionId ? { flowSessionId: input.flowSessionId } : {}),
     ...(input.stepId ? { stepId: input.stepId } : {}),
@@ -893,7 +1036,13 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
     if (!option || typeof option !== 'object') {
       return [];
     }
-    const row = option as { id?: unknown; label?: unknown; number?: unknown; isFreeText?: unknown };
+    const row = option as {
+      id?: unknown;
+      label?: unknown;
+      number?: unknown;
+      isFreeText?: unknown;
+      suppressLockNotice?: unknown;
+    };
     if (typeof row.id !== 'string' || typeof row.label !== 'string') {
       return [];
     }
@@ -902,7 +1051,8 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
       id: row.id,
       label: row.label,
       number,
-      ...(row.isFreeText === true ? { isFreeText: true } : {})
+      ...(row.isFreeText === true ? { isFreeText: true } : {}),
+      ...(row.suppressLockNotice === true ? { suppressLockNotice: true } : {})
     }];
   });
 }
@@ -1006,6 +1156,31 @@ function buildLock(
   };
 }
 
+function lockFromPersistedPrompt(flowPrompt: FlowPrompt): FlowPromptLock | undefined {
+  const voterWid = flowPrompt.lockedByWid?.trim();
+  if (!voterWid) {
+    return undefined;
+  }
+  const options = readOptions(flowPrompt);
+  const selectedOptionIds = readStringArray(flowPrompt.lockedOptionIdsJson);
+  const selectedOptionLabels = readStringArray(flowPrompt.lockedOptionLabelsJson);
+  const selectedOptions = selectedOptionIds.flatMap((id, index) => {
+    const option = options.find((candidate) => candidate.id === id);
+    if (!option) {
+      return [];
+    }
+    const persistedLabel = selectedOptionLabels[index]?.trim();
+    return [{
+      ...option,
+      ...(option.isFreeText && persistedLabel ? { label: persistedLabel } : {})
+    }];
+  });
+  if (selectedOptions.length === 0) {
+    return undefined;
+  }
+  return buildLock(flowPrompt, voterWid, selectedOptions);
+}
+
 async function renderLockNotice(
   lock: FlowPromptLock,
   transport: TransportAdapter,
@@ -1028,6 +1203,10 @@ function renderPollOption(option: FlowPromptOption): string {
 
 function renderNumberedEntries(options: FlowPromptOption[]): string {
   return options.map(renderPollOption).join('\n');
+}
+
+function renderCombinedTextPrompt(question: string, options: FlowPromptOption[]): string {
+  return [question, renderNumberedEntries(options)].filter(Boolean).join('\n');
 }
 
 function stripPollOptionNumber(name: string): string {

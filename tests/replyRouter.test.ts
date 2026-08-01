@@ -37,6 +37,7 @@ describe('routeReplyOrCommand flow prompt replies', () => {
     const observeQuotedReply = vi.fn().mockResolvedValue({ handled: true, locked: true, lock });
     const observePlainReply = vi.fn();
     const dispatchPromptLock = vi.fn();
+    const textFallback = vi.fn().mockResolvedValue(true);
 
     await routeReplyOrCommand({
       message: message({
@@ -48,7 +49,8 @@ describe('routeReplyOrCommand flow prompt replies', () => {
       }),
       commandRouter: commandRouterStub(),
       flowLookup: flowLookup({ observeQuotedReply, observePlainReply, dispatchPromptLock }),
-      transport
+      transport,
+      textFallback
     });
 
     expect(observeQuotedReply).toHaveBeenCalledWith({
@@ -60,6 +62,7 @@ describe('routeReplyOrCommand flow prompt replies', () => {
     });
     expect(observePlainReply).not.toHaveBeenCalled();
     expect(dispatchPromptLock).toHaveBeenCalledWith(lock, transport);
+    expect(textFallback).not.toHaveBeenCalled();
   });
 
   it('requires quoted flow prompt replies in group chats', async () => {

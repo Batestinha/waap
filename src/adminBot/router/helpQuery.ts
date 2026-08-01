@@ -9,6 +9,10 @@ import { normalizeSearchText } from './helpCatalog';
 export interface ParsedHelpQuery {
   query: string;
   page: number;
+  navigationTarget?:
+    | { kind: 'feature'; featureQuery: string }
+    | { kind: 'topic'; featureQuery: string; topicId: string }
+    | undefined;
 }
 
 export type HelpQuerySelection =
@@ -36,6 +40,7 @@ export function parseHelpQuery(input: string | readonly string[]): ParsedHelpQue
   }
 
   let page = 1;
+  let navigationTarget: ParsedHelpQuery['navigationTarget'];
   const queryTokens: string[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index]!;
@@ -49,9 +54,27 @@ export function parseHelpQuery(input: string | readonly string[]): ParsedHelpQue
       index += 1;
       continue;
     }
+    if (token.toLowerCase() === '--feature' && tokens[index + 1]) {
+      navigationTarget = { kind: 'feature', featureQuery: tokens[index + 1]! };
+      index += 1;
+      continue;
+    }
+    if (token.toLowerCase() === '--topic' && tokens[index + 1] && tokens[index + 2]) {
+      navigationTarget = {
+        kind: 'topic',
+        featureQuery: tokens[index + 1]!,
+        topicId: tokens[index + 2]!
+      };
+      index += 2;
+      continue;
+    }
     queryTokens.push(token);
   }
-  return { query: queryTokens.join(' ').trim(), page };
+  return {
+    query: queryTokens.join(' ').trim(),
+    page,
+    ...(navigationTarget ? { navigationTarget } : {})
+  };
 }
 
 export function resolveHelpQuery(
@@ -61,9 +84,34 @@ export function resolveHelpQuery(
   const parsed = typeof input === 'object' && !Array.isArray(input) && 'query' in input
     ? input as ParsedHelpQuery
     : parseHelpQuery(input as string | readonly string[]);
+  const navigationTarget = parsed.navigationTarget;
+  if (navigationTarget?.kind === 'feature') {
+    const feature = catalog.features.find((candidate) =>
+      normalizeSearchText(candidate.queryName) === normalizeSearchText(navigationTarget.featureQuery)
+    );
+    return feature
+      ? { kind: 'feature', feature, page: parsed.page, exact: true }
+      : { kind: 'root', page: parsed.page, exact: true };
+  }
+  if (navigationTarget?.kind === 'topic') {
+    const feature = catalog.features.find((candidate) =>
+      normalizeSearchText(candidate.queryName) === normalizeSearchText(navigationTarget.featureQuery)
+    );
+    const topic = feature?.topics.find((candidate) =>
+      normalizeSearchText(candidate.topicId) === normalizeSearchText(navigationTarget.topicId)
+    );
+    return feature && topic
+      ? { kind: 'topic', feature, topic, page: parsed.page, exact: true }
+      : { kind: 'root', page: parsed.page, exact: true };
+  }
   const normalized = normalizeSearchText(parsed.query);
   if (!normalized) {
     return { kind: 'root', page: parsed.page, exact: true };
+  }
+  const exactFeatures = catalog.features.filter((feature) => featureMatchNames(feature).includes(normalized));
+  const explicitlyCommandShaped = parsed.query.trimStart().startsWith('/');
+  if (!explicitlyCommandShaped && exactFeatures.length === 1) {
+    return { kind: 'feature', feature: exactFeatures[0]!, page: parsed.page, exact: true };
   }
 
   for (const feature of catalog.features) {
@@ -86,7 +134,6 @@ export function resolveHelpQuery(
     }
   }
 
-  const exactFeatures = catalog.features.filter((feature) => featureMatchNames(feature).includes(normalized));
   if (exactFeatures.length === 1) {
     return { kind: 'feature', feature: exactFeatures[0]!, page: parsed.page, exact: true };
   }

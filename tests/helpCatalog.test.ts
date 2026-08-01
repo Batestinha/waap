@@ -6,7 +6,11 @@ import type { RegisteredCommand } from '../src/adminBot/router/commandRouter';
 import { buildHelpCatalog } from '../src/adminBot/router/helpCatalog';
 import { filterAvailableHelpCommands } from '../src/adminBot/router/helpAvailability';
 import { parseHelpQuery, resolveHelpQuery } from '../src/adminBot/router/helpQuery';
-import { HELP_PAGE_SIZE, renderHelpSelection } from '../src/adminBot/router/helpRenderer';
+import {
+  HELP_PAGE_SIZE,
+  helpNavigationPage,
+  renderHelpSelection
+} from '../src/adminBot/router/helpRenderer';
 import type { GroupCapabilities } from '../src/platform/transport/transportTypes';
 
 const messages: Record<string, string> = {
@@ -39,7 +43,9 @@ const messages: Record<string, string> = {
   'core.help.confirmationLabel': 'confirmation required',
   'core.help.pageLabel': 'Page {page}/{pages}.',
   'core.help.nextPageRoot': 'Next: /help --page {page}',
-  'core.help.nextPagePath': 'Next: /help {path} --page {page}'
+  'core.help.nextPagePath': 'Next: /help {path} --page {page}',
+  'core.help.previousPageChoice': 'Previous page ({page})',
+  'core.help.nextPageChoice': 'Next page ({page})'
 };
 
 const t: TranslateFn = (key, params) => Object.entries(params ?? {}).reduce(
@@ -188,6 +194,24 @@ describe('hierarchical help catalog', () => {
     expect(root).toContain('Do As');
     expect(root).toContain('/help doas');
     expect(root).not.toContain('/doas remove @person');
+    expect(helpNavigationPage(catalog, resolveHelpQuery(catalog, ''), t)).toEqual({
+      question: 'Help\nFeatures available here:',
+      choices: [{
+        label: 'Do As — Audited group administration.',
+        query: '--feature doas'
+      }]
+    });
+    expect(resolveHelpQuery(catalog, '--feature doas')).toMatchObject({
+      kind: 'feature',
+      feature: { featureId: 'doas' },
+      exact: true
+    });
+    expect(resolveHelpQuery(catalog, '--topic doas members')).toMatchObject({
+      kind: 'topic',
+      feature: { featureId: 'doas' },
+      topic: { topicId: 'members' },
+      exact: true
+    });
 
     const feature = renderHelpSelection(catalog, resolveHelpQuery(catalog, 'doas'), t);
     expect(feature).toContain('Messages');
@@ -238,11 +262,28 @@ describe('hierarchical help catalog', () => {
     expect(parseHelpQuery('/help --page 2')).toEqual({ query: '', page: 2 });
     const first = renderHelpSelection(catalog, resolveHelpQuery(catalog, ''), localT);
     const second = renderHelpSelection(catalog, resolveHelpQuery(catalog, '--page=2'), localT);
+    const secondNavigation = helpNavigationPage(
+      catalog,
+      resolveHelpQuery(catalog, '--page=2'),
+      localT
+    );
     expect(first).toContain('Feature 7');
     expect(first).not.toContain('Feature 8');
     expect(first).toContain('Next: /help --page 2');
     expect(second).toContain('Feature 8');
     expect(second).not.toContain('Feature 7');
+    expect(second).toContain('1. Feature 8');
+    expect(second).not.toContain('9. Feature 8');
+    expect(secondNavigation).toMatchObject({
+      question: expect.stringContaining('Page 2/2.'),
+      choices: [
+        expect.objectContaining({
+          label: 'Feature 8 — Summary 8',
+          query: expect.stringMatching(/^--feature /)
+        }),
+        { label: 'Previous page (1)', query: '--page 1' }
+      ]
+    });
   });
 
   it('ranks natural-language matches and falls back to the root when none match', async () => {

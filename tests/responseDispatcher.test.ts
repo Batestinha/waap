@@ -219,6 +219,41 @@ describe('dispatchCommandResponse', () => {
       }
     });
   });
+
+  it('can suppress group fallback for caller-specific private content', async () => {
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+
+    await dispatchCommandResponse({
+      message: normalizedMessage({
+        chatId: 'group@g.us',
+        senderWid: 'user@c.us',
+        authorWid: 'user@c.us',
+        context: 'group'
+      }),
+      actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false },
+      metadata: resolveCommandMetadata({
+        plane: 'group_operation',
+        interaction: 'group_private_continuation',
+        mutation: 'none'
+      }),
+      response: {
+        kind: 'text',
+        text: 'Caller-specific help.',
+        disablePrivateDeliveryFallback: true
+      },
+      transport: new MockTransportAdapter(),
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue).toHaveBeenCalledWith({
+      dedupeKey: 'command-response:message-1:user@c.us:0:text',
+      chatId: 'user@c.us',
+      payload: {
+        kind: 'text',
+        text: 'Caller-specific help.'
+      }
+    });
+  });
 });
 
 function normalizedMessage(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
