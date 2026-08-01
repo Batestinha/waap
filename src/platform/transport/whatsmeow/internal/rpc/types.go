@@ -267,6 +267,76 @@ type NormalizedMessageMediaMetadata struct {
 	DurationSeconds uint32 `json:"durationSeconds,omitempty"`
 }
 
+type NormalizedLocation struct {
+	Latitude             *float64 `json:"latitude,omitempty"`
+	Longitude            *float64 `json:"longitude,omitempty"`
+	Name                 string   `json:"name,omitempty"`
+	Address              string   `json:"address,omitempty"`
+	Description          string   `json:"description,omitempty"`
+	URL                  string   `json:"url,omitempty"`
+	AccuracyMeters       *float64 `json:"accuracyMeters,omitempty"`
+	SpeedMetersPerSecond *float64 `json:"speedMetersPerSecond,omitempty"`
+	HeadingDegrees       *float64 `json:"headingDegrees,omitempty"`
+}
+
+type NormalizedPollOption struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Ordinal int    `json:"ordinal"`
+}
+
+type NormalizedPollPayload struct {
+	Question               string                 `json:"question"`
+	Options                []NormalizedPollOption `json:"options"`
+	SelectableOptionsCount int                    `json:"selectableOptionsCount"`
+	EndsAt                 string                 `json:"endsAt,omitempty"`
+	PollType               string                 `json:"pollType,omitempty"`
+	AllowAddOption         bool                   `json:"allowAddOption"`
+	HideParticipantName    bool                   `json:"hideParticipantName"`
+}
+
+type NormalizedEventPayload struct {
+	Title                 string              `json:"title"`
+	Description           string              `json:"description,omitempty"`
+	StartsAt              string              `json:"startsAt,omitempty"`
+	EndsAt                string              `json:"endsAt,omitempty"`
+	Location              *NormalizedLocation `json:"location,omitempty"`
+	JoinLink              string              `json:"joinLink,omitempty"`
+	Cancelled             bool                `json:"cancelled"`
+	ExtraGuestsAllowed    bool                `json:"extraGuestsAllowed"`
+	ReminderOffsetSeconds *int64              `json:"reminderOffsetSeconds,omitempty"`
+}
+
+type NormalizedLocationPayload struct {
+	NormalizedLocation
+	Live           bool   `json:"live"`
+	SequenceNumber *int64 `json:"sequenceNumber,omitempty"`
+}
+
+type NormalizedContactPayload struct {
+	DisplayName string   `json:"displayName,omitempty"`
+	Phones      []string `json:"phones"`
+	VCard       string   `json:"vcard,omitempty"`
+	SelfContact bool     `json:"selfContact"`
+}
+
+type NormalizedInteractiveResponsePayload struct {
+	ControlType   string `json:"controlType"`
+	SelectedID    string `json:"selectedId,omitempty"`
+	SelectedLabel string `json:"selectedLabel,omitempty"`
+	SelectedIndex *int   `json:"selectedIndex,omitempty"`
+}
+
+type NormalizedMessagePayload struct {
+	Version  int                                   `json:"version"`
+	Kind     string                                `json:"kind"`
+	Poll     *NormalizedPollPayload                `json:"poll,omitempty"`
+	Event    *NormalizedEventPayload               `json:"event,omitempty"`
+	Location *NormalizedLocationPayload            `json:"location,omitempty"`
+	Contacts []NormalizedContactPayload            `json:"contacts,omitempty"`
+	Response *NormalizedInteractiveResponsePayload `json:"response,omitempty"`
+}
+
 type NormalizedMessageSnapshot struct {
 	AuthorWID string                          `json:"authorWid,omitempty"`
 	Type      string                          `json:"type"`
@@ -304,7 +374,7 @@ type NormalizedMessage struct {
 	Timestamp         string                          `json:"timestamp"`
 	Type              string                          `json:"type"`
 	Body              string                          `json:"body"`
-	Payload           map[string]any                  `json:"payload,omitempty"`
+	Payload           *NormalizedMessagePayload       `json:"payload,omitempty"`
 	HasMedia          bool                            `json:"hasMedia"`
 	Media             *NormalizedMessageMediaMetadata `json:"media,omitempty"`
 	Links             []NormalizedMessageLink         `json:"links"`
@@ -323,6 +393,7 @@ type PollVoteSelection struct {
 }
 
 type PollVoteUpdate struct {
+	SourceWaMsgID         string              `json:"sourceWaMsgId,omitempty"`
 	PollWaMsgID           string              `json:"pollWaMsgId"`
 	PollChatID            string              `json:"pollChatId,omitempty"`
 	VoterWid              string              `json:"voterWid"`

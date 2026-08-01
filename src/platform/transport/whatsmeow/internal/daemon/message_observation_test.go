@@ -507,8 +507,8 @@ func TestMessageObservationNormalizesPinInChatAsSystem(t *testing.T) {
 	if projection.message.Type != "pin_in_chat" || projection.message.ReplyTo == nil {
 		t.Fatalf("pin normalized message = %#v", projection.message)
 	}
-	if projection.message.Payload["action"] != "pin" || projection.message.Payload["targetMessageId"] != projection.message.ReplyTo.MessageID {
-		t.Fatalf("pin payload = %#v, reply = %#v", projection.message.Payload, projection.message.ReplyTo)
+	if projection.message.Payload != nil {
+		t.Fatalf("pin payload = %#v, want no generic protocol payload", projection.message.Payload)
 	}
 	if result := server.ingestMessageObservation(event, messageObservationLive); result.action != messageIngestEmit || result.messageKind != rpc.MessageKindSystem {
 		t.Fatalf("pin ingest = %#v", result)

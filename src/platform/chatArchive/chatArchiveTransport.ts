@@ -1,12 +1,14 @@
+import { createHash } from 'node:crypto';
 import { logger } from '../logging/logger';
 import { formatPrivateDeliveryFallbackText } from '../transport/privateDeliveryFallback';
 import { splitTransportText } from '../transport/textChunking';
 import {
   mentionsFromWids,
+  parseNormalizedMessagePayload,
   quotedMessageIdFromQuotePolicy,
   type DownloadedMedia,
-  type JsonValue,
   type NormalizedMessage,
+  type NormalizedMessagePayload,
   type OutboundSendResult,
   type ScheduledEventInput,
   type SendDocumentOptions,
@@ -89,15 +91,26 @@ class ChatArchiveTransportCapture {
     config?: SendPollConfig
   ): Promise<OutboundSendResult> {
     const result = await this.transport.sendPoll(chatId, question, pollOptions, config);
+    const normalizedOptions = numberPollOptions(pollOptions);
     await this.capture(result, {
       chatId: outboundChatId(result, chatId),
       type: 'poll_creation',
       body: question,
-      payload: {
-        question,
-        options: pollOptions,
-        allowMultipleAnswers: Boolean(config?.allowMultipleAnswers)
-      },
+      payload: parseNormalizedMessagePayload({
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: question.trim(),
+          options: normalizedOptions.map((name, index) => ({
+            id: createHash('sha256').update(name).digest('hex'),
+            name,
+            ordinal: index + 1
+          })),
+          selectableOptionsCount: config?.allowMultipleAnswers ? 0 : 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }),
       hasMedia: false,
       mentions: []
     });
@@ -275,13 +288,25 @@ function mediaMessageType(mimeType: string): string {
   return 'document';
 }
 
-function scheduledEventPayload(event: ScheduledEventInput): JsonValue {
-  return {
-    title: event.title,
-    ...(event.description ? { description: event.description } : {}),
-    ...(event.location ? { location: event.location } : {}),
-    startsAt: event.startsAt.toISOString(),
-    ...(event.endsAt ? { endsAt: event.endsAt.toISOString() } : {}),
-    timezone: event.timezone
-  };
+function scheduledEventPayload(event: ScheduledEventInput): NormalizedMessagePayload {
+  return parseNormalizedMessagePayload({
+    version: 1,
+    kind: 'event',
+    event: {
+      title: event.title,
+      ...(event.description ? { description: event.description } : {}),
+      ...(event.location ? { location: { name: event.location } } : {}),
+      startsAt: event.startsAt.toISOString(),
+      ...(event.endsAt ? { endsAt: event.endsAt.toISOString() } : {}),
+      cancelled: false,
+      extraGuestsAllowed: false
+    }
+  });
+}
+
+function numberPollOptions(options: string[]): string[] {
+  return options.map((option, index) => {
+    const trimmed = option.trim();
+    return /^\d+[).:-]\s+/.test(trimmed) ? trimmed : `${index + 1}) ${trimmed}`;
+  });
 }

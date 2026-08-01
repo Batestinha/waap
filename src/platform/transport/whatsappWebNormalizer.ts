@@ -7,7 +7,15 @@ import {
   serializedMessageId,
   serializeWhatsAppMessageKey
 } from './messageIds';
-import type { ChatContext, JsonValue, NormalizedMessage, NormalizedMessageLink, NormalizedMessageMediaMetadata } from './transportTypes';
+import {
+  parseNormalizedMessagePayload,
+  type ChatContext,
+  type NormalizedLocation,
+  type NormalizedMessage,
+  type NormalizedMessageLink,
+  type NormalizedMessageMediaMetadata,
+  type NormalizedMessagePayload
+} from './transportTypes';
 
 type RawMessageLike = {
   id?: {
@@ -33,6 +41,27 @@ type RawMessageLike = {
   vCards?: string[];
   pollName?: string;
   pollOptions?: unknown[];
+  pollSelectableOptionsCount?: number;
+  pollType?: string;
+  pollEndTime?: number;
+  pollAllowAddOption?: boolean;
+  pollHideParticipantName?: boolean;
+  allowMultipleAnswers?: boolean;
+  selectedButtonId?: string;
+  selectedRowId?: string;
+  selectedId?: string;
+  selectedDisplayText?: string;
+  selectedIndex?: number;
+  eventName?: string;
+  eventDescription?: string;
+  eventStartTime?: number;
+  eventEndTime?: number;
+  eventLocation?: unknown;
+  eventJoinLink?: string;
+  isEventCanceled?: boolean;
+  isEventCaneled?: boolean;
+  eventExtraGuestsAllowed?: boolean;
+  eventReminderOffsetSeconds?: number;
   isMdHistoryMsg?: boolean;
   groupHistoryBundleMessageKey?: unknown;
   groupHistoryBundleMetadata?: unknown;
@@ -43,6 +72,12 @@ type RawMessageLike = {
     description?: string;
     name?: string;
     address?: string;
+    url?: string;
+    accuracyMeters?: number;
+    speedMetersPerSecond?: number;
+    headingDegrees?: number;
+    live?: boolean;
+    sequenceNumber?: number;
   };
   mentionedIds?: unknown[];
   _data?: {
@@ -75,13 +110,31 @@ type RawMessageLike = {
     loc?: string;
     pollName?: string;
     pollOptions?: unknown[];
+    pollSelectableOptionsCount?: number;
+    pollType?: string;
+    pollEndTime?: number;
+    pollAllowAddOption?: boolean;
+    pollHideParticipantName?: boolean;
+    allowMultipleAnswers?: boolean;
     reactionText?: string;
     targetMessageId?: string;
     parentMsgKey?: { _serialized?: string; id?: string };
     eventName?: string;
+    eventDescription?: string;
     eventStartTime?: number;
     eventEndTime?: number;
-    eventLocation?: string;
+    eventLocation?: unknown;
+    eventJoinLink?: string;
+    isEventCanceled?: boolean;
+    isEventCaneled?: boolean;
+    eventExtraGuestsAllowed?: boolean;
+    eventReminderOffsetSeconds?: number;
+    selectedButtonId?: string;
+    selectedRowId?: string;
+    selectedId?: string;
+    selectedDisplayText?: string;
+    selectedIndex?: number;
+    isSelfContact?: boolean;
     isMdHistoryMsg?: boolean;
     groupHistoryBundleMessageKey?: unknown;
     groupHistoryBundleMetadata?: unknown;
@@ -123,7 +176,7 @@ export function normalizeWhatsappWebMessage(
   const type = raw.type ?? 'unknown';
   const media = mediaMetadata(raw, mediaMimeType);
   const history = messageHistoryMetadata(raw);
-  const payload = messagePayload(raw, type, body, media, history, chatId, options.currentBotWid);
+  const payload = messagePayload(raw, type);
   const quotedMessageId = normalizeQuotedMessageKey(raw, chatId, options.currentBotWid);
   const reaction = type.toLowerCase() === 'reaction'
     ? normalizeReaction(raw, body, chatId, options.currentBotWid)
@@ -295,44 +348,27 @@ function mediaMetadata(raw: RawMessageLike, mimeType: string | undefined): Norma
 
 function messagePayload(
   raw: RawMessageLike,
-  type: string,
-  body: string,
-  media: NormalizedMessageMediaMetadata | undefined,
-  history: MessageHistoryMetadata,
-  chatId: string,
-  currentBotWid: string | undefined
-): JsonValue | undefined {
+  type: string
+): NormalizedMessagePayload | undefined {
   const normalizedType = type.toLowerCase();
-  if (normalizedType === 'chat' && !media && !historyPayload(history)) {
-    return undefined;
-  }
-
-  const base: Record<string, unknown> = { kind: normalizedType };
-  const normalizedHistory = historyPayload(history);
-  if (normalizedHistory) {
-    base.history = normalizedHistory;
-  }
-  if (media) {
-    base.media = media;
-    const caption = cleanDisplayName(raw._data?.caption) ?? cleanDisplayName(body);
-    if (caption) base.caption = caption;
-  }
-
   if (normalizedType === 'location') {
-    base.location = locationPayload(raw);
-  } else if (normalizedType === 'vcard' || normalizedType === 'multi_vcard') {
-    base.contacts = contactPayload(raw, body);
-  } else if (normalizedType === 'reaction') {
-    base.reaction = reactionPayload(raw, body, chatId, currentBotWid);
-  } else if (normalizedType === 'poll_creation') {
-    base.poll = pollPayload(raw);
-  } else if (normalizedType === 'scheduled_event_creation') {
-    base.scheduledEvent = scheduledEventPayload(raw);
-  } else if (!media && body.trim()) {
-    base.text = body.trim();
+    return parseNormalizedMessagePayload({ version: 1, kind: 'location', location: locationPayload(raw) });
   }
-
-  return pruneJsonValue(base);
+  if (normalizedType === 'vcard' || normalizedType === 'multi_vcard') {
+    return parseNormalizedMessagePayload({ version: 1, kind: 'contacts', contacts: contactPayload(raw) });
+  }
+  if (normalizedType === 'poll_creation') {
+    const poll = pollPayload(raw);
+    return poll ? parseNormalizedMessagePayload({ version: 1, kind: 'poll', poll }) : undefined;
+  }
+  if (normalizedType === 'scheduled_event_creation' || normalizedType === 'event_creation') {
+    const event = scheduledEventPayload(raw);
+    return event ? parseNormalizedMessagePayload({ version: 1, kind: 'event', event }) : undefined;
+  }
+  const response = interactiveResponsePayload(raw, normalizedType);
+  return response
+    ? parseNormalizedMessagePayload({ version: 1, kind: 'interactive_response', response })
+    : undefined;
 }
 
 type MessageHistoryMetadata = {
@@ -358,36 +394,48 @@ function messageHistoryMetadata(raw: RawMessageLike): MessageHistoryMetadata {
   };
 }
 
-function historyPayload(history: MessageHistoryMetadata): Record<string, unknown> | undefined {
-  if (!history.isHistoryMessage && !history.historyBundleMessageId && !history.historyBundleSenderWid && history.isEditedAfterReceivedAsHistory === undefined) {
-    return undefined;
-  }
+function locationPayload(raw: RawMessageLike): NormalizedLocation & { live: boolean; sequenceNumber?: number | undefined } {
+  const latitude = coordinate(raw.location?.latitude ?? raw._data?.latitude ?? raw._data?.lat ?? raw._data?.degreesLatitude, -90, 90);
+  const longitude = coordinate(raw.location?.longitude ?? raw._data?.longitude ?? raw._data?.lng ?? raw._data?.degreesLongitude, -180, 180);
+  const url = safeHttpUrl(raw.location?.url);
+  const name = cleanDisplayName(raw.location?.name ?? raw._data?.loc);
+  const address = cleanDisplayName(raw.location?.address);
+  const description = cleanDisplayName(raw.location?.description);
+  const accuracyMeters = nonNegativeNumber(raw.location?.accuracyMeters);
+  const speedMetersPerSecond = nonNegativeNumber(raw.location?.speedMetersPerSecond);
+  const heading = headingDegrees(raw.location?.headingDegrees);
+  const sequenceNumber = nonNegativeInteger(raw.location?.sequenceNumber);
   return {
-    source: 'whatsapp-native-history',
-    ...(history.isHistoryMessage ? { imported: true } : {}),
-    ...(history.historyBundleMessageId ? { bundleMessageId: history.historyBundleMessageId } : {}),
-    ...(history.historyBundleSenderWid ? { bundleSenderWid: history.historyBundleSenderWid } : {}),
-    ...(history.isEditedAfterReceivedAsHistory !== undefined ? { editedAfterReceived: history.isEditedAfterReceivedAsHistory } : {})
+    ...(latitude !== undefined ? { latitude } : {}),
+    ...(longitude !== undefined ? { longitude } : {}),
+    ...(name ? { name } : {}),
+    ...(address ? { address } : {}),
+    ...(description ? { description } : {}),
+    ...(url ? { url } : {}),
+    ...(accuracyMeters !== undefined ? { accuracyMeters } : {}),
+    ...(speedMetersPerSecond !== undefined ? { speedMetersPerSecond } : {}),
+    ...(heading !== undefined ? { headingDegrees: heading } : {}),
+    live: raw.location?.live === true,
+    ...(sequenceNumber !== undefined ? { sequenceNumber } : {})
   };
 }
 
-function locationPayload(raw: RawMessageLike): Record<string, unknown> {
-  return {
-    latitude: raw.location?.latitude ?? raw._data?.latitude ?? raw._data?.lat ?? raw._data?.degreesLatitude,
-    longitude: raw.location?.longitude ?? raw._data?.longitude ?? raw._data?.lng ?? raw._data?.degreesLongitude,
-    name: raw.location?.name ?? raw._data?.loc,
-    address: raw.location?.address,
-    description: raw.location?.description
-  };
-}
-
-function contactPayload(raw: RawMessageLike, body: string): Array<Record<string, unknown>> {
-  const cards = raw.vCards && raw.vCards.length > 0 ? raw.vCards : body ? [body] : [];
-  return cards.map((card) => ({
-    displayName: vcardField(card, 'FN') ?? vcardField(card, 'N'),
-    phone: vcardField(card, 'TEL'),
-    rawLength: card.length
-  }));
+function contactPayload(raw: RawMessageLike): Array<{
+  displayName?: string | undefined;
+  phones: string[];
+  vcard?: string | undefined;
+  selfContact: boolean;
+}> {
+  const cards = raw.vCards && raw.vCards.length > 0 ? raw.vCards : raw.body ? [raw.body] : [];
+  return cards.map((card) => {
+    const displayName = vcardField(card, 'FN') ?? vcardField(card, 'N');
+    return {
+      ...(displayName ? { displayName } : {}),
+      phones: vcardFields(card, 'TEL'),
+      ...(card.trim() ? { vcard: card.trim() } : {}),
+      selfContact: raw._data?.isSelfContact === true
+    };
+  });
 }
 
 function reactionPayload(
@@ -439,60 +487,152 @@ function normalizeReaction(
   };
 }
 
-function pollPayload(raw: RawMessageLike): Record<string, unknown> {
+function pollPayload(raw: RawMessageLike): Extract<NormalizedMessagePayload, { kind: 'poll' }>['poll'] | undefined {
+  const question = cleanDisplayName(raw.pollName ?? raw._data?.pollName);
+  if (!question) {
+    return undefined;
+  }
   const rawOptions = raw.pollOptions ?? raw._data?.pollOptions ?? [];
+  const endsAt = timestampToIso(raw.pollEndTime ?? raw._data?.pollEndTime);
+  const pollType = cleanDisplayName(raw.pollType ?? raw._data?.pollType)?.toLowerCase();
   return {
-    question: raw.pollName ?? raw._data?.pollName,
-    options: rawOptions.map((option, index) => pollOptionPayload(option, index))
+    question,
+    options: rawOptions.flatMap((option, index) => {
+      const name = pollOptionName(option);
+      return name ? [{ id: hashMessageBody(name), name, ordinal: index + 1 }] : [];
+    }),
+    selectableOptionsCount: pollSelectableOptionsCount(raw),
+    ...(endsAt ? { endsAt } : {}),
+    ...(pollType ? { pollType } : {}),
+    allowAddOption: raw.pollAllowAddOption ?? raw._data?.pollAllowAddOption ?? false,
+    hideParticipantName: raw.pollHideParticipantName ?? raw._data?.pollHideParticipantName ?? false
   };
 }
 
-function scheduledEventPayload(raw: RawMessageLike): Record<string, unknown> {
+function scheduledEventPayload(raw: RawMessageLike): Extract<NormalizedMessagePayload, { kind: 'event' }>['event'] | undefined {
+  const title = cleanDisplayName(raw.eventName ?? raw._data?.eventName);
+  if (!title) {
+    return undefined;
+  }
+  const location = normalizedEventLocation(raw.eventLocation ?? raw._data?.eventLocation);
+  const joinLink = safeHttpUrl(raw.eventJoinLink ?? raw._data?.eventJoinLink);
+  const description = cleanDisplayName(raw.eventDescription ?? raw._data?.eventDescription);
+  const startsAt = timestampToIso(raw.eventStartTime ?? raw._data?.eventStartTime);
+  const endsAt = timestampToIso(raw.eventEndTime ?? raw._data?.eventEndTime);
+  const reminderOffsetSeconds = nonNegativeInteger(raw.eventReminderOffsetSeconds ?? raw._data?.eventReminderOffsetSeconds);
   return {
-    title: raw._data?.eventName,
-    startsAt: timestampToIso(raw._data?.eventStartTime),
-    endsAt: timestampToIso(raw._data?.eventEndTime),
-    location: raw._data?.eventLocation
+    title,
+    ...(description ? { description } : {}),
+    ...(startsAt ? { startsAt } : {}),
+    ...(endsAt ? { endsAt } : {}),
+    ...(location ? { location } : {}),
+    ...(joinLink ? { joinLink } : {}),
+    cancelled: raw.isEventCanceled ?? raw.isEventCaneled ?? raw._data?.isEventCanceled ?? raw._data?.isEventCaneled ?? false,
+    extraGuestsAllowed: raw.eventExtraGuestsAllowed ?? raw._data?.eventExtraGuestsAllowed ?? false,
+    ...(reminderOffsetSeconds !== undefined ? { reminderOffsetSeconds } : {})
   };
 }
 
-function pollOptionPayload(option: unknown, index: number): Record<string, unknown> {
-  const object = objectValue(option);
-  if (!object) {
-    return { number: index + 1, name: String(option ?? '') };
+function interactiveResponsePayload(
+  raw: RawMessageLike,
+  normalizedType: string
+): Extract<NormalizedMessagePayload, { kind: 'interactive_response' }>['response'] | undefined {
+  if (normalizedType === 'buttons_response' || raw.selectedButtonId || raw._data?.selectedButtonId) {
+    const selectedId = cleanDisplayName(raw.selectedButtonId ?? raw._data?.selectedButtonId);
+    const selectedLabel = cleanDisplayName(raw.selectedDisplayText ?? raw._data?.selectedDisplayText ?? raw.body);
+    return {
+      controlType: 'button',
+      ...(selectedId ? { selectedId } : {}),
+      ...(selectedLabel ? { selectedLabel } : {})
+    };
+  }
+  if (normalizedType === 'list_response' || raw.selectedRowId || raw._data?.selectedRowId) {
+    const selectedId = cleanDisplayName(raw.selectedRowId ?? raw._data?.selectedRowId);
+    const selectedLabel = cleanDisplayName(raw.selectedDisplayText ?? raw._data?.selectedDisplayText ?? raw.body);
+    return {
+      controlType: 'list',
+      ...(selectedId ? { selectedId } : {}),
+      ...(selectedLabel ? { selectedLabel } : {})
+    };
+  }
+  if (normalizedType === 'template_button_reply') {
+    const selectedId = cleanDisplayName(raw.selectedId ?? raw._data?.selectedId);
+    const selectedLabel = cleanDisplayName(raw.selectedDisplayText ?? raw._data?.selectedDisplayText ?? raw.body);
+    const selectedIndex = nonNegativeInteger(raw.selectedIndex ?? raw._data?.selectedIndex);
+    return {
+      controlType: 'template',
+      ...(selectedId ? { selectedId } : {}),
+      ...(selectedLabel ? { selectedLabel } : {}),
+      ...(selectedIndex !== undefined ? { selectedIndex } : {})
+    };
+  }
+  return undefined;
+}
+
+function normalizedEventLocation(value: unknown): NormalizedLocation | undefined {
+  if (typeof value === 'string') {
+    const name = cleanDisplayName(value);
+    return name ? { name } : undefined;
+  }
+  const location = objectValue(value);
+  if (!location) {
+    return undefined;
+  }
+  const latitude = coordinate(location.latitude ?? location.degreesLatitude ?? location.lat, -90, 90);
+  const longitude = coordinate(location.longitude ?? location.degreesLongitude ?? location.lng, -180, 180);
+  const name = cleanDisplayName(location.name);
+  const address = cleanDisplayName(location.address);
+  const description = cleanDisplayName(location.description ?? location.comment);
+  const url = safeHttpUrl(location.url);
+  if (latitude === undefined && longitude === undefined && !name && !address && !description && !url) {
+    return undefined;
   }
   return {
-    number: index + 1,
-    id: stringValue(object.id) ?? stringValue(object.localId),
-    name: stringValue(object.name) ?? stringValue(object.text) ?? stringValue(object.optionName)
+    ...(latitude !== undefined ? { latitude } : {}),
+    ...(longitude !== undefined ? { longitude } : {}),
+    ...(name ? { name } : {}),
+    ...(address ? { address } : {}),
+    ...(description ? { description } : {}),
+    ...(url ? { url } : {})
   };
+}
+
+function pollSelectableOptionsCount(raw: RawMessageLike): number {
+  const explicit = nonNegativeInteger(raw.pollSelectableOptionsCount ?? raw._data?.pollSelectableOptionsCount);
+  if (explicit !== undefined) {
+    return explicit;
+  }
+  return raw.allowMultipleAnswers === true || raw._data?.allowMultipleAnswers === true ? 0 : 1;
+}
+
+function pollOptionName(option: unknown): string | undefined {
+  if (typeof option === 'string') {
+    return cleanDisplayName(option);
+  }
+  const object = objectValue(option);
+  return object ? stringValue(object.name) ?? stringValue(object.text) ?? stringValue(object.optionName) : undefined;
 }
 
 function vcardField(card: string, field: string): string | undefined {
-  const line = card.split(/\r?\n/).find((entry) => entry.toUpperCase().startsWith(`${field}:`) || entry.toUpperCase().startsWith(`${field};`));
-  if (!line) return undefined;
-  const [, value = ''] = line.split(/:(.*)/s);
-  return cleanDisplayName(value.replace(/\n/g, ' '));
+  return vcardFields(card, field)[0];
+}
+
+function vcardFields(card: string, field: string): string[] {
+  const unfolded = card.replace(/\r?\n[ \t]/g, '');
+  return [...new Set(unfolded.split(/\r?\n/).flatMap((entry) => {
+    const separator = entry.indexOf(':');
+    if (separator < 0 || entry.slice(0, separator).split(';', 1)[0]?.toUpperCase() !== field.toUpperCase()) {
+      return [];
+    }
+    const value = cleanDisplayName(entry.slice(separator + 1).replace(/\n/g, ' '));
+    return value ? [value] : [];
+  }))];
 }
 
 function timestampToIso(value: unknown): string | undefined {
   if (!finitePositive(value)) return undefined;
-  return new Date(Number(value) * 1000).toISOString();
-}
-
-function pruneJsonValue(value: unknown): JsonValue | undefined {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  if (Array.isArray(value)) {
-    return value.map(pruneJsonValue).filter((entry): entry is JsonValue => entry !== undefined);
-  }
-  if (!value || typeof value !== 'object' || value instanceof Buffer) return undefined;
-  const result: Record<string, JsonValue> = {};
-  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    const pruned = pruneJsonValue(child);
-    if (pruned !== undefined) result[key] = pruned;
-  }
-  return Object.keys(result).length > 0 ? result : undefined;
+  const numeric = Number(value);
+  return new Date(numeric > 100_000_000_000 ? numeric : numeric * 1000).toISOString();
 }
 
 function objectValue(value: unknown): Record<string, unknown> | undefined {
@@ -505,6 +645,43 @@ function stringValue(value: unknown): string | undefined {
 
 function finitePositive(value: unknown): boolean {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function nonNegativeNumber(value: unknown): number | undefined {
+  const number = finiteNumber(value);
+  return number !== undefined && number >= 0 ? number : undefined;
+}
+
+function coordinate(value: unknown, minimum: number, maximum: number): number | undefined {
+  const number = finiteNumber(value);
+  return number !== undefined && number >= minimum && number <= maximum ? number : undefined;
+}
+
+function nonNegativeInteger(value: unknown): number | undefined {
+  const number = finiteNumber(value);
+  return number !== undefined && Number.isInteger(number) && number >= 0 ? number : undefined;
+}
+
+function headingDegrees(value: unknown): number | undefined {
+  const number = finiteNumber(value);
+  return number !== undefined && number >= 0 && number <= 360 ? number : undefined;
+}
+
+function safeHttpUrl(value: unknown): string | undefined {
+  const candidate = cleanDisplayName(value);
+  if (!candidate) {
+    return undefined;
+  }
+  try {
+    const url = new URL(candidate);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function cleanDisplayName(value: unknown): string | undefined {

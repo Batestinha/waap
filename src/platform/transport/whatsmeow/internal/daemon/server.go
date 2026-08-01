@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -2141,15 +2143,33 @@ func (s *Server) normalizePollVote(event *events.Message) (*rpc.PollVoteUpdate, 
 		interactedAt = time.Now()
 	}
 	fromMe := event.Info.IsFromMe
-	normalized := buildPollVoteUpdate(creation, voter, fromMe, vote.GetSelectedOptions(), interactedAt)
+	sourceWaMsgID := pollVoteSourceMessageID(event, s.currentBotWid())
+	normalized := buildPollVoteUpdate(creation, sourceWaMsgID, voter, fromMe, vote.GetSelectedOptions(), interactedAt)
 	if err := registry.UpsertVote(context.Background(), accountID, *normalized); err != nil {
 		return nil, true, fmt.Errorf("persist poll vote: %w", err)
 	}
 	return normalized, true, nil
 }
 
+func pollVoteSourceMessageID(event *events.Message, currentBotWid string) string {
+	if event == nil {
+		return ""
+	}
+	senderWID := event.Info.Sender.String()
+	if senderWID == "" && event.Info.IsFromMe {
+		senderWID = strings.TrimSpace(currentBotWid)
+	}
+	return serializeMessageID(
+		event.Info.IsFromMe,
+		event.Info.Chat.String(),
+		string(event.Info.ID),
+		senderWID,
+	)
+}
+
 func buildPollVoteUpdate(
 	creation pollCreationRecord,
+	sourceWaMsgID string,
 	voterWID string,
 	fromMe bool,
 	selectedOptionHashes [][]byte,
@@ -2178,6 +2198,7 @@ func buildPollVoteUpdate(
 		selectedOptionIDs = append(selectedOptionIDs, id)
 	}
 	return &rpc.PollVoteUpdate{
+		SourceWaMsgID:         strings.TrimSpace(sourceWaMsgID),
 		PollWaMsgID:           creation.CanonicalMessageID,
 		PollChatID:            creation.ChatID,
 		VoterWid:              voterWID,
@@ -2450,10 +2471,10 @@ func normalizeMessageWithTargetResolver(
 	}
 	body := normalizedMessageBody(event)
 	messageType := messageType(event)
+	payload := normalizedMessagePayload(event)
 	media, mediaMimeType := normalizedMessageMedia(event)
 	contextInfo := normalizedMessageContextInfo(event)
 	messageID := serializeMessageID(event.Info.IsFromMe, chatID, string(event.Info.ID), senderWid)
-	var payload map[string]any
 	var protocolReply *rpc.NormalizedMessageReply
 	if protocol := firstProtocolMessage(event); protocol != nil {
 		switch protocol.GetType() {
@@ -2466,27 +2487,24 @@ func normalizeMessageWithTargetResolver(
 				body = messageBody(edited)
 				messageType = messageTypeForMessage(edited)
 				media, mediaMimeType = messageMedia(edited)
+				payload = normalizedMessagePayloadForMessage(edited)
 				contextInfo = messageContextInfo(edited)
 				messageID = targetID
-				payload = map[string]any{"kind": "message_edit"}
 			}
 		case waE2E.ProtocolMessage_REVOKE:
+			payload = nil
 			if targetID := targetResolver(event, protocol.GetKey(), chatID); targetID != "" {
 				messageType = "message_deleted"
 				body = "Message deleted"
-				payload = map[string]any{"kind": "message_deleted"}
 				protocolReply = &rpc.NormalizedMessageReply{MessageID: targetID}
 			}
 		case waE2E.ProtocolMessage_EPHEMERAL_SETTING:
+			payload = nil
 			messageType = "disappearing_messages"
 			if protocol.GetEphemeralExpiration() == 0 {
 				body = "Disappearing messages were turned off"
 			} else {
 				body = fmt.Sprintf("Disappearing messages were set to %s", formatProtocolDuration(protocol.GetEphemeralExpiration()))
-			}
-			payload = map[string]any{
-				"kind":              "disappearing_messages",
-				"expirationSeconds": protocol.GetEphemeralExpiration(),
 			}
 		}
 	}
@@ -2639,6 +2657,367 @@ func formatProtocolDuration(seconds uint32) string {
 	default:
 		return duration.String()
 	}
+}
+
+func normalizedMessagePayload(event *events.Message) *rpc.NormalizedMessagePayload {
+	for _, message := range eventMessageCandidates(event) {
+		if payload := normalizedMessagePayloadForMessage(message); payload != nil {
+			return payload
+		}
+	}
+	return nil
+}
+
+func normalizedMessagePayloadForMessage(message *waE2E.Message) *rpc.NormalizedMessagePayload {
+	if poll := normalizedPollPayload(message); poll != nil {
+		return &rpc.NormalizedMessagePayload{Version: 1, Kind: "poll", Poll: poll}
+	}
+	if event := normalizedEventPayload(message); event != nil {
+		return &rpc.NormalizedMessagePayload{Version: 1, Kind: "event", Event: event}
+	}
+	if location := normalizedLocationPayload(message); location != nil {
+		return &rpc.NormalizedMessagePayload{Version: 1, Kind: "location", Location: location}
+	}
+	if contacts := normalizedContactPayload(message); len(contacts) > 0 {
+		return &rpc.NormalizedMessagePayload{Version: 1, Kind: "contacts", Contacts: contacts}
+	}
+	if response := normalizedInteractiveResponsePayload(message); response != nil {
+		return &rpc.NormalizedMessagePayload{Version: 1, Kind: "interactive_response", Response: response}
+	}
+	return nil
+}
+
+func normalizedPollPayload(message *waE2E.Message) *rpc.NormalizedPollPayload {
+	if message == nil {
+		return nil
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if payload := normalizedPollPayload(wrapped); payload != nil {
+			return payload
+		}
+	}
+	poll := pollCreation(message)
+	if poll == nil {
+		return nil
+	}
+	question := strings.TrimSpace(poll.GetName())
+	if question == "" {
+		return nil
+	}
+	options := make([]rpc.NormalizedPollOption, 0, len(poll.GetOptions()))
+	for index, option := range poll.GetOptions() {
+		name := strings.TrimSpace(option.GetOptionName())
+		if name == "" {
+			continue
+		}
+		digest := sha256.Sum256([]byte(name))
+		options = append(options, rpc.NormalizedPollOption{
+			ID:      hex.EncodeToString(digest[:]),
+			Name:    name,
+			Ordinal: index + 1,
+		})
+	}
+	payload := &rpc.NormalizedPollPayload{
+		Question:               question,
+		Options:                options,
+		SelectableOptionsCount: int(poll.GetSelectableOptionsCount()),
+		AllowAddOption:         poll.GetAllowAddOption(),
+		HideParticipantName:    poll.GetHideParticipantName(),
+	}
+	if poll.EndTime != nil {
+		payload.EndsAt = normalizedUnixTimestamp(poll.GetEndTime())
+	}
+	if poll.PollType != nil {
+		payload.PollType = strings.ToLower(poll.GetPollType().String())
+	}
+	return payload
+}
+
+func normalizedEventPayload(message *waE2E.Message) *rpc.NormalizedEventPayload {
+	if message == nil {
+		return nil
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if payload := normalizedEventPayload(wrapped); payload != nil {
+			return payload
+		}
+	}
+	event := message.GetEventMessage()
+	if event == nil {
+		return nil
+	}
+	title := strings.TrimSpace(event.GetName())
+	if title == "" {
+		return nil
+	}
+	payload := &rpc.NormalizedEventPayload{
+		Title:              title,
+		Description:        strings.TrimSpace(event.GetDescription()),
+		Location:           normalizedStaticLocation(event.GetLocation()),
+		JoinLink:           normalizedHTTPURL(event.GetJoinLink()),
+		Cancelled:          event.GetIsCanceled(),
+		ExtraGuestsAllowed: event.GetExtraGuestsAllowed(),
+	}
+	if event.StartTime != nil {
+		payload.StartsAt = normalizedUnixTimestamp(event.GetStartTime())
+	}
+	if event.EndTime != nil {
+		payload.EndsAt = normalizedUnixTimestamp(event.GetEndTime())
+	}
+	if event.ReminderOffsetSec != nil && event.GetReminderOffsetSec() >= 0 {
+		value := event.GetReminderOffsetSec()
+		payload.ReminderOffsetSeconds = &value
+	}
+	return payload
+}
+
+func normalizedLocationPayload(message *waE2E.Message) *rpc.NormalizedLocationPayload {
+	if message == nil {
+		return nil
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if payload := normalizedLocationPayload(wrapped); payload != nil {
+			return payload
+		}
+	}
+	if location := message.GetLocationMessage(); location != nil {
+		base := normalizedStaticLocation(location)
+		if base == nil {
+			return nil
+		}
+		return &rpc.NormalizedLocationPayload{
+			NormalizedLocation: *base,
+			Live:               location.GetIsLive(),
+		}
+	}
+	if location := message.GetLiveLocationMessage(); location != nil {
+		base := normalizedLiveLocation(location)
+		if base == nil {
+			return nil
+		}
+		payload := &rpc.NormalizedLocationPayload{
+			NormalizedLocation: *base,
+			Live:               true,
+		}
+		if location.SequenceNumber != nil && location.GetSequenceNumber() >= 0 {
+			value := location.GetSequenceNumber()
+			payload.SequenceNumber = &value
+		}
+		return payload
+	}
+	return nil
+}
+
+func normalizedStaticLocation(location *waE2E.LocationMessage) *rpc.NormalizedLocation {
+	if location == nil {
+		return nil
+	}
+	payload := &rpc.NormalizedLocation{
+		Name:        strings.TrimSpace(location.GetName()),
+		Address:     strings.TrimSpace(location.GetAddress()),
+		Description: strings.TrimSpace(location.GetComment()),
+		URL:         normalizedHTTPURL(location.GetURL()),
+	}
+	if location.DegreesLatitude != nil {
+		value := location.GetDegreesLatitude()
+		if normalizedCoordinate(value, -90, 90) {
+			payload.Latitude = &value
+		}
+	}
+	if location.DegreesLongitude != nil {
+		value := location.GetDegreesLongitude()
+		if normalizedCoordinate(value, -180, 180) {
+			payload.Longitude = &value
+		}
+	}
+	if location.AccuracyInMeters != nil {
+		value := float64(location.GetAccuracyInMeters())
+		payload.AccuracyMeters = &value
+	}
+	if location.SpeedInMps != nil {
+		value := float64(location.GetSpeedInMps())
+		if normalizedNonNegativeNumber(value) {
+			payload.SpeedMetersPerSecond = &value
+		}
+	}
+	if location.DegreesClockwiseFromMagneticNorth != nil {
+		value := float64(location.GetDegreesClockwiseFromMagneticNorth())
+		if value <= 360 {
+			payload.HeadingDegrees = &value
+		}
+	}
+	if !hasNormalizedLocation(payload) {
+		return nil
+	}
+	return payload
+}
+
+func normalizedLiveLocation(location *waE2E.LiveLocationMessage) *rpc.NormalizedLocation {
+	if location == nil {
+		return nil
+	}
+	payload := &rpc.NormalizedLocation{Description: strings.TrimSpace(location.GetCaption())}
+	if location.DegreesLatitude != nil {
+		value := location.GetDegreesLatitude()
+		if normalizedCoordinate(value, -90, 90) {
+			payload.Latitude = &value
+		}
+	}
+	if location.DegreesLongitude != nil {
+		value := location.GetDegreesLongitude()
+		if normalizedCoordinate(value, -180, 180) {
+			payload.Longitude = &value
+		}
+	}
+	if location.AccuracyInMeters != nil {
+		value := float64(location.GetAccuracyInMeters())
+		payload.AccuracyMeters = &value
+	}
+	if location.SpeedInMps != nil {
+		value := float64(location.GetSpeedInMps())
+		if normalizedNonNegativeNumber(value) {
+			payload.SpeedMetersPerSecond = &value
+		}
+	}
+	if location.DegreesClockwiseFromMagneticNorth != nil {
+		value := float64(location.GetDegreesClockwiseFromMagneticNorth())
+		if value <= 360 {
+			payload.HeadingDegrees = &value
+		}
+	}
+	if !hasNormalizedLocation(payload) {
+		return nil
+	}
+	return payload
+}
+
+func normalizedCoordinate(value float64, minimum float64, maximum float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= minimum && value <= maximum
+}
+
+func normalizedNonNegativeNumber(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= 0
+}
+
+func hasNormalizedLocation(location *rpc.NormalizedLocation) bool {
+	return location != nil && (location.Latitude != nil || location.Longitude != nil ||
+		location.Name != "" || location.Address != "" || location.Description != "" || location.URL != "" ||
+		location.AccuracyMeters != nil || location.SpeedMetersPerSecond != nil || location.HeadingDegrees != nil)
+}
+
+func normalizedContactPayload(message *waE2E.Message) []rpc.NormalizedContactPayload {
+	if message == nil {
+		return nil
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if payload := normalizedContactPayload(wrapped); len(payload) > 0 {
+			return payload
+		}
+	}
+	if contact := message.GetContactMessage(); contact != nil {
+		return []rpc.NormalizedContactPayload{normalizedContact(contact)}
+	}
+	if contacts := message.GetContactsArrayMessage(); contacts != nil {
+		result := make([]rpc.NormalizedContactPayload, 0, len(contacts.GetContacts()))
+		for _, contact := range contacts.GetContacts() {
+			if contact != nil {
+				result = append(result, normalizedContact(contact))
+			}
+		}
+		return result
+	}
+	return nil
+}
+
+func normalizedContact(contact *waE2E.ContactMessage) rpc.NormalizedContactPayload {
+	vcard := strings.TrimSpace(contact.GetVcard())
+	return rpc.NormalizedContactPayload{
+		DisplayName: strings.TrimSpace(contact.GetDisplayName()),
+		Phones:      vcardPhones(vcard),
+		VCard:       vcard,
+		SelfContact: contact.GetIsSelfContact(),
+	}
+}
+
+func vcardPhones(vcard string) []string {
+	if vcard == "" {
+		return []string{}
+	}
+	unfolded := strings.NewReplacer("\r\n ", "", "\r\n\t", "", "\n ", "", "\n\t", "").Replace(vcard)
+	phones := make([]string, 0, 2)
+	seen := make(map[string]struct{})
+	for _, line := range strings.Split(unfolded, "\n") {
+		name, value, found := strings.Cut(strings.TrimSpace(line), ":")
+		if !found || !strings.EqualFold(strings.SplitN(name, ";", 2)[0], "TEL") {
+			continue
+		}
+		phone := strings.TrimSpace(value)
+		if phone == "" {
+			continue
+		}
+		if _, exists := seen[phone]; exists {
+			continue
+		}
+		seen[phone] = struct{}{}
+		phones = append(phones, phone)
+	}
+	return phones
+}
+
+func normalizedInteractiveResponsePayload(message *waE2E.Message) *rpc.NormalizedInteractiveResponsePayload {
+	if message == nil {
+		return nil
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if payload := normalizedInteractiveResponsePayload(wrapped); payload != nil {
+			return payload
+		}
+	}
+	if response := message.GetButtonsResponseMessage(); response != nil {
+		return &rpc.NormalizedInteractiveResponsePayload{
+			ControlType:   "button",
+			SelectedID:    strings.TrimSpace(response.GetSelectedButtonID()),
+			SelectedLabel: strings.TrimSpace(response.GetSelectedDisplayText()),
+		}
+	}
+	if response := message.GetListResponseMessage(); response != nil {
+		return &rpc.NormalizedInteractiveResponsePayload{
+			ControlType:   "list",
+			SelectedID:    strings.TrimSpace(response.GetSingleSelectReply().GetSelectedRowID()),
+			SelectedLabel: strings.TrimSpace(response.GetTitle()),
+		}
+	}
+	if response := message.GetTemplateButtonReplyMessage(); response != nil {
+		payload := &rpc.NormalizedInteractiveResponsePayload{
+			ControlType:   "template",
+			SelectedID:    strings.TrimSpace(response.GetSelectedID()),
+			SelectedLabel: strings.TrimSpace(response.GetSelectedDisplayText()),
+		}
+		if response.SelectedIndex != nil {
+			value := int(response.GetSelectedIndex())
+			payload.SelectedIndex = &value
+		}
+		return payload
+	}
+	return nil
+}
+
+func normalizedUnixTimestamp(value int64) string {
+	if value <= 0 {
+		return ""
+	}
+	if value > 100_000_000_000 {
+		return time.UnixMilli(value).UTC().Format(time.RFC3339Nano)
+	}
+	return time.Unix(value, 0).UTC().Format(time.RFC3339Nano)
+}
+
+func normalizedHTTPURL(value string) string {
+	parsed, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
+	}
+	return parsed.String()
 }
 
 func normalizedMessageBody(event *events.Message) string {

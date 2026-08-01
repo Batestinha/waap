@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 export type ChatContext = 'private' | 'group';
 export type OutboundAddressMode = 'pn' | 'lid' | 'direct';
 
@@ -335,6 +337,102 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
+const optionalPayloadTextSchema = z.string().trim().min(1).optional();
+const optionalPayloadTimestampSchema = z.string().datetime({ offset: true }).optional();
+const safePayloadUrlSchema = z.string().url().refine((value) => {
+  const protocol = new URL(value).protocol;
+  return protocol === 'http:' || protocol === 'https:';
+}, 'Expected an HTTP or HTTPS URL');
+
+const normalizedLocationShape = {
+  latitude: z.number().finite().min(-90).max(90).optional(),
+  longitude: z.number().finite().min(-180).max(180).optional(),
+  name: optionalPayloadTextSchema,
+  address: optionalPayloadTextSchema,
+  description: optionalPayloadTextSchema,
+  url: safePayloadUrlSchema.optional(),
+  accuracyMeters: z.number().finite().nonnegative().optional(),
+  speedMetersPerSecond: z.number().finite().nonnegative().optional(),
+  headingDegrees: z.number().finite().min(0).max(360).optional()
+} as const;
+
+export const normalizedLocationSchema = z.object(normalizedLocationShape).strict();
+
+export const normalizedMessagePayloadSchema = z.discriminatedUnion('kind', [
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('poll'),
+    poll: z.object({
+      question: z.string().trim().min(1),
+      options: z.array(z.object({
+        id: z.string().trim().min(1),
+        name: z.string().trim().min(1),
+        ordinal: z.number().int().positive()
+      }).strict()),
+      selectableOptionsCount: z.number().int().nonnegative(),
+      endsAt: optionalPayloadTimestampSchema,
+      pollType: optionalPayloadTextSchema,
+      allowAddOption: z.boolean(),
+      hideParticipantName: z.boolean()
+    }).strict()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('event'),
+    event: z.object({
+      title: z.string().trim().min(1),
+      description: optionalPayloadTextSchema,
+      startsAt: optionalPayloadTimestampSchema,
+      endsAt: optionalPayloadTimestampSchema,
+      location: normalizedLocationSchema.optional(),
+      joinLink: safePayloadUrlSchema.optional(),
+      cancelled: z.boolean(),
+      extraGuestsAllowed: z.boolean(),
+      reminderOffsetSeconds: z.number().int().nonnegative().optional()
+    }).strict()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('location'),
+    location: z.object({
+      ...normalizedLocationShape,
+      live: z.boolean(),
+      sequenceNumber: z.number().int().nonnegative().optional()
+    }).strict()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('contacts'),
+    contacts: z.array(z.object({
+      displayName: optionalPayloadTextSchema,
+      phones: z.array(z.string().trim().min(1)),
+      vcard: optionalPayloadTextSchema,
+      selfContact: z.boolean()
+    }).strict())
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('interactive_response'),
+    response: z.object({
+      controlType: z.enum(['button', 'list', 'template']),
+      selectedId: optionalPayloadTextSchema,
+      selectedLabel: optionalPayloadTextSchema,
+      selectedIndex: z.number().int().nonnegative().optional()
+    }).strict()
+  }).strict()
+]);
+
+export type NormalizedLocation = z.infer<typeof normalizedLocationSchema>;
+export type NormalizedMessagePayload = z.infer<typeof normalizedMessagePayloadSchema> & JsonValue;
+
+export function parseNormalizedMessagePayload(payload: unknown): NormalizedMessagePayload {
+  return normalizedMessagePayloadSchema.parse(payload) as NormalizedMessagePayload;
+}
+
+export function validateNormalizedMessagePayload(payload: unknown): payload is NormalizedMessagePayload {
+  return normalizedMessagePayloadSchema.safeParse(payload).success;
+}
+
 export interface NormalizedMessageMediaMetadata {
   filename?: string | undefined;
   mimeType?: string | undefined;
@@ -406,6 +504,7 @@ export interface PollVoteSelection {
 }
 
 export interface PollVoteUpdate {
+  sourceWaMsgId?: string | undefined;
   pollWaMsgId: string;
   pollChatId?: string | undefined;
   voterWid: string;
@@ -494,7 +593,7 @@ export interface NormalizedMessage {
   timestamp: Date;
   type: string;
   body: string;
-  payload?: JsonValue | undefined;
+  payload?: NormalizedMessagePayload | undefined;
   hasMedia: boolean;
   media?: NormalizedMessageMediaMetadata | undefined;
   links: NormalizedMessageLink[];

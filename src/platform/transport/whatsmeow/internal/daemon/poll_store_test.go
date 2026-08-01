@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
@@ -148,6 +149,7 @@ func TestBuildPollVoteUpdateUsesCanonicalIdentityAndOptionMetadata(t *testing.T)
 	})
 	got := buildPollVoteUpdate(
 		creation,
+		"false_120363429396203662@g.us_vote-1_118000720031768:11@lid",
 		voter,
 		false,
 		[][]byte{hashes[1]},
@@ -155,6 +157,9 @@ func TestBuildPollVoteUpdateUsesCanonicalIdentityAndOptionMetadata(t *testing.T)
 	)
 	if got.PollWaMsgID != creation.CanonicalMessageID {
 		t.Fatalf("PollWaMsgID = %q, want canonical %q", got.PollWaMsgID, creation.CanonicalMessageID)
+	}
+	if got.SourceWaMsgID != "false_120363429396203662@g.us_vote-1_118000720031768:11@lid" {
+		t.Fatalf("SourceWaMsgID = %q, want canonical update message id", got.SourceWaMsgID)
 	}
 	if got.VoterWid != "118000720031768@lid" {
 		t.Fatalf("VoterWid = %q, want device-free LID", got.VoterWid)
@@ -164,6 +169,29 @@ func TestBuildPollVoteUpdateUsesCanonicalIdentityAndOptionMetadata(t *testing.T)
 	}
 	if len(got.SelectedOptionNumbers) != 1 || got.SelectedOptionNumbers[0] != 2 {
 		t.Fatalf("SelectedOptionNumbers = %#v", got.SelectedOptionNumbers)
+	}
+}
+
+func TestPollVoteSourceMessageIDUsesActualUpdateMessageKey(t *testing.T) {
+	event := &events.Message{Info: types.MessageInfo{
+		MessageSource: types.MessageSource{
+			Chat:    types.NewJID("120363429396203662", types.GroupServer),
+			Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+			IsGroup: true,
+		},
+		ID: "vote-update-1",
+	}}
+
+	got := pollVoteSourceMessageID(event, "351920121402@c.us")
+	if got != "false_120363429396203662@g.us_vote-update-1_118000720031768@lid" {
+		t.Fatalf("pollVoteSourceMessageID() = %q", got)
+	}
+
+	event.Info.IsFromMe = true
+	event.Info.Sender = types.EmptyJID
+	got = pollVoteSourceMessageID(event, "351920121402@c.us")
+	if got != "true_120363429396203662@g.us_vote-update-1_351920121402@c.us" {
+		t.Fatalf("pollVoteSourceMessageID() from me = %q", got)
 	}
 }
 
@@ -210,6 +238,38 @@ func TestPollVotesEndpointDistinguishesCompleteEmptyFromUnknown(t *testing.T) {
 		if readback.Votes == nil || len(readback.Votes) != 0 {
 			t.Fatalf("Votes = %#v, want non-nil empty slice", readback.Votes)
 		}
+	}
+}
+
+func TestPollVoteRegistryReadbackRetainsSourceUpdateMessageID(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	creation := pollCreationRecord{
+		AccountID:          "351920121402@c.us",
+		CanonicalMessageID: "true_120363429396203662@g.us_poll-1_351920121402@c.us",
+		StanzaID:           "poll-1",
+		ChatID:             "120363429396203662@g.us",
+		CreatorWID:         "351920121402@c.us",
+		CreatedAt:          time.Now(),
+	}
+	if err := registry.RegisterCreation(context.Background(), creation); err != nil {
+		t.Fatalf("RegisterCreation() error = %v", err)
+	}
+	vote := rpc.PollVoteUpdate{
+		SourceWaMsgID: "false_120363429396203662@g.us_vote-1_member@lid",
+		PollWaMsgID:   creation.CanonicalMessageID,
+		PollChatID:    creation.ChatID,
+		VoterWid:      "member@lid",
+		InteractedAt:  time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if err := registry.UpsertVote(context.Background(), creation.AccountID, vote); err != nil {
+		t.Fatalf("UpsertVote() error = %v", err)
+	}
+	_, votes, found, err := registry.ReadVotes(context.Background(), creation.AccountID, creation.CanonicalMessageID)
+	if err != nil || !found || len(votes) != 1 {
+		t.Fatalf("ReadVotes() = %#v, found %t, error %v", votes, found, err)
+	}
+	if votes[0].SourceWaMsgID != vote.SourceWaMsgID {
+		t.Fatalf("SourceWaMsgID = %q, want %q", votes[0].SourceWaMsgID, vote.SourceWaMsgID)
 	}
 }
 

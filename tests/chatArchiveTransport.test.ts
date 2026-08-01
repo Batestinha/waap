@@ -93,6 +93,80 @@ describe('chat archive transport capture', () => {
     });
     expect(base.sendText).toHaveBeenCalledOnce();
   });
+
+  it('archives outbound polls with the canonical provider-neutral payload', async () => {
+    const archiveMessageIfEligible = vi.fn(async () => ({
+      archived: true as const,
+      waMessageId: 'row-poll',
+      chatId: 'group@g.us',
+      scopeIds: []
+    }));
+    const transport = createChatArchiveTransport(transportMock(), {
+      archive: { archiveMessageIfEligible } as never,
+      policy: async () => ({})
+    });
+
+    await transport.sendPoll('group@g.us', 'Dinner?', ['Yes', 'No'], { allowMultipleAnswers: true });
+
+    expect(archiveMessageIfEligible).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'poll_creation',
+      body: 'Dinner?',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Dinner?',
+          options: [
+            expect.objectContaining({ name: '1) Yes', ordinal: 1, id: expect.stringMatching(/^[a-f0-9]{64}$/) }),
+            expect.objectContaining({ name: '2) No', ordinal: 2, id: expect.stringMatching(/^[a-f0-9]{64}$/) })
+          ],
+          selectableOptionsCount: 0,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }
+    }), {}, {});
+  });
+
+  it('archives outbound events with the canonical event payload', async () => {
+    const archiveMessageIfEligible = vi.fn(async () => ({
+      archived: true as const,
+      waMessageId: 'row-event',
+      chatId: 'group@g.us',
+      scopeIds: []
+    }));
+    const transport = createChatArchiveTransport(transportMock(), {
+      archive: { archiveMessageIfEligible } as never,
+      policy: async () => ({})
+    });
+
+    await transport.sendScheduledEvent('group@g.us', {
+      title: 'Morning walk',
+      description: 'Meet by the river',
+      location: 'Riverside',
+      startsAt: new Date('2026-08-03T09:30:00.000Z'),
+      endsAt: new Date('2026-08-03T10:30:00.000Z'),
+      timezone: 'Europe/Lisbon'
+    });
+
+    expect(archiveMessageIfEligible).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'scheduled_event_creation',
+      body: 'Morning walk',
+      payload: {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: 'Morning walk',
+          description: 'Meet by the river',
+          location: { name: 'Riverside' },
+          startsAt: '2026-08-03T09:30:00.000Z',
+          endsAt: '2026-08-03T10:30:00.000Z',
+          cancelled: false,
+          extraGuestsAllowed: false
+        }
+      }
+    }), {}, {});
+  });
 });
 
 function transportMock(result: OutboundSendResult = {
@@ -101,6 +175,8 @@ function transportMock(result: OutboundSendResult = {
 }): TransportAdapter {
   return {
     sendText: vi.fn(async () => result),
+    sendPoll: vi.fn(async () => result),
+    sendScheduledEvent: vi.fn(async () => result),
     getCurrentBotWid: vi.fn(async () => 'bot@c.us')
   } as unknown as TransportAdapter;
 }

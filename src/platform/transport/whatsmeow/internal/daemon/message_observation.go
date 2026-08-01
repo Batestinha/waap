@@ -321,17 +321,9 @@ func (s *Server) projectMessageObservation(event *events.Message, history bool) 
 				messageKind:   rpc.MessageKindSystem,
 			}
 		}
-		payload := map[string]any{
-			"kind":            "pin_in_chat",
-			"action":          action,
-			"targetMessageId": targetID,
-		}
-		if timestampMS := pin.GetSenderTimestampMS(); timestampMS > 0 {
-			payload["senderTimestamp"] = time.UnixMilli(timestampMS).UTC().Format(time.RFC3339Nano)
-		}
 		normalized.Type = "pin_in_chat"
 		normalized.Body = ""
-		normalized.Payload = payload
+		normalized.Payload = nil
 		normalized.HasMedia = false
 		normalized.Media = nil
 		normalized.MediaMimeType = ""
@@ -342,14 +334,18 @@ func (s *Server) projectMessageObservation(event *events.Message, history bool) 
 		messageKind = rpc.MessageKindSystem
 	}
 
-	if kind, _ := normalized.Payload["kind"].(string); kind != "" {
-		switch kind {
-		case "message_edit":
-			mutation = messageMutationEdit
-			messageKind = rpc.MessageKindUpdate
-		case "message_deleted", "disappearing_messages", "pin_in_chat":
-			mutation = messageMutationSystem
-			messageKind = rpc.MessageKindSystem
+	if protocol := firstProtocolMessage(event); protocol != nil {
+		switch protocol.GetType() {
+		case waE2E.ProtocolMessage_MESSAGE_EDIT:
+			if protocol.GetEditedMessage() != nil && normalized.Type != "protocol" {
+				mutation = messageMutationEdit
+				messageKind = rpc.MessageKindUpdate
+			}
+		case waE2E.ProtocolMessage_REVOKE, waE2E.ProtocolMessage_EPHEMERAL_SETTING:
+			if normalized.Type != "protocol" {
+				mutation = messageMutationSystem
+				messageKind = rpc.MessageKindSystem
+			}
 		}
 	}
 	if event != nil && event.NewsletterMeta != nil && !event.NewsletterMeta.EditTS.IsZero() {
@@ -379,13 +375,13 @@ func classifyMessageProjection(event *events.Message, normalized rpc.NormalizedM
 		return messageDecodeIncomplete
 	}
 	if firstPinInChatMessage(event) != nil {
-		if kind, _ := normalized.Payload["kind"].(string); kind == "pin_in_chat" {
+		if normalized.Type == "pin_in_chat" && normalized.ReplyTo != nil {
 			return messageDecodeComplete
 		}
 		return messageDecodeIgnorable
 	}
 	if firstProtocolMessage(event) != nil {
-		if kind, _ := normalized.Payload["kind"].(string); kind != "" {
+		if normalized.Type != "protocol" {
 			return messageDecodeComplete
 		}
 		return messageDecodeIgnorable
@@ -393,7 +389,7 @@ func classifyMessageProjection(event *events.Message, normalized rpc.NormalizedM
 	if isKnownSystemMessageType(normalized.Type) {
 		return messageDecodeComplete
 	}
-	if normalized.HasMedia || normalized.Reaction != nil || len(normalized.Payload) > 0 {
+	if normalized.HasMedia || normalized.Reaction != nil || normalized.Payload != nil {
 		return messageDecodeComplete
 	}
 	if strings.TrimSpace(normalized.Body) != "" {
@@ -541,7 +537,7 @@ func semanticMessageRevision(message rpc.NormalizedMessage) string {
 		FromMe            bool
 		Type              string
 		Body              string
-		Payload           map[string]any
+		Payload           *rpc.NormalizedMessagePayload
 		HasMedia          bool
 		Media             *rpc.NormalizedMessageMediaMetadata
 		MediaMimeType     string
@@ -584,7 +580,7 @@ func normalizedMessageQuality(message rpc.NormalizedMessage) int {
 	if strings.TrimSpace(message.SenderDisplayName) != "" {
 		quality += 5
 	}
-	if len(message.Payload) > 0 {
+	if message.Payload != nil {
 		quality += 80
 	}
 	if message.HasMedia || message.Media != nil {

@@ -1,0 +1,80 @@
+[
+  {
+    "version": 1,
+    "kind": "poll",
+    "poll": {
+      "question": "Dinner?",
+      "options": [
+        {
+          "id": "ab2a3f860be0f819c6209e22f79b5dcaa39a8391e900917ba513a8a0f503d6d0",
+          "name": "1) Yes",
+          "ordinal": 1
+        },
+        {
+          "id": "b92ad5999b1a3e8b144ec3d9850fbdd7369a65f1d45f3278b29ee4a3b419e665",
+          "name": "2) No",
+          "ordinal": 2
+        }
+      ],
+      "selectableOptionsCount": 1,
+      "endsAt": "2026-08-02T18:00:00Z",
+      "pollType": "quiz",
+      "allowAddOption": true,
+      "hideParticipantName": true
+    }
+  },
+  {
+    "version": 1,
+    "kind": "event",
+    "event": {
+      "title": "Morning walk",
+      "description": "Meet by the river",
+      "startsAt": "2026-08-03T09:30:00Z",
+      "location": {
+        "latitude": 38.7223,
+        "longitude": -9.1393,
+        "name": "Riverside"
+      },
+      "joinLink": "https://example.test/join",
+      "cancelled": true,
+      "extraGuestsAllowed": true,
+      "reminderOffsetSeconds": 900
+    }
+  },
+  {
+    "version": 1,
+    "kind": "location",
+    "location": {
+      "latitude": 38.71,
+      "longitude": -9.14,
+      "description": "On my way",
+      "accuracyMeters": 4,
+      "speedMetersPerSecond": 1.5,
+      "headingDegrees": 180,
+      "live": true,
+      "sequenceNumber": 7
+    }
+  },
+  {
+    "version": 1,
+    "kind": "contacts",
+    "contacts": [
+      {
+        "displayName": "Alice Example",
+        "phones": ["+351900000001", "+351900000002"],
+        "vcard": "BEGIN:VCARD\nFN:Alice Example\nTEL;TYPE=CELL:+351900000001\nTEL:+351900000002\nEND:VCARD",
+        "selfContact": true
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "kind": "interactive_response",
+    "response": {
+      "controlType": "template",
+      "selectedId": "confirm",
+      "selectedLabel": "Confirm",
+      "selectedIndex": 2
+    }
+  }
+]

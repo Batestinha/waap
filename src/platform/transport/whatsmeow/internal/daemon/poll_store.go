@@ -71,6 +71,7 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS wabp_poll_votes (
 			account_id TEXT NOT NULL,
 			canonical_message_id TEXT NOT NULL,
+			source_wa_msg_id TEXT NOT NULL DEFAULT '',
 			voter_wid TEXT NOT NULL,
 			poll_chat_id TEXT NOT NULL,
 			from_me BOOLEAN,
@@ -84,6 +85,8 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 				REFERENCES wabp_poll_creations(account_id, canonical_message_id)
 				ON DELETE CASCADE
 		)`,
+		`ALTER TABLE wabp_poll_votes
+			ADD COLUMN IF NOT EXISTS source_wa_msg_id TEXT NOT NULL DEFAULT ''`,
 		`CREATE INDEX IF NOT EXISTS wabp_poll_votes_poll_idx
 			ON wabp_poll_votes(account_id, canonical_message_id, interacted_at)`,
 	}
@@ -175,11 +178,15 @@ func (s *sqlPollRegistry) UpsertVote(ctx context.Context, accountID string, vote
 	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO wabp_poll_votes (
-			account_id, canonical_message_id, voter_wid, poll_chat_id, from_me,
+			account_id, canonical_message_id, source_wa_msg_id, voter_wid, poll_chat_id, from_me,
 			selected_options_json, selected_option_ids_json, selected_option_names_json,
 			selected_option_numbers_json, interacted_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (account_id, canonical_message_id, voter_wid) DO UPDATE SET
+			source_wa_msg_id = CASE
+				WHEN EXCLUDED.source_wa_msg_id <> '' THEN EXCLUDED.source_wa_msg_id
+				ELSE wabp_poll_votes.source_wa_msg_id
+			END,
 			poll_chat_id = EXCLUDED.poll_chat_id,
 			from_me = EXCLUDED.from_me,
 			selected_options_json = EXCLUDED.selected_options_json,
@@ -187,7 +194,7 @@ func (s *sqlPollRegistry) UpsertVote(ctx context.Context, accountID string, vote
 			selected_option_names_json = EXCLUDED.selected_option_names_json,
 			selected_option_numbers_json = EXCLUDED.selected_option_numbers_json,
 			interacted_at = EXCLUDED.interacted_at
-	`, strings.TrimSpace(accountID), vote.PollWaMsgID, vote.VoterWid, vote.PollChatID, vote.FromMe,
+	`, strings.TrimSpace(accountID), vote.PollWaMsgID, vote.SourceWaMsgID, vote.VoterWid, vote.PollChatID, vote.FromMe,
 		optionsJSON, optionIDsJSON, optionNamesJSON, optionNumbersJSON, interactedAt)
 	if err != nil {
 		return fmt.Errorf("persist poll vote for %q: %w", vote.PollWaMsgID, err)
@@ -205,7 +212,7 @@ func (s *sqlPollRegistry) ReadVotes(
 		return creation, nil, found, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT voter_wid, poll_chat_id, from_me, selected_options_json,
+		SELECT source_wa_msg_id, voter_wid, poll_chat_id, from_me, selected_options_json,
 			selected_option_ids_json, selected_option_names_json,
 			selected_option_numbers_json, interacted_at
 		FROM wabp_poll_votes
@@ -226,6 +233,7 @@ func (s *sqlPollRegistry) ReadVotes(
 		var optionsJSON, optionIDsJSON, optionNamesJSON, optionNumbersJSON []byte
 		var interactedAt time.Time
 		if err := rows.Scan(
+			&vote.SourceWaMsgID,
 			&vote.VoterWid,
 			&vote.PollChatID,
 			&fromMe,

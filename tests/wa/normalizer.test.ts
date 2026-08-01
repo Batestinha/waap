@@ -141,11 +141,114 @@ describe('normalizeWhatsappWebMessage', () => {
 
     expect(location.body).toBe('');
     expect(location.payload).toMatchObject({
+      version: 1,
       kind: 'location',
       location: {
         latitude: 38.7223,
         longitude: -9.1393,
-        name: 'Cafe Central'
+        name: 'Cafe Central',
+        live: false
+      }
+    });
+  });
+
+  it('normalizes polls into the canonical versioned payload', () => {
+    const message = normalizeWhatsappWebMessage({
+      from: 'group@g.us',
+      author: 'user@c.us',
+      type: 'poll_creation',
+      pollName: 'Dinner?',
+      pollOptions: [{ name: '1) Yes' }, { name: '2) No' }],
+      pollSelectableOptionsCount: 1,
+      pollEndTime: 1_775_150_000,
+      pollType: 'QUIZ',
+      pollAllowAddOption: true,
+      pollHideParticipantName: true
+    });
+
+    expect(message.payload).toEqual({
+      version: 1,
+      kind: 'poll',
+      poll: {
+        question: 'Dinner?',
+        options: [
+          expect.objectContaining({ name: '1) Yes', ordinal: 1, id: expect.stringMatching(/^[a-f0-9]{64}$/) }),
+          expect.objectContaining({ name: '2) No', ordinal: 2, id: expect.stringMatching(/^[a-f0-9]{64}$/) })
+        ],
+        selectableOptionsCount: 1,
+        endsAt: new Date(1_775_150_000_000).toISOString(),
+        pollType: 'quiz',
+        allowAddOption: true,
+        hideParticipantName: true
+      }
+    });
+  });
+
+  it('normalizes events, contacts, and interactive responses into the same canonical contract', () => {
+    const event = normalizeWhatsappWebMessage({
+      from: 'group@g.us',
+      author: 'user@c.us',
+      type: 'scheduled_event_creation',
+      eventName: 'Morning walk',
+      eventDescription: 'Meet by the river',
+      eventStartTime: 1_775_150_000,
+      eventLocation: { degreesLatitude: 38.7223, degreesLongitude: -9.1393, name: 'Riverside' },
+      eventJoinLink: 'https://example.test/join',
+      isEventCanceled: false,
+      eventExtraGuestsAllowed: true,
+      eventReminderOffsetSeconds: 900
+    });
+    expect(event.payload).toEqual({
+      version: 1,
+      kind: 'event',
+      event: {
+        title: 'Morning walk',
+        description: 'Meet by the river',
+        startsAt: new Date(1_775_150_000_000).toISOString(),
+        location: { latitude: 38.7223, longitude: -9.1393, name: 'Riverside' },
+        joinLink: 'https://example.test/join',
+        cancelled: false,
+        extraGuestsAllowed: true,
+        reminderOffsetSeconds: 900
+      }
+    });
+
+    const vcard = 'BEGIN:VCARD\nFN:Alice Example\nTEL:+351900000001\nEND:VCARD';
+    const contacts = normalizeWhatsappWebMessage({
+      from: 'group@g.us',
+      author: 'user@c.us',
+      type: 'vcard',
+      body: vcard,
+      vCards: [vcard],
+      _data: { isSelfContact: true }
+    });
+    expect(contacts.payload).toEqual({
+      version: 1,
+      kind: 'contacts',
+      contacts: [{
+        displayName: 'Alice Example',
+        phones: ['+351900000001'],
+        vcard,
+        selfContact: true
+      }]
+    });
+
+    const response = normalizeWhatsappWebMessage({
+      from: 'group@g.us',
+      author: 'user@c.us',
+      type: 'template_button_reply',
+      body: 'Confirm',
+      selectedId: 'confirm',
+      selectedIndex: 2
+    });
+    expect(response.payload).toEqual({
+      version: 1,
+      kind: 'interactive_response',
+      response: {
+        controlType: 'template',
+        selectedId: 'confirm',
+        selectedLabel: 'Confirm',
+        selectedIndex: 2
       }
     });
   });
@@ -169,17 +272,8 @@ describe('normalizeWhatsappWebMessage', () => {
       isHistoryMessage: true,
       historyBundleMessageId: 'bundle-msg-1',
       historyBundleSenderWid: 'sender@c.us',
-      isEditedAfterReceivedAsHistory: false,
-      payload: {
-        kind: 'chat',
-        history: {
-          source: 'whatsapp-native-history',
-          imported: true,
-          bundleMessageId: 'bundle-msg-1',
-          bundleSenderWid: 'sender@c.us',
-          editedAfterReceived: false
-        }
-      }
+      isEditedAfterReceivedAsHistory: false
     });
+    expect(message.payload).toBeUndefined();
   });
 });

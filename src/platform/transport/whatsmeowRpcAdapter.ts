@@ -55,6 +55,7 @@ import type {
   TransportStatusSnapshot
 } from './transportTypes';
 import {
+  parseNormalizedMessagePayload,
   quotedMessageIdFromQuotePolicy,
   quotePolicyFromQuotedMessageId
 } from './transportTypes';
@@ -1262,8 +1263,8 @@ async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
   const chatId = message.chatId || fallbackChatId;
-  const { reaction, ...rpcFields } = message;
-  const messageWithoutReaction = rpcFields as Omit<NormalizedMessage, 'timestamp' | 'reaction'>;
+  const { reaction, payload, ...rpcFields } = message;
+  const messageWithoutReaction = rpcFields as Omit<NormalizedMessage, 'timestamp' | 'reaction' | 'payload'>;
   const normalized: NormalizedMessage = {
     ...messageWithoutReaction,
     chatId,
@@ -1272,6 +1273,7 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
     links: Array.isArray(message.links) ? message.links : [],
     mentions: Array.isArray(message.mentions) ? message.mentions : [],
     hasMedia: Boolean(message.hasMedia),
+    ...(payload !== undefined ? { payload: parseNormalizedMessagePayload(payload) } : {}),
     ...(reaction
       ? {
           reaction: {

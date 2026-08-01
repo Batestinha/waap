@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -995,8 +997,122 @@ func TestNormalizeMessageProjectsProtocolEditsAsTheirOriginalMessage(t *testing.
 	if got.ID != "true_alice@s.whatsapp.net_original-1" {
 		t.Fatalf("ID = %q", got.ID)
 	}
-	if got.Payload["kind"] != "message_edit" {
-		t.Fatalf("Payload = %#v", got.Payload)
+	if got.Payload != nil {
+		t.Fatalf("Payload = %#v, want no generic edit payload", got.Payload)
+	}
+}
+
+func TestNormalizedMessagePayloadProjectsSafeCanonicalObjects(t *testing.T) {
+	endsAt := time.Date(2026, 8, 2, 18, 0, 0, 0, time.UTC).Unix()
+	poll := normalizedMessagePayloadForMessage(&waE2E.Message{PollCreationMessage: &waE2E.PollCreationMessage{
+		EncKey:                 []byte("secret-poll-key"),
+		Name:                   proto.String("Dinner?"),
+		Options:                []*waE2E.PollCreationMessage_Option{{OptionName: proto.String("1) Yes")}, {OptionName: proto.String("2) No")}},
+		SelectableOptionsCount: proto.Uint32(1),
+		EndTime:                proto.Int64(endsAt),
+		PollType:               waE2E.PollType_QUIZ.Enum(),
+		AllowAddOption:         proto.Bool(true),
+		HideParticipantName:    proto.Bool(true),
+	}})
+	if poll == nil || poll.Version != 1 || poll.Kind != "poll" || poll.Poll == nil {
+		t.Fatalf("poll payload = %#v", poll)
+	}
+	if poll.Poll.Question != "Dinner?" || len(poll.Poll.Options) != 2 || poll.Poll.Options[1].Ordinal != 2 || len(poll.Poll.Options[0].ID) != 64 {
+		t.Fatalf("poll projection = %#v", poll.Poll)
+	}
+	if poll.Poll.EndsAt != "2026-08-02T18:00:00Z" || poll.Poll.PollType != "quiz" || !poll.Poll.AllowAddOption || !poll.Poll.HideParticipantName {
+		t.Fatalf("poll metadata = %#v", poll.Poll)
+	}
+	assertCanonicalPayloadExcludes(t, poll, "secret-poll-key", "encKey")
+
+	startsAt := time.Date(2026, 8, 3, 9, 30, 0, 0, time.UTC).Unix()
+	event := normalizedMessagePayloadForMessage(&waE2E.Message{EventMessage: &waE2E.EventMessage{
+		Name:               proto.String("Morning walk"),
+		Description:        proto.String("Meet by the river"),
+		StartTime:          proto.Int64(startsAt),
+		Location:           &waE2E.LocationMessage{Name: proto.String("Riverside"), DegreesLatitude: proto.Float64(38.7223), DegreesLongitude: proto.Float64(-9.1393), JPEGThumbnail: []byte("secret-thumbnail")},
+		JoinLink:           proto.String("https://example.test/join"),
+		IsCanceled:         proto.Bool(true),
+		ExtraGuestsAllowed: proto.Bool(true),
+		ReminderOffsetSec:  proto.Int64(900),
+	}})
+	if event == nil || event.Event == nil || event.Event.Title != "Morning walk" || event.Event.StartsAt != "2026-08-03T09:30:00Z" {
+		t.Fatalf("event payload = %#v", event)
+	}
+	if event.Event.Location == nil || event.Event.Location.Name != "Riverside" || event.Event.ReminderOffsetSeconds == nil || *event.Event.ReminderOffsetSeconds != 900 {
+		t.Fatalf("event metadata = %#v", event.Event)
+	}
+	assertCanonicalPayloadExcludes(t, event, "secret-thumbnail", "JPEGThumbnail")
+
+	live := normalizedMessagePayloadForMessage(&waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+		DegreesLatitude:                   proto.Float64(38.71),
+		DegreesLongitude:                  proto.Float64(-9.14),
+		AccuracyInMeters:                  proto.Uint32(4),
+		SpeedInMps:                        proto.Float32(1.5),
+		DegreesClockwiseFromMagneticNorth: proto.Uint32(180),
+		Caption:                           proto.String("On my way"),
+		SequenceNumber:                    proto.Int64(7),
+		JPEGThumbnail:                     []byte("private-preview"),
+	}})
+	if live == nil || live.Location == nil || !live.Location.Live || live.Location.SequenceNumber == nil || *live.Location.SequenceNumber != 7 {
+		t.Fatalf("live location payload = %#v", live)
+	}
+	assertCanonicalPayloadExcludes(t, live, "private-preview", "JPEGThumbnail")
+
+	vcard := "BEGIN:VCARD\nFN:Alice Example\nTEL;TYPE=CELL:+351900000001\nTEL:+351900000002\nEND:VCARD"
+	contacts := normalizedMessagePayloadForMessage(&waE2E.Message{ContactMessage: &waE2E.ContactMessage{
+		DisplayName:   proto.String("Alice Example"),
+		Vcard:         proto.String(vcard),
+		IsSelfContact: proto.Bool(true),
+	}})
+	if contacts == nil || len(contacts.Contacts) != 1 || len(contacts.Contacts[0].Phones) != 2 || !contacts.Contacts[0].SelfContact || contacts.Contacts[0].VCard != vcard {
+		t.Fatalf("contacts payload = %#v", contacts)
+	}
+
+	response := normalizedMessagePayloadForMessage(&waE2E.Message{TemplateButtonReplyMessage: &waE2E.TemplateButtonReplyMessage{
+		SelectedID:          proto.String("confirm"),
+		SelectedDisplayText: proto.String("Confirm"),
+		SelectedIndex:       proto.Uint32(2),
+	}})
+	if response == nil || response.Response == nil || response.Response.ControlType != "template" || response.Response.SelectedID != "confirm" || response.Response.SelectedIndex == nil || *response.Response.SelectedIndex != 2 {
+		t.Fatalf("interactive response payload = %#v", response)
+	}
+
+	assertCanonicalPayloadFixtures(t, []*rpc.NormalizedMessagePayload{poll, event, live, contacts, response})
+}
+
+func assertCanonicalPayloadExcludes(t *testing.T, payload *rpc.NormalizedMessagePayload, excluded ...string) {
+	t.Helper()
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	for _, value := range excluded {
+		if strings.Contains(string(encoded), value) {
+			t.Fatalf("canonical payload %s contains excluded value %q", encoded, value)
+		}
+	}
+}
+
+func assertCanonicalPayloadFixtures(t *testing.T, payloads []*rpc.NormalizedMessagePayload) {
+	t.Helper()
+	expectedJSON, err := os.ReadFile("../../../../../../tests/fixtures/normalized-message-payloads.json")
+	if err != nil {
+		t.Fatalf("read shared canonical payload fixtures: %v", err)
+	}
+	actualJSON, err := json.Marshal(payloads)
+	if err != nil {
+		t.Fatalf("marshal projected canonical payloads: %v", err)
+	}
+	var expected, actual any
+	if err := json.Unmarshal(expectedJSON, &expected); err != nil {
+		t.Fatalf("decode expected canonical payload fixtures: %v", err)
+	}
+	if err := json.Unmarshal(actualJSON, &actual); err != nil {
+		t.Fatalf("decode projected canonical payloads: %v", err)
+	}
+	if !reflect.DeepEqual(actual, expected) {
+		t.Fatalf("projected canonical payloads = %s, want fixture %s", actualJSON, expectedJSON)
 	}
 }
 

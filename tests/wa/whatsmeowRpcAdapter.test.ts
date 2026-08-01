@@ -704,6 +704,70 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('validates and preserves canonical payloads from the Go RPC boundary', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onMessage = vi.fn();
+    (adapter as unknown as { handlers: { onMessage: typeof onMessage } }).handlers = { onMessage };
+
+    await (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'message',
+      at: '2026-07-15T12:00:00.000Z',
+      sourceEventId: 'source-event-poll',
+      messageKind: 'content',
+      normalizedMessage: rpcMessage({
+        id: 'false_group@g.us_poll-1_member@lid',
+        type: 'poll_creation',
+        body: 'Dinner?',
+        payload: {
+          version: 1,
+          kind: 'poll',
+          poll: {
+            question: 'Dinner?',
+            options: [{ id: 'abc123', name: '1) Yes', ordinal: 1 }],
+            selectableOptionsCount: 1,
+            allowAddOption: false,
+            hideParticipantName: false
+          }
+        }
+      })
+    });
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.objectContaining({
+        payload: expect.objectContaining({ version: 1, kind: 'poll' })
+      })
+    }));
+  });
+
+  it('rejects unsafe or non-canonical payloads at the Go RPC boundary', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onMessage = vi.fn();
+    (adapter as unknown as { handlers: { onMessage: typeof onMessage } }).handlers = { onMessage };
+
+    await expect((adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'message',
+      at: '2026-07-15T12:00:00.000Z',
+      sourceEventId: 'source-event-unsafe',
+      messageKind: 'content',
+      normalizedMessage: {
+        ...rpcMessage({ id: 'false_group@g.us_poll-unsafe_member@lid' }),
+        payload: {
+          version: 1,
+          kind: 'poll',
+          poll: {
+            question: 'Unsafe?',
+            options: [],
+            selectableOptionsCount: 1,
+            allowAddOption: false,
+            hideParticipantName: false,
+            encKey: 'must-not-cross-rpc'
+          }
+        }
+      }
+    })).rejects.toThrow();
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
   it.each([
     [{ messageKind: 'content' }, 'sourceEventId'],
     [{ sourceEventId: 'source-event-1' }, 'messageKind'],
@@ -788,6 +852,7 @@ describe('WhatsmeowRpcAdapter', () => {
       type: 'poll_vote',
       at: '2026-07-15T12:00:00.000Z',
       pollVote: {
+        sourceWaMsgId: 'false_group@g.us_vote-1_member@lid',
         pollWaMsgId: 'true_group@g.us_poll_bot@lid',
         pollChatId: 'group@g.us',
         voterWid: 'member@lid',
@@ -801,6 +866,7 @@ describe('WhatsmeowRpcAdapter', () => {
     });
 
     expect(onPollVote).toHaveBeenCalledWith(expect.objectContaining({
+      sourceWaMsgId: 'false_group@g.us_vote-1_member@lid',
       pollWaMsgId: 'true_group@g.us_poll_bot@lid',
       voterWid: 'member@lid',
       interactedAt: new Date('2026-07-15T12:00:00.000Z'),
@@ -815,6 +881,7 @@ describe('WhatsmeowRpcAdapter', () => {
       coverage: 'complete',
       source: 'whatsmeow',
       votes: [{
+        sourceWaMsgId: 'false_group@g.us_vote-1_member@lid',
         pollWaMsgId: 'true_group@g.us_poll_bot@lid',
         pollChatId: 'group@g.us',
         voterWid: 'member@lid',
@@ -833,6 +900,7 @@ describe('WhatsmeowRpcAdapter', () => {
       source: 'whatsmeow',
       votes: [
         expect.objectContaining({
+          sourceWaMsgId: 'false_group@g.us_vote-1_member@lid',
           pollWaMsgId: 'true_group@g.us_poll_bot@lid',
           voterWid: 'member@lid',
           selectedOptionNames: ['1) Alpha'],
