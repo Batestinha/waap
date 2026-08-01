@@ -1235,7 +1235,12 @@ describe('ChatArchiveService', () => {
       waContactSnapshot: { findMany: vi.fn(async () => []) }
     } as never);
 
-    await expect(service.listMessages({ chatId: 'group@g.us' })).resolves.toEqual([
+    await expect(service.listMessages({
+      chatId: 'group@g.us',
+      fromMe: false,
+      hasText: true,
+      excludeCommandLike: true
+    })).resolves.toEqual([
       {
         searchDocumentId: 'search-doc-1',
         waMessageId: 'wa-message-row-1',
@@ -1263,7 +1268,10 @@ describe('ChatArchiveService', () => {
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         AND: expect.arrayContaining([
-          { chatId: { in: ['group@g.us'] } }
+          { chatId: { in: ['group@g.us'] } },
+          { fromMe: false },
+          { bodyText: { not: '' } },
+          { NOT: { bodyText: { startsWith: '/' } } }
         ])
       })
     }));

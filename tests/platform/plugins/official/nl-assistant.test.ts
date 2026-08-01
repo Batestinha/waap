@@ -76,7 +76,6 @@ describe('official.nl-assistant', () => {
       ambientContext: {
         enabled: false,
         maxMessages: 12,
-        lookbackMinutes: 20,
         maxMessageCharacters: 500
       },
       quota: {
@@ -88,6 +87,8 @@ describe('official.nl-assistant', () => {
       }
     });
     expect(ASSISTANT_MODEL_PROVIDERS).toEqual(['deterministic', 'openai', 'anthropic', 'google', 'openrouter', 'ollama']);
+    expect(parseAssistantConfig({ ambientContext: { maxMessages: 200 } }).ambientContext.maxMessages).toBe(200);
+    expect(() => parseAssistantConfig({ ambientContext: { maxMessages: 201 } })).toThrow();
     expect(parseAssistantConfig({ advisoryOnly: false })).not.toHaveProperty('advisoryOnly');
   });
 
@@ -230,9 +231,13 @@ describe('official.nl-assistant', () => {
   it('omits ambient group context unless the scoped setting enables it', async () => {
     const model = fakeModel({ kind: 'final', text: 'assistant answer' });
     const resolveAssistantAmbientConversation = vi.fn(async () => ({
-      source: 'recent_group_messages' as const,
+      source: 'count_bounded_group_messages' as const,
       relevancePolicy: 'candidate_only' as const,
-      window: { maxMessages: 1, lookbackMinutes: 20 },
+      window: {
+        maxMessages: 1,
+        returnedMessages: 0,
+        referenceTimestamp: '2026-06-12T12:00:00.000Z'
+      },
       messages: []
     }));
     const enabled = createAssistantHooks({
@@ -259,7 +264,7 @@ describe('official.nl-assistant', () => {
     const ambientStore = new MemoryAssistantAmbientContextStore();
     ambientStore.remember(normalizedMessage({
       id: 'old-1',
-      body: 'old message outside the lookback',
+      body: 'old message that remains eligible by count',
       timestamp: new Date('2026-06-12T11:30:00Z')
     }));
     ambientStore.remember(normalizedMessage({
@@ -294,8 +299,7 @@ describe('official.nl-assistant', () => {
         enabled: true,
         ambientContext: {
           enabled: true,
-          maxMessages: 2,
-          lookbackMinutes: 20,
+          maxMessages: 3,
           maxMessageCharacters: 24
         }
       }),
@@ -310,19 +314,61 @@ describe('official.nl-assistant', () => {
 
     const context = (model.decide as ReturnType<typeof vi.fn>).mock.calls[0]?.[0].context;
     expect(context.ambientConversation).toMatchObject({
-      source: 'recent_group_messages',
+      source: 'count_bounded_group_messages',
       relevancePolicy: 'candidate_only',
       window: {
-        maxMessages: 2,
-        lookbackMinutes: 20
+        maxMessages: 3,
+        returnedMessages: 3,
+        referenceTimestamp: expect.any(String)
       }
     });
     expect(context.ambientConversation.messages.map((message: { waMsgId: string }) => message.waMsgId))
-      .toEqual(['ambient-1', 'ambient-2']);
-    expect(context.ambientConversation.messages[1].text.length).toBeLessThanOrEqual(24);
+      .toEqual(['old-1', 'ambient-1', 'ambient-2']);
+    expect(context.ambientConversation.messages[2].text.length).toBeLessThanOrEqual(24);
     expect(context.ambientConversation.messages[0]).toMatchObject({
       role: 'other',
-      source: 'ambient_context_store'
+      source: 'ambient_context_store',
+      ageMinutes: expect.any(Number)
+    });
+  });
+
+  it('recovers older count-bounded ambient messages with persisted sender identity metadata', () => {
+    const ambientStore = new MemoryAssistantAmbientContextStore();
+    const prompt = normalizedMessage({
+      id: 'prompt-1',
+      body: '@bot what did Diogo say?',
+      timestamp: new Date('2026-06-12T12:00:00Z')
+    });
+
+    const context = ambientStore.resolve({
+      scopeId: 'scope-1',
+      message: prompt,
+      maxMessages: 100,
+      maxMessageCharacters: 200,
+      supplementalRecords: [{
+        chatId: prompt.chatId,
+        waMsgId: 'persisted-1',
+        authorWid: '256967977214104@lid',
+        senderWid: '256967977214104@lid',
+        authorDisplayName: 'Diogo Felicissimo',
+        authorAliases: ['256967977214104@lid', '351910070645@c.us'],
+        fromMe: false,
+        timestamp: '2026-06-11T12:00:00.000Z',
+        type: 'chat',
+        text: 'An older message remains available by count.'
+      }]
+    });
+
+    expect(context?.window).toMatchObject({
+      maxMessages: 100,
+      returnedMessages: 1,
+      referenceTimestamp: '2026-06-12T12:00:00.000Z'
+    });
+    expect(context?.messages[0]).toMatchObject({
+      waMsgId: 'persisted-1',
+      authorDisplayName: 'Diogo Felicissimo',
+      authorAliases: ['256967977214104@lid', '351910070645@c.us'],
+      ageMinutes: 1440
     });
   });
 
@@ -965,7 +1011,6 @@ describe('official.nl-assistant', () => {
         ambientContext: {
           enabled: true,
           maxMessages: 5,
-          lookbackMinutes: 30,
           maxMessageCharacters: 200
         }
       }),
@@ -1001,7 +1046,7 @@ describe('official.nl-assistant', () => {
       ])
     });
     expect(context.ambientConversation).toMatchObject({
-      source: 'recent_group_messages',
+      source: 'count_bounded_group_messages',
       relevancePolicy: 'candidate_only',
       messages: [expect.objectContaining({ waMsgId: 'ambient-1' })]
     });
@@ -2156,7 +2201,8 @@ describe('official.nl-assistant', () => {
       role: 'developer',
       content: expect.stringContaining('never stop mid-sentence')
     });
-    expect(input[0]?.content).toEqual(expect.stringContaining('context.ambientConversation contains recent group messages supplied as candidate background only'));
+    expect(input[0]?.content).toEqual(expect.stringContaining('context.ambientConversation contains the latest count-bounded group messages supplied as candidate background only'));
+    expect(input[0]?.content).toEqual(expect.stringContaining('Never discard or declare an ambient message unrelated solely because it is old'));
     expect(input[0]?.content).toEqual(expect.stringContaining('Before using context.ambientConversation, assess whether it is relevant to the latest question'));
     const userPayload = JSON.parse(String(input[1]?.content)) as Record<string, unknown>;
     expect(userPayload.context).toMatchObject({

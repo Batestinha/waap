@@ -114,6 +114,7 @@ import {
   parseAssistantConfig,
   rememberOutboundAssistantThreadMessage,
   resolveAssistantQuoteThread,
+  type AssistantAmbientMessageRecord,
   type AssistantChatSurface,
   type AssistantInvocationKind,
   type AssistantTool
@@ -376,8 +377,50 @@ async function main(): Promise<void> {
     ...input,
     store: assistantThreadStore
   });
-  const resolveAssistantAmbientConversationForRuntime = (input: Parameters<MemoryAssistantAmbientContextStore['resolve']>[0]) =>
-    Promise.resolve(assistantAmbientStore.resolve(input));
+  const resolveAssistantAmbientConversationForRuntime = async (
+    input: Parameters<MemoryAssistantAmbientContextStore['resolve']>[0]
+  ) => {
+    const archivedMessages = await chatArchive.listMessages({
+      chatId: input.message.chatId,
+      fromMe: false,
+      hasText: true,
+      excludeCommandLike: true,
+      includeCommunityRootGroups: true,
+      until: new Date(input.message.timestamp.getTime() + 1),
+      limit: input.maxMessages + 1,
+      order: 'desc'
+    }).catch((error) => {
+      logger.warn({
+        error,
+        chatId: input.message.chatId,
+        messageId: input.message.id
+      }, 'Unable to load persisted assistant ambient messages');
+      return [];
+    });
+    const supplementalRecords: AssistantAmbientMessageRecord[] = archivedMessages.flatMap((message) => {
+      if (!message.authorWid || message.waMsgId === input.message.id) {
+        return [];
+      }
+      return [{
+        chatId: message.chatId,
+        waMsgId: message.waMsgId,
+        authorWid: message.authorWid,
+        senderWid: message.authorWid,
+        ...(message.authorIdentity?.displayName
+          ? { authorDisplayName: message.authorIdentity.displayName }
+          : {}),
+        authorAliases: message.authorIdentity?.aliases ?? [message.authorWid],
+        fromMe: message.fromMe,
+        timestamp: message.timestamp.toISOString(),
+        type: message.messageType,
+        text: message.bodyText
+      }];
+    });
+    return assistantAmbientStore.resolve({
+      ...input,
+      supplementalRecords
+    });
+  };
   const rememberAssistantQuoteThreadMessageForRuntime = async (input: {
     scopeId: string;
     message: NormalizedMessage;

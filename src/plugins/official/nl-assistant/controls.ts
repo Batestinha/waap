@@ -1,6 +1,9 @@
 import { defineControl } from '../../../platform/operatorConsole/controlCatalog/define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../platform/operatorConsole/controlCatalog/types';
-import { ASSISTANT_MODEL_PROVIDERS } from '../../../platform/nlAssistant';
+import {
+  ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES,
+  ASSISTANT_MODEL_PROVIDERS
+} from '../../../platform/nlAssistant';
 
 function optionValues(values: readonly string[]) {
   return values.map((value) => ({ value, label: value.replace(/-/g, ' ') }));
@@ -63,10 +66,9 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('model.reasoningEffort', 'Reasoning effort', 'Reasoning effort hint for providers that support it.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),
   control('model.endpoint', 'Endpoint', 'Optional provider endpoint override. Leave empty to use the built-in provider endpoint.', 100, { type: 'string', format: 'url' }, { widget: 'url' }),
   control('maxQuestionLength', 'Max question length', 'Maximum accepted question length.', 110, { type: 'number', unit: 'items', min: 1, max: 4000 }, { widget: 'number' }),
-  control('ambientContext.enabled', 'Ambient context', 'Include recent group messages as optional candidate context when the assistant is prompted.', 120, { type: 'boolean' }, { widget: 'toggle' }),
-  control('ambientContext.maxMessages', 'Ambient messages', 'Maximum recent group messages supplied as optional assistant context.', 130, { type: 'number', unit: 'items', min: 0, max: 50 }, { widget: 'number' }),
-  control('ambientContext.lookbackMinutes', 'Ambient lookback', 'Only include recent group messages within this many minutes.', 140, { type: 'number', unit: 'minutes', min: 1, max: 1440 }, { widget: 'number' }),
-  control('ambientContext.maxMessageCharacters', 'Ambient message length', 'Maximum characters retained from each ambient group message.', 150, { type: 'number', unit: 'items', min: 1, max: 1000 }, { widget: 'number' }),
+  control('ambientContext.enabled', 'Ambient context', 'Include the latest group messages as optional candidate context when the assistant is prompted.', 120, { type: 'boolean' }, { widget: 'toggle' }),
+  control('ambientContext.maxMessages', 'Ambient messages', 'Maximum group messages supplied as optional assistant context. Messages are selected by count; their age is a relevance signal, not an exclusion rule.', 130, { type: 'number', unit: 'items', min: 0, max: ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES }, { widget: 'number' }),
+  control('ambientContext.maxMessageCharacters', 'Ambient message length', 'Maximum characters retained from each ambient group message.', 140, { type: 'number', unit: 'items', min: 1, max: 1000 }, { widget: 'number' }),
   control('quota.enabled', 'Quota enabled', 'Enable assistant quota enforcement and usage metering for external model providers.', 160, { type: 'boolean' }, { widget: 'toggle' }),
   control('quota.mode', 'Quota mode', 'Choose whether external-provider quota breaches block requests or only write audit records.', 170, { type: 'enum', enum: optionValues(['enforce', 'audit']) }, { widget: 'segmented' }),
   control('quota.accountDailyLimit', 'Account daily limit', 'Daily external-provider assistant requests per account.', 180, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),

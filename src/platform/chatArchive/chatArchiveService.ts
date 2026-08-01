@@ -91,6 +91,9 @@ export interface ChatArchiveListMessagesInput {
   chatIds?: string[] | undefined;
   authorWid?: string | undefined;
   mentionedWid?: string | undefined;
+  fromMe?: boolean | undefined;
+  hasText?: boolean | undefined;
+  excludeCommandLike?: boolean | undefined;
   since?: Date | undefined;
   until?: Date | undefined;
   includeExpired?: boolean | undefined;
@@ -821,6 +824,9 @@ export class ChatArchiveService {
         ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
         ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
         ...(input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
+        ...(input.fromMe !== undefined ? [{ fromMe: input.fromMe }] : []),
+        ...(input.hasText === true ? [{ bodyText: { not: '' } }] : []),
+        ...(input.excludeCommandLike === true ? [{ NOT: { bodyText: { startsWith: '/' } } }] : []),
         ...(input.since ? [{ timestamp: { gte: input.since } }] : []),
         ...(input.until ? [{ timestamp: { lt: input.until } }] : [])
       ]

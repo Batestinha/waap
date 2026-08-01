@@ -54,11 +54,12 @@ export interface AssistantConversationContext {
 }
 
 export interface AssistantAmbientConversationContext {
-  source: 'recent_group_messages';
+  source: 'count_bounded_group_messages';
   relevancePolicy: 'candidate_only';
   window: {
     maxMessages: number;
-    lookbackMinutes: number;
+    returnedMessages: number;
+    referenceTimestamp: string;
   };
   messages: AssistantConversationMessage[];
 }
@@ -69,8 +70,11 @@ export interface AssistantConversationMessage {
   replyToMessageId?: string | undefined;
   chatId: string;
   authorWid?: string | undefined;
+  authorDisplayName?: string | undefined;
+  authorAliases?: string[] | undefined;
   fromMe: boolean;
   timestamp: string;
+  ageMinutes?: number | undefined;
   type: string;
   text: string;
   source: 'current_message' | 'transport' | 'assistant_thread_store' | 'ambient_context_store';

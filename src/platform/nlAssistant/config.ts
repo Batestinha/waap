@@ -2,8 +2,7 @@ import { z } from 'zod';
 export const ASSISTANT_MODEL_PROVIDERS = ['deterministic', 'openai', 'anthropic', 'google', 'openrouter', 'ollama'] as const;
 export type AssistantModelProvider = typeof ASSISTANT_MODEL_PROVIDERS[number];
 
-export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES = 50;
-export const ASSISTANT_AMBIENT_CONTEXT_MAX_LOOKBACK_MINUTES = 1440;
+export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES = 200;
 export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS = 1000;
 
 export const assistantQuotaConfigSchema = z.object({
@@ -38,7 +37,6 @@ export const assistantConfigSchema = z.object({
   ambientContext: z.object({
     enabled: z.boolean().default(false),
     maxMessages: z.number().int().min(0).max(ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES).default(12),
-    lookbackMinutes: z.number().int().min(1).max(ASSISTANT_AMBIENT_CONTEXT_MAX_LOOKBACK_MINUTES).default(20),
     maxMessageCharacters: z.number().int().min(1).max(ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS).default(500)
   }).default({}),
   quota: assistantQuotaConfigSchema.default({}),

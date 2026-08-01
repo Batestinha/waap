@@ -416,7 +416,6 @@ async function resolveAmbientConversation(
       scopeId: input.scopeId,
       message: input.message,
       maxMessages: config.ambientContext.maxMessages,
-      lookbackMinutes: config.ambientContext.lookbackMinutes,
       maxMessageCharacters: config.ambientContext.maxMessageCharacters,
       now: input.now ?? input.message.timestamp
     });

@@ -1,6 +1,5 @@
 import type { NormalizedMessage } from '../transport/transportTypes';
 import {
-  ASSISTANT_AMBIENT_CONTEXT_MAX_LOOKBACK_MINUTES,
   ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS,
   ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES
 } from './config';
@@ -9,13 +8,15 @@ import type {
   AssistantConversationMessage
 } from './context';
 
-const DEFAULT_MAX_RECORDS_PER_CHAT = 200;
+const DEFAULT_MAX_RECORDS_PER_CHAT = ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES;
 
 export interface AssistantAmbientMessageRecord {
   chatId: string;
   waMsgId: string;
   authorWid: string;
   senderWid: string;
+  authorDisplayName?: string | undefined;
+  authorAliases?: string[] | undefined;
   fromMe: boolean;
   timestamp: string;
   type: string;
@@ -26,9 +27,9 @@ export interface ResolveAssistantAmbientConversationInput {
   scopeId: string;
   message: NormalizedMessage;
   maxMessages: number;
-  lookbackMinutes: number;
   maxMessageCharacters: number;
   now?: Date | undefined;
+  supplementalRecords?: AssistantAmbientMessageRecord[] | undefined;
 }
 
 export class MemoryAssistantAmbientContextStore {
@@ -44,7 +45,6 @@ export class MemoryAssistantAmbientContextStore {
     const existing = this.recordsByChatId.get(record.chatId) ?? [];
     const deduped = existing.filter((candidate) => candidate.waMsgId !== record.waMsgId);
     const retained = [...deduped, record]
-      .filter((candidate) => withinRetentionWindow(candidate, record.timestamp))
       .sort(compareAmbientRecords);
     this.recordsByChatId.set(record.chatId, retained.slice(-this.maxRecordsPerChat));
     return record;
@@ -55,52 +55,49 @@ export class MemoryAssistantAmbientContextStore {
     if (maxMessages <= 0) {
       return undefined;
     }
-    const lookbackMinutes = boundedInteger(
-      input.lookbackMinutes,
-      1,
-      ASSISTANT_AMBIENT_CONTEXT_MAX_LOOKBACK_MINUTES
-    );
     const maxMessageCharacters = boundedInteger(
       input.maxMessageCharacters,
       1,
       ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS
     );
     const now = input.now ?? input.message.timestamp;
-    const records = this.recentRecords({
+    const records = this.latestRecords({
       chatId: input.message.chatId,
       excludedMessageId: input.message.id,
-      now,
-      lookbackMinutes,
-      maxMessages
+      maxMessages,
+      supplementalRecords: input.supplementalRecords ?? []
     });
     if (records.length === 0) {
       return undefined;
     }
     return {
-      source: 'recent_group_messages',
+      source: 'count_bounded_group_messages',
       relevancePolicy: 'candidate_only',
       window: {
         maxMessages,
-        lookbackMinutes
+        returnedMessages: records.length,
+        referenceTimestamp: now.toISOString()
       },
-      messages: records.map((record) => ambientConversationMessage(record, maxMessageCharacters))
+      messages: records.map((record) => ambientConversationMessage(record, maxMessageCharacters, now))
     };
   }
 
-  recentRecords(input: {
+  latestRecords(input: {
     chatId: string;
     excludedMessageId?: string | undefined;
-    now: Date;
-    lookbackMinutes: number;
     maxMessages: number;
+    supplementalRecords?: AssistantAmbientMessageRecord[] | undefined;
   }): AssistantAmbientMessageRecord[] {
-    const cutoff = input.now.getTime() - input.lookbackMinutes * 60 * 1000;
-    const records = (this.recordsByChatId.get(input.chatId) ?? [])
+    const recordsByMessageId = new Map<string, AssistantAmbientMessageRecord>();
+    for (const record of [
+      ...(this.recordsByChatId.get(input.chatId) ?? []),
+      ...(input.supplementalRecords ?? []).filter((candidate) => candidate.chatId === input.chatId)
+    ]) {
+      const existing = recordsByMessageId.get(record.waMsgId);
+      recordsByMessageId.set(record.waMsgId, existing ? mergeAmbientRecords(existing, record) : record);
+    }
+    const records = [...recordsByMessageId.values()]
       .filter((record) => record.waMsgId !== input.excludedMessageId)
-      .filter((record) => {
-        const timestamp = new Date(record.timestamp).getTime();
-        return timestamp >= cutoff && timestamp <= input.now.getTime();
-      })
       .sort(compareAmbientRecords);
     return records.slice(-input.maxMessages);
   }
@@ -119,6 +116,8 @@ function ambientRecordFromMessage(message: NormalizedMessage): AssistantAmbientM
     waMsgId: message.id,
     authorWid: message.authorWid,
     senderWid: message.senderWid,
+    ...(message.senderDisplayName ? { authorDisplayName: message.senderDisplayName } : {}),
+    authorAliases: uniqueStrings([message.authorWid, message.senderWid]),
     fromMe: message.fromMe,
     timestamp: message.timestamp.toISOString(),
     type: message.type,
@@ -128,24 +127,42 @@ function ambientRecordFromMessage(message: NormalizedMessage): AssistantAmbientM
 
 function ambientConversationMessage(
   record: AssistantAmbientMessageRecord,
-  maxMessageCharacters: number
+  maxMessageCharacters: number,
+  referenceTime: Date
 ): AssistantConversationMessage {
   return {
     role: 'other',
     waMsgId: record.waMsgId,
     chatId: record.chatId,
     authorWid: record.authorWid,
+    ...(record.authorDisplayName ? { authorDisplayName: record.authorDisplayName } : {}),
+    ...(record.authorAliases?.length ? { authorAliases: record.authorAliases } : {}),
     fromMe: record.fromMe,
     timestamp: record.timestamp,
+    ageMinutes: messageAgeMinutes(record.timestamp, referenceTime),
     type: record.type,
     text: truncateAmbientText(record.text, maxMessageCharacters),
     source: 'ambient_context_store'
   };
 }
 
-function withinRetentionWindow(record: AssistantAmbientMessageRecord, now: string): boolean {
-  return new Date(record.timestamp).getTime() >=
-    new Date(now).getTime() - ASSISTANT_AMBIENT_CONTEXT_MAX_LOOKBACK_MINUTES * 60 * 1000;
+function mergeAmbientRecords(
+  existing: AssistantAmbientMessageRecord,
+  incoming: AssistantAmbientMessageRecord
+): AssistantAmbientMessageRecord {
+  return {
+    ...existing,
+    ...incoming,
+    authorDisplayName: incoming.authorDisplayName ?? existing.authorDisplayName,
+    authorAliases: uniqueStrings([
+      ...(existing.authorAliases ?? []),
+      ...(incoming.authorAliases ?? []),
+      existing.authorWid,
+      existing.senderWid,
+      incoming.authorWid,
+      incoming.senderWid
+    ])
+  };
 }
 
 function compareAmbientRecords(left: AssistantAmbientMessageRecord, right: AssistantAmbientMessageRecord): number {
@@ -163,6 +180,15 @@ function truncateAmbientText(text: string, maxCharacters: number): string {
   return characters.length <= maxCharacters
     ? normalized
     : `${characters.slice(0, Math.max(0, maxCharacters - 3)).join('')}...`;
+}
+
+function messageAgeMinutes(timestamp: string, referenceTime: Date): number {
+  const ageMs = referenceTime.getTime() - new Date(timestamp).getTime();
+  return Math.max(0, Math.floor(ageMs / 60_000));
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 function boundedInteger(value: number, min: number, max: number): number {
