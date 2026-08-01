@@ -7,6 +7,7 @@ COPY src/platform/transport/whatsmeow/internal/third_party/whatsmeow ./internal/
 RUN go mod download
 
 COPY src/platform/transport/whatsmeow ./
+COPY tests/fixtures/normalized-message-payloads.json /tests/fixtures/normalized-message-payloads.json
 RUN go test ./... \
   && (cd internal/third_party/whatsmeow && go test .) \
   && CGO_ENABLED=0 go build -o /out/wabp-whatsmeow-daemon ./cmd/wabp-whatsmeow-daemon
