@@ -10,6 +10,7 @@ import {
   type ChatArchiveTranscriptIdentity,
   type ChatArchiveTranscriptMessage
 } from './chatArchiveTranscript';
+import type { ChatArchiveLocationSummary } from './chatArchiveObjectView';
 import puppeteer from 'puppeteer';
 
 export type ChatArchiveExportFormat = 'html' | 'txt' | 'json' | 'pdf';
@@ -215,6 +216,13 @@ function renderTextExport(input: ArchiveRenderInput): string {
         + `  > ${target.author.name}: ${targetText}\n`
         + `  ${message.reactionEvent.emoji}`;
     }
+    if (message.objectStateEvent) {
+      const event = message.objectStateEvent;
+      const targetText = event.target.text || (event.target.hasMedia ? `Attachment · ${event.target.typeLabel}` : event.target.typeLabel);
+      return `[${message.timestamp.toISOString()}] *${event.actor.name} ${objectStateEventAction(message)}:*\n`
+        + `  > ${event.target.author.name}: ${targetText}\n`
+        + `  ${message.text}`;
+    }
     const reply = message.reply
       ? `\n  Reply to ${message.reply.author?.name ?? 'message'}: ${replyText(message.reply)}`
       : '';
@@ -222,8 +230,9 @@ function renderTextExport(input: ArchiveRenderInput): string {
     const reactions = message.reactions.map((reaction) =>
       `\n  ${reaction.emoji} ${reaction.reactors.map((reactor) => reactor.name).join(', ')}`
     ).join('');
-    const text = message.text || (!message.media.length ? message.typeLabel : '');
-    return `[${message.timestamp.toISOString()}] ${message.author.name}: ${text}${reply}${media}${reactions}`;
+    const text = message.text || (!message.media.length && !message.objectView ? message.typeLabel : '');
+    const object = renderObjectViewText(message);
+    return `[${message.timestamp.toISOString()}] ${message.author.name}: ${text}${object}${reply}${media}${reactions}`;
   });
   return `${header.join('\n')}\n\n${body.join('\n')}`;
 }
@@ -267,6 +276,11 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .reaction-emoji { font-family: "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif; }
     .reaction-event-lead { margin-bottom: 6px; color: #d1d7db; font-style: italic; }
     .reaction-event-emoji { margin-top: 7px; text-align: center; font-family: "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif; font-size: 22px; }
+    .object-event-value { margin-top: 7px; text-align: center; font-weight: 600; }
+    .object-card { margin-top: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: rgba(11,20,26,.35); }
+    .object-title { font-weight: 700; margin-bottom: 5px; }
+    .object-option { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; border-top: 1px solid var(--line); }
+    .object-option:first-of-type { border-top: 0; }
     .tabs { display: flex; gap: 8px; margin: 20px 0; }
     .tabs label { border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px; background: var(--incoming); color: var(--text); cursor: pointer; }
     .tab-input { position: absolute; opacity: 0; pointer-events: none; }
@@ -356,6 +370,10 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .reaction-emoji { font-family: "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif; }
     .reaction-event-lead { margin-bottom: 5px; color: #d1d7db; font-style: italic; }
     .reaction-event-emoji { margin-top: 5px; text-align: center; font-family: "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif; font-size: 17px; }
+    .object-event-value { margin-top: 5px; text-align: center; font-weight: 700; }
+    .object-card { margin-top: 6px; padding: 6px; border: 1px solid rgba(134,150,160,.3); border-radius: 5px; background: rgba(11,20,26,.35); }
+    .object-title { font-weight: 700; margin-bottom: 4px; }
+    .object-option { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; border-top: 1px solid rgba(134,150,160,.2); }
     .media-preview { margin: 8px 0 0; break-inside: avoid; page-break-inside: avoid; }
     .media-preview img { display: block; max-width: 100%; max-height: 120mm; border-radius: 4px; background: #111b21; }
     .media-preview figcaption, .media-note { margin-top: 5px; color: #8696a0; font-size: 9px; line-height: 1.35; overflow-wrap: anywhere; }
@@ -392,6 +410,9 @@ function renderHtmlMessage(message: ChatArchiveTranscriptMessage, embeddedMedia:
   if (message.reactionEvent) {
     return renderReactionEvent(message);
   }
+  if (message.objectStateEvent) {
+    return renderObjectStateEvent(message);
+  }
   const body = renderHtmlMessageBody(message, embeddedMedia);
   const article = `<article class="message">
     <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span><time>${escapeHtml(message.timestamp.toISOString())}</time></div>
@@ -408,11 +429,8 @@ function renderHtmlMessageBody(message: ChatArchiveTranscriptMessage, embeddedMe
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
-  const location = payloadObject(message.payload)?.location;
-  const lat = numberValue(payloadObject(location)?.latitude);
-  const lng = numberValue(payloadObject(location)?.longitude);
-  if (lat !== undefined && lng !== undefined) {
-    blocks.push(`<div class="meta"><a href="https://maps.google.com/?q=${encodeURIComponent(`${lat},${lng}`)}">Open location</a></div>`);
+  if (message.objectView) {
+    blocks.push(renderObjectViewHtml(message));
   }
   for (const media of mediaForMessage(message)) {
     blocks.push(renderHtmlMedia(media, embeddedMedia.get(media.id)));
@@ -423,6 +441,9 @@ function renderHtmlMessageBody(message: ChatArchiveTranscriptMessage, embeddedMe
 function renderPdfMessage(message: ChatArchiveTranscriptMessage, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
   if (message.reactionEvent) {
     return renderReactionEvent(message);
+  }
+  if (message.objectStateEvent) {
+    return renderObjectStateEvent(message);
   }
   const body = renderPdfMessageBody(message, embeddedMedia);
   const article = `<article class="message">
@@ -440,11 +461,8 @@ function renderPdfMessageBody(message: ChatArchiveTranscriptMessage, embeddedMed
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
-  const location = payloadObject(message.payload)?.location;
-  const lat = numberValue(payloadObject(location)?.latitude);
-  const lng = numberValue(payloadObject(location)?.longitude);
-  if (lat !== undefined && lng !== undefined) {
-    blocks.push(`<div class="meta"><a href="https://maps.google.com/?q=${encodeURIComponent(`${lat},${lng}`)}">Open location: ${escapeHtml(`${lat},${lng}`)}</a></div>`);
+  if (message.objectView) {
+    blocks.push(renderObjectViewHtml(message));
   }
   for (const media of mediaForMessage(message)) {
     blocks.push(renderPdfMedia(media, embeddedMedia.get(media.id)));
@@ -479,6 +497,142 @@ function renderReactionEvent(message: ChatArchiveTranscriptMessage): string {
     <div class="reaction-event-emoji">${escapeHtml(event.emoji)}</div>
   </article>`;
   return renderBubbleRow('system', event.reactor, article);
+}
+
+function renderObjectStateEvent(message: ChatArchiveTranscriptMessage): string {
+  const event = message.objectStateEvent;
+  if (!event) {
+    return '';
+  }
+  const targetText = event.target.text
+    || (event.target.hasMedia ? `Attachment · ${event.target.typeLabel}` : event.target.typeLabel);
+  const article = `<article class="message">
+    <div class="reaction-event-lead">${escapeHtml(event.actor.name)} ${escapeHtml(objectStateEventAction(message))}:</div>
+    <div class="quote">
+      <div class="quote-author">${escapeHtml(event.target.author.name)}</div>
+      <div class="quote-text">${escapeHtml(targetText)}</div>
+    </div>
+    <div class="object-event-value">${escapeHtml(message.text)}</div>
+  </article>`;
+  return renderBubbleRow('system', event.actor, article);
+}
+
+function objectStateEventAction(message: ChatArchiveTranscriptMessage): string {
+  switch (message.objectStateEvent?.event.eventKind) {
+    case 'POLL_VOTE':
+      return message.objectStateEvent.event.removed ? 'cleared a vote on' : 'voted on';
+    case 'EVENT_RESPONSE':
+      return 'responded to';
+    case 'LIVE_LOCATION':
+      return 'updated a live location in';
+    default:
+      return 'updated';
+  }
+}
+
+function renderObjectViewText(message: ChatArchiveTranscriptMessage): string {
+  const view = message.objectView;
+  if (!view) {
+    return '';
+  }
+  switch (view.kind) {
+    case 'poll': {
+      const options = view.options.map((option) =>
+        `\n  ${option.ordinal}. ${option.name} — ${option.voteCount} vote${option.voteCount === 1 ? '' : 's'}`
+      ).join('');
+      return `\n  Poll snapshot: ${view.totalVoters} voter${view.totalVoters === 1 ? '' : 's'}${options}`;
+    }
+    case 'event': {
+      const rsvp = view.rsvp
+        ? `\n  RSVP: ${view.rsvp.going} going · ${view.rsvp.maybe} maybe · ${view.rsvp.notGoing} not going${view.rsvp.extraGuests ? ` · ${view.rsvp.extraGuests} extra guest${view.rsvp.extraGuests === 1 ? '' : 's'}` : ''}`
+        : '';
+      return `\n  Event: ${view.cancelled ? 'Cancelled · ' : ''}${[
+        view.startsAt,
+        view.endsAt,
+        view.location?.name ?? view.location?.address,
+        view.joinLink
+      ].filter(Boolean).join(' · ')}${rsvp}`;
+    }
+    case 'location':
+      return `\n  Location: ${locationViewText(view.location)}${view.updatedAt ? ` · Updated ${view.updatedAt}` : ''}`;
+    case 'contacts':
+      return view.contacts.map((contact) =>
+        `\n  Contact: ${contact.displayName ?? 'Unnamed contact'}${contact.phones.length ? ` · ${contact.phones.join(', ')}` : ''}`
+      ).join('');
+    case 'interactive_response':
+      return `\n  Selected: ${view.selectedLabel ?? view.selectedId ?? (view.selectedIndex !== undefined ? String(view.selectedIndex) : 'Unknown')}`;
+    case 'unsupported':
+      return `\n  Unsupported WhatsApp object: ${view.detectedType}`;
+  }
+}
+
+function renderObjectViewHtml(message: ChatArchiveTranscriptMessage): string {
+  const view = message.objectView;
+  if (!view) {
+    return '';
+  }
+  switch (view.kind) {
+    case 'poll': {
+      const options = view.options.map((option) => {
+        const voters = option.voters.map((voter) => voter.displayName ?? voter.wid).join(', ');
+        return `<div class="object-option"${voters ? ` title="${escapeHtml(voters)}"` : ''}><span>${option.ordinal}. ${escapeHtml(option.name)}</span><strong>${option.voteCount}</strong></div>`;
+      }).join('');
+      const selectionRule = view.selectableOptionsCount === 1
+        ? 'Choose one option'
+        : view.selectableOptionsCount > 1
+          ? `Choose up to ${view.selectableOptionsCount}`
+          : 'Multiple selections allowed';
+      return `<section class="object-card">
+        <div class="object-title">Poll · ${escapeHtml(view.question)}</div>
+        <div class="meta">${escapeHtml(selectionRule)} · ${view.totalVoters} voter${view.totalVoters === 1 ? '' : 's'}${view.endsAt ? ` · Ends ${escapeHtml(view.endsAt)}` : ''}</div>
+        ${options}
+      </section>`;
+    }
+    case 'event':
+      return `<section class="object-card">
+        <div class="object-title">${view.cancelled ? 'Cancelled event' : 'Event'} · ${escapeHtml(view.title)}</div>
+        ${view.description ? `<div>${escapeHtml(view.description)}</div>` : ''}
+        <div class="meta">${[view.startsAt, view.endsAt].filter(Boolean).map((value) => escapeHtml(value!)).join(' – ')}</div>
+        ${view.location ? `<div class="meta">${renderLocationViewHtml(view.location)}</div>` : ''}
+        ${view.joinLink ? `<div class="meta"><a href="${escapeHtml(view.joinLink)}">Join event</a></div>` : ''}
+        ${view.rsvp ? `<div class="meta">RSVP · ${view.rsvp.going} going · ${view.rsvp.maybe} maybe · ${view.rsvp.notGoing} not going${view.rsvp.extraGuests ? ` · ${view.rsvp.extraGuests} extra guest${view.rsvp.extraGuests === 1 ? '' : 's'}` : ''}</div>` : ''}
+      </section>`;
+    case 'location':
+      return `<section class="object-card">
+        <div class="object-title">${view.live ? 'Live location' : 'Location'}</div>
+        <div class="meta">${renderLocationViewHtml(view.location)}</div>
+        ${view.updatedAt ? `<div class="meta">Updated ${escapeHtml(view.updatedAt)}</div>` : ''}
+      </section>`;
+    case 'contacts':
+      return `<section class="object-card">
+        <div class="object-title">Contact${view.contacts.length === 1 ? '' : 's'}</div>
+        ${view.contacts.map((contact) => `<div class="object-option"><span>${escapeHtml(contact.displayName ?? 'Unnamed contact')}</span><span>${escapeHtml(contact.phones.join(', '))}</span></div>`).join('')}
+      </section>`;
+    case 'interactive_response':
+      return `<section class="object-card">
+        <div class="object-title">${escapeHtml(sentenceCase(view.controlType))} response</div>
+        <div>${escapeHtml(view.selectedLabel ?? view.selectedId ?? (view.selectedIndex !== undefined ? String(view.selectedIndex) : 'Unknown selection'))}</div>
+      </section>`;
+    case 'unsupported':
+      return `<section class="object-card"><div class="object-title">Unsupported WhatsApp object</div><div class="meta">${escapeHtml(view.detectedType)}</div></section>`;
+  }
+}
+
+function renderLocationViewHtml(location: ChatArchiveLocationSummary): string {
+  const label = locationViewText(location);
+  return location.mapUrl
+    ? `<a href="${escapeHtml(location.mapUrl)}">${escapeHtml(label)}</a>`
+    : escapeHtml(label);
+}
+
+function locationViewText(location: ChatArchiveLocationSummary): string {
+  const latitude = typeof location.latitude === 'number' ? location.latitude : undefined;
+  const longitude = typeof location.longitude === 'number' ? location.longitude : undefined;
+  return [
+    typeof location.name === 'string' ? location.name : undefined,
+    typeof location.address === 'string' ? location.address : undefined,
+    latitude !== undefined && longitude !== undefined ? `${latitude}, ${longitude}` : undefined
+  ].filter(Boolean).join(' · ') || 'Location details unavailable';
 }
 
 function renderBubbleRow(
@@ -742,14 +896,6 @@ function dataUrl(mimeType: string, buffer: Buffer): string {
 
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
-}
-
-function payloadObject(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
-
-function numberValue(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 function escapeHtml(value: unknown): string {

@@ -241,6 +241,111 @@ describe('ChatArchiveExportService', () => {
     expect(html).not.toContain('retention:INDEFINITE');
   });
 
+  it('renders a poll snapshot on the original message and every vote change as a timeline event', async () => {
+    const poll = message('Where should we meet?', {
+      waMsgId: 'poll-1',
+      messageType: 'poll_creation',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Where should we meet?',
+          options: [
+            { id: 'beach', name: 'Beach', ordinal: 1 },
+            { id: 'park', name: 'Park', ordinal: 2 }
+          ],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      },
+      objectStateEvents: [
+        {
+          id: 'vote-row-1',
+          sourceWaMsgId: 'vote-1',
+          targetWaMsgId: 'poll-1',
+          eventKind: 'POLL_VOTE',
+          actorWid: 'bob@c.us',
+          actorIdentity: { displayName: 'Bob', wids: ['bob@c.us'], lids: [], aliases: ['bob@c.us'] },
+          payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'beach', name: 'Beach', ordinal: 1 }] },
+          occurredAt: new Date('2026-06-01T10:01:00.000Z'),
+          removed: false
+        },
+        {
+          id: 'vote-row-2',
+          sourceWaMsgId: 'vote-2',
+          targetWaMsgId: 'poll-1',
+          eventKind: 'POLL_VOTE',
+          actorWid: 'bob@c.us',
+          actorIdentity: { displayName: 'Bob', wids: ['bob@c.us'], lids: [], aliases: ['bob@c.us'] },
+          payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'park', name: 'Park', ordinal: 2 }] },
+          occurredAt: new Date('2026-06-01T10:02:00.000Z'),
+          removed: false
+        },
+        {
+          id: 'vote-row-3',
+          sourceWaMsgId: 'vote-3',
+          targetWaMsgId: 'poll-1',
+          eventKind: 'POLL_VOTE',
+          actorWid: 'bob@c.us',
+          actorIdentity: { displayName: 'Bob', wids: ['bob@c.us'], lids: [], aliases: ['bob@c.us'] },
+          payload: { version: 1, kind: 'poll_vote', selectedOptions: [] },
+          occurredAt: new Date('2026-06-01T10:03:00.000Z'),
+          removed: true
+        }
+      ],
+      pollState: {
+        votes: [],
+        options: [
+          { id: 'beach', name: 'Beach', ordinal: 1, voteCount: 0, voterWids: [] },
+          { id: 'park', name: 'Park', ordinal: 2, voteCount: 0, voterWids: [] }
+        ],
+        totalVoters: 0,
+        asOf: new Date('2026-06-01T10:04:00.000Z')
+      },
+      objectView: {
+        kind: 'poll',
+        question: 'Where should we meet?',
+        selectableOptionsCount: 1,
+        allowAddOption: false,
+        hideParticipantName: false,
+        totalVoters: 0,
+        asOf: '2026-06-01T10:04:00.000Z',
+        options: [
+          { id: 'beach', name: 'Beach', ordinal: 1, voteCount: 0, voters: [] },
+          { id: 'park', name: 'Park', ordinal: 2, voteCount: 0, voters: [] }
+        ]
+      }
+    });
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [poll])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+    const json = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('Poll · Where should we meet?');
+    expect(html).toContain('Beach</span><strong>0</strong>');
+    expect(html).toContain('Bob voted on:');
+    expect(html).toContain('Bob cleared a vote on:');
+    expect(html).toContain('cleared vote');
+    expect(json).toContain('"kind": "poll"');
+    expect(json).toContain('"sourceWaMsgId": "vote-1"');
+  });
+
   it('embeds retained media without exposing storage metadata in the visual archive', async () => {
     const archive = {
       listChats: vi.fn(async (_input: unknown) => [{
@@ -380,6 +485,7 @@ function message(bodyText: string, overrides: Partial<ChatArchiveSearchResult> =
     bodyText,
     mentions: [],
     reactions: [],
+    objectStateEvents: [],
     hasMedia: false,
     ...overrides
   };

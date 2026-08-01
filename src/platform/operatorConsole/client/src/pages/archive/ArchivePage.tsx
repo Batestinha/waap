@@ -23,6 +23,7 @@ import {
   type GroupTreeState,
   type ManagedArchiveGroup
 } from './archiveHierarchy';
+import { ArchiveObjectView } from './ArchiveObjectView';
 
 const DEFAULT_ARCHIVE_FILTERS: ArchiveFilters = { query: '', chatId: '', authorWid: '', since: '', until: '', limit: '50' };
 type HistoryReplayMode = 'allKnownNonEmptyChats' | 'knownPrivateChats';
@@ -187,6 +188,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
             />
             <Drawer title="Message Detail" open={selectedMessage !== null} onClose={() => setSelectedMessage(null)} width={720}>
               <Space direction="vertical" size="large" className="full-width">
+                <ArchiveObjectView message={selectedMessage} />
                 <MessageMediaLinks message={selectedMessage} runtimeBindingId={runtimeBindingId} />
                 <ResourceView value={selectedMessage} />
               </Space>
