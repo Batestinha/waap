@@ -27,10 +27,16 @@ import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '../../adminBot/router/replyRouter';
 import { parseCommand } from '../../adminBot/router/commandParser';
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
+import {
+  privateManagedTargetLabels,
+  PrivateManagedTargetResolver,
+  type PrivateManagedTarget
+} from '../../adminBot/router/privateManagedTargetResolver';
 import { createJobQueue, enqueuePluginJob } from '../../platform/jobs/queue';
 import { createBotJobWorker, enqueueOutboxSendIfNeeded } from '../../platform/jobs/botJobProcessor';
 import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
-import { registerHelpCommand } from '../../adminBot/router/help';
+import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/router/help';
+import { buildHelpCatalog } from '../../adminBot/router/helpCatalog';
 import { assertHelpCoverage } from '../../adminBot/router/helpCoverage';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../../platform/governance/owners/ownerManager';
 import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
@@ -111,7 +117,9 @@ import {
   AssistantRunRegistry,
   MemoryAssistantAmbientContextStore,
   PrismaAssistantThreadStore,
+  isAssistantHelpQuery,
   parseAssistantConfig,
+  projectAssistantHelpSnapshot,
   rememberOutboundAssistantThreadMessage,
   resolveAssistantQuoteThread,
   type AssistantAmbientMessageRecord,
@@ -120,8 +128,10 @@ import {
   type AssistantTool
 } from '../../platform/nlAssistant';
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
-import { askAssistant } from '../../plugins/official/nl-assistant/service';
+import { askAssistant, askAssistantHelp } from '../../plugins/official/nl-assistant/service';
 import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-assistant/execution';
+import { explainManagedAssistantAccess } from '../../plugins/official/nl-assistant/accessPolicy';
+import { selectPrivateAssistantManagedTarget } from './privateAssistantTargetSelection';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
@@ -436,6 +446,74 @@ async function main(): Promise<void> {
   };
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAccess = new IdentityAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
+  const knownAccounts = new KnownAccountService(prisma, undefined, undefined, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const privateManagedTargetResolver = new PrivateManagedTargetResolver(
+    prisma,
+    identityAccess,
+    pluginScopeResolver,
+    config.RUNTIME_BINDING_ID
+  );
+  const assistantCatalog = {
+    listManifests: () => loadedPluginManifests,
+    enabledFor: (pluginId: string, scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
+    configFor: async (pluginId: string, scopeId: string, actorWid?: string | undefined) =>
+      (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
+  };
+  const buildScopedAssistantHelpSnapshot = async (input: {
+    message: NormalizedMessage;
+    actor: MessageActor;
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    surface: AssistantChatSurface;
+  }) => {
+    const actorWids = uniqueNonEmptyStrings([input.actor.wid, ...input.actor.aliases]);
+    const classification = await classifyActorWids(actorWids, (wid) => knownAccounts.classify({
+      wid,
+      transport,
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {})
+    }));
+    if (!classification.known) {
+      return undefined;
+    }
+    const locale = await i18n.resolveLocale({
+      message: input.message,
+      actor: input.actor,
+      scopeId: input.scopeId
+    });
+    const principals = await resolveHelpPrincipals({
+      db: prisma,
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+      runtimeBindingId: config.RUNTIME_BINDING_ID,
+      actorWids,
+      accessPlanes: classification.accessPlanes
+    });
+    const botCapabilities = input.groupWid
+      ? await transport.getGroupCapabilities(input.groupWid).catch(() => undefined)
+      : undefined;
+    const catalog = await buildHelpCatalog({
+      commands: router.listCommands(),
+      manifests: loadedPluginManifests,
+      t: i18n.translator(locale.locale, locale.languagePackScopes),
+      availability: {
+        surface: input.surface,
+        knownType: classification.type,
+        accessPlanes: classification.accessPlanes,
+        principals,
+        actorWids,
+        scopeId: input.scopeId,
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+        ...(botCapabilities ? { botCapabilities } : {}),
+        catalog: assistantCatalog,
+        explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput),
+        hasCurrentManagedGroupMembership: (membershipInput) =>
+          identityAccess.hasCurrentManagedGroupMembership(membershipInput)
+      }
+    });
+    return projectAssistantHelpSnapshot(catalog);
+  };
   const databaseRegistryFor = (plugin: (typeof loadedPlugins)[number]) => (plugin.manifest.databases ?? []).length > 0
     ? createPluginDatabaseRegistry({
         rootDir: config.PLUGIN_DATABASE_DIR,
@@ -574,6 +652,7 @@ async function main(): Promise<void> {
     flowEngine,
     executeCommand,
     commandInventory: () => router.listCommands(),
+    assistantHelpSnapshotFor: buildScopedAssistantHelpSnapshot,
     assistantPlatformContext,
     assistantTools,
     assistantRunRegistry,
@@ -612,7 +691,6 @@ async function main(): Promise<void> {
     explainPermission: (input) => pluginPolicy.explain(input)
   });
   const identityResolver = new IdentityResolver();
-  const knownAccounts = new KnownAccountService(prisma, undefined, undefined, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const messageLedger = new MessageLedger(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const accountRouting = new WhatsAppAccountRoutingService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   let currentBotWid: string | undefined;
@@ -1181,21 +1259,17 @@ async function main(): Promise<void> {
     }
   };
 
-  const assistantCatalog = {
-    listManifests: () => loadedPluginManifests,
-    enabledFor: (pluginId: string, scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
-    configFor: async (pluginId: string, scopeId: string, actorWid?: string | undefined) =>
-      (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
-  };
-
-  type PrivateAssistantTarget = {
+  type ManagedPrivateAssistantTarget = PrivateManagedTarget & { plane: 'managed_group' };
+  type PrivateAssistantTarget = ManagedPrivateAssistantTarget | {
+    id: string;
     scopeId: string;
-    groupId?: string | undefined;
-    groupWid?: string | undefined;
-    managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+    groupId?: undefined;
+    groupWid?: undefined;
+    managementMode?: undefined;
     displayName: string;
     matchNames: string[];
-    plane: 'platform_admin' | 'managed_group';
+    internalMatchIds: string[];
+    plane: 'platform_admin';
   };
 
   type PrivateAssistantTargetResolution =
@@ -1249,6 +1323,16 @@ async function main(): Promise<void> {
     }
 
     const invocation = quotedTarget ? 'quote' : 'direct';
+    const helpSnapshot = isAssistantHelpQuery(target.question)
+      ? await buildScopedAssistantHelpSnapshot({
+          message: input.message,
+          actor: input.actor,
+          scopeId: target.target.scopeId,
+          ...(target.target.groupId ? { groupId: target.target.groupId } : {}),
+          ...(target.target.groupWid ? { groupWid: target.target.groupWid } : {}),
+          surface: 'private'
+        })
+      : undefined;
     const result = await askAssistant({
       message: input.message,
       actor: input.actor,
@@ -1260,6 +1344,7 @@ async function main(): Promise<void> {
       invocation,
       chatSurface: 'private',
       question: target.question,
+      ...(helpSnapshot ? { helpSnapshot } : {}),
       config: assistantConfig,
       runtime: {
         config,
@@ -1330,8 +1415,11 @@ async function main(): Promise<void> {
       ...(targets[0]?.scopeId ? { scopeId: targets[0].scopeId } : {})
     });
     const t = i18n.translator(locale.locale, locale.languagePackScopes);
+    const labels = privateManagedTargetLabels(
+      targets.filter((target): target is ManagedPrivateAssistantTarget => target.plane === 'managed_group')
+    );
     return t('official.nl-assistant.privateTargetAmbiguous', {
-      targets: targets.slice(0, 8).map((target) => `- ${target.displayName}`).join('\n')
+      targets: labels.slice(0, 8).map((label) => `- ${label}`).join('\n')
     });
   };
 
@@ -1365,27 +1453,37 @@ async function main(): Promise<void> {
     actor: MessageActor,
     text: string
   ): Promise<PrivateAssistantTargetResolution> => {
-    if (await anyActorWid(actor.aliases, (wid) => identityAccess.hasPlane({ wid, plane: 'bot_admin' }))) {
-      const platformTarget = await resolvePlatformAssistantTarget();
-      return platformTarget
-        ? { kind: 'target', target: platformTarget, question: text }
-        : { kind: false };
-    }
-
+    const botAdmin = await anyActorWid(actor.aliases, (wid) => identityAccess.hasPlane({ wid, plane: 'bot_admin' }));
     const targets = await resolveManagedPrivateAssistantTargets(actor);
-    if (targets.length === 0) {
+    let selection = selectPrivateAssistantManagedTarget({
+      targets,
+      text,
+      preferPlatformDefault: botAdmin
+    });
+    if (selection.kind === 'platform-default') {
+      const platformTarget = await resolvePlatformAssistantTarget();
+      if (platformTarget) {
+        return { kind: 'target', target: platformTarget, question: text };
+      }
+      selection = selectPrivateAssistantManagedTarget({
+        targets,
+        text,
+        preferPlatformDefault: false
+      });
+    }
+    if (selection.kind === 'none' || selection.kind === 'platform-default') {
       return { kind: false };
     }
-    const explicit = selectExplicitManagedAssistantTarget(text, targets);
-    if (explicit) {
-      return explicit;
-    }
-    if (targets.length === 1) {
-      return { kind: 'target', target: targets[0]!, question: text };
+    if (selection.kind === 'selected') {
+      return {
+        kind: 'target',
+        target: selection.target,
+        question: selection.question
+      };
     }
     return {
       kind: 'ambiguous',
-      text: await privateAssistantAmbiguousTargetMessage(message, actor, targets)
+      text: await privateAssistantAmbiguousTargetMessage(message, actor, selection.targets)
     };
   };
 
@@ -1394,112 +1492,47 @@ async function main(): Promise<void> {
     const scope = scopes.find((candidate) => candidate.kind === 'GLOBAL') ?? scopes[0];
     return scope
       ? {
+          id: `platform:${scope.scopeId}`,
           scopeId: scope.scopeId,
           displayName: scope.name,
           matchNames: [scope.name],
+          internalMatchIds: [scope.scopeId],
           plane: 'platform_admin'
         }
       : undefined;
   };
 
-  const resolveManagedPrivateAssistantTargets = async (actor: MessageActor): Promise<PrivateAssistantTarget[]> => {
-    const groupTargets = await identityAccess.managedGroupTargetsForWids(actor.aliases);
-    const targets = new Map<string, PrivateAssistantTarget>();
-    for (const groupTarget of groupTargets) {
-      const group = await prisma.groupRegistry.findUnique({
-        where: {
-          runtimeBindingId_chatId: {
-            runtimeBindingId: config.RUNTIME_BINDING_ID,
-            chatId: groupTarget.groupWid
-          }
-        },
-        include: { communityMetadata: true }
-      });
-      const parentChatId = group?.communityMetadata?.linkedParentChatId?.trim();
-      const parentGroup = parentChatId
-        ? await prisma.groupRegistry.findUnique({
-            where: {
-              runtimeBindingId_chatId: {
-                runtimeBindingId: config.RUNTIME_BINDING_ID,
-                chatId: parentChatId
-              }
-            }
-          })
-        : undefined;
-      const scopes = await pluginScopeResolver.resolveGroupScopes(groupTarget.groupWid);
-      for (const scope of scopes) {
-        if (!(await pluginManager.isEnabled(assistantManifest.pluginId, scope.scopeId))) {
-          continue;
-        }
+  const resolveManagedPrivateAssistantTargets = async (
+    actor: MessageActor
+  ): Promise<ManagedPrivateAssistantTarget[]> => {
+    const actorWids = uniqueNonEmptyStrings([actor.wid, ...actor.aliases]);
+    const targets = await privateManagedTargetResolver.list({
+      actorWids,
+      pluginId: assistantManifest.pluginId,
+      collapseCommunities: true,
+      enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+      available: async (target) => {
         const assistantConfig = parseAssistantConfig(
-          (await pluginManager.resolveConfig(assistantManifest.pluginId, scope.scopeId, actor.wid)).config
+          (await pluginManager.resolveConfig(
+            assistantManifest.pluginId,
+            target.scopeId,
+            actor.wid
+          )).config
         );
         if (!assistantConfig.enabled) {
-          continue;
+          return false;
         }
-        const logicalWid = parentChatId || scope.groupWid;
-        const key = `${scope.scopeId}:${logicalWid}`;
-        const displayName = parentGroup?.displayName || groupTarget.displayName || logicalWid;
-        const matchNames = uniqueNonEmptyStrings([
-          logicalWid,
-          displayName,
-          parentGroup?.chatId,
-          parentGroup?.displayName ?? undefined,
-          groupTarget.groupWid,
-          groupTarget.displayName,
-          scope.groupWid,
-          scope.groupDisplayName
-        ]);
-        const existing = targets.get(key);
-        if (existing) {
-          existing.matchNames = uniqueNonEmptyStrings([...existing.matchNames, ...matchNames]);
-          continue;
-        }
-        targets.set(key, {
-          scopeId: scope.scopeId,
-          groupId: scope.groupId,
-          groupWid: scope.groupWid,
-          managementMode: scope.managementMode,
-          displayName,
-          matchNames,
-          plane: 'managed_group'
-        });
+        return (await explainManagedAssistantAccess({
+          actorWids,
+          scopeId: target.scopeId,
+          groupId: target.groupId,
+          groupWid: target.groupWid,
+          config: assistantConfig,
+          explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput)
+        })).allowed;
       }
-    }
-    return [...targets.values()].sort((left, right) =>
-      left.displayName.localeCompare(right.displayName) || (left.groupWid ?? '').localeCompare(right.groupWid ?? '')
-    );
-  };
-
-  const selectExplicitManagedAssistantTarget = (
-    text: string,
-    targets: PrivateAssistantTarget[]
-  ): { kind: 'target'; target: PrivateAssistantTarget; question: string } | undefined => {
-    const trimmed = text.trim();
-    const normalized = trimmed.toLowerCase();
-    for (const target of targets) {
-      const names = uniqueNonEmptyStrings([target.displayName, target.groupWid, ...target.matchNames]);
-      for (const name of names) {
-        const prefix = name.toLowerCase();
-        if (normalized === prefix) {
-          return { kind: 'target', target, question: trimmed };
-        }
-        if (!normalized.startsWith(prefix)) {
-          continue;
-        }
-        const remainder = trimmed.slice(name.length);
-        if (remainder && !/^[\s,:-]/.test(remainder)) {
-          continue;
-        }
-        const next = remainder.replace(/^[\s,:-]+/, '').trim();
-        return {
-          kind: 'target',
-          target,
-          question: next || trimmed
-        };
-      }
-    }
-    return undefined;
+    });
+    return targets.map((target) => ({ ...target, plane: 'managed_group' }));
   };
 
   const dispatchFlowPromptLock = async (
@@ -1925,7 +1958,68 @@ async function main(): Promise<void> {
   registerHelpCommand(router, {
     catalog: assistantCatalog,
     explainPermission: (input) => pluginPolicy.explain(input),
-    hasCurrentManagedGroupMembership: (input) => identityAccess.hasCurrentManagedGroupMembership(input)
+    hasCurrentManagedGroupMembership: (input) => identityAccess.hasCurrentManagedGroupMembership(input),
+    privateManagedTargetResolver,
+    resolveNaturalLanguageHelp: async (input) => {
+      const scopeId = input.target.scopeId;
+      const actor = input.context.actor ?? {
+        wid: input.context.message.senderWid,
+        aliases: [input.context.message.senderWid],
+        fromMe: input.context.message.fromMe
+      };
+      if (!scopeId || actor.aliases.length === 0) {
+        return undefined;
+      }
+      if (!(await pluginManager.isEnabled(assistantManifest.pluginId, scopeId))) {
+        return undefined;
+      }
+      const platformAdmin = !input.target.groupId && !input.target.groupWid && await anyActorWid(
+        uniqueNonEmptyStrings([actor.wid, ...actor.aliases]),
+        (wid) => identityAccess.hasPlane({ wid, plane: 'bot_admin' })
+      );
+      const assistantConfig = parseAssistantConfig(
+        (await pluginManager.resolveConfig(assistantManifest.pluginId, scopeId, actor.wid)).config
+      );
+      if (input.query.trim().length > assistantConfig.maxQuestionLength) {
+        return undefined;
+      }
+      const result = await askAssistantHelp({
+        message: input.context.message,
+        actor,
+        scopeId,
+        ...(input.target.groupId ? { groupId: input.target.groupId } : {}),
+        ...(input.target.groupWid ? { groupWid: input.target.groupWid } : {}),
+        ...(input.context.managementMode ? { managementMode: input.context.managementMode } : {}),
+        plane: platformAdmin ? 'platform_admin' : 'managed_group',
+        invocation: 'direct',
+        chatSurface: input.target.surface,
+        query: input.query,
+        snapshot: input.snapshot,
+        config: assistantConfig,
+        runtime: {
+          config,
+          ephemeralStore: assistantEphemeralStore,
+          explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput),
+          runRegistry: assistantRunRegistry,
+          resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
+          translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
+        }
+      });
+      if (result.pluginActions.length > 0) {
+        await pluginActionExecutor.executeMany({
+          pluginId: assistantManifest.pluginId,
+          manifest: assistantManifest,
+          scopeId,
+          ...(input.target.groupId ? { groupId: input.target.groupId } : {}),
+          ...(input.target.groupWid ? { groupWid: input.target.groupWid } : {}),
+          ...(input.context.managementMode ? { managementMode: input.context.managementMode } : {}),
+          actions: result.pluginActions
+        });
+      }
+      return result.kind === 'selection'
+        ? { selection: result.selection, explanation: result.explanation }
+        : undefined;
+    }
   });
   registerOwnerCommands(router, ownerManager, flowEngine, dispatchFlowPromptLock);
   registerSubownerCommands(router, subownerManager);
