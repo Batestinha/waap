@@ -72,6 +72,69 @@ export const doasManifest: PluginManifest = {
     '/doas dismantle-group',
     '/doas dismantle-community'
   ],
+  help: {
+    featureId: 'doas',
+    titleKey: 'official.doas.help.feature.title',
+    summaryKey: 'official.doas.help.feature.summary',
+    order: 60,
+    aliases: ['do as', 'administration', 'moderation'],
+    topics: [
+      {
+        topicId: 'messages',
+        titleKey: 'official.doas.help.topic.messages.title',
+        summaryKey: 'official.doas.help.topic.messages.summary',
+        order: 10,
+        commands: ['/doas lock', '/doas unlock', '/doas delete', '/doas pin', '/doas unpin', '/doas send', '/doas send-media', '/doas send-document'],
+        instructionKeys: ['official.doas.help.topic.messages.instruction'],
+        keywords: ['message', 'send', 'delete', 'pin', 'lock']
+      },
+      {
+        topicId: 'members',
+        titleKey: 'official.doas.help.topic.members.title',
+        summaryKey: 'official.doas.help.topic.members.summary',
+        order: 20,
+        commands: ['/doas approve', '/doas reject', '/doas add', '/doas add-history', '/doas remove', '/doas promote', '/doas demote', '/doas member-add', '/doas join-approval'],
+        instructionKeys: ['official.doas.help.topic.members.instruction'],
+        keywords: ['member', 'participant', 'approve', 'remove', 'admin']
+      },
+      {
+        topicId: 'settings',
+        titleKey: 'official.doas.help.topic.settings.title',
+        summaryKey: 'official.doas.help.topic.settings.summary',
+        order: 30,
+        commands: ['/doas status', '/doas subject', '/doas description', '/doas picture', '/doas picture-clear', '/doas info-lock', '/doas info-unlock', '/doas disappearing', '/doas report-to-admin'],
+        instructionKeys: ['official.doas.help.topic.settings.instruction'],
+        keywords: ['settings', 'profile', 'subject', 'description', 'privacy']
+      },
+      {
+        topicId: 'invites',
+        titleKey: 'official.doas.help.topic.invites.title',
+        summaryKey: 'official.doas.help.topic.invites.summary',
+        order: 40,
+        commands: ['/doas invite-link', '/doas revoke-invite'],
+        instructionKeys: ['official.doas.help.topic.invites.instruction'],
+        keywords: ['invite', 'link', 'revoke']
+      },
+      {
+        topicId: 'communities',
+        titleKey: 'official.doas.help.topic.communities.title',
+        summaryKey: 'official.doas.help.topic.communities.summary',
+        order: 50,
+        commands: ['/doas unlink-community', '/doas create-community', '/doas create-child-group', '/doas community-group-create', '/doas dismantle-community'],
+        instructionKeys: ['official.doas.help.topic.communities.instruction'],
+        keywords: ['community', 'child group', 'unlink', 'create']
+      },
+      {
+        topicId: 'lifecycle',
+        titleKey: 'official.doas.help.topic.lifecycle.title',
+        summaryKey: 'official.doas.help.topic.lifecycle.summary',
+        order: 60,
+        commands: ['/doas leave', '/doas create-group', '/doas delete-chat', '/doas dismantle-group'],
+        instructionKeys: ['official.doas.help.topic.lifecycle.instruction'],
+        keywords: ['group', 'create', 'leave', 'delete', 'dismantle']
+      }
+    ]
+  },
   requiredPermissions: [
     DOAS_PERMISSIONS.inspect,
     DOAS_PERMISSIONS.moderate,

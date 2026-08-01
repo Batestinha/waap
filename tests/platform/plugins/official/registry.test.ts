@@ -67,6 +67,46 @@ describe('official plugin registry', () => {
     expect(getPluginManifest('official.nl-assistant')?.dangerousActions).toEqual([]);
   });
 
+  it('publishes a localized hierarchical help catalog for every official feature', () => {
+    for (const manifest of OFFICIAL_PLUGINS.map((plugin) => plugin.manifest)) {
+      const help = manifest.help;
+      expect(help, `${manifest.pluginId} help`).toBeDefined();
+      expect(manifest.defaultMessages[help!.titleKey], `${manifest.pluginId} feature title`).toBeTruthy();
+      expect(manifest.defaultMessages[help!.summaryKey], `${manifest.pluginId} feature summary`).toBeTruthy();
+
+      const topicIds = (help!.topics ?? []).map((topic) => topic.topicId);
+      expect(topicIds.length, `${manifest.pluginId} topics`).toBeGreaterThan(0);
+      expect(new Set(topicIds).size, `${manifest.pluginId} duplicate topics`).toBe(topicIds.length);
+      for (const topic of help!.topics ?? []) {
+        expect(manifest.defaultMessages[topic.titleKey], `${manifest.pluginId}/${topic.topicId} title`).toBeTruthy();
+        expect(manifest.defaultMessages[topic.summaryKey], `${manifest.pluginId}/${topic.topicId} summary`).toBeTruthy();
+        for (const command of topic.commands ?? []) {
+          expect(manifest.commands, `${manifest.pluginId}/${topic.topicId} ${command}`).toContain(command);
+        }
+        for (const key of [...(topic.instructionKeys ?? []), ...(topic.exampleKeys ?? [])]) {
+          expect(manifest.defaultMessages[key], `${manifest.pluginId}/${topic.topicId} ${key}`).toBeTruthy();
+        }
+      }
+    }
+
+    const assistant = OFFICIAL_PLUGINS.find((plugin) => plugin.manifest.pluginId === 'official.nl-assistant')!.manifest;
+    expect(assistant.help?.topics?.map((topic) => topic.topicId)).toEqual([
+      'ask-assistant',
+      'manage-assistant'
+    ]);
+    expect(assistant.help?.topics?.find((topic) => topic.topicId === 'ask-assistant')?.commands).toBeUndefined();
+
+    const doas = OFFICIAL_PLUGINS.find((plugin) => plugin.manifest.pluginId === 'official.doas')!.manifest;
+    expect(doas.help?.topics?.map((topic) => topic.topicId)).toEqual([
+      'messages',
+      'members',
+      'settings',
+      'invites',
+      'communities',
+      'lifecycle'
+    ]);
+  });
+
   it('rejects official plugins with incomplete language catalogs', () => {
     const plugin = OFFICIAL_PLUGINS[0]!;
     expect(() => validateOfficialPluginLanguageCatalog({

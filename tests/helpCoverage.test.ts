@@ -85,6 +85,28 @@ describe('hierarchical help coverage', () => {
       message: expect.stringContaining('/blank does not belong to a discoverable help feature.')
     }));
   });
+
+  it('assigns stable hierarchical feature and topic IDs to core command families', () => {
+    const owner = resolveCommandMetadata({
+      plane: 'bot_admin',
+      mutation: 'none',
+      help: {
+        familyKey: 'core.help.family.ownerManagement',
+        descriptionKey: 'core.help.owner.list'
+      }
+    });
+    const permission = resolveCommandMetadata({
+      plane: 'bot_admin',
+      mutation: 'none',
+      help: {
+        familyKey: 'core.help.family.permissions',
+        descriptionKey: 'core.help.permission.list'
+      }
+    });
+
+    expect(owner.help).toMatchObject({ featureId: 'owner-management', topicId: 'owners' });
+    expect(permission.help).toMatchObject({ featureId: 'access-control', topicId: 'permissions' });
+  });
 });
 
 function registeredCommand(

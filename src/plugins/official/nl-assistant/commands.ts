@@ -63,7 +63,8 @@ export function registerAssistantCommands(
 
   router.register('assistant', 'status', groupPluginCommand(pluginId, {
     mutation: 'none',
-    auditAction: 'assistant.status'
+    auditAction: 'assistant.status',
+    help: assistantCommandHelp('status', '/assistant status')
   }), async (ctx) => {
     const config = parseAssistantConfig(await runtime.configFor(requireScopeId(ctx)));
     return {
@@ -73,21 +74,24 @@ export function registerAssistantCommands(
   });
 
   router.register('assistant', 'on', groupPluginCommand(pluginId, {
-    auditAction: 'assistant.enabled'
+    auditAction: 'assistant.enabled',
+    help: assistantCommandHelp('on', '/assistant on')
   }), async (ctx) => {
     await runtime.setConfig(requireScopeId(ctx), { enabled: true });
     return { handled: true, text: ctx.t('official.nl-assistant.enabled') };
   });
 
   router.register('assistant', 'off', groupPluginCommand(pluginId, {
-    auditAction: 'assistant.disabled'
+    auditAction: 'assistant.disabled',
+    help: assistantCommandHelp('off', '/assistant off')
   }), async (ctx) => {
     await runtime.setConfig(requireScopeId(ctx), { enabled: false });
     return { handled: true, text: ctx.t('official.nl-assistant.disabled') };
   });
 
   router.register('assistant', 'config', groupPluginCommand(pluginId, {
-    auditAction: 'assistant.config'
+    auditAction: 'assistant.config',
+    help: assistantCommandHelp('config', '/assistant config [key=value ...]')
   }), async (ctx) => {
     const scopeId = requireScopeId(ctx);
     if (ctx.command.args.length === 0) {
@@ -104,7 +108,8 @@ export function registerAssistantCommands(
   });
 
   router.register('assistant', 'quota', groupPluginCommand(pluginId, {
-    auditAction: 'assistant.quota'
+    auditAction: 'assistant.quota',
+    help: assistantCommandHelp('quota', '/assistant quota @person daily=20 monthly=500 | /assistant quota @person clear')
   }), async (ctx) => {
     const scopeId = requireScopeId(ctx);
     const target = parseUserReference(ctx);
@@ -155,6 +160,27 @@ export function registerAssistantCommands(
     };
   });
 
+}
+
+function assistantCommandHelp(
+  command: 'status' | 'on' | 'off' | 'config' | 'quota',
+  usage: string
+) {
+  return {
+    familyKey: 'official.nl-assistant.help.family',
+    featureId: 'assistant',
+    topicId: 'manage-assistant',
+    titleKey: `official.nl-assistant.help.command.${command}.title`,
+    descriptionKey: `official.nl-assistant.help.command.${command}.description`,
+    usage,
+    exampleKeys: [`official.nl-assistant.help.command.${command}.example`],
+    aliases: command === 'on'
+      ? ['enable']
+      : command === 'off'
+        ? ['disable']
+        : [],
+    keywords: ['assistant', command]
+  };
 }
 
 function statusPlaceholders(config: AssistantConfig): Record<string, string> {

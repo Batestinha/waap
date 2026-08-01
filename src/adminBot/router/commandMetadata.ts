@@ -134,12 +134,49 @@ export interface ResolvedCommandMetadata extends Omit<CommandMetadata, 'interact
   conversation: ConversationMode;
 }
 
+const CORE_HELP_HIERARCHY: Readonly<Record<string, { featureId: string; topicId: string }>> = {
+  'core.help.family.ownerOnboarding': { featureId: 'owner-onboarding', topicId: 'owner-onboarding' },
+  'core.help.family.ownerManagement': { featureId: 'owner-management', topicId: 'owners' },
+  'core.help.family.subowners': { featureId: 'owner-management', topicId: 'subowners' },
+  'core.help.family.access': { featureId: 'access-control', topicId: 'accounts' },
+  'core.help.family.permissions': { featureId: 'access-control', topicId: 'permissions' },
+  'core.help.family.groupManagement': { featureId: 'managed-groups', topicId: 'groups' },
+  'core.help.family.scopes': { featureId: 'managed-groups', topicId: 'scopes' },
+  'core.help.family.audit': { featureId: 'audit', topicId: 'audit' },
+  'core.help.family.ops': { featureId: 'operations', topicId: 'runtime-operations' },
+  'core.help.family.chatArchive': { featureId: 'chat-archive', topicId: 'chat-archive' },
+  'core.help.family.plugins': { featureId: 'plugins', topicId: 'plugins' },
+  'core.help.family.language': { featureId: 'language', topicId: 'language' },
+  'core.help.family.system': { featureId: 'system', topicId: 'system' }
+};
+
 export function resolveCommandMetadata(metadata: CommandMetadata): ResolvedCommandMetadata {
   const profile = metadata.interaction ? INTERACTION_PROFILES[metadata.interaction] : undefined;
+  const help = resolveCoreHelpHierarchy(metadata.help);
   return {
     ...metadata,
+    ...(help ? { help } : {}),
     invocation: metadata.invocation ?? profile?.invocation ?? defaultInvocation(metadata.plane),
     conversation: metadata.conversation ?? profile?.conversation ?? defaultConversation(metadata.plane)
+  };
+}
+
+function resolveCoreHelpHierarchy(help: CommandHelpMetadata | undefined): CommandHelpMetadata | undefined {
+  if (!help) {
+    return undefined;
+  }
+  const hierarchy = CORE_HELP_HIERARCHY[help.familyKey];
+  if (!hierarchy) {
+    return help;
+  }
+  const featureId = help.featureId ?? hierarchy.featureId;
+  const topicId = help.topicId ?? hierarchy.topicId;
+  return {
+    ...help,
+    featureId,
+    topicId,
+    aliases: [...new Set([...(help.aliases ?? []), featureId, topicId])],
+    keywords: [...new Set([...(help.keywords ?? []), featureId, topicId])]
   };
 }
 

@@ -594,8 +594,13 @@ function doasCommand(permission: string, commandName: DoasCommandName): CommandM
     },
     help: {
       familyKey: 'official.doas.help.family',
+      featureId: 'doas',
+      topicId: commandMetadata.topic,
       descriptionKey: commandMetadata.descriptionKey,
-      usage: commandMetadata.usage
+      usage: commandMetadata.usage,
+      exampleKeys: [commandMetadata.exampleKey],
+      aliases: commandName === 'remove' ? ['kick'] : [],
+      keywords: ['doas', commandMetadata.topic, commandName]
     }
   };
 }

@@ -1,4 +1,9 @@
 {
   "official.send-group-history.description": "Envia o histórico arquivado existente do grupo a novos membros como documentos de arquivo privados.",
+  "official.send-group-history.help.feature.title": "Histórico de boas-vindas",
+  "official.send-group-history.help.feature.summary": "Envia em privado o histórico retido do grupo a novos membros elegíveis.",
+  "official.send-group-history.help.delivery.title": "Entregar histórico do grupo",
+  "official.send-group-history.help.delivery.summary": "Exporta automaticamente mensagens retidas depois de um membro entrar, ser adicionado ou aprovado.",
+  "official.send-group-history.help.delivery.instruction": "Esta funcionalidade é automática quando está ativa e só envia conteúdo existente e retido do arquivo nos formatos configurados.",
   "official.send-group-history.introText": "Aqui esta o historico arquivado deste grupo."
 }

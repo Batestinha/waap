@@ -1,3 +1,8 @@
 {
-  "official.address-book-sync.description": "Guarda membros desconhecidos que entram no grupo na agenda do WhatsApp com um sufixo configurado."
+  "official.address-book-sync.description": "Guarda membros desconhecidos que entram no grupo na agenda do WhatsApp com um sufixo configurado.",
+  "official.address-book-sync.help.feature.title": "Sincronização da agenda",
+  "official.address-book-sync.help.feature.summary": "Guarda membros desconhecidos que chegam como contactos da agenda WhatsApp.",
+  "official.address-book-sync.help.sync.title": "Sincronizar membros que chegam",
+  "official.address-book-sync.help.sync.summary": "Aplica o sufixo de contacto configurado quando membros elegíveis entram, são adicionados ou aprovados.",
+  "official.address-book-sync.help.sync.instruction": "Esta funcionalidade é automática quando está ativa; os administradores configuram os gatilhos e podem iniciar o preenchimento no painel do operador."
 }

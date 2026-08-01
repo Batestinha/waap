@@ -17,6 +17,60 @@ export const assistantManifest: PluginManifest = {
     '/assistant config',
     '/assistant quota'
   ],
+  help: {
+    featureId: 'assistant',
+    titleKey: 'official.nl-assistant.help.feature.title',
+    summaryKey: 'official.nl-assistant.help.feature.summary',
+    order: 10,
+    aliases: ['ai', 'chat', 'questions'],
+    topics: [
+      {
+        topicId: 'ask-assistant',
+        titleKey: 'official.nl-assistant.help.ask.title',
+        summaryKey: 'official.nl-assistant.help.ask.summary',
+        order: 10,
+        instructionKeys: [
+          'official.nl-assistant.help.ask.groupStart',
+          'official.nl-assistant.help.ask.groupContinue',
+          'official.nl-assistant.help.ask.private',
+          'official.nl-assistant.help.ask.execution',
+          'official.nl-assistant.help.ask.confirmation'
+        ],
+        exampleKeys: [
+          'official.nl-assistant.help.ask.example.group',
+          'official.nl-assistant.help.ask.example.private'
+        ],
+        keywords: ['ask', 'mention', 'reply', 'private', 'conversation'],
+        availability: {
+          invocation: 'either',
+          requiredAccessPlane: 'group_member',
+          permission: 'assistant.allowed',
+          requiresCurrentManagedGroupMembership: true,
+          allowCurrentManagedGroupMember: true
+        }
+      },
+      {
+        topicId: 'manage-assistant',
+        titleKey: 'official.nl-assistant.help.manage.title',
+        summaryKey: 'official.nl-assistant.help.manage.summary',
+        order: 20,
+        commands: [
+          '/assistant status',
+          '/assistant on',
+          '/assistant off',
+          '/assistant config',
+          '/assistant quota'
+        ],
+        instructionKeys: ['official.nl-assistant.help.manage.instruction'],
+        exampleKeys: ['official.nl-assistant.help.manage.example'],
+        keywords: ['status', 'enable', 'disable', 'configuration', 'quota'],
+        availability: {
+          invocation: 'group_only',
+          permission: 'plugin.configure'
+        }
+      }
+    ]
+  },
   eventSubscriptions: ['message'],
   requiredPermissions: ['plugin.configure'],
   requiredBotCapabilities: [],

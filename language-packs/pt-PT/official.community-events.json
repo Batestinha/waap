@@ -110,5 +110,19 @@
   "official.community-events.weather.none": "Nao foram devolvidas metricas meteorologicas configuradas.",
   "official.community-events.help.family": "Eventos",
   "official.community-events.help.command": "Criar uma sondagem de evento guiada e gerir o seu ciclo de vida.",
-  "official.community-events.help.status": "Mostrar o estado do plugin de eventos neste ambito."
+  "official.community-events.help.status": "Mostrar o estado do plugin de eventos neste ambito.",
+  "official.community-events.help.cancel": "Selecionar e cancelar um evento publicado depois de confirmar.",
+  "official.community-events.help.feature.title": "Eventos da comunidade",
+  "official.community-events.help.feature.summary": "Cria sondagens de eventos guiadas, consulta definições ou cancela um evento.",
+  "official.community-events.help.create.title": "Criar eventos",
+  "official.community-events.help.create.summary": "Inicia um fluxo guiado de evento para o grupo ou comunidade selecionado.",
+  "official.community-events.help.create.instruction": "Escolhe um perfil de evento e responde às perguntas; a publicação exige confirmação.",
+  "official.community-events.help.create.example": "/event --profile climbing --place \"Sintra\" --startDate \"amanhã\" --startTime \"09:30\" --style \"Boulder\"",
+  "official.community-events.help.inspect.title": "Estado dos eventos",
+  "official.community-events.help.inspect.summary": "Consulta se os eventos estão ativos e que perfis e fuso horário estão configurados.",
+  "official.community-events.help.status.example": "/event status --chat Escalada",
+  "official.community-events.help.cancel.title": "Cancelar eventos",
+  "official.community-events.help.cancel.summary": "Seleciona um ciclo de evento ativo e confirma o cancelamento.",
+  "official.community-events.help.cancel.instruction": "O criador do evento ou um gestor de eventos pode cancelar um evento ativo; o cancelamento exige confirmação.",
+  "official.community-events.help.cancel.example": "/event cancel Boulder em Sintra"
 }

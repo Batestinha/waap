@@ -78,7 +78,7 @@ describe('plugin manifests', () => {
         router,
         permissions: {} as never,
         config: {} as never,
-        flowEngine: {} as never,
+        flowEngine: { registerPromptHandler: () => undefined } as never,
         queue: {} as never,
         i18n,
         pluginId: plugin.manifest.pluginId,
@@ -111,6 +111,42 @@ describe('plugin manifests', () => {
       requirePluginMetadata: true,
       requireConfigControls: true
     })).not.toThrow();
+  });
+
+  it('gives every official command a localized feature, topic, and example', () => {
+    const router = new CommandRouter();
+    const i18n = new I18nService();
+    for (const plugin of OFFICIAL_PLUGINS) {
+      plugin.registerCommands?.({
+        router,
+        permissions: {} as never,
+        config: {} as never,
+        flowEngine: { registerPromptHandler: () => undefined } as never,
+        queue: {} as never,
+        i18n,
+        pluginId: plugin.manifest.pluginId,
+        manifest: plugin.manifest,
+        dataStore: new MemoryPluginDataStore(),
+        ephemeralStore: new MemoryPluginEphemeralStore(plugin.manifest.pluginId),
+        configFor: async () => ({}),
+        enabledFor: async () => true,
+        setConfig: async () => undefined,
+        enqueuePluginJob: async () => undefined
+      });
+    }
+
+    const manifests = OFFICIAL_PLUGINS.map((plugin) => plugin.manifest);
+    expect(() => assertHelpCoverage(router.listCommands(), manifests)).not.toThrow();
+    for (const command of router.listCommands()) {
+      const manifest = manifests.find((candidate) => candidate.pluginId === command.metadata.pluginId)!;
+      const help = command.metadata.help!;
+      expect(help.featureId, `${command.namespace}/${command.subcommand} feature`).toBe(manifest.help?.featureId);
+      expect(help.topicId, `${command.namespace}/${command.subcommand} topic`).toBeTruthy();
+      expect(help.exampleKeys?.length, `${command.namespace}/${command.subcommand} examples`).toBeGreaterThan(0);
+      for (const key of help.exampleKeys ?? []) {
+        expect(manifest.defaultMessages[key], `${command.namespace}/${command.subcommand} ${key}`).toBeTruthy();
+      }
+    }
   });
 });
 
