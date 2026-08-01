@@ -3,7 +3,7 @@ import { access, lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { BotPlugin } from '../types';
-import type { PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginKind, PluginManifest } from '../manifest';
+import type { HelpAvailabilityMetadata, PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginHelpMetadata, PluginKind, PluginManifest } from '../manifest';
 import { PLUGIN_CANCELLATION_MODES, PLUGIN_CANCELLATION_SCOPES, PLUGIN_EVENT_SUBSCRIPTIONS } from '../manifest';
 import { PLUGIN_SERVICE_ACCESS, PLUGIN_SERVICE_ID_PATTERN, PLUGIN_SERVICE_METHOD_PATTERN } from '../pluginServices';
 import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
@@ -43,6 +43,57 @@ export const pluginAssistantMetadataSchema: z.ZodType<PluginAssistantMetadata> =
   prerequisites: z.array(z.string().min(1).max(1000)).optional(),
   limitations: z.array(z.string().min(1).max(1000)).optional(),
   workflows: z.array(pluginAssistantWorkflowSchema).optional()
+});
+
+const helpIdSchema = z.string().regex(/^[a-z][a-z0-9_-]*$/, 'Invalid help id');
+const helpTextKeySchema = z.string().trim().min(1);
+const helpCommandSchema = z.string().regex(/^\/[a-z][a-z0-9_-]*(?:\s+[a-z][a-z0-9_-]*)*$/);
+
+export const helpAvailabilityMetadataSchema: z.ZodType<HelpAvailabilityMetadata> = z.object({
+  invocation: z.enum(['private_only', 'group_only', 'either']).optional(),
+  requiredAccessPlane: z.enum(['bot_admin', 'group_admin', 'group_member']).optional(),
+  requiredPrincipal: z.union([
+    z.enum(['bot_admin', 'bound_owner', 'active_subowner']),
+    z.array(z.enum(['bot_admin', 'bound_owner', 'active_subowner'])).min(1)
+  ]).optional(),
+  permission: z.string().trim().min(1).optional(),
+  requiresCurrentManagedGroupMembership: z.boolean().optional(),
+  allowCurrentManagedGroupMember: z.boolean().optional(),
+  allowCurrentManagedGroupMemberConfigPath: z.string().trim().min(1).optional(),
+  requiredBotCapabilities: z.array(z.string().trim().min(1)).optional()
+}).strict();
+
+export const pluginHelpTopicSchema = z.object({
+  topicId: helpIdSchema,
+  titleKey: helpTextKeySchema,
+  summaryKey: helpTextKeySchema,
+  order: z.number().int().optional(),
+  commands: z.array(helpCommandSchema).optional(),
+  instructionKeys: z.array(helpTextKeySchema).optional(),
+  exampleKeys: z.array(helpTextKeySchema).optional(),
+  keywords: z.array(z.string().trim().min(1)).optional(),
+  availability: helpAvailabilityMetadataSchema.optional()
+}).strict();
+
+export const pluginHelpMetadataSchema: z.ZodType<PluginHelpMetadata> = z.object({
+  featureId: helpIdSchema,
+  titleKey: helpTextKeySchema,
+  summaryKey: helpTextKeySchema,
+  order: z.number().int().optional(),
+  aliases: z.array(z.string().trim().min(1)).optional(),
+  topics: z.array(pluginHelpTopicSchema).optional()
+}).strict().superRefine((help, ctx) => {
+  const topicIds = new Set<string>();
+  for (const [index, topic] of (help.topics ?? []).entries()) {
+    if (topicIds.has(topic.topicId)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate help topic ${topic.topicId}`,
+        path: ['topics', index, 'topicId']
+      });
+    }
+    topicIds.add(topic.topicId);
+  }
 });
 
 export const pluginCancellationWorkflowSchema = z.object({
@@ -137,7 +188,7 @@ export const pluginPackageManifestSchema = z.object({
   entrypoint: pluginEntrypointSchema,
   messageNamespace: messageNamespaceSchema,
   descriptionKey: z.string().min(1),
-  commands: z.array(z.string().regex(/^\/[a-z][a-z0-9_-]*(?:\s+[a-z][a-z0-9_-]*)*$/)).default([]),
+  commands: z.array(helpCommandSchema).default([]),
   eventSubscriptions: z.array(z.enum(PLUGIN_EVENT_SUBSCRIPTIONS)).default([]),
   requiredPermissions: z.array(z.string().min(1)).default([]),
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
@@ -149,6 +200,7 @@ export const pluginPackageManifestSchema = z.object({
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   dataVersion: z.string().min(1).optional(),
   assistant: pluginAssistantMetadataSchema.optional(),
+  help: pluginHelpMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.default({
     configPaths: [],
     controls: [],
@@ -211,6 +263,17 @@ export const pluginPackageManifestSchema = z.object({
           code: z.ZodIssueCode.custom,
           message: `Assistant workflow references undeclared command ${command}`,
           path: ['assistant', 'workflows', workflowIndex, 'commands', commandIndex]
+        });
+      }
+    }
+  }
+  for (const [topicIndex, topic] of (manifest.help?.topics ?? []).entries()) {
+    for (const [commandIndex, command] of (topic.commands ?? []).entries()) {
+      if (!manifest.commands.includes(command)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Help topic references undeclared command ${command}`,
+          path: ['help', 'topics', topicIndex, 'commands', commandIndex]
         });
       }
     }
@@ -285,6 +348,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     databases: packageManifest.databases,
     dataVersion: packageManifest.dataVersion,
     assistant: packageManifest.assistant,
+    help: packageManifest.help,
     operatorConsole: packageManifest.operatorConsole
   };
 }
@@ -323,6 +387,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
   compareJson('assistant', runtimeManifest.assistant ?? null, packageManifest.assistant ?? null);
+  compareJson('help', runtimeManifest.help ?? null, packageManifest.help ?? null);
 }
 
 export function normalizePluginDependency(dependency: PluginDependency): Required<PluginDependency> {

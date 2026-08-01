@@ -212,6 +212,53 @@ describe('plugin package manifest', () => {
     }))).toThrow('Duplicate service method');
   });
 
+  it('parses strict optional hierarchical help metadata without changing schema version', () => {
+    const help = {
+      featureId: 'vendor-feature',
+      titleKey: 'vendor.plugin.help.title',
+      summaryKey: 'vendor.plugin.help.summary',
+      aliases: ['vendor'],
+      topics: [{
+        topicId: 'run',
+        titleKey: 'vendor.plugin.help.run.title',
+        summaryKey: 'vendor.plugin.help.run.summary',
+        commands: ['/vendor run'],
+        instructionKeys: ['vendor.plugin.help.run.instructions'],
+        exampleKeys: ['vendor.plugin.help.run.example'],
+        keywords: ['execute'],
+        availability: {
+          invocation: 'either',
+          requiredAccessPlane: 'group_member',
+          requiredPrincipal: ['active_subowner'],
+          permission: 'vendor.run',
+          requiresCurrentManagedGroupMembership: true,
+          allowCurrentManagedGroupMemberConfigPath: 'access.allowMembers',
+          requiredBotCapabilities: ['canSend']
+        }
+      }]
+    };
+
+    expect(pluginPackageManifestSchema.parse(packageManifest({ help }))).toMatchObject({
+      schemaVersion: 1,
+      help
+    });
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      help: { ...help, unexpected: true }
+    }))).toThrow('Unrecognized key');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      help: {
+        ...help,
+        topics: [help.topics[0], help.topics[0]]
+      }
+    }))).toThrow('Duplicate help topic run');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      help: {
+        ...help,
+        topics: [{ ...help.topics[0], commands: ['/vendor missing'] }]
+      }
+    }))).toThrow('Help topic references undeclared command /vendor missing');
+  });
+
   it('verifies runtime manifest fields against safe package metadata', () => {
     const safe = pluginPackageManifestSchema.parse(packageManifest());
     const runtime = {
@@ -241,6 +288,19 @@ describe('plugin package manifest', () => {
       ...runtime,
       commands: ['/vendor other']
     } as never, safe)).toThrow('commands');
+
+    const hierarchical = pluginPackageManifestSchema.parse(packageManifest({
+      help: {
+        featureId: 'vendor-feature',
+        titleKey: 'vendor.plugin.help.title',
+        summaryKey: 'vendor.plugin.help.summary'
+      }
+    }));
+    expect(() => assertRuntimeManifestMatchesPackage({
+      ...runtime,
+      help: hierarchical.help
+    } as never, hierarchical)).not.toThrow();
+    expect(() => assertRuntimeManifestMatchesPackage(runtime as never, hierarchical)).toThrow('help');
   });
 
   it('keeps npm and git source resolution behind mockable execFile resolvers', async () => {

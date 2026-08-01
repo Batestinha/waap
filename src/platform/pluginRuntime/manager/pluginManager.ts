@@ -2015,6 +2015,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     dependencies: manifest.dependencies ?? [],
     databases: manifest.databases ?? [],
     ...(manifest.assistant ? { assistant: manifest.assistant } : {}),
+    ...(manifest.help ? { help: manifest.help } : {}),
     ...(manifest.dataVersion ? { dataVersion: manifest.dataVersion } : {})
   });
 }
@@ -2063,7 +2064,8 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     dependencies: manifest.dependencies ?? [],
     databases: manifest.databases ?? [],
     dataVersion: manifest.dataVersion,
-    assistant: manifest.assistant
+    assistant: manifest.assistant,
+    help: manifest.help
   };
 }
 

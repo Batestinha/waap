@@ -6,6 +6,7 @@ import {
   pluginCancellationManifestSchema,
   pluginDatabaseManifestSchema,
   pluginServiceDeclarationSchema,
+  pluginHelpMetadataSchema,
   pluginIdSchema,
   semverRangeSchema,
   semverSchema
@@ -49,7 +50,20 @@ export const registryPluginVersionSchema = z.object({
   services: z.array(pluginServiceDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
+  help: pluginHelpMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.optional()
+}).superRefine((version, ctx) => {
+  for (const [topicIndex, topic] of (version.help?.topics ?? []).entries()) {
+    for (const [commandIndex, command] of (topic.commands ?? []).entries()) {
+      if (!version.commands.includes(command)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Help topic references undeclared command ${command}`,
+          path: ['help', 'topics', topicIndex, 'commands', commandIndex]
+        });
+      }
+    }
+  }
 });
 
 export const registryPluginSchema = z.object({

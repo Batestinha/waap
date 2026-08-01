@@ -43,6 +43,12 @@ export interface CommandHelpMetadata {
   familyOrder?: number | undefined;
   knownTypes?: KnownAccountType[] | undefined;
   hidden?: boolean | undefined;
+  featureId?: string | undefined;
+  topicId?: string | undefined;
+  titleKey?: string | undefined;
+  exampleKeys?: string[] | undefined;
+  aliases?: string[] | undefined;
+  keywords?: string[] | undefined;
 }
 
 export interface CommandTargetSpec {

@@ -90,6 +90,34 @@ describe('plugin registry index', () => {
       }]
     });
   });
+
+  it('accepts hierarchical help metadata and validates its command references', async () => {
+    const help = {
+      featureId: 'vendor-feature',
+      titleKey: 'vendor.plugin.help.title',
+      summaryKey: 'vendor.plugin.help.summary',
+      topics: [{
+        topicId: 'run',
+        titleKey: 'vendor.plugin.help.run.title',
+        summaryKey: 'vendor.plugin.help.run.summary',
+        commands: ['/vendor run']
+      }]
+    };
+    const valid = registryFile(registryIndex({
+      versions: [versionEntry({ commands: ['/vendor run'], help })]
+    }));
+    const invalid = registryFile(registryIndex({
+      versions: [versionEntry({ commands: [], help })]
+    }));
+
+    await expect(loadPluginRegistryIndex(valid)).resolves.toMatchObject({
+      schemaVersion: 1,
+      plugins: [{ versions: [{ help }] }]
+    });
+    await expect(loadPluginRegistryIndex(invalid)).rejects.toThrow(
+      'Help topic references undeclared command /vendor run'
+    );
+  });
 });
 
 function registryFile(value: unknown): string {

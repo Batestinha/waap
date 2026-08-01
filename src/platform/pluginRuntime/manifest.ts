@@ -51,6 +51,42 @@ export interface PluginAssistantMetadata {
   workflows?: PluginAssistantWorkflow[] | undefined;
 }
 
+export type HelpInvocationMode = 'private_only' | 'group_only' | 'either';
+export type HelpAccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
+export type HelpPrincipal = 'bot_admin' | 'bound_owner' | 'active_subowner';
+
+export interface HelpAvailabilityMetadata {
+  invocation?: HelpInvocationMode | undefined;
+  requiredAccessPlane?: HelpAccessPlane | undefined;
+  requiredPrincipal?: HelpPrincipal | HelpPrincipal[] | undefined;
+  permission?: string | undefined;
+  requiresCurrentManagedGroupMembership?: boolean | undefined;
+  allowCurrentManagedGroupMember?: boolean | undefined;
+  allowCurrentManagedGroupMemberConfigPath?: string | undefined;
+  requiredBotCapabilities?: string[] | undefined;
+}
+
+export interface PluginHelpTopic {
+  topicId: string;
+  titleKey: string;
+  summaryKey: string;
+  order?: number | undefined;
+  commands?: string[] | undefined;
+  instructionKeys?: string[] | undefined;
+  exampleKeys?: string[] | undefined;
+  keywords?: string[] | undefined;
+  availability?: HelpAvailabilityMetadata | undefined;
+}
+
+export interface PluginHelpMetadata {
+  featureId: string;
+  titleKey: string;
+  summaryKey: string;
+  order?: number | undefined;
+  aliases?: string[] | undefined;
+  topics?: PluginHelpTopic[] | undefined;
+}
+
 export const PLUGIN_CANCELLATION_MODES = ['core-flow', 'core-owned', 'plugin-handler', 'not-cancellable'] as const;
 export const PLUGIN_CANCELLATION_SCOPES = ['actor-chat', 'actor-scope', 'chat', 'scope'] as const;
 
@@ -103,6 +139,7 @@ export interface PluginManifest {
   package?: PluginPackageMetadata | undefined;
   dataVersion?: string | undefined;
   assistant?: PluginAssistantMetadata | undefined;
+  help?: PluginHelpMetadata | undefined;
 }
 
 export function validatePluginManifest(manifest: PluginManifest): PluginManifest {
@@ -139,6 +176,7 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
   if (!manifest.defaultMessages[manifest.descriptionKey]) {
     throw new Error(`Plugin ${manifest.pluginId} must provide default message ${manifest.descriptionKey}.`);
   }
+  validateHelpMetadata(manifest);
   for (const dependency of manifest.dependencies ?? []) {
     if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(dependency.pluginId)) {
       throw new Error(`Invalid dependency pluginId for ${manifest.pluginId}: ${dependency.pluginId}`);
@@ -190,6 +228,45 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
     }
   }
   return manifest;
+}
+
+function validateHelpMetadata(manifest: PluginManifest): void {
+  const help = manifest.help;
+  if (!help) {
+    return;
+  }
+  if (!/^[a-z][a-z0-9_-]*$/.test(help.featureId)) {
+    throw new Error(`Invalid help feature id for ${manifest.pluginId}: ${help.featureId}`);
+  }
+  requireDefaultMessage(manifest, help.titleKey, `help feature ${help.featureId} title`);
+  requireDefaultMessage(manifest, help.summaryKey, `help feature ${help.featureId} summary`);
+
+  const topicIds = new Set<string>();
+  for (const topic of help.topics ?? []) {
+    if (!/^[a-z][a-z0-9_-]*$/.test(topic.topicId)) {
+      throw new Error(`Invalid help topic id for ${manifest.pluginId}: ${topic.topicId}`);
+    }
+    if (topicIds.has(topic.topicId)) {
+      throw new Error(`Duplicate help topic id for ${manifest.pluginId}: ${topic.topicId}`);
+    }
+    topicIds.add(topic.topicId);
+    requireDefaultMessage(manifest, topic.titleKey, `help topic ${topic.topicId} title`);
+    requireDefaultMessage(manifest, topic.summaryKey, `help topic ${topic.topicId} summary`);
+    for (const key of [...(topic.instructionKeys ?? []), ...(topic.exampleKeys ?? [])]) {
+      requireDefaultMessage(manifest, key, `help topic ${topic.topicId}`);
+    }
+    for (const command of topic.commands ?? []) {
+      if (!manifest.commands.includes(command)) {
+        throw new Error(`Plugin ${manifest.pluginId} help topic ${topic.topicId} references undeclared command ${command}.`);
+      }
+    }
+  }
+}
+
+function requireDefaultMessage(manifest: PluginManifest, key: string, context: string): void {
+  if (!manifest.defaultMessages[key]?.trim()) {
+    throw new Error(`Plugin ${manifest.pluginId} ${context} must provide default message ${key}.`);
+  }
 }
 
 export function isPluginEventSubscription(value: unknown): value is PluginEventSubscription {
