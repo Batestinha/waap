@@ -299,6 +299,8 @@ Commands:
 
 Notes: without a day selector, `/weather` returns current conditions. Day `0` is today; day `15` is the furthest accepted offset because Open-Meteo exposes at most 16 forecast days. Ranges are inclusive, so `0-5` returns six daily forecasts. Named locations are resolved through `official.geocoder`; quote a location ending in a number, such as `/weather "Area 51"`, so the final number is not parsed as a day selector. Operator-console controls own units, enabled metrics, cache TTL, and provider endpoints. The unified service accepts either a named location or a complete resolved location. Forecast service consumers may explicitly request enabled marine metrics with the atmospheric forecast. High/low tide times are extrema derived from the provider’s sea-level forecast series and should not be treated as navigation-grade tide guidance. The default Open-Meteo provider does not require an API key.
 
+NL assistant integration: `official.weather.query` is a read-only typed assistant tool over the same unified query service and localized presenter as `/weather`. Its input accepts a named location and optional numeric `startDay`/`endDay` offsets from `0` through `15`; `1` means tomorrow. The assistant prefers this tool over constructing a free-form `/weather` command, and the tool is not exposed when the weather plugin is disabled for the target scope.
+
 ## `official.geocoder`
 
 Distribution: WABS official catalog, not bundled.
