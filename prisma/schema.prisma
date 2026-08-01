@@ -338,6 +338,7 @@ model RuntimeBinding {
   waMessages                 WaMessage[]
   waMessageMedia             WaMessageMedia[]
   waMessageReactions         WaMessageReaction[]
+  waObjectStateEvents        WaObjectStateEvent[]
   waArchiveAvatars           WaArchiveAvatar[]
   waChats                    WaChat[]
   flowSessions               FlowSession[]
@@ -1042,24 +1043,25 @@ model MenuOption {
 }
 
 model WaMessage {
-  id               String                   @id @default(cuid())
-  runtimeBindingId String
-  waMsgId          String
-  chatId           String
-  authorWid        String?
-  fromMe           Boolean                  @default(false)
-  timestamp        DateTime
-  messageType      String
-  payloadJson      Json?
-  bodyHash         String?
-  hasMedia         Boolean                  @default(false)
-  pollId           String?
-  processedAt      DateTime?
-  binding          RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  searchDocument   WaMessageSearchDocument?
-  media            WaMessageMedia[]
+  id                String                   @id @default(cuid())
+  runtimeBindingId  String
+  waMsgId           String
+  chatId            String
+  authorWid         String?
+  fromMe            Boolean                  @default(false)
+  timestamp         DateTime
+  messageType       String
+  payloadJson       Json?
+  bodyHash          String?
+  hasMedia          Boolean                  @default(false)
+  pollId            String?
+  processedAt       DateTime?
+  binding           RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  searchDocument    WaMessageSearchDocument?
+  media             WaMessageMedia[]
   reply             WaMessageReply?
   reaction          WaMessageReaction?
+  objectStateEvents WaObjectStateEvent[]
 
   @@unique([runtimeBindingId, waMsgId])
   @@index([runtimeBindingId, chatId, timestamp])
@@ -1098,6 +1100,26 @@ model WaMessageReaction {
   @@index([runtimeBindingId, targetWaMsgId, reactedAt])
   @@index([runtimeBindingId, reactorWid, reactedAt])
   @@unique([runtimeBindingId, targetWaMsgId, reactorWid])
+}
+
+model WaObjectStateEvent {
+  id                String         @id @default(cuid())
+  runtimeBindingId  String
+  sourceWaMsgId     String
+  targetWaMessageId String
+  targetWaMsgId     String
+  eventKind         String
+  actorWid          String?
+  payloadJson       Json
+  occurredAt        DateTime
+  removed           Boolean        @default(false)
+  binding           RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  targetMessage     WaMessage      @relation(fields: [targetWaMessageId], references: [id], onDelete: Cascade)
+
+  @@unique([runtimeBindingId, sourceWaMsgId])
+  @@index([runtimeBindingId, targetWaMsgId, eventKind, occurredAt])
+  @@index([runtimeBindingId, actorWid, eventKind, occurredAt])
+  @@index([targetWaMessageId])
 }
 
 model WhatsAppAccountProcessingReceipt {
@@ -1201,6 +1223,7 @@ model WaMessageSearchDocument {
   timestamp        DateTime
   messageType      String
   bodyText         String
+  searchText       String
   bodyLength       Int
   language         String?
   expiresAt        DateTime?

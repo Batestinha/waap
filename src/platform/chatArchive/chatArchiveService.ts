@@ -1,9 +1,34 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import type { ChatContext, ChatHistoryPreparationResult, ChatHistorySyncResult, ChatHistorySyncSeedMessage, DownloadedMedia, JsonValue, NormalizedMessage, NormalizedMessageMention, TransportAdapter } from '../transport/transportTypes';
+import {
+  normalizedMessagePayloadSchema,
+  type ChatContext,
+  type ChatHistoryPreparationResult,
+  type ChatHistorySyncResult,
+  type ChatHistorySyncSeedMessage,
+  type DownloadedMedia,
+  type NormalizedMessage,
+  type NormalizedMessageMention,
+  type NormalizedMessagePayload,
+  type PollVoteUpdate,
+  type TransportAdapter
+} from '../transport/transportTypes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
+import {
+  eventResponseStateAt,
+  liveLocationStateAt,
+  parseChatArchiveObjectStatePayload,
+  pollStateAt,
+  type ChatArchiveEventResponseState,
+  type ChatArchiveLiveLocationState,
+  type ChatArchiveObjectStateEvent,
+  type ChatArchiveObjectStateEventKind,
+  type ChatArchiveObjectStatePayload,
+  type ChatArchivePollState
+} from './chatArchiveObjectState';
+import { buildChatArchiveObjectView, type ChatArchiveObjectView } from './chatArchiveObjectView';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
 
@@ -69,6 +94,30 @@ export type ChatArchiveEligibleWriteResult =
       scopeIds: string[];
     })
   | Extract<ChatArchiveWriteResult, { archived: false }>;
+
+export type ChatArchiveObjectStateWriteResult =
+  | {
+      archived: true;
+      eventId: string;
+      sourceWaMsgId: string;
+      targetWaMsgId: string;
+    }
+  | {
+      archived: false;
+      reason: 'invalid-event' | 'target-not-archived' | 'target-expired';
+      sourceWaMsgId: string;
+      targetWaMsgId: string;
+    };
+
+export interface ArchiveObjectStateEventInput {
+  sourceWaMsgId: string;
+  targetWaMsgId: string;
+  eventKind: ChatArchiveObjectStateEventKind;
+  actorWid?: string | undefined;
+  payload: ChatArchiveObjectStatePayload;
+  occurredAt: Date;
+  removed?: boolean | undefined;
+}
 
 export interface ChatArchiveSearchInput {
   query: string;
@@ -139,10 +188,15 @@ export interface ChatArchiveSearchResult {
   timestamp: Date;
   messageType: string;
   bodyText: string;
-  payload?: JsonValue | null | undefined;
+  payload?: NormalizedMessagePayload | undefined;
   mentions: ChatArchiveMention[];
   replyTo?: ChatArchiveReply | undefined;
   reactions: ChatArchiveReaction[];
+  objectStateEvents?: ChatArchiveObjectStateEvent[] | undefined;
+  pollState?: ChatArchivePollState | undefined;
+  eventResponseState?: ChatArchiveEventResponseState | undefined;
+  liveLocationState?: ChatArchiveLiveLocationState | undefined;
+  objectView?: ChatArchiveObjectView | undefined;
   hasMedia: boolean;
   media?: ChatArchiveMediaSummary[] | undefined;
 }
@@ -487,6 +541,7 @@ export class ChatArchiveService {
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveWriteResult> {
     const bodyText = archiveBodyText(message);
+    const searchText = archiveSearchText(message, bodyText);
 
     const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);
     const groupId = options.groupId ?? (message.context === 'group' ? await this.resolveGroupId(message.chatId) : undefined);
@@ -524,6 +579,7 @@ export class ChatArchiveService {
             searchDocument: {
               select: {
                 bodyText: true,
+                searchText: true,
                 language: true,
                 expiresAt: true
               }
@@ -540,8 +596,10 @@ export class ChatArchiveService {
           }
         });
         const existingBodyText = existingMessage?.searchDocument?.bodyText ?? '';
+        const existingSearchText = existingMessage?.searchDocument?.searchText ?? existingBodyText;
         const acceptsIncomingBody = Boolean(bodyText) || !existingBodyText;
         const mergedBodyText = bodyText || existingBodyText;
+        const mergedSearchText = richerSearchText(existingSearchText, searchText || mergedBodyText);
         const mergedMessageType = selectArchiveMessageType({
           existingType: existingMessage?.messageType,
           incomingType: message.type,
@@ -556,8 +614,7 @@ export class ChatArchiveService {
         const mergedHasMedia = Boolean(existingMessage?.hasMedia || message.hasMedia);
         const mergedPayloadJson = selectArchivePayloadJson(
           existingMessage?.payloadJson,
-          message.payload,
-          acceptsIncomingBody
+          message.payload
         );
 
         await rememberChat(tx, {
@@ -649,6 +706,7 @@ export class ChatArchiveService {
             timestamp: mergedTimestamp,
             messageType: mergedMessageType,
             bodyText: mergedBodyText,
+            searchText: mergedSearchText,
             bodyLength: Array.from(mergedBodyText).length,
             ...(options.language ? { language: options.language } : {}),
             ...(expiresAt ? { expiresAt } : {})
@@ -661,6 +719,7 @@ export class ChatArchiveService {
             timestamp: mergedTimestamp,
             messageType: mergedMessageType,
             bodyText: mergedBodyText,
+            searchText: mergedSearchText,
             bodyLength: Array.from(mergedBodyText).length,
             language: options.language ?? existingMessage?.searchDocument?.language ?? null,
             expiresAt: expiresAt ?? existingMessage?.searchDocument?.expiresAt ?? null,
@@ -762,6 +821,134 @@ export class ChatArchiveService {
     }
   }
 
+  async archivePollVote(vote: PollVoteUpdate, receivedAt: Date = new Date()): Promise<ChatArchiveObjectStateWriteResult> {
+    const sourceWaMsgId = (vote as PollVoteUpdate & { sourceWaMsgId?: string | undefined }).sourceWaMsgId?.trim() ?? '';
+    const targetWaMsgId = vote.pollWaMsgId.trim();
+    const actorWid = vote.voterWid.trim();
+    const selectedOptions = normalizePollVoteSelections(vote);
+    return this.archiveObjectStateEvent({
+      sourceWaMsgId,
+      targetWaMsgId,
+      eventKind: 'POLL_VOTE',
+      ...(actorWid ? { actorWid } : {}),
+      payload: {
+        version: 1,
+        kind: 'poll_vote',
+        selectedOptions
+      },
+      occurredAt: vote.interactedAt ?? receivedAt,
+      removed: selectedOptions.length === 0
+    });
+  }
+
+  async archiveObjectStateEvent(input: ArchiveObjectStateEventInput): Promise<ChatArchiveObjectStateWriteResult> {
+    const sourceWaMsgId = input.sourceWaMsgId.trim();
+    const targetWaMsgId = input.targetWaMsgId.trim();
+    const actorWid = input.actorWid?.trim();
+    let payload: ChatArchiveObjectStatePayload;
+    try {
+      payload = parseChatArchiveObjectStatePayload(input.payload);
+    } catch {
+      return { archived: false, reason: 'invalid-event', sourceWaMsgId, targetWaMsgId };
+    }
+    if (
+      !sourceWaMsgId
+      || !targetWaMsgId
+      || !objectStateKindMatchesPayload(input.eventKind, payload)
+      || !Number.isFinite(input.occurredAt.getTime())
+    ) {
+      return { archived: false, reason: 'invalid-event', sourceWaMsgId, targetWaMsgId };
+    }
+
+    return runSerializableArchiveTransaction(this.db, async (tx) => {
+      const target = await tx.waMessage.findUnique({
+        where: {
+          runtimeBindingId_waMsgId: {
+            runtimeBindingId: this.runtimeBindingId,
+            waMsgId: targetWaMsgId
+          }
+        },
+        select: {
+          id: true,
+          searchDocument: {
+            select: { expiresAt: true, redactedAt: true }
+          }
+        }
+      });
+      if (!target?.searchDocument || target.searchDocument.redactedAt) {
+        return { archived: false as const, reason: 'target-not-archived' as const, sourceWaMsgId, targetWaMsgId };
+      }
+      if (target.searchDocument.expiresAt && target.searchDocument.expiresAt.getTime() <= Date.now()) {
+        return { archived: false as const, reason: 'target-expired' as const, sourceWaMsgId, targetWaMsgId };
+      }
+
+      const existing = await tx.waObjectStateEvent.findUnique({
+        where: {
+          runtimeBindingId_sourceWaMsgId: {
+            runtimeBindingId: this.runtimeBindingId,
+            sourceWaMsgId
+          }
+        },
+        select: {
+          targetWaMsgId: true,
+          eventKind: true,
+          actorWid: true,
+          payloadJson: true,
+          occurredAt: true,
+          removed: true
+        }
+      });
+      if (
+        existing
+        && (existing.targetWaMsgId !== targetWaMsgId || existing.eventKind !== input.eventKind)
+      ) {
+        return { archived: false as const, reason: 'invalid-event' as const, sourceWaMsgId, targetWaMsgId };
+      }
+      const existingPayload = existing
+        ? safeParseChatArchiveObjectStatePayload(existing.payloadJson)
+        : undefined;
+      const retainExistingObservation = existingPayload !== undefined
+        && normalizedPayloadCompleteness(existingPayload) > normalizedPayloadCompleteness(payload);
+      const payloadJson = retainExistingObservation
+        ? existingPayload as Prisma.InputJsonValue
+        : payload as Prisma.InputJsonValue;
+      const event = await tx.waObjectStateEvent.upsert({
+        where: {
+          runtimeBindingId_sourceWaMsgId: {
+            runtimeBindingId: this.runtimeBindingId,
+            sourceWaMsgId
+          }
+        },
+        create: {
+          runtimeBindingId: this.runtimeBindingId,
+          sourceWaMsgId,
+          targetWaMessageId: target.id,
+          targetWaMsgId,
+          eventKind: input.eventKind,
+          actorWid: actorWid || null,
+          payloadJson,
+          occurredAt: input.occurredAt,
+          removed: input.removed === true
+        },
+        update: {
+          actorWid: existing?.actorWid || actorWid || null,
+          payloadJson,
+          occurredAt: existing && existing.occurredAt.getTime() < input.occurredAt.getTime()
+            ? existing.occurredAt
+            : input.occurredAt,
+          removed: retainExistingObservation ? existing.removed : input.removed === true
+        },
+        select: { id: true }
+      });
+      return {
+        archived: true as const,
+        eventId: event.id,
+        sourceWaMsgId,
+        targetWaMsgId
+      };
+    });
+  }
+
   async search(input: ChatArchiveSearchInput): Promise<ChatArchiveSearchResult[]> {
     const query = normalizeBodyText(input.query);
     if (!query) {
@@ -798,7 +985,7 @@ export class ChatArchiveService {
       take: clampLimit(input.limit)
     });
 
-    return this.withAuthorIdentities(rows.map(toSearchResult));
+    return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
   }
 
   async listMessages(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveSearchResult[]> {
@@ -841,7 +1028,7 @@ export class ChatArchiveService {
       ...(input.limit !== undefined ? { take: clampMessageListLimit(input.limit) } : {})
     });
 
-    return this.withAuthorIdentities(rows.map(toSearchResult));
+    return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
   }
 
   async countMessages(input: ChatArchiveListMessagesInput = {}): Promise<number> {
@@ -1119,14 +1306,25 @@ export class ChatArchiveService {
       this.db.waMessage.update({
         where: { id: message.id },
         data: {
-          payloadJson: Prisma.JsonNull
+          payloadJson: Prisma.DbNull
         }
       }),
       this.db.waMessageReply.deleteMany({
         where: { waMessageId: message.id }
       }),
       this.db.waMessageReaction.deleteMany({
-        where: { sourceWaMessageId: message.id }
+        where: {
+          OR: [
+            { sourceWaMessageId: message.id },
+            { runtimeBindingId: this.runtimeBindingId, targetWaMsgId: waMsgId }
+          ]
+        }
+      }),
+      this.db.waObjectStateEvent.deleteMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          targetWaMessageId: message.id
+        }
       }),
       this.db.waMessageMedia.updateMany({
         where: { waMessageId: message.id },
@@ -1146,6 +1344,7 @@ export class ChatArchiveService {
           where: { waMessageId: message.id },
           data: {
             bodyText: '',
+            searchText: '',
             bodyLength: 0,
             redactedAt
           }
@@ -1208,17 +1407,31 @@ export class ChatArchiveService {
           lte: now
         }
       },
-      select: { id: true },
+      select: { id: true, waMessageId: true },
       take: clampPositiveInt(limit, 1000, 5000)
     });
     let deletedSearchDocuments = 0;
     if (expired.length > 0) {
-      const deleted = await this.db.waMessageSearchDocument.deleteMany({
-        where: {
-          id: {
-            in: expired.map((row) => row.id)
+      const expiredMessageIds = expired.map((row) => row.waMessageId);
+      const deleted = await this.db.$transaction(async (tx) => {
+        await tx.waObjectStateEvent.deleteMany({
+          where: {
+            runtimeBindingId: this.runtimeBindingId,
+            targetWaMessageId: { in: expiredMessageIds }
           }
-        }
+        });
+        await tx.waMessage.updateMany({
+          where: {
+            runtimeBindingId: this.runtimeBindingId,
+            id: { in: expiredMessageIds }
+          },
+          data: { payloadJson: Prisma.DbNull }
+        });
+        return tx.waMessageSearchDocument.deleteMany({
+          where: {
+            id: { in: expired.map((row) => row.id) }
+          }
+        });
       });
       deletedSearchDocuments = deleted.count;
     }
@@ -1306,6 +1519,9 @@ export class ChatArchiveService {
         reaction: {
           select: { reactorWid: true }
         },
+        objectStateEvents: {
+          select: { actorWid: true }
+        },
         searchDocument: {
           select: {
             mentions: {
@@ -1319,6 +1535,7 @@ export class ChatArchiveService {
       row.authorWid ?? '',
       row.reply?.targetAuthorWid ?? '',
       row.reaction?.reactorWid ?? '',
+      ...(row.objectStateEvents ?? []).map((event) => event.actorWid ?? ''),
       ...(row.searchDocument?.mentions ?? []).map((mention) => mention.mentionedWid)
     ]));
     const identities = observedWids.length > 0
@@ -1774,10 +1991,14 @@ export class ChatArchiveService {
     };
   }
 
-  private async withAuthorIdentities(results: ChatArchiveSearchResult[]): Promise<ChatArchiveSearchResult[]> {
+  private async withAuthorIdentities(
+    results: ChatArchiveSearchResult[],
+    objectStateAsOf: Date = new Date()
+  ): Promise<ChatArchiveSearchResult[]> {
     const targetMessageIds = uniqueStrings(results.map((result) => result.waMsgId));
-    const reactions = targetMessageIds.length > 0
-      ? await this.db.waMessageReaction.findMany({
+    const [reactions, objectStateRows] = targetMessageIds.length > 0
+      ? await Promise.all([
+        this.db.waMessageReaction.findMany({
           where: {
             runtimeBindingId: this.runtimeBindingId,
             targetWaMsgId: { in: targetMessageIds },
@@ -1798,14 +2019,39 @@ export class ChatArchiveService {
             { reactedAt: 'asc' },
             { id: 'asc' }
           ]
-        })
-      : [];
+        }),
+        (typeof (this.db as unknown as { waObjectStateEvent?: { findMany?: unknown } }).waObjectStateEvent?.findMany === 'function'
+          ? this.db.waObjectStateEvent.findMany({
+          where: {
+            runtimeBindingId: this.runtimeBindingId,
+            targetWaMsgId: { in: targetMessageIds },
+            occurredAt: { lte: objectStateAsOf }
+          },
+          select: {
+            id: true,
+            sourceWaMsgId: true,
+            targetWaMsgId: true,
+            eventKind: true,
+            actorWid: true,
+            payloadJson: true,
+            occurredAt: true,
+            removed: true
+          },
+          orderBy: [
+            { occurredAt: 'asc' },
+            { id: 'asc' }
+          ]
+          })
+          : Promise.resolve([]))
+      ])
+      : [[], []];
     const reactionWids = reactions.map((reaction) => reaction.reactorWid);
+    const objectStateWids = objectStateRows.flatMap((event) => event.actorWid ? [event.actorWid] : []);
     const identityWids = uniqueStrings(results.flatMap((result) => [
       result.authorWid ?? '',
       result.replyTo?.authorWid ?? '',
       ...result.mentions.map((mention) => mention.wid)
-    ]).concat(reactionWids));
+    ]).concat(reactionWids, objectStateWids));
     const identitiesByWid = identityWids.length > 0
       ? await this.authorIdentities(identityWids)
       : new Map<string, ChatArchiveAuthorIdentity>();
@@ -1824,26 +2070,82 @@ export class ChatArchiveService {
         item
       ]);
     }
-    return results.map((result) => ({
-      ...result,
-      ...(result.authorWid
-        ? { authorIdentity: identitiesByWid.get(result.authorWid) ?? authorIdentityFromAliases([result.authorWid]) }
-        : {}),
-      ...(result.replyTo?.authorWid
-        ? {
-            replyTo: {
-              ...result.replyTo,
-              authorIdentity: identitiesByWid.get(result.replyTo.authorWid)
-                ?? authorIdentityFromAliases([result.replyTo.authorWid])
+    const objectStateByTarget = new Map<string, ChatArchiveObjectStateEvent[]>();
+    for (const row of objectStateRows) {
+      if (!isObjectStateEventKind(row.eventKind)) {
+        continue;
+      }
+      let payload: ChatArchiveObjectStatePayload;
+      try {
+        payload = parseChatArchiveObjectStatePayload(row.payloadJson);
+      } catch {
+        continue;
+      }
+      const event: ChatArchiveObjectStateEvent = {
+        id: row.id,
+        sourceWaMsgId: row.sourceWaMsgId,
+        targetWaMsgId: row.targetWaMsgId,
+        eventKind: row.eventKind,
+        actorWid: row.actorWid,
+        ...(row.actorWid
+          ? {
+              actorIdentity: identitiesByWid.get(row.actorWid)
+                ?? authorIdentityFromAliases([row.actorWid])
             }
-          }
-        : {}),
-      mentions: result.mentions.map((mention) => ({
-        ...mention,
-        identity: identitiesByWid.get(mention.wid) ?? authorIdentityFromAliases([mention.wid])
-      })),
-      reactions: reactionsByTarget.get(result.waMsgId) ?? []
-    }));
+          : {}),
+        payload,
+        occurredAt: row.occurredAt,
+        removed: row.removed
+      };
+      objectStateByTarget.set(row.targetWaMsgId, [
+        ...(objectStateByTarget.get(row.targetWaMsgId) ?? []),
+        event
+      ]);
+    }
+    return results.map((result) => {
+      const objectStateEvents = objectStateByTarget.get(result.waMsgId) ?? [];
+      const pollState = result.payload?.kind === 'poll'
+        ? pollStateAt(objectStateEvents, objectStateAsOf, result.payload.poll.options)
+        : undefined;
+      const eventResponseState = result.payload?.kind === 'event'
+        ? eventResponseStateAt(objectStateEvents, objectStateAsOf)
+        : undefined;
+      const liveLocationState = result.payload?.kind === 'location' && result.payload.location.live
+        ? liveLocationStateAt(objectStateEvents, objectStateAsOf)
+        : undefined;
+      const objectView = buildChatArchiveObjectView({
+        messageType: result.messageType,
+        ...(result.payload ? { payload: result.payload } : {}),
+        ...(pollState ? { pollState } : {}),
+        ...(eventResponseState ? { eventResponseState } : {}),
+        ...(liveLocationState ? { liveLocationState } : {})
+      });
+      return {
+        ...result,
+        ...(result.authorWid
+          ? { authorIdentity: identitiesByWid.get(result.authorWid) ?? authorIdentityFromAliases([result.authorWid]) }
+          : {}),
+        ...(result.replyTo?.authorWid
+          ? {
+              replyTo: {
+                ...result.replyTo,
+                authorIdentity: identitiesByWid.get(result.replyTo.authorWid)
+                  ?? authorIdentityFromAliases([result.replyTo.authorWid])
+              }
+            }
+          : {}),
+        mentions: result.mentions.map((mention) => ({
+          ...mention,
+          identity: identitiesByWid.get(mention.wid) ?? authorIdentityFromAliases([mention.wid])
+        })),
+        reactions: reactionsByTarget.get(result.waMsgId) ?? [],
+        ...(objectStateEvents.length > 0 || result.payload?.kind === 'poll' ? { objectStateEvents } : {}),
+        ...(pollState ? { pollState } : {}),
+        ...(eventResponseState ? { eventResponseState } : {}),
+        ...(liveLocationState ? { liveLocationState } : {}),
+        ...(objectView ? { objectView } : {})
+      };
+    });
   }
 
   private async authorIdentities(authorWids: string[]): Promise<Map<string, ChatArchiveAuthorIdentity>> {
@@ -2072,7 +2374,7 @@ function searchPredicate(query: string, mode: ChatArchiveSearchMode): Prisma.WaM
     const tokens = uniqueStrings(query.split(/\s+/).filter(Boolean));
     return {
       AND: tokens.map((token) => ({
-        bodyText: {
+        searchText: {
           contains: token,
           mode: 'insensitive'
         }
@@ -2080,7 +2382,7 @@ function searchPredicate(query: string, mode: ChatArchiveSearchMode): Prisma.WaM
     };
   }
   return {
-    bodyText: {
+    searchText: {
       contains: query,
       mode: 'insensitive'
     }
@@ -2147,7 +2449,8 @@ function archiveRowInclude() {
 }
 
 function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
-  const payload = row.message.payloadJson as JsonValue | null;
+  const parsedPayload = normalizedMessagePayloadSchema.safeParse(row.message.payloadJson);
+  const payload = parsedPayload.success ? parsedPayload.data as NormalizedMessagePayload : undefined;
   const media = (row.message.media ?? []).map(toMediaSummary);
   return {
     searchDocumentId: row.id,
@@ -2180,7 +2483,7 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
       : {}),
     reactions: [],
     hasMedia: row.message.hasMedia,
-    ...(payload !== null && payload !== undefined ? { payload } : {}),
+    ...(payload ? { payload } : {}),
     ...(media.length > 0 ? { media } : {})
   };
 }
@@ -2229,6 +2532,154 @@ function archiveBodyText(message: Pick<NormalizedMessage, 'body'>): string {
   return message.body;
 }
 
+function archiveSearchText(message: Pick<NormalizedMessage, 'body' | 'payload'>, bodyText: string): string {
+  const payload = message.payload;
+  if (!payload) {
+    return bodyText;
+  }
+  switch (payload.kind) {
+    case 'poll':
+      return joinSearchText([bodyText, payload.poll.question, ...payload.poll.options.map((option) => option.name)]);
+    case 'event':
+      return joinSearchText([
+        bodyText,
+        payload.event.title,
+        payload.event.description,
+        payload.event.startsAt,
+        payload.event.endsAt,
+        ...locationSearchParts(payload.event.location)
+      ]);
+    case 'location':
+      return joinSearchText([bodyText, ...locationSearchParts(payload.location)]);
+    case 'contacts':
+      return joinSearchText([
+        bodyText,
+        ...payload.contacts.flatMap((contact) => [contact.displayName, ...contact.phones])
+      ]);
+    case 'interactive_response':
+      return joinSearchText([
+        bodyText,
+        payload.response.selectedLabel,
+        payload.response.selectedId
+      ]);
+  }
+}
+
+function locationSearchParts(location: {
+  latitude?: number | undefined;
+  longitude?: number | undefined;
+  name?: string | undefined;
+  address?: string | undefined;
+  description?: string | undefined;
+} | undefined): Array<string | number | undefined> {
+  if (!location) {
+    return [];
+  }
+  return [
+    location.name,
+    location.address,
+    location.description,
+    location.latitude,
+    location.longitude
+  ];
+}
+
+function joinSearchText(parts: Array<string | number | undefined>): string {
+  return [...new Set(parts
+    .map((part) => part === undefined ? '' : String(part).trim())
+    .filter(Boolean))].join('\n');
+}
+
+function richerSearchText(existing: string, incoming: string): string {
+  return semanticTextScore(incoming) >= semanticTextScore(existing) ? incoming : existing;
+}
+
+function semanticTextScore(value: string): number {
+  return new Set(value.toLocaleLowerCase().split(/\s+/).filter(Boolean)).size * 1000 + value.length;
+}
+
+function stateAsOf(until: Date | undefined, now: Date | undefined): Date {
+  if (until) {
+    return new Date(until.getTime() - 1);
+  }
+  return now ?? new Date();
+}
+
+function normalizePollVoteSelections(vote: PollVoteUpdate): Array<{
+  id?: string | undefined;
+  name?: string | undefined;
+  ordinal?: number | undefined;
+}> {
+  const maximum = Math.max(
+    vote.selectedOptions.length,
+    vote.selectedOptionIds.length,
+    vote.selectedOptionNames.length,
+    vote.selectedOptionNumbers.length
+  );
+  const selections = Array.from({ length: maximum }, (_, index) => {
+    const source = vote.selectedOptions[index];
+    const id = source?.id?.trim() || vote.selectedOptionIds[index]?.trim();
+    const name = source?.name?.trim() || vote.selectedOptionNames[index]?.trim();
+    const ordinal = source?.number ?? vote.selectedOptionNumbers[index];
+    return {
+      ...(id ? { id } : {}),
+      ...(name ? { name } : {}),
+      ...(ordinal !== undefined && Number.isInteger(ordinal) && ordinal >= 0 ? { ordinal } : {})
+    };
+  }).filter((selection) => selection.id || selection.name || selection.ordinal !== undefined);
+  const uniqueSelections = new Map<string, typeof selections[number]>();
+  for (const selection of selections) {
+    uniqueSelections.set(
+      selection.id ? `id:${selection.id}` : selection.ordinal !== undefined ? `ordinal:${selection.ordinal}` : `name:${selection.name}`,
+      selection
+    );
+  }
+  return [...uniqueSelections.values()];
+}
+
+function objectStateKindMatchesPayload(
+  eventKind: ChatArchiveObjectStateEventKind,
+  payload: ChatArchiveObjectStatePayload
+): boolean {
+  return (eventKind === 'POLL_VOTE' && payload.kind === 'poll_vote')
+    || (eventKind === 'EVENT_RESPONSE' && payload.kind === 'event_response')
+    || (eventKind === 'LIVE_LOCATION' && payload.kind === 'live_location');
+}
+
+function isObjectStateEventKind(value: string): value is ChatArchiveObjectStateEventKind {
+  return value === 'POLL_VOTE' || value === 'EVENT_RESPONSE' || value === 'LIVE_LOCATION';
+}
+
+function safeParseChatArchiveObjectStatePayload(
+  value: unknown
+): ChatArchiveObjectStatePayload | undefined {
+  try {
+    return parseChatArchiveObjectStatePayload(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizedPayloadCompleteness(value: unknown): number {
+  if (value === null || value === undefined) {
+    return 0;
+  }
+  if (typeof value === 'string') {
+    return value.trim().length > 0 ? 2 + value.trim().length : 0;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return 2;
+  }
+  if (Array.isArray(value)) {
+    return value.reduce((score, item) => score + normalizedPayloadCompleteness(item), value.length);
+  }
+  if (typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>)
+      .reduce<number>((score, item) => score + 1 + normalizedPayloadCompleteness(item), 0);
+  }
+  return 0;
+}
+
 const LOW_INFORMATION_ARCHIVE_MESSAGE_TYPES = new Set([
   'chat',
   'conversation',
@@ -2251,6 +2702,10 @@ function archiveIdentityWids(messages: ChatArchiveSearchResult[]): string[] {
     ...message.reactions.flatMap((reaction) => [
       reaction.reactorWid,
       ...(reaction.reactorIdentity?.aliases ?? [])
+    ]),
+    ...(message.objectStateEvents ?? []).flatMap((event) => [
+      event.actorWid ?? '',
+      ...(event.actorIdentity?.aliases ?? [])
     ])
   ]));
 }
@@ -2301,19 +2756,22 @@ function archiveMessageTypeRank(type: string): number {
 
 function selectArchivePayloadJson(
   existing: unknown,
-  incoming: JsonValue | undefined,
-  acceptsIncomingBody: boolean
-): Prisma.InputJsonValue | typeof Prisma.JsonNull {
-  if (incoming !== undefined && (acceptsIncomingBody || existing === null || existing === undefined)) {
-    return incoming === null ? Prisma.JsonNull : incoming as Prisma.InputJsonValue;
+  incoming: NormalizedMessagePayload | undefined
+): Prisma.InputJsonValue | typeof Prisma.DbNull {
+  const parsedExisting = normalizedMessagePayloadSchema.safeParse(existing);
+  const parsedIncoming = normalizedMessagePayloadSchema.safeParse(incoming);
+  if (parsedExisting.success && parsedIncoming.success) {
+    return normalizedPayloadCompleteness(parsedIncoming.data) >= normalizedPayloadCompleteness(parsedExisting.data)
+      ? parsedIncoming.data as Prisma.InputJsonValue
+      : parsedExisting.data as Prisma.InputJsonValue;
   }
-  if (existing !== null && existing !== undefined) {
-    return existing as Prisma.InputJsonValue;
+  if (parsedIncoming.success) {
+    return parsedIncoming.data as Prisma.InputJsonValue;
   }
-  if (incoming !== undefined) {
-    return incoming === null ? Prisma.JsonNull : incoming as Prisma.InputJsonValue;
+  if (parsedExisting.success) {
+    return parsedExisting.data as Prisma.InputJsonValue;
   }
-  return Prisma.JsonNull;
+  return Prisma.DbNull;
 }
 
 async function runSerializableArchiveTransaction<T>(

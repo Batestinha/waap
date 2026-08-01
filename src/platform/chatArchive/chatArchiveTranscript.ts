@@ -5,6 +5,12 @@ import {
   type ChatArchiveMediaSummary,
   type ChatArchiveSearchResult
 } from './chatArchiveService';
+import type {
+  ChatArchiveObjectStateEvent,
+  ChatArchivePollState,
+  PollVoteStateEventPayload
+} from './chatArchiveObjectState';
+import type { ChatArchiveObjectView } from './chatArchiveObjectView';
 
 export interface ChatArchiveTranscript {
   messages: ChatArchiveTranscriptMessage[];
@@ -13,7 +19,7 @@ export interface ChatArchiveTranscript {
 export interface ChatArchiveTranscriptMessage {
   id: string;
   timestamp: Date;
-  kind: 'message' | 'reaction-event';
+  kind: 'message' | 'reaction-event' | 'object-state-event';
   direction: 'incoming' | 'outgoing' | 'system';
   author: ChatArchiveTranscriptIdentity;
   type: string;
@@ -42,8 +48,21 @@ export interface ChatArchiveTranscriptMessage {
     };
     emoji: string;
   } | undefined;
+  objectStateEvent?: {
+    event: ChatArchiveObjectStateEvent;
+    actor: ChatArchiveTranscriptIdentity;
+    target: {
+      messageId: string;
+      author: ChatArchiveTranscriptIdentity;
+      text: string;
+      typeLabel: string;
+      hasMedia: boolean;
+    };
+  } | undefined;
   media: ChatArchiveMediaSummary[];
   payload?: ChatArchiveSearchResult['payload'];
+  pollState?: ChatArchivePollState | undefined;
+  objectView?: ChatArchiveObjectView | undefined;
 }
 
 export interface ChatArchiveTranscriptIdentity {
@@ -91,12 +110,42 @@ export function buildChatArchiveTranscript(
           media: []
         };
       });
-    return [archivedMessage, ...reactionEvents];
+    const hidePollVoters = archivedMessage.objectView?.kind === 'poll'
+      && archivedMessage.objectView.hideParticipantName;
+    const objectStateEvents = (message.objectStateEvents ?? []).map((event): ChatArchiveTranscriptMessage => {
+      const actor = event.eventKind === 'POLL_VOTE' && hidePollVoters
+        ? { name: 'Anonymous voter' }
+        : transcriptIdentity(event.actorWid, event.actorIdentity, false, options.avatarDataUrls);
+      return {
+        id: event.sourceWaMsgId,
+        timestamp: event.occurredAt,
+        kind: 'object-state-event',
+        direction: 'system',
+        author: actor,
+        type: objectStateEventType(event),
+        typeLabel: objectStateEventType(event),
+        text: objectStateEventText(event),
+        reactions: [],
+        objectStateEvent: {
+          event,
+          actor,
+          target: {
+            messageId: message.waMsgId,
+            author: archivedMessage.author,
+            text: archivedMessage.text,
+            typeLabel: archivedMessage.typeLabel,
+            hasMedia: message.hasMedia
+          }
+        },
+        media: []
+      };
+    });
+    return [archivedMessage, ...reactionEvents, ...objectStateEvents];
   });
   return {
     messages: transcriptMessages.sort((left, right) =>
       left.timestamp.getTime() - right.timestamp.getTime()
-      || Number(left.kind === 'reaction-event') - Number(right.kind === 'reaction-event')
+      || transcriptKindOrder(left.kind) - transcriptKindOrder(right.kind)
       || left.id.localeCompare(right.id)
     )
   };
@@ -142,8 +191,47 @@ function transcriptMessage(
       : {}),
     reactions: groupReactions(message),
     media: message.media ?? [],
-    ...(message.payload !== undefined ? { payload: message.payload } : {})
+    ...(message.payload !== undefined ? { payload: message.payload } : {}),
+    ...(message.pollState ? { pollState: message.pollState } : {}),
+    ...(message.objectView ? { objectView: message.objectView } : {})
   };
+}
+
+function transcriptKindOrder(kind: ChatArchiveTranscriptMessage['kind']): number {
+  return kind === 'message' ? 0 : kind === 'reaction-event' ? 1 : 2;
+}
+
+function objectStateEventType(event: ChatArchiveObjectStateEvent): string {
+  switch (event.eventKind) {
+    case 'POLL_VOTE':
+      return 'poll vote';
+    case 'EVENT_RESPONSE':
+      return 'event response';
+    case 'LIVE_LOCATION':
+      return 'live location update';
+  }
+}
+
+function objectStateEventText(event: ChatArchiveObjectStateEvent): string {
+  switch (event.payload.kind) {
+    case 'poll_vote':
+      return pollVoteEventText(event.payload, event.removed);
+    case 'event_response':
+      return event.payload.guestCount === undefined
+        ? event.payload.response
+        : `${event.payload.response} (+${event.payload.guestCount})`;
+    case 'live_location':
+      return `${event.payload.location.latitude}, ${event.payload.location.longitude}`;
+  }
+}
+
+function pollVoteEventText(payload: PollVoteStateEventPayload, removed: boolean): string {
+  if (removed || payload.selectedOptions.length === 0) {
+    return 'cleared vote';
+  }
+  return payload.selectedOptions
+    .map((option) => option.name ?? option.id ?? String(option.ordinal))
+    .join(', ');
 }
 
 export function transcriptIdentity(

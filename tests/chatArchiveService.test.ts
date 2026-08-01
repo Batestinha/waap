@@ -448,6 +448,43 @@ describe('ChatArchiveService', () => {
     expect(tx.waMessageMedia.create).not.toHaveBeenCalled();
   });
 
+  it('keeps display text concise while indexing structured object semantics', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessage(message({
+      type: 'poll_creation',
+      body: 'Dinner?',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Dinner?',
+          options: [
+            { id: 'ramen', name: 'Ramen', ordinal: 1 },
+            { id: 'sushi', name: 'Sushi', ordinal: 2 }
+          ],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }
+    }), { groupId: 'group-1' });
+
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        bodyText: 'Dinner?',
+        searchText: 'Dinner?\nRamen\nSushi'
+      }),
+      update: expect.objectContaining({
+        bodyText: 'Dinner?',
+        searchText: 'Dinner?\nRamen\nSushi'
+      })
+    }));
+  });
+
   it('stores replies and reactions as transcript semantics instead of pseudo-message text', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({
@@ -1187,6 +1224,12 @@ describe('ChatArchiveService', () => {
       where: expect.objectContaining({
         redactedAt: null,
         AND: expect.arrayContaining([
+          {
+            AND: [
+              { searchText: { contains: 'needle', mode: 'insensitive' } },
+              { searchText: { contains: 'haystack', mode: 'insensitive' } }
+            ]
+          },
           { chatId: { in: ['group@g.us'] } },
           { authorWid: 'alice@c.us' },
           { mentions: { some: { mentionedWid: 'bob@c.us' } } }
@@ -1607,9 +1650,11 @@ describe('ChatArchiveService', () => {
     const deleteManyMentions = vi.fn(async () => ({ count: 2 }));
     const updateDocument = vi.fn(async () => ({ id: 'search-doc-1' }));
     const deleteManyDocuments = vi.fn(async () => ({ count: 2 }));
-    const service = new ChatArchiveService({
+    const deleteObjectStateEvents = vi.fn(async () => ({ count: 2 }));
+    const db = {
       waMessage: {
         update: vi.fn(async () => ({ id: 'wa-message-row-1' })),
+        updateMany: vi.fn(async () => ({ count: 2 })),
         findFirst: vi.fn(async () => ({
           id: 'wa-message-row-1',
           media: [],
@@ -1629,13 +1674,22 @@ describe('ChatArchiveService', () => {
       waMessageReaction: {
         deleteMany: vi.fn(async () => ({ count: 0 }))
       },
+      waObjectStateEvent: {
+        deleteMany: deleteObjectStateEvents
+      },
       waMessageSearchDocument: {
         update: updateDocument,
-        findMany: vi.fn(async () => [{ id: 'search-doc-1' }, { id: 'search-doc-2' }]),
+        findMany: vi.fn(async () => [
+          { id: 'search-doc-1', waMessageId: 'wa-message-row-1' },
+          { id: 'search-doc-2', waMessageId: 'wa-message-row-2' }
+        ]),
         deleteMany: deleteManyDocuments
-      },
-      $transaction: vi.fn(async (operations) => Promise.all(operations))
-    } as never);
+      }
+    };
+    const transaction = vi.fn(async (operation: unknown) => typeof operation === 'function'
+      ? (operation as (tx: typeof db) => Promise<unknown>)(db)
+      : Promise.all(operation as Promise<unknown>[]));
+    const service = new ChatArchiveService({ ...db, $transaction: transaction } as never);
 
     await expect(service.redactMessageByWaMsgId('msg-1', new Date('2026-06-12T11:00:00.000Z')))
       .resolves.toEqual({ redacted: true, waMsgId: 'msg-1' });
@@ -1643,6 +1697,7 @@ describe('ChatArchiveService', () => {
       where: { waMessageId: 'wa-message-row-1' },
       data: {
         bodyText: '',
+        searchText: '',
         bodyLength: 0,
         redactedAt: new Date('2026-06-12T11:00:00.000Z')
       }
@@ -1656,6 +1711,7 @@ describe('ChatArchiveService', () => {
         }
       }
     });
+    expect(deleteObjectStateEvents).toHaveBeenCalledTimes(2);
   });
 });
 
