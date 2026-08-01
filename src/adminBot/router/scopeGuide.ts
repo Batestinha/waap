@@ -6,6 +6,7 @@ import type {
 } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { RegisteredCommand } from './commandRouter';
 import { buildHelpMessages, compareHelpCommands, isCommandVisibleInHelp, type HelpAudience } from './help';
+import { buildHelpCatalog, helpCatalogCommands } from './helpCatalog';
 
 const NEWCOMER_AUDIENCE: HelpAudience = {
   knownType: 'bot_group',
@@ -43,29 +44,44 @@ export interface ScopeNewcomerGuideInput {
     requiresCurrentManagedGroupMembership?: boolean | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
+  hasCurrentManagedGroupMembership?: ((input: {
+    wid: string;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+  }) => Promise<boolean>) | undefined;
   maxEntries?: number | undefined;
   exposure?: NewcomerGuideExposureFilter | undefined;
 }
 
 export async function buildScopeNewcomerGuideMessages(input: ScopeNewcomerGuideInput): Promise<string[]> {
-  const visibleCommands: RegisteredCommand[] = [];
   const maxEntries = input.maxEntries ?? Number.MAX_SAFE_INTEGER;
   if (maxEntries <= 0) {
     return [];
   }
 
-  for (const command of input.commands) {
-    if (!isCommandEligibleForNewcomerGuide(command)) {
-      continue;
+  const catalog = await buildHelpCatalog({
+    commands: input.commands,
+    manifests: input.catalog?.listManifests() ?? [],
+    t: input.t,
+    availability: {
+      surface: 'group',
+      knownType: 'bot_group',
+      accessPlanes: ['group_member'],
+      principals: [],
+      actorWids: [input.actorWid],
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+      ...(input.catalog ? { catalog: input.catalog } : {}),
+      ...(input.botCapabilities ? { botCapabilities: input.botCapabilities } : {}),
+      ...(input.explainPermission ? { explainPermission: input.explainPermission } : {}),
+      hasCurrentManagedGroupMembership: input.hasCurrentManagedGroupMembership ?? (async () => true)
     }
-    if (!(await commandAvailableInScope(command, input))) {
-      continue;
-    }
-    if (!includedByExposureFilter(command, input.exposure)) {
-      continue;
-    }
-    visibleCommands.push(command);
-  }
+  });
+  const visibleCommands = helpCatalogCommands(catalog).filter((command) =>
+    isCommandEligibleForNewcomerGuide(command) && includedByExposureFilter(command, input.exposure)
+  );
 
   const limitedCommands = visibleCommands.sort(compareHelpCommands).slice(0, maxEntries);
   return limitedCommands.length > 0
@@ -135,141 +151,4 @@ function normalizeCommandFilterValue(value: string): string {
 function normalizeFilterValue(value: string | undefined): string | undefined {
   const normalized = value?.trim();
   return normalized ? normalized.toLowerCase() : undefined;
-}
-
-async function commandAvailableInScope(
-  command: RegisteredCommand,
-  input: ScopeNewcomerGuideInput
-): Promise<boolean> {
-  if (command.metadata.pluginId) {
-    if (!input.catalog) {
-      return false;
-    }
-    const enabled = await safeBoolean(() => input.catalog!.enabledFor(command.metadata.pluginId!, input.scopeId));
-    if (!enabled) {
-      return false;
-    }
-  }
-
-  if (command.metadata.permission) {
-    if (!input.explainPermission) {
-      return false;
-    }
-    const allowCurrentManagedGroupMember = await commandAllowsCurrentManagedGroupMember(command, input);
-    const decision = await safePermission(() => input.explainPermission!({
-      actorWid: input.actorWid,
-      action: command.metadata.permission!,
-      scopeId: input.scopeId,
-      ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
-      ...(input.groupId ? { groupId: input.groupId } : {}),
-      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
-      ...(command.metadata.requiresCurrentManagedGroupMembership !== undefined
-        ? { requiresCurrentManagedGroupMembership: command.metadata.requiresCurrentManagedGroupMembership }
-        : {}),
-      ...(allowCurrentManagedGroupMember
-        ? { allowCurrentManagedGroupMember: true }
-        : {})
-    }));
-    if (!decision.allowed) {
-      return false;
-    }
-  }
-
-  return botCapabilitiesSatisfy(command.metadata.requiredBotCapabilities ?? [], input.botCapabilities, input.groupWid);
-}
-
-async function commandAllowsCurrentManagedGroupMember(
-  command: RegisteredCommand,
-  input: ScopeNewcomerGuideInput
-): Promise<boolean> {
-  if (command.metadata.allowCurrentManagedGroupMember === true) {
-    return true;
-  }
-  if (!command.metadata.pluginId || !command.metadata.allowCurrentManagedGroupMemberConfigPath || !input.catalog) {
-    return false;
-  }
-  const config = await safeConfig(() =>
-    input.catalog!.configFor(command.metadata.pluginId!, input.scopeId, input.actorWid)
-  );
-  return nestedConfigBoolean(config, command.metadata.allowCurrentManagedGroupMemberConfigPath) === true;
-}
-
-function botCapabilitiesSatisfy(
-  required: readonly string[],
-  capabilities: PluginGroupCapabilities | undefined,
-  groupWid: string | undefined
-): boolean {
-  if (required.length === 0 || !groupWid) {
-    return true;
-  }
-  if (!capabilities) {
-    return false;
-  }
-  return required.every((capability) => capabilityIsAvailable(capability, capabilities));
-}
-
-function capabilityIsAvailable(capability: string, capabilities: PluginGroupCapabilities): boolean {
-  switch (capability) {
-    case 'botIsMember':
-      return capabilities.botIsMember;
-    case 'botIsAdmin':
-      return capabilities.botIsAdmin;
-    case 'canSend':
-      return capabilities.canSend;
-    case 'canChangeInfo':
-      return capabilities.canChangeInfo;
-    case 'canAddMembers':
-      return capabilities.canAddMembers;
-    case 'canRemoveMembers':
-      return capabilities.canRemoveMembers;
-    case 'canPromoteDemote':
-      return capabilities.canPromoteDemote;
-    case 'canDeleteMessages':
-      return capabilities.canDeleteMessages;
-    case 'canApproveMembers':
-      return capabilities.canApproveMembers;
-    case 'canManageInvite':
-      return capabilities.canManageInvite;
-    case 'canSetSubject':
-      return capabilities.canSetSubject;
-    case 'canSetDescription':
-      return capabilities.canSetDescription;
-    default:
-      return false;
-  }
-}
-
-async function safeBoolean(read: () => Promise<boolean>): Promise<boolean> {
-  try {
-    return await read();
-  } catch {
-    return false;
-  }
-}
-
-async function safeConfig(read: () => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> {
-  try {
-    return await read();
-  } catch {
-    return {};
-  }
-}
-
-async function safePermission(read: () => Promise<PluginPermissionExplanation>): Promise<PluginPermissionExplanation> {
-  try {
-    return await read();
-  } catch {
-    return { allowed: false, reasons: [] };
-  }
-}
-
-function nestedConfigBoolean(config: Record<string, unknown>, path: string): boolean | undefined {
-  let current: unknown = config;
-  for (const segment of path.split('.')) {
-    if (!current || typeof current !== 'object' || Array.isArray(current)) {
-      return undefined;
-    }
-    current = (current as Record<string, unknown>)[segment];
-  }
-  return typeof current === 'boolean' ? current : undefined;
 }

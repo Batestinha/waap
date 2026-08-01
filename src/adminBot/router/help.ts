@@ -6,11 +6,28 @@ import type { CommandContext, CommandResult, CommandRouter, RegisteredCommand } 
 import type { TranslateFn } from '../../platform/i18n';
 import type { CommandPrincipal } from './commandMetadata';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../platform/tenancy/accountTenant';
+import type {
+  PluginPermissionExplanation,
+  PluginRuntimeCatalog
+} from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { GroupCapabilities } from '../../platform/transport/transportTypes';
+import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
+import { buildHelpCatalog } from './helpCatalog';
+import { parseHelpQuery, resolveHelpQuery } from './helpQuery';
+import { renderHelpSelection } from './helpRenderer';
+import { actorIdentityWids } from '../../platform/identity/messageActor';
+import { accessPlaneAvailable, requiredPrincipalAvailable } from './helpAvailability';
 
 interface HelpVisibility {
   classification: KnownAccountClassification;
   accessPlanes: AccessPlane[];
   principals: CommandPrincipal[];
+  surface: 'private' | 'group';
+  actorWids: string[];
+  scopeId?: string | undefined;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  botCapabilities?: GroupCapabilities | undefined;
   unavailableReason?: string | undefined;
 }
 
@@ -26,6 +43,23 @@ export interface HelpCommandOptions {
   knownAccounts?: KnownAccountService | undefined;
   whatsAppAccountId?: string | undefined;
   runtimeBindingId?: string | undefined;
+  catalog?: PluginRuntimeCatalog | undefined;
+  explainPermission?: ((input: {
+    actorWid: string;
+    action: string;
+    scopeId: string;
+    pluginId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    requiresCurrentManagedGroupMembership?: boolean | undefined;
+    allowCurrentManagedGroupMember?: boolean | undefined;
+  }) => Promise<PluginPermissionExplanation>) | undefined;
+  hasCurrentManagedGroupMembership?: ((input: {
+    wid: string;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+  }) => Promise<boolean>) | undefined;
 }
 
 export function registerHelpCommand(router: CommandRouter, options: HelpCommandOptions = {}): void {
@@ -108,44 +142,18 @@ export function isCommandVisibleInHelp(
     return false;
   }
 
-  if (!hasRequiredPrincipal(command.metadata.requiredPrincipal, audience)) {
+  if (!requiredPrincipalAvailable(
+    command.metadata.requiredPrincipal,
+    audience.accessPlanes,
+    audience.principals
+  )) {
     return false;
   }
-
-  const { accessPlanes } = audience;
-  const hasBotAdmin = accessPlanes.includes('bot_admin');
-  const hasGroupAdmin = accessPlanes.includes('group_admin');
-  const hasGroupMember = hasGroupAdmin || accessPlanes.includes('group_member');
-
-  if (command.metadata.plane === 'system') {
-    return true;
-  }
-
-  switch (command.metadata.requiredAccessPlane) {
-    case 'bot_admin':
-      return hasBotAdmin;
-    case 'group_admin':
-      return hasGroupAdmin;
-    case 'group_member':
-      return hasGroupMember;
-    case undefined:
-      return command.metadata.plane === 'bot_admin' ? hasBotAdmin : hasGroupMember;
-  }
-}
-
-function hasRequiredPrincipal(
-  requiredPrincipal: CommandPrincipal | readonly CommandPrincipal[] | undefined,
-  audience: { accessPlanes: AccessPlane[]; principals?: CommandPrincipal[] | undefined }
-): boolean {
-  if (!requiredPrincipal) {
-    return true;
-  }
-  const required = Array.isArray(requiredPrincipal) ? requiredPrincipal : [requiredPrincipal];
-  const principals = new Set(audience.principals ?? []);
-  if (audience.accessPlanes.includes('bot_admin')) {
-    principals.add('bot_admin');
-  }
-  return required.some((principal) => principals.has(principal));
+  return accessPlaneAvailable(
+    command.metadata.requiredAccessPlane,
+    command.metadata.plane,
+    audience.accessPlanes
+  );
 }
 
 export function compareHelpCommands(left: RegisteredCommand, right: RegisteredCommand): number {
@@ -173,16 +181,18 @@ class HelpCommand {
   private readonly knownAccounts: KnownAccountService;
   private readonly whatsAppAccountId: string;
   private readonly runtimeBindingId: string;
+  private readonly policy: PolicyEngine;
 
   constructor(
     private readonly router: CommandRouter,
-    options: HelpCommandOptions
+    private readonly options: HelpCommandOptions
   ) {
     this.db = options.db ?? prisma;
     this.whatsAppAccountId = resolveWhatsAppAccountId(options.whatsAppAccountId);
     this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, this.whatsAppAccountId);
     this.access = options.access ?? new IdentityAccessService(this.db, this.whatsAppAccountId, this.runtimeBindingId);
     this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access, undefined, this.whatsAppAccountId, this.runtimeBindingId);
+    this.policy = new PolicyEngine(this.db, this.whatsAppAccountId, this.runtimeBindingId);
   }
 
   async handle(context: CommandContext): Promise<CommandResult> {
@@ -195,17 +205,31 @@ class HelpCommand {
       return { handled: true, text: visibility.unavailableReason };
     }
 
-    const messages = buildHelpMessages(this.router.listCommands(), {
-      knownType: visibility.classification.type,
-      accessPlanes: visibility.accessPlanes,
-      principals: visibility.principals
-    }, context.t);
+    const catalog = await buildHelpCatalog({
+      commands: this.router.listCommands(),
+      manifests: this.options.catalog?.listManifests() ?? [],
+      t: context.t,
+      availability: {
+        surface: visibility.surface,
+        knownType: visibility.classification.type,
+        accessPlanes: visibility.accessPlanes,
+        principals: visibility.principals,
+        actorWids: visibility.actorWids,
+        ...(visibility.scopeId ? { scopeId: visibility.scopeId } : {}),
+        ...(visibility.groupId ? { groupId: visibility.groupId } : {}),
+        ...(visibility.groupWid ? { groupWid: visibility.groupWid } : {}),
+        ...(visibility.botCapabilities ? { botCapabilities: visibility.botCapabilities } : {}),
+        ...(this.options.catalog ? { catalog: this.options.catalog } : {}),
+        explainPermission: this.options.explainPermission ?? ((input) => this.policy.explain(input)),
+        hasCurrentManagedGroupMembership: this.options.hasCurrentManagedGroupMembership ??
+          ((input) => this.access.hasCurrentManagedGroupMembership(input))
+      }
+    });
+    const selection = resolveHelpQuery(catalog, parseHelpQuery(context.command.args));
+    const text = renderHelpSelection(catalog, selection, context.t);
     return {
       handled: true,
-      response: {
-        kind: 'multi',
-        responses: messages.map((text) => ({ kind: 'text', text }))
-      }
+      response: { kind: 'text', text }
     };
   }
 
@@ -215,7 +239,10 @@ class HelpCommand {
       return {
         classification,
         accessPlanes: classification.accessPlanes,
-        principals: await this.resolvePrincipals(context, classification.accessPlanes)
+        principals: await this.resolvePrincipals(context, classification.accessPlanes),
+        surface: 'private',
+        actorWids: actorIdentityWids(context.actor ?? context.message.senderWid),
+        ...(context.scopeId ? { scopeId: context.scopeId } : {})
       };
     }
 
@@ -235,6 +262,8 @@ class HelpCommand {
         classification,
         accessPlanes: [],
         principals: await this.resolvePrincipals(context, classification.accessPlanes),
+        surface: 'group',
+        actorWids: actorIdentityWids(context.actor ?? context.message.senderWid),
         unavailableReason: classification.known
           ? context.t('core.help.unavailableInGroup')
           : undefined
@@ -243,16 +272,25 @@ class HelpCommand {
 
     await this.rememberGroupCaller(context);
 
-    const scopeId = group.scopes[0]?.scopeId;
+    const scopeId = context.scopeId ?? group.scopes[0]?.scopeId;
+    const groupId = context.groupId ?? group.id;
+    const groupWid = context.groupWid ?? group.chatId;
     const classification = await this.classifyActor(context, {
-      groupId: group.id,
+      groupId,
       ...(scopeId ? { scopeId } : {})
     });
 
+    const botCapabilities = await context.transport.getGroupCapabilities(context.message.chatId).catch(() => undefined);
     return {
       classification,
       accessPlanes: classification.accessPlanes,
-      principals: await this.resolvePrincipals(context, classification.accessPlanes)
+      principals: await this.resolvePrincipals(context, classification.accessPlanes),
+      surface: 'group',
+      actorWids: actorIdentityWids(context.actor ?? context.message.senderWid),
+      ...(scopeId ? { scopeId } : {}),
+      groupId,
+      groupWid,
+      ...(botCapabilities ? { botCapabilities } : {})
     };
   }
 

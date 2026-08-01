@@ -1922,7 +1922,11 @@ async function main(): Promise<void> {
     plugin.registerAssistantTools?.(pluginCommandContextFor(plugin, [])) ?? []
   ));
 
-  registerHelpCommand(router);
+  registerHelpCommand(router, {
+    catalog: assistantCatalog,
+    explainPermission: (input) => pluginPolicy.explain(input),
+    hasCurrentManagedGroupMembership: (input) => identityAccess.hasCurrentManagedGroupMembership(input)
+  });
   registerOwnerCommands(router, ownerManager, flowEngine, dispatchFlowPromptLock);
   registerSubownerCommands(router, subownerManager);
   registerAccountCommands(router, accountManager);

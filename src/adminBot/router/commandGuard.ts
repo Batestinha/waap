@@ -14,6 +14,7 @@ import { OFFICIAL_PLUGIN_MANIFESTS, PLUGIN_MANIFESTS } from '../../platform/plug
 import { resolveCommandTargets, type ResolvedCommandTarget, type ResolvedCommandTargets } from './commandTargets';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../platform/tenancy/accountTenant';
 import type { MessageParams } from '../../platform/i18n';
+import { capabilityIsAvailable, nestedConfigBoolean } from './helpAvailability';
 
 export interface GuardDecision {
   allowed: boolean;
@@ -783,13 +784,6 @@ export class CommandGuard {
   }
 }
 
-function capabilityIsAvailable(capabilities: GroupCapabilities | undefined, capability: string): boolean {
-  if (!capabilities) {
-    return false;
-  }
-  return Boolean((capabilities as unknown as Record<string, unknown>)[capability]);
-}
-
 function matchingPrivateManagedTargets(
   targets: LogicalPrivateManagedTarget[],
   input: string
@@ -858,17 +852,6 @@ function normalizePrivateManagedTargetName(value: string): string {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
-}
-
-function nestedConfigBoolean(config: Record<string, unknown>, path: string): boolean | undefined {
-  let current: unknown = config;
-  for (const segment of path.split('.')) {
-    if (!current || typeof current !== 'object' || Array.isArray(current)) {
-      return undefined;
-    }
-    current = (current as Record<string, unknown>)[segment];
-  }
-  return typeof current === 'boolean' ? current : undefined;
 }
 
 function activeSubownerStatus(identity: unknown): string | undefined {
