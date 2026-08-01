@@ -5,11 +5,55 @@ import {
   PrivateManagedTargetFlow,
   PRIVATE_MANAGED_TARGET_FLOW_TYPE
 } from '../src/adminBot/router/privateManagedTargetFlow';
-import type { FlowEngine, FlowPromptLock } from '../src/adminBot/flows/flowEngine';
+import { FlowEngine, type FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 describe('PrivateManagedTargetFlow', () => {
+  it('presents a deferred private help target selection as a single-answer WhatsApp poll', async () => {
+    const transport = new MockTransportAdapter();
+    const db = flowDatabaseStub();
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      { record: vi.fn(async () => undefined) },
+      undefined,
+      'runtime-1'
+    );
+    const flow = new PrivateManagedTargetFlow(engine, vi.fn(), translate);
+    const command = parseCommand('/help status');
+    if (!command) {
+      throw new Error('expected command');
+    }
+
+    await flow.start({
+      message: message('/help status'),
+      actor: {
+        wid: 'owner@c.us',
+        aliases: ['owner@c.us', 'owner@lid'],
+        fromMe: false
+      },
+      command,
+      selection: {
+        choices: [
+          { id: 'scope-community:community@g.us', label: 'Testing community' },
+          { id: 'scope-topo:topo@g.us', label: 'Topo & Maré' }
+        ]
+      },
+      t: translate
+    });
+
+    expect(transport.sentMessages).toMatchObject([{
+      chatId: 'owner@c.us',
+      kind: 'poll',
+      payload: {
+        question: 'Which target for /help status?',
+        options: ['1) Testing community', '2) Topo & Maré'],
+        config: { allowMultipleAnswers: false }
+      }
+    }]);
+  });
+
   it('persists the command and resumes it from a selected target after restart', async () => {
     const first = flowEngineStub();
     const firstExecute = vi.fn();
@@ -163,7 +207,7 @@ function translate(key: string, params?: Record<string, unknown>): string {
   return key;
 }
 
-function message(): NormalizedMessage {
+function message(body = '/event'): NormalizedMessage {
   return {
     id: 'message-1',
     chatId: 'owner@c.us',
@@ -173,10 +217,42 @@ function message(): NormalizedMessage {
     fromMe: false,
     timestamp: new Date('2026-07-27T15:00:00.000Z'),
     type: 'chat',
-    body: '/event',
+    body,
     hasMedia: false,
     links: [],
     mentions: [],
     context: 'private'
+  };
+}
+
+function flowDatabaseStub() {
+  let promptSequence = 0;
+  let promptMessageSequence = 0;
+  return {
+    flowSession: {
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        id: 'flow-session-1',
+        status: FlowSessionStatus.ACTIVE,
+        ...data
+      })),
+      update: vi.fn(async () => ({}))
+    },
+    menuOption: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      createMany: vi.fn(async () => ({ count: 0 }))
+    },
+    flowPrompt: {
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        id: `flow-prompt-${++promptSequence}`,
+        status: 'OPEN',
+        ...data
+      }))
+    },
+    flowPromptMessage: {
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        id: `flow-prompt-message-${++promptMessageSequence}`,
+        ...data
+      }))
+    }
   };
 }

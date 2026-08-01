@@ -46,6 +46,7 @@ export interface CommandResult {
   text?: UserFacingText;
   response?: CommandResponse | undefined;
   pluginActions?: PluginAction[] | undefined;
+  privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
 }
 
 export type CommandHandler = (context: CommandContext) => Promise<CommandResult>;
@@ -58,7 +59,6 @@ export interface RoutedCommandResult extends CommandResult {
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   targets?: ResolvedCommandTargets | undefined;
   remainingArgs?: string[] | undefined;
-  privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
 }
 
 export interface RegisteredCommand {

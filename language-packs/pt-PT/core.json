@@ -57,7 +57,6 @@
   "help.pageLabel": "Página {page}/{pages}.",
   "help.nextPageRoot": "Seguinte: /help --page {page}",
   "help.nextPagePath": "Seguinte: /help {path} --page {page}",
-  "help.privateTargetAmbiguous": "Escolhe o grupo ou a comunidade para a ajuda. Começa /help com um nome exato:\n{targets}",
   "help.unavailableInGroup": "A ajuda a partir de uma conversa de grupo só está disponível em grupos geridos. Envia /help nesta conversa privada.",
   "help.family.system": "Sistema",
   "help.family.ownerOnboarding": "Integração de owner",

@@ -20,7 +20,7 @@ describe('private scoped help target selection', () => {
     expect(helper.scopes.resolveGroupScopes).toHaveBeenCalledWith('family@g.us');
   });
 
-  it('asks for a group/community name across multiple scopes and consumes a selected alias', async () => {
+  it('defers multiple scopes to the shared private target flow and preserves the help query on resume', async () => {
     const helper = helpFixture([
       group('announcements', 'announcements@g.us', 'Announcements', 'scope-community', 'community@g.us'),
       group('community', 'community@g.us', 'Neighbourhood', 'scope-community'),
@@ -28,10 +28,25 @@ describe('private scoped help target selection', () => {
     ], ['announcements', 'work']);
 
     const ambiguous = await helper.command.handle(context(['status']));
-    expect(ambiguous.text).toContain('Neighbourhood');
-    expect(ambiguous.text).toContain('Work Team');
-    expect(ambiguous.text).not.toContain('scope-community');
-    expect(ambiguous.text).not.toContain('@g.us');
+    expect(ambiguous).toMatchObject({
+      handled: true,
+      response: { kind: 'none' },
+      privateManagedTargetSelection: {
+        choices: [
+          { label: 'Neighbourhood' },
+          { label: 'Work Team' }
+        ]
+      }
+    });
+
+    const selectedFromPoll = await helper.command.handle(context(
+      ['status'],
+      ambiguous.privateManagedTargetSelection?.choices[0]?.id
+    ));
+    expect(selectedFromPoll.response).toMatchObject({
+      kind: 'text',
+      text: expect.stringContaining('Usage: /status')
+    });
 
     const selectedCommunity = await helper.command.handle(context(['Neighbourhood', 'status']));
     expect(selectedCommunity.response).toMatchObject({
@@ -43,6 +58,18 @@ describe('private scoped help target selection', () => {
       kind: 'text',
       text: expect.stringContaining('Usage: /status')
     });
+  });
+
+  it('rejects a stale or forged private target selected outside the current caller catalog', async () => {
+    const helper = helpFixture([
+      group('family', 'family@g.us', 'Family Dinner', 'scope-family'),
+      group('work', 'work@g.us', 'Work Team', 'scope-work')
+    ]);
+
+    const result = await helper.command.handle(context(['status'], 'scope-stale:stale@g.us'));
+
+    expect(result.text).toBe('That managed group or community is no longer available.');
+    expect(result.privateManagedTargetSelection).toBeUndefined();
   });
 
   it('lets a platform admin explicitly inspect a managed target by human name', async () => {
@@ -144,7 +171,7 @@ function helpFixture(
   return { command, db, access, scopes };
 }
 
-function context(args: string[]) {
+function context(args: string[], privateManagedTargetId?: string) {
   return {
     message: message(),
     actor: { wid: 'person@c.us', aliases: ['person@lid', 'person@c.us'], fromMe: false },
@@ -159,7 +186,8 @@ function context(args: string[]) {
     locale: 'en',
     t: translate,
     targets: {},
-    remainingArgs: args
+    remainingArgs: args,
+    ...(privateManagedTargetId ? { privateManagedTargetId } : {})
   } as never;
 }
 
@@ -198,7 +226,7 @@ function translate(key: string, params: Record<string, unknown> = {}): string {
     'core.help.nextPageRoot': 'Next {page}',
     'core.help.nextPagePath': 'Next {path} {page}',
     'core.help.matchesTitle': 'Matches {query}',
-    'core.help.privateTargetAmbiguous': 'Choose a group or community:\n{targets}'
+    'core.guard.privateManagedTargetUnavailable': 'That managed group or community is no longer available.'
   };
   return Object.entries(params).reduce(
     (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)),

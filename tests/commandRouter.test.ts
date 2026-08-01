@@ -254,6 +254,33 @@ describe('CommandRouter', () => {
     ]);
   });
 
+  it('propagates private managed target choices deferred by a command handler', async () => {
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: true })
+    } as never);
+    router.register('help', '*', async () => ({
+      handled: true,
+      response: { kind: 'none' },
+      privateManagedTargetSelection: {
+        choices: [
+          { id: 'scope-a:community-a@g.us', label: 'Community A' },
+          { id: 'scope-b:community-b@g.us', label: 'Community B' }
+        ]
+      }
+    }));
+
+    await expect(route(router, '/help status')).resolves.toMatchObject({
+      handled: true,
+      response: { kind: 'none' },
+      privateManagedTargetSelection: {
+        choices: [
+          { id: 'scope-a:community-a@g.us', label: 'Community A' },
+          { id: 'scope-b:community-b@g.us', label: 'Community B' }
+        ]
+      }
+    });
+  });
+
   it('records audit metadata for commands that declare audit actions', async () => {
     const records: AuditRecordInput[] = [];
     const router = new CommandRouter({

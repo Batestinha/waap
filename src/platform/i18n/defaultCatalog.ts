@@ -64,7 +64,6 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'help.pageLabel': 'Page {page}/{pages}.',
   'help.nextPageRoot': 'Next: /help --page {page}',
   'help.nextPagePath': 'Next: /help {path} --page {page}',
-  'help.privateTargetAmbiguous': 'Choose the group or community for help. Start /help with one exact name:\n{targets}',
   'help.unavailableInGroup': 'Help from group chat is only available in managed groups. Send /help here in private chat.',
   'help.family.system': 'System',
   'help.family.ownerOnboarding': 'Owner onboarding',

@@ -37,10 +37,11 @@ import { renderHelpSelection } from './helpRenderer';
 import { actorIdentityWids } from '../../platform/identity/messageActor';
 import { accessPlaneAvailable, requiredPrincipalAvailable } from './helpAvailability';
 import {
-  privateManagedTargetLabels,
+  privateManagedTargetSelection,
   PrivateManagedTargetResolver,
   selectPrivateManagedTargetPrefix,
-  type PrivateManagedTarget
+  type PrivateManagedTarget,
+  type PrivateManagedTargetSelection
 } from './privateManagedTargetResolver';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 
@@ -56,6 +57,7 @@ interface HelpVisibility {
   groupWid?: string | undefined;
   botCapabilities?: GroupCapabilities | undefined;
   unavailableReason?: string | undefined;
+  privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
 }
 
 export interface HelpAudience {
@@ -273,6 +275,13 @@ export class HelpCommand {
     if (visibility.unavailableReason) {
       return { handled: true, text: visibility.unavailableReason };
     }
+    if (visibility.privateManagedTargetSelection) {
+      return {
+        handled: true,
+        response: { kind: 'none' },
+        privateManagedTargetSelection: visibility.privateManagedTargetSelection
+      };
+    }
 
     const catalog = await buildHelpCatalog({
       commands: this.router.listCommands(),
@@ -399,6 +408,30 @@ export class HelpCommand {
         collapseCommunities: true
       });
       const explicitTarget = selectPrivateManagedTargetPrefix(targets, query.query);
+      if (context.privateManagedTargetId) {
+        const selectedTarget = targets.find((target) => target.id === context.privateManagedTargetId);
+        if (selectedTarget) {
+          const selectedPrefix = explicitTarget.kind === 'ambiguous' &&
+              explicitTarget.targets.some((target) => target.id === selectedTarget.id)
+            ? selectPrivateManagedTargetPrefix([selectedTarget], query.query)
+            : undefined;
+          return this.privateManagedTargetVisibility(context, selectedTarget, {
+            ...query,
+            query: selectedPrefix?.kind === 'selected'
+              ? selectedPrefix.remainingText
+              : query.query
+          });
+        }
+        return {
+          classification,
+          accessPlanes: classification.accessPlanes,
+          principals: await this.resolvePrincipals(context, classification.accessPlanes),
+          surface: 'private',
+          actorWids,
+          query,
+          unavailableReason: context.t('core.guard.privateManagedTargetUnavailable')
+        };
+      }
       if (explicitTarget.kind === 'selected') {
         return this.privateManagedTargetVisibility(context, explicitTarget.target, {
           ...query,
@@ -413,7 +446,7 @@ export class HelpCommand {
           surface: 'private',
           actorWids,
           query,
-          unavailableReason: this.privateTargetPrompt(context.t, explicitTarget.targets)
+          privateManagedTargetSelection: privateManagedTargetSelection(explicitTarget.targets)
         };
       }
       // A platform administrator keeps the platform catalog as the default,
@@ -441,7 +474,7 @@ export class HelpCommand {
           surface: 'private',
           actorWids,
           query,
-          unavailableReason: this.privateTargetPrompt(context.t, targets)
+          privateManagedTargetSelection: privateManagedTargetSelection(targets)
         };
       }
       return {
@@ -526,12 +559,6 @@ export class HelpCommand {
       groupWid: target.groupWid,
       ...(botCapabilities ? { botCapabilities } : {})
     };
-  }
-
-  private privateTargetPrompt(t: TranslateFn, targets: PrivateManagedTarget[]): string {
-    return t('core.help.privateTargetAmbiguous', {
-      targets: privateManagedTargetLabels(targets).slice(0, 8).map((label) => `- ${label}`).join('\n')
-    });
   }
 
   private async classifyActor(
