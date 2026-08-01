@@ -50,6 +50,11 @@ export class HelpNavigationPrompt {
   private readonly subjectType: string;
   private readonly reconciliationTimers = new Map<string, Set<ReturnType<typeof setTimeout>>>();
   private readonly lockDispatches = new Map<string, Promise<boolean>>();
+  private readonly subjectLockDispatches = new Map<string, {
+    flowPromptId: string;
+    dispatch: Promise<boolean>;
+  }>();
+  private readonly supersededFlowPromptIds = new Set<string>();
 
   constructor(
     private readonly flowEngine: FlowEngine,
@@ -82,10 +87,32 @@ export class HelpNavigationPrompt {
       commandFailedText: input.t('core.router.commandFailed')
     });
     const subjectId = encodeSubject(subject);
+    const continuationFlowPromptId = navigationParentFlowPromptId(input.message.id);
+    if (
+      continuationFlowPromptId &&
+      this.supersededFlowPromptIds.has(continuationFlowPromptId)
+    ) {
+      return;
+    }
+    const pendingDispatch = continuationFlowPromptId
+      ? undefined
+      : this.subjectLockDispatches.get(subjectId);
+    if (pendingDispatch) {
+      this.supersededFlowPromptIds.add(pendingDispatch.flowPromptId);
+    }
     await this.flowEngine.cancelPromptBySubject({
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
-      subjectId
+      subjectId,
+      ...(continuationFlowPromptId ? {} : { includeLocked: true })
     });
+    if (pendingDispatch) {
+      await pendingDispatch.dispatch.catch(() => undefined);
+      await this.flowEngine.cancelPromptBySubject({
+        purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+        subjectId,
+        includeLocked: true
+      });
+    }
     const recipientWid = input.actor.wid;
     const promptInput: FlowPromptPromptInput = {
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
@@ -177,12 +204,22 @@ export class HelpNavigationPrompt {
     }
     const dispatch = this.dispatchOwnedPromptLock(lock, transport);
     this.lockDispatches.set(lock.flowPromptId, dispatch);
+    if (lock.subjectId) {
+      this.subjectLockDispatches.set(lock.subjectId, {
+        flowPromptId: lock.flowPromptId,
+        dispatch
+      });
+    }
     try {
       return await dispatch;
     } finally {
       if (this.lockDispatches.get(lock.flowPromptId) === dispatch) {
         this.lockDispatches.delete(lock.flowPromptId);
       }
+      if (lock.subjectId && this.subjectLockDispatches.get(lock.subjectId)?.dispatch === dispatch) {
+        this.subjectLockDispatches.delete(lock.subjectId);
+      }
+      this.supersededFlowPromptIds.delete(lock.flowPromptId);
     }
   }
 
@@ -190,9 +227,15 @@ export class HelpNavigationPrompt {
     lock: FlowPromptLock,
     transport: Parameters<FlowEngine['dispatchPromptLock']>[1]
   ): Promise<boolean> {
-    const subject = decodeSubject(lock.subjectId);
-    const query = selectedQuery(lock);
     try {
+      const persistedLock = await this.flowEngine.getLockedPromptLock(lock.flowPromptId);
+      if (!persistedLock) {
+        this.clearLocalReconciliation(lock.flowPromptId);
+        return true;
+      }
+      lock = persistedLock;
+      const subject = decodeSubject(lock.subjectId);
+      const query = selectedQuery(lock);
       if (!subject) {
         await this.flowEngine.acknowledgePromptLock(lock.flowPromptId);
         this.clearLocalReconciliation(lock.flowPromptId);
@@ -316,6 +359,11 @@ function navigationMessage(
     mentions: [],
     context: subject.context
   };
+}
+
+function navigationParentFlowPromptId(messageId: string): string | undefined {
+  const match = /^help-navigation:([^:]+)$/.exec(messageId.trim());
+  return match?.[1]?.trim() || undefined;
 }
 
 function uniqueWids(wids: string[]): string[] {

@@ -29,7 +29,8 @@ describe('HelpNavigationPrompt', () => {
 
     expect(fixture.cancelPromptBySubject).toHaveBeenCalledWith({
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
-      subjectId: expect.any(String)
+      subjectId: expect.any(String),
+      includeLocked: true
     });
     const prompt = fixture.promptChoice.mock.calls[0]?.[0];
     expect(prompt).toMatchObject({
@@ -50,7 +51,7 @@ describe('HelpNavigationPrompt', () => {
 
     const execute = vi.fn().mockResolvedValue(undefined);
     new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1');
-    await fixture.promptHandler?.({
+    const lock: FlowPromptLock = {
       flowPromptId: 'help-prompt-1',
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: prompt?.subjectType,
@@ -63,7 +64,9 @@ describe('HelpNavigationPrompt', () => {
         suppressLockNotice: true
       }],
       selectionRule: PollSelectionRule.SINGLE
-    }, new MockTransportAdapter());
+    };
+    fixture.persistLock(lock);
+    await fixture.promptHandler?.(lock, new MockTransportAdapter());
 
     expect(execute).toHaveBeenCalledWith({
       message: expect.objectContaining({
@@ -113,7 +116,7 @@ describe('HelpNavigationPrompt', () => {
     });
     expect(prompt).not.toHaveProperty('privateDeliveryFallback');
 
-    await fixture.promptHandler?.({
+    const lock: FlowPromptLock = {
       flowPromptId: 'help-prompt-2',
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: prompt?.subjectType,
@@ -121,7 +124,9 @@ describe('HelpNavigationPrompt', () => {
       voterWid: 'owner@c.us',
       selectedOptions: [{ id: 'doas members', label: 'Members', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
-    }, new MockTransportAdapter());
+    };
+    fixture.persistLock(lock);
+    await fixture.promptHandler?.(lock, new MockTransportAdapter());
 
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({
       message: expect.objectContaining({
@@ -230,6 +235,7 @@ describe('HelpNavigationPrompt', () => {
       selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
     };
+    fixture.persistLock(lock);
 
     await expect(fixture.promptHandler?.(lock, new MockTransportAdapter()))
       .rejects.toThrow('runtime stopped');
@@ -240,6 +246,197 @@ describe('HelpNavigationPrompt', () => {
 
     expect(execute).toHaveBeenCalledTimes(2);
     expect(fixture.acknowledgePromptLock).toHaveBeenCalledWith('locked-help-1');
+  });
+
+  it('ignores a stale locked snapshot after another dispatch acknowledged it', async () => {
+    const fixture = flowEngineStub();
+    const execute = vi.fn().mockResolvedValue(undefined);
+    const navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1');
+    await navigation.start({
+      message: message('/help'),
+      actor: actor(),
+      page: {
+        question: 'Help',
+        choices: [
+          { label: 'Assistant', query: 'assistant' },
+          { label: 'Events', query: 'events' }
+        ]
+      },
+      t: translate
+    });
+    const prompt = fixture.promptChoice.mock.calls[0]?.[0];
+    const lock: FlowPromptLock = {
+      flowPromptId: 'locked-help-stale',
+      purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+      subjectType: prompt?.subjectType,
+      subjectId: prompt?.subjectId,
+      voterWid: 'owner@c.us',
+      selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }],
+      selectionRule: PollSelectionRule.SINGLE
+    };
+    fixture.persistLock(lock);
+
+    await fixture.promptHandler?.(lock, new MockTransportAdapter());
+    await fixture.promptHandler?.(lock, new MockTransportAdapter());
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(fixture.acknowledgePromptLock).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a fresh help request supersede an in-flight older continuation', async () => {
+    const fixture = flowEngineStub();
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    let navigation!: HelpNavigationPrompt;
+    const execute = vi.fn(async (input) => {
+      entered.resolve();
+      await release.promise;
+      await navigation.start({
+        message: input.message,
+        actor: input.actor,
+        page: {
+          question: 'Stale page',
+          choices: [
+            { label: 'Stale A', query: 'stale-a' },
+            { label: 'Stale B', query: 'stale-b' }
+          ]
+        },
+        t: translate
+      });
+    });
+    navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1');
+    const initialInput = {
+      message: message('/help'),
+      actor: actor(),
+      page: {
+        question: 'Initial page',
+        choices: [
+          { label: 'Assistant', query: 'assistant' },
+          { label: 'Events', query: 'events' }
+        ]
+      },
+      t: translate
+    };
+    await navigation.start(initialInput);
+    const prompt = fixture.promptChoice.mock.calls[0]?.[0];
+    const lock: FlowPromptLock = {
+      flowPromptId: 'locked-help-old',
+      purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+      subjectType: prompt?.subjectType,
+      subjectId: prompt?.subjectId,
+      voterWid: 'owner@c.us',
+      selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }],
+      selectionRule: PollSelectionRule.SINGLE
+    };
+    fixture.persistLock(lock);
+    const oldDispatch = fixture.promptHandler?.(lock, new MockTransportAdapter());
+    await entered.promise;
+
+    const freshStart = navigation.start({
+      ...initialInput,
+      message: message('/help', { id: 'fresh-help-message' }),
+      page: {
+        question: 'Fresh page',
+        choices: [
+          { label: 'Fresh A', query: 'fresh-a' },
+          { label: 'Fresh B', query: 'fresh-b' }
+        ]
+      }
+    });
+    release.resolve();
+    await oldDispatch;
+    await freshStart;
+
+    expect(fixture.promptChoice).toHaveBeenCalledTimes(2);
+    expect(fixture.promptChoice.mock.calls[1]?.[0]).toMatchObject({
+      question: 'Fresh page'
+    });
+    expect(fixture.cancelPromptBySubject).toHaveBeenLastCalledWith({
+      purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+      subjectId: prompt?.subjectId,
+      includeLocked: true
+    });
+  });
+
+  it('recancels after an already-started stale continuation finishes creating its prompt', async () => {
+    const fixture = flowEngineStub();
+    const staleCancellationEntered = deferred<void>();
+    const releaseStaleCancellation = deferred<void>();
+    fixture.cancelPromptBySubject.mockImplementation(async (input: {
+      purpose: string;
+      subjectId: string;
+      includeLocked?: boolean | undefined;
+    }) => {
+      if (!input.includeLocked) {
+        staleCancellationEntered.resolve();
+        await releaseStaleCancellation.promise;
+      }
+      return 0;
+    });
+    let navigation!: HelpNavigationPrompt;
+    const execute = vi.fn(async (input) => navigation.start({
+      message: input.message,
+      actor: input.actor,
+      page: {
+        question: 'Stale page',
+        choices: [
+          { label: 'Stale A', query: 'stale-a' },
+          { label: 'Stale B', query: 'stale-b' }
+        ]
+      },
+      t: translate
+    }));
+    navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1');
+    const initialInput = {
+      message: message('/help'),
+      actor: actor(),
+      page: {
+        question: 'Initial page',
+        choices: [
+          { label: 'Assistant', query: 'assistant' },
+          { label: 'Events', query: 'events' }
+        ]
+      },
+      t: translate
+    };
+    await navigation.start(initialInput);
+    const prompt = fixture.promptChoice.mock.calls[0]?.[0];
+    const lock: FlowPromptLock = {
+      flowPromptId: 'locked-help-overlap',
+      purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+      subjectType: prompt?.subjectType,
+      subjectId: prompt?.subjectId,
+      voterWid: 'owner@c.us',
+      selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }],
+      selectionRule: PollSelectionRule.SINGLE
+    };
+    fixture.persistLock(lock);
+    const oldDispatch = fixture.promptHandler?.(lock, new MockTransportAdapter());
+    await staleCancellationEntered.promise;
+
+    const freshStart = navigation.start({
+      ...initialInput,
+      message: message('/help', { id: 'fresh-overlap-message' }),
+      page: {
+        question: 'Fresh page',
+        choices: [
+          { label: 'Fresh A', query: 'fresh-a' },
+          { label: 'Fresh B', query: 'fresh-b' }
+        ]
+      }
+    });
+    releaseStaleCancellation.resolve();
+    await oldDispatch;
+    await freshStart;
+
+    expect(fixture.promptChoice).toHaveBeenCalledTimes(3);
+    expect(fixture.promptChoice.mock.calls[1]?.[0]).toMatchObject({ question: 'Stale page' });
+    expect(fixture.promptChoice.mock.calls[2]?.[0]).toMatchObject({ question: 'Fresh page' });
+    expect(fixture.cancelPromptBySubject).toHaveBeenLastCalledWith({
+      purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+      subjectId: prompt?.subjectId,
+      includeLocked: true
+    });
   });
 });
 
@@ -252,11 +449,25 @@ function flowEngineStub() {
     flowPromptId: 'help-prompt-1',
     messageIds: ['help-message-1']
   });
-  const cancelPromptBySubject = vi.fn().mockResolvedValue(0);
+  const persistedLocks = new Map<string, FlowPromptLock>();
+  const cancelPromptBySubject = vi.fn(async (input: {
+    purpose: string;
+    subjectId: string;
+    includeLocked?: boolean | undefined;
+  }) => {
+    if (input.includeLocked) {
+      for (const [flowPromptId, lock] of persistedLocks) {
+        if (lock.purpose === input.purpose && lock.subjectId === input.subjectId) {
+          persistedLocks.delete(flowPromptId);
+        }
+      }
+    }
+    return 0;
+  });
   const listOpenPromptIds = vi.fn().mockResolvedValue([]);
   const listLockedPromptLocks = vi.fn().mockResolvedValue([]);
-  const getLockedPromptLock = vi.fn().mockResolvedValue(undefined);
-  const acknowledgePromptLock = vi.fn().mockResolvedValue(true);
+  const getLockedPromptLock = vi.fn(async (flowPromptId: string) => persistedLocks.get(flowPromptId));
+  const acknowledgePromptLock = vi.fn(async (flowPromptId: string) => persistedLocks.delete(flowPromptId));
   const reconcilePrompt = vi.fn().mockResolvedValue([]);
   const dispatchPromptObservationResults = vi.fn().mockResolvedValue(undefined);
   const engine: Partial<FlowEngine> = {
@@ -286,6 +497,9 @@ function flowEngineStub() {
     acknowledgePromptLock,
     reconcilePrompt,
     dispatchPromptObservationResults,
+    persistLock(lock: FlowPromptLock) {
+      persistedLocks.set(lock.flowPromptId, lock);
+    },
     get promptHandler() {
       return promptHandler;
     }
@@ -323,4 +537,14 @@ function message(
 
 function translate(key: string): string {
   return key === 'core.router.commandFailed' ? 'Command failed.' : key;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }

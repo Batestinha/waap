@@ -133,6 +133,7 @@ export class FlowEngine {
   cancelPromptBySubject(input: {
     purpose: string;
     subjectId: string;
+    includeLocked?: boolean | undefined;
   }): Promise<number> {
     return this.prompts.cancelBySubject(input);
   }

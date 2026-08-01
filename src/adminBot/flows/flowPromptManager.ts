@@ -390,12 +390,15 @@ export class FlowPromptManager {
   async cancelBySubject(input: {
     purpose: string;
     subjectId: string;
+    includeLocked?: boolean | undefined;
   }): Promise<number> {
     const result = await this.db.flowPrompt.updateMany({
       where: {
         purpose: input.purpose,
         subjectId: input.subjectId,
-        status: FlowPromptStatus.OPEN
+        status: input.includeLocked
+          ? { in: [FlowPromptStatus.OPEN, FlowPromptStatus.LOCKED] }
+          : FlowPromptStatus.OPEN
       },
       data: { status: FlowPromptStatus.CANCELLED }
     });

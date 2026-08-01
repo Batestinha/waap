@@ -1151,7 +1151,12 @@ function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
       updateMany: async (args: any) => {
         const rows = flowPrompts.filter((row) => {
           const where = args.where ?? {};
-          return (!where.id || row.id === where.id) && (!where.status || row.status === where.status);
+          const statusMatches = !where.status || (
+            typeof where.status === 'object' && Array.isArray(where.status.in)
+              ? where.status.in.includes(row.status)
+              : row.status === where.status
+          );
+          return (!where.id || row.id === where.id) && statusMatches;
         });
         for (const row of rows) {
           Object.assign(row, args.data);

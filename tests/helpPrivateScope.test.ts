@@ -136,6 +136,7 @@ describe('private scoped help target selection', () => {
       flowPromptId: `help-prompt-${promptChoice.mock.calls.length}`,
       messageIds: [`help-message-${promptChoice.mock.calls.length}`]
     }));
+    let persistedLock: FlowPromptLock | undefined;
     const engine = {
       registerPromptHandler: vi.fn((
         _purpose: string,
@@ -147,8 +148,11 @@ describe('private scoped help target selection', () => {
       promptChoice,
       listOpenPromptIds: vi.fn().mockResolvedValue([]),
       listLockedPromptLocks: vi.fn().mockResolvedValue([]),
-      getLockedPromptLock: vi.fn().mockResolvedValue(undefined),
-      acknowledgePromptLock: vi.fn().mockResolvedValue(true),
+      getLockedPromptLock: vi.fn(async () => persistedLock),
+      acknowledgePromptLock: vi.fn(async () => {
+        persistedLock = undefined;
+        return true;
+      }),
       reconcilePrompt: vi.fn().mockResolvedValue([]),
       dispatchPromptObservationResults: vi.fn().mockResolvedValue(undefined)
     } as unknown as FlowEngine;
@@ -188,7 +192,7 @@ describe('private scoped help target selection', () => {
       question: 'Ajuda\nFuncionalidades disponíveis aqui:',
       options: [{ id: '--feature status', label: 'Estado — Ver o estado.' }]
     });
-    await promptHandler?.({
+    persistedLock = {
       flowPromptId: 'help-prompt-1',
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: rootPrompt?.subjectType,
@@ -201,7 +205,8 @@ describe('private scoped help target selection', () => {
         suppressLockNotice: true
       }],
       selectionRule: PollSelectionRule.SINGLE
-    }, new MockTransportAdapter());
+    };
+    await promptHandler?.(persistedLock, new MockTransportAdapter());
 
     expect(navigatedTargets).toEqual(['scope-work:work@g.us']);
     expect(promptChoice).toHaveBeenCalledTimes(2);
