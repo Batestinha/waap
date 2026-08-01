@@ -24,6 +24,7 @@ import type {
   PollCharacterLimits,
   PollContentValidation,
   PollVoteReadback,
+  PollVoteEvent,
   PollVoteUpdate,
   ScheduledEventInput,
   SendDocumentOptions,
@@ -95,7 +96,7 @@ export class MockTransportAdapter implements TransportAdapter {
     await this.handlers.onMessage?.({ sourceEventId, kind, message });
   }
 
-  async injectPollVote(vote: PollVoteUpdate): Promise<void> {
+  async injectPollVote(vote: PollVoteEvent): Promise<void> {
     const existing = this.pollVotes.get(vote.pollWaMsgId) ?? [];
     this.pollVotes.set(vote.pollWaMsgId, [
       ...existing.filter((row) => row.voterWid !== vote.voterWid),

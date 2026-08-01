@@ -172,7 +172,16 @@ function pollView(
     ...(poll.pollType ? { pollType: poll.pollType } : {}),
     totalVoters: state?.totalVoters ?? 0,
     ...(state ? { asOf: state.asOf.toISOString() } : {}),
-    options: poll.options.map((option) => {
+    options: [
+      ...poll.options,
+      ...(state?.options ?? [])
+        .filter((stateOption) => !poll.options.some((option) => pollOptionsMatch(option, stateOption)))
+        .map((stateOption, index) => ({
+          id: stateOption.id ?? `added:${pollOptionKey(stateOption)}`,
+          name: stateOption.name ?? stateOption.id ?? `Option ${stateOption.ordinal ?? poll.options.length + index + 1}`,
+          ordinal: stateOption.ordinal ?? poll.options.length + index + 1
+        }))
+    ].map((option) => {
       const optionState = states.get(pollOptionKey(option));
       return {
         ...option,
@@ -186,6 +195,19 @@ function pollView(
       };
     })
   };
+}
+
+function pollOptionsMatch(
+  left: Pick<ChatArchivePollOptionState, 'id' | 'name' | 'ordinal'>,
+  right: Pick<ChatArchivePollOptionState, 'id' | 'name' | 'ordinal'>
+): boolean {
+  return Boolean(left.id && right.id && left.id === right.id)
+    || (left.ordinal !== undefined && right.ordinal !== undefined && left.ordinal === right.ordinal)
+    || Boolean(
+      left.name
+      && right.name
+      && left.name.trim().toLocaleLowerCase() === right.name.trim().toLocaleLowerCase()
+    );
 }
 
 function pollOptionKey(option: Pick<ChatArchivePollOptionState, 'id' | 'name' | 'ordinal'>): string {

@@ -53,6 +53,8 @@ var supportedMethods = []string{
 	"sendText",
 	"sendPoll",
 	"getPollVotes",
+	"deleteArchiveShadows",
+	"pruneArchiveShadows",
 	"sendMedia",
 	"sendDocument",
 	"deleteMessage",
@@ -64,6 +66,9 @@ var supportedMethods = []string{
 	"syncChatHistory",
 	"prepareChatHistoryForArchive",
 	"getChatMessages",
+	"getChatHistoryForArchive",
+	"getPendingObjectStateUpdates",
+	"acknowledgeObjectStateUpdates",
 	"getContactAliases",
 	"getKnownGroups",
 	"getCommunityLinkedGroups",
@@ -157,6 +162,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/send/text", s.handleSendText)
 	mux.HandleFunc("POST /v1/send/poll", s.handleSendPoll)
 	mux.HandleFunc("GET /v1/polls/{messageId}/votes", s.handlePollVotes)
+	mux.HandleFunc("POST /v1/archive-shadows/delete", s.handleDeleteArchiveShadows)
+	mux.HandleFunc("POST /v1/archive-shadows/prune", s.handlePruneArchiveShadows)
 	mux.HandleFunc("POST /v1/send/media", s.handleSendMedia)
 	mux.HandleFunc("POST /v1/send/document", s.handleSendDocument)
 	mux.HandleFunc("POST /v1/messages/delete", s.handleDeleteMessage)
@@ -166,6 +173,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/contacts/{jid}/picture", s.handleProfilePicture)
 	mux.HandleFunc("POST /v1/chats/history-sync", s.handleSyncChatHistory)
 	mux.HandleFunc("GET /v1/chats/{jid}/messages", s.handleChatMessages)
+	mux.HandleFunc("GET /v1/chats/{jid}/archive-history", s.handleChatHistoryForArchive)
+	mux.HandleFunc("GET /v1/object-state/pending", s.handlePendingObjectStateUpdates)
+	mux.HandleFunc("POST /v1/object-state/ack", s.handleAcknowledgeObjectStateUpdates)
 	mux.HandleFunc("GET /v1/groups", s.handleKnownGroups)
 	mux.HandleFunc("GET /v1/communities/{jid}/linked-groups", s.handleCommunityLinkedGroups)
 	mux.HandleFunc("GET /v1/contacts", s.handleKnownContacts)
@@ -441,6 +451,78 @@ func (s *Server) handlePollVotes(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleDeleteArchiveShadows(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 256*1024)
+	var request rpc.DeleteArchiveShadowsRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, _, _, err := archiveShadowDeletionKeys(request.MessageIDs, request.ChatIDs); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	deleted, err := registry.DeleteArchiveShadows(r.Context(), accountID, request.MessageIDs, request.ChatIDs)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.ArchiveShadowMutationResponse{
+		Deleted:           deleted.Deleted(),
+		PollCreations:     deleted.PollCreations,
+		ObjectStateEvents: deleted.ObjectStateEvents,
+	})
+}
+
+func (s *Server) handlePruneArchiveShadows(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+	var request rpc.PruneArchiveShadowsRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	before, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(request.Before))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "archive shadow prune before must be an RFC3339 timestamp")
+		return
+	}
+	if before.After(time.Now().UTC().Add(time.Minute)) {
+		writeError(w, http.StatusBadRequest, "archive shadow prune before cannot be in the future")
+		return
+	}
+	limit := request.Limit
+	if limit == 0 {
+		limit = maxArchiveShadowMutationBatch
+	}
+	if limit < 1 || limit > maxArchiveShadowMutationBatch {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf(
+			"archive shadow prune limit must be between 1 and %d",
+			maxArchiveShadowMutationBatch,
+		))
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	deleted, err := registry.PruneArchiveShadows(r.Context(), accountID, before, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.ArchiveShadowMutationResponse{
+		Deleted:           deleted.Deleted(),
+		PollCreations:     deleted.PollCreations,
+		ObjectStateEvents: deleted.ObjectStateEvents,
+	})
+}
+
 func (s *Server) handleSendMedia(w http.ResponseWriter, r *http.Request) {
 	s.handleSendMediaRequest(w, r, false)
 }
@@ -674,6 +756,85 @@ func (s *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rpc.ChatMessagesResponse{Messages: messages})
+}
+
+func (s *Server) handleChatHistoryForArchive(w http.ResponseWriter, r *http.Request) {
+	chatID := r.PathValue("jid")
+	limit := positiveIntQuery(r, "limit", 50)
+	fromMeFilter, hasFromMeFilter := boolQuery(r, "fromMe")
+	messages, err := s.chatMessages(chatID, limit, fromMeFilter, hasFromMeFilter)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	pollVotes, objectStateUpdates, err := registry.ReadObjectStateEvents(
+		r.Context(),
+		accountID,
+		chatID,
+		maxObjectStateEventReadback,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.ChatMessagesResponse{
+		Messages:           messages,
+		PollVotes:          pollVotes,
+		ObjectStateUpdates: objectStateUpdates,
+	})
+}
+
+func (s *Server) handlePendingObjectStateUpdates(w http.ResponseWriter, r *http.Request) {
+	limit := positiveIntQuery(r, "limit", maxArchiveShadowMutationBatch)
+	if limit > maxObjectStateEventReadback {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("object state readback limit must not exceed %d", maxObjectStateEventReadback))
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	pollVotes, objectStateUpdates, err := registry.ReadObjectStateEvents(r.Context(), accountID, "", limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.ObjectStateEventsResponse{
+		PollVotes:          pollVotes,
+		ObjectStateUpdates: objectStateUpdates,
+	})
+}
+
+func (s *Server) handleAcknowledgeObjectStateUpdates(w http.ResponseWriter, r *http.Request) {
+	var request rpc.AcknowledgeObjectStateEventsRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(request.SourceWaMsgIDs) > maxArchiveShadowMutationBatch {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf(
+			"object state acknowledgement is limited to %d messages",
+			maxArchiveShadowMutationBatch,
+		))
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	deleted, err := registry.AcknowledgeObjectStateEvents(r.Context(), accountID, request.SourceWaMsgIDs)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.ObjectStateEventMutationResponse{Deleted: deleted})
 }
 
 func (s *Server) handleSyncChatHistory(w http.ResponseWriter, r *http.Request) {
@@ -1470,8 +1631,33 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.LoggedOut:
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
+		stateUpdate, isObjectStateUpdate, err := s.normalizeObjectStateUpdate(event)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "process incoming object state update: %v\n", err)
+			return
+		}
+		if isObjectStateUpdate {
+			if err := s.storeDurableObjectStateUpdate(stateUpdate); err != nil {
+				fmt.Fprintf(os.Stderr, "persist incoming object state update before emission: %v\n", err)
+				return
+			}
+		}
 		ingested := s.ingestMessageObservation(event, messageObservationLive)
 		if ingested.action != messageIngestEmit {
+			return
+		}
+		if isObjectStateUpdate {
+			if !s.publish(rpc.Event{
+				Type:              "object_state_update",
+				RawType:           stateUpdate.Payload.Kind,
+				ChatID:            stateUpdate.ChatID,
+				MessageID:         stateUpdate.SourceWaMsgID,
+				ObjectStateUpdate: stateUpdate,
+			}) {
+				s.releaseMessageEmission(ingested)
+				return
+			}
+			s.acknowledgeMessageEmission(ingested)
 			return
 		}
 		normalized := ingested.message
@@ -1487,6 +1673,11 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 			return
 		}
 		if isPollVote {
+			if err := s.storeDurablePollVote(vote); err != nil {
+				fmt.Fprintf(os.Stderr, "persist incoming poll vote event before emission: %v\n", err)
+				s.releaseMessageEmission(ingested)
+				return
+			}
 			if !s.publish(rpc.Event{
 				Type:      "poll_vote",
 				RawType:   "poll_vote",
@@ -2042,6 +2233,7 @@ func (s *Server) storeHistorySync(event *events.HistorySync) {
 		if err != nil {
 			continue
 		}
+		parsedMessages := make([]*events.Message, 0, len(conversation.GetMessages()))
 		for _, item := range conversation.GetMessages() {
 			webMessage := item.GetMessage()
 			if webMessage == nil {
@@ -2051,17 +2243,91 @@ func (s *Server) storeHistorySync(event *events.HistorySync) {
 			if err != nil {
 				continue
 			}
-			normalized := s.normalizeMessage(parsed, true)
-			if err := s.registerPollCreation(context.Background(), normalized, parsed, parsed.Message); err != nil {
-				fmt.Fprintf(os.Stderr, "persist history poll creation: %v\n", err)
+			parsedMessages = append(parsedMessages, parsed)
+		}
+		s.storeParsedHistoryMessages(parsedMessages)
+	}
+}
+
+func (s *Server) storeParsedHistoryMessages(messages []*events.Message) {
+	// Poll creations and ordinary targets must be registered before decrypting
+	// updates. History bundles are not guaranteed to be ordered oldest-first.
+	for _, parsed := range messages {
+		normalized := s.normalizeMessage(parsed, true)
+		if err := s.registerPollCreation(context.Background(), normalized, parsed, parsed.Message); err != nil {
+			fmt.Fprintf(os.Stderr, "persist history poll creation: %v\n", err)
+		}
+	}
+	for _, parsed := range messages {
+		if mutableObjectStateMessage(parsed) {
+			continue
+		}
+		s.ingestMessageObservation(parsed, messageObservationHistory)
+	}
+	for _, parsed := range messages {
+		if !mutableObjectStateMessage(parsed) {
+			continue
+		}
+		stateUpdate, detected, err := s.normalizeObjectStateUpdate(parsed)
+		if detected {
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "process history object state update: %v\n", err)
 				continue
 			}
-			ingested := s.ingestMessageObservation(parsed, messageObservationHistory)
-			if !ingested.stored {
+			if err := s.storeDurableObjectStateUpdate(stateUpdate); err != nil {
+				fmt.Fprintf(os.Stderr, "persist history object state update: %v\n", err)
+			}
+			continue
+		}
+		vote, detected, err := s.normalizePollVote(parsed)
+		if detected {
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "process history poll vote: %v\n", err)
 				continue
+			}
+			if err := s.storeDurablePollVote(vote); err != nil {
+				fmt.Fprintf(os.Stderr, "persist history poll vote event: %v\n", err)
 			}
 		}
 	}
+}
+
+func mutableObjectStateMessage(event *events.Message) bool {
+	if event == nil {
+		return false
+	}
+	if encrypted, _ := encryptedEventResponse(event); encrypted != nil {
+		return true
+	}
+	for _, candidate := range eventMessageCandidates(event) {
+		if pollUpdateMessage(candidate) != nil {
+			return true
+		}
+	}
+	liveLocation, _, finalLocation := liveLocationStateMessage(event)
+	return liveLocation != nil && (finalLocation || (liveLocation.SequenceNumber != nil && liveLocation.GetSequenceNumber() > 0))
+}
+
+func (s *Server) storeDurablePollVote(vote *rpc.PollVoteUpdate) error {
+	if vote == nil || strings.TrimSpace(vote.SourceWaMsgID) == "" || strings.TrimSpace(vote.PollChatID) == "" {
+		return errors.New("poll vote state event identity is incomplete")
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		return err
+	}
+	return registry.StorePollVote(context.Background(), accountID, *vote)
+}
+
+func (s *Server) storeDurableObjectStateUpdate(update *rpc.ObjectStateUpdate) error {
+	if update == nil || strings.TrimSpace(update.SourceWaMsgID) == "" || strings.TrimSpace(update.ChatID) == "" {
+		return errors.New("object state event identity is incomplete")
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		return err
+	}
+	return registry.StoreObjectStateEvent(context.Background(), accountID, *update)
 }
 
 func (s *Server) chatMessages(chatID string, limit int, fromMe bool, hasFromMe bool) ([]rpc.NormalizedMessage, error) {
@@ -2084,6 +2350,215 @@ func (s *Server) chatMessages(chatID string, limit int, fromMe bool, hasFromMe b
 		}
 	}
 	return messages, nil
+}
+
+func (s *Server) normalizeObjectStateUpdate(event *events.Message) (*rpc.ObjectStateUpdate, bool, error) {
+	if event == nil {
+		return nil, false, nil
+	}
+	if encrypted, decryptEvent := encryptedEventResponse(event); encrypted != nil {
+		if encrypted.GetEventCreationMessageKey() == nil || strings.TrimSpace(encrypted.GetEventCreationMessageKey().GetID()) == "" {
+			return nil, true, errors.New("event response has no original event key")
+		}
+		client, err := s.requireClient()
+		if err != nil {
+			return nil, true, err
+		}
+		response, err := client.DecryptEventResponse(context.Background(), decryptEvent)
+		if err != nil {
+			return nil, true, fmt.Errorf("decrypt event response: %w", err)
+		}
+		targetWaMsgID := s.resolveMessageKeyTargetID(event, encrypted.GetEventCreationMessageKey(), event.Info.Chat.String())
+		if targetWaMsgID == "" {
+			return nil, true, errors.New("event response target message is unavailable")
+		}
+		update, err := buildEventResponseStateUpdate(event, targetWaMsgID, response, s.currentBotWid())
+		return update, true, err
+	}
+
+	liveLocation, contextInfo, finalLocation := liveLocationStateMessage(event)
+	if liveLocation == nil {
+		return nil, false, nil
+	}
+	isUpdate := finalLocation || (liveLocation.SequenceNumber != nil && liveLocation.GetSequenceNumber() > 0)
+	if !isUpdate {
+		return nil, false, nil
+	}
+	if contextInfo == nil || strings.TrimSpace(contextInfo.GetStanzaID()) == "" {
+		return nil, true, errors.New("live location update has no original message key")
+	}
+	targetWaMsgID := s.journalCanonicalMessageID(
+		firstNonEmpty(contextInfo.GetRemoteJID(), event.Info.Chat.String()),
+		contextInfo.GetStanzaID(),
+	)
+	if targetWaMsgID == "" {
+		targetWaMsgID = quotedMessageID(contextInfo, event.Info.Chat.String(), s.currentBotAliasStrings())
+	}
+	if targetWaMsgID == "" {
+		return nil, true, errors.New("live location target message is unavailable")
+	}
+	update, err := buildLiveLocationStateUpdate(event, targetWaMsgID, liveLocation, s.currentBotWid())
+	return update, true, err
+}
+
+func encryptedEventResponse(event *events.Message) (*waE2E.EncEventResponseMessage, *events.Message) {
+	if event == nil {
+		return nil, event
+	}
+	for _, candidate := range eventMessageCandidates(event) {
+		if encrypted := encryptedEventResponseMessage(candidate); encrypted != nil {
+			if event.Message == candidate && event.Message.GetEncEventResponseMessage() == encrypted {
+				return encrypted, event
+			}
+			clone := *event
+			clone.Message = &waE2E.Message{EncEventResponseMessage: encrypted}
+			return encrypted, &clone
+		}
+	}
+	return nil, event
+}
+
+func encryptedEventResponseMessage(message *waE2E.Message) *waE2E.EncEventResponseMessage {
+	if message == nil {
+		return nil
+	}
+	if encrypted := message.GetEncEventResponseMessage(); encrypted != nil {
+		return encrypted
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if encrypted := encryptedEventResponseMessage(wrapped); encrypted != nil {
+			return encrypted
+		}
+	}
+	return nil
+}
+
+func liveLocationStateMessage(event *events.Message) (*waE2E.LiveLocationMessage, *waE2E.ContextInfo, bool) {
+	if event == nil {
+		return nil, nil, false
+	}
+	for _, candidate := range eventMessageCandidates(event) {
+		if location := liveLocationMessage(candidate); location != nil {
+			return location, location.GetContextInfo(), false
+		}
+	}
+	if location := event.SourceWebMsg.GetFinalLiveLocation(); location != nil {
+		return location, location.GetContextInfo(), true
+	}
+	return nil, nil, false
+}
+
+func liveLocationMessage(message *waE2E.Message) *waE2E.LiveLocationMessage {
+	if message == nil {
+		return nil
+	}
+	if location := message.GetLiveLocationMessage(); location != nil {
+		return location
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if location := liveLocationMessage(wrapped); location != nil {
+			return location
+		}
+	}
+	return nil
+}
+
+func buildEventResponseStateUpdate(
+	event *events.Message,
+	targetWaMsgID string,
+	response *waE2E.EventResponseMessage,
+	currentBotWid string,
+) (*rpc.ObjectStateUpdate, error) {
+	if response == nil {
+		return nil, errors.New("event response plaintext is empty")
+	}
+	responseName := ""
+	switch response.GetResponse() {
+	case waE2E.EventResponseMessage_GOING:
+		responseName = "going"
+	case waE2E.EventResponseMessage_NOT_GOING:
+		responseName = "not_going"
+	case waE2E.EventResponseMessage_MAYBE:
+		responseName = "maybe"
+	default:
+		return nil, fmt.Errorf("unsupported event response %q", response.GetResponse().String())
+	}
+	payload := rpc.ObjectStateUpdatePayload{
+		Version:  1,
+		Kind:     "event_response",
+		Response: responseName,
+	}
+	if response.ExtraGuestCount != nil && response.GetExtraGuestCount() >= 0 {
+		guestCount := response.GetExtraGuestCount()
+		payload.GuestCount = &guestCount
+	}
+	occurredAt := messageInfoTimestamp(event.Info)
+	if response.GetTimestampMS() > 0 {
+		occurredAt = time.UnixMilli(response.GetTimestampMS()).UTC()
+	}
+	return buildObjectStateUpdate(event, targetWaMsgID, occurredAt, payload, currentBotWid)
+}
+
+func buildLiveLocationStateUpdate(
+	event *events.Message,
+	targetWaMsgID string,
+	location *waE2E.LiveLocationMessage,
+	currentBotWid string,
+) (*rpc.ObjectStateUpdate, error) {
+	normalized := normalizedLiveLocation(location)
+	if normalized == nil || normalized.Latitude == nil || normalized.Longitude == nil {
+		return nil, errors.New("live location update has no valid coordinates")
+	}
+	payloadLocation := &rpc.ObjectStateLiveLocation{
+		Latitude:             *normalized.Latitude,
+		Longitude:            *normalized.Longitude,
+		AccuracyMeters:       normalized.AccuracyMeters,
+		SpeedMetersPerSecond: normalized.SpeedMetersPerSecond,
+		HeadingDegrees:       normalized.HeadingDegrees,
+	}
+	if location.SequenceNumber != nil && location.GetSequenceNumber() >= 0 {
+		sequenceNumber := location.GetSequenceNumber()
+		payloadLocation.SequenceNumber = &sequenceNumber
+	}
+	return buildObjectStateUpdate(event, targetWaMsgID, messageInfoTimestamp(event.Info), rpc.ObjectStateUpdatePayload{
+		Version:  1,
+		Kind:     "live_location",
+		Location: payloadLocation,
+	}, currentBotWid)
+}
+
+func buildObjectStateUpdate(
+	event *events.Message,
+	targetWaMsgID string,
+	occurredAt time.Time,
+	payload rpc.ObjectStateUpdatePayload,
+	currentBotWid string,
+) (*rpc.ObjectStateUpdate, error) {
+	if event == nil {
+		return nil, errors.New("object state event is empty")
+	}
+	sourceWaMsgID := pollVoteSourceMessageID(event, currentBotWid)
+	actorWid := platformUserWid(event.Info.Sender)
+	if actorWid == "" && event.Info.IsFromMe {
+		actorWid = strings.TrimSpace(currentBotWid)
+	}
+	chatID := strings.TrimSpace(event.Info.Chat.String())
+	requiresActor := payload.Kind != "live_location"
+	if sourceWaMsgID == "" || strings.TrimSpace(targetWaMsgID) == "" || (requiresActor && actorWid == "") || chatID == "" {
+		return nil, errors.New("object state update identity is incomplete")
+	}
+	if occurredAt.IsZero() {
+		occurredAt = time.Now().UTC()
+	}
+	return &rpc.ObjectStateUpdate{
+		SourceWaMsgID: sourceWaMsgID,
+		TargetWaMsgID: strings.TrimSpace(targetWaMsgID),
+		ChatID:        chatID,
+		ActorWid:      actorWid,
+		OccurredAt:    occurredAt.UTC().Format(time.RFC3339Nano),
+		Removed:       false,
+		Payload:       payload,
+	}, nil
 }
 
 func (s *Server) normalizePollVote(event *events.Message) (*rpc.PollVoteUpdate, bool, error) {
@@ -2145,9 +2620,6 @@ func (s *Server) normalizePollVote(event *events.Message) (*rpc.PollVoteUpdate, 
 	fromMe := event.Info.IsFromMe
 	sourceWaMsgID := pollVoteSourceMessageID(event, s.currentBotWid())
 	normalized := buildPollVoteUpdate(creation, sourceWaMsgID, voter, fromMe, vote.GetSelectedOptions(), interactedAt)
-	if err := registry.UpsertVote(context.Background(), accountID, *normalized); err != nil {
-		return nil, true, fmt.Errorf("persist poll vote: %w", err)
-	}
 	return normalized, true, nil
 }
 
@@ -3056,7 +3528,7 @@ func messageBody(message *waE2E.Message) string {
 		return strings.TrimSpace(document.GetCaption())
 	}
 	if contact := message.GetContactMessage(); contact != nil {
-		return firstNonEmpty(contact.GetDisplayName(), contact.GetVcard())
+		return strings.TrimSpace(contact.GetDisplayName())
 	}
 	if contacts := message.GetContactsArrayMessage(); contacts != nil {
 		if text := strings.TrimSpace(contacts.GetDisplayName()); text != "" {

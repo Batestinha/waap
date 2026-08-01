@@ -152,6 +152,16 @@ describe('normalizeWhatsappWebMessage', () => {
     });
   });
 
+  it('does not invent a canonical payload for an empty Web location shell', () => {
+    const message = normalizeWhatsappWebMessage({
+      from: 'group@g.us',
+      author: 'user@c.us',
+      type: 'location'
+    });
+
+    expect(message.payload).toBeUndefined();
+  });
+
   it('normalizes polls into the canonical versioned payload', () => {
     const message = normalizeWhatsappWebMessage({
       from: 'group@g.us',
@@ -232,6 +242,17 @@ describe('normalizeWhatsappWebMessage', () => {
         selfContact: true
       }]
     });
+    expect(contacts.body).toBe('Alice Example');
+
+    const unnamedContact = normalizeWhatsappWebMessage({
+      from: 'group@g.us',
+      author: 'user@c.us',
+      type: 'vcard',
+      body: vcard,
+      vCards: ['BEGIN:VCARD\nTEL:+351900000001\nEND:VCARD']
+    });
+    expect(unnamedContact.body).toBe('');
+    expect(unnamedContact.payload).toMatchObject({ kind: 'contacts' });
 
     const response = normalizeWhatsappWebMessage({
       from: 'group@g.us',

@@ -15,7 +15,10 @@ import type {
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
   AddParticipantResult,
+  ArchiveShadowDeleteInput,
+  ArchiveShadowMutationResult,
   ChatMessageFetchOptions,
+  ChatHistoryArchiveReadback,
   ChatHistoryPreparationOptions,
   ChatHistoryPreparationResult,
   ChatHistorySyncSeedMessage,
@@ -32,12 +35,16 @@ import type {
   KnownGroup,
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
+  ObjectStateUpdate,
+  ObjectStateEventMutationResult,
+  ObjectStateEventReadback,
   OutboundAddressMode,
   OutboundSendAttempt,
   OutboundSendResult,
   PollContentValidation,
+  PollVoteEvent,
   PollVoteReadback,
-  PollVoteUpdate,
+  PollVoteSnapshot,
   PrivateDeliveryFallback,
   QuotedMessageChainOptions,
   ScheduledEventInput,
@@ -56,6 +63,7 @@ import type {
 } from './transportTypes';
 import {
   parseNormalizedMessagePayload,
+  parseObjectStateUpdate,
   quotedMessageIdFromQuotePolicy,
   quotePolicyFromQuotedMessageId
 } from './transportTypes';
@@ -75,6 +83,7 @@ interface WhatsmeowRpcAdapterOptions {
 
 const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
 const EVENT_STREAM_RECONNECT_MAX_DELAY_MS = 30_000;
+const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
 
 interface HealthResponse {
   providerId: string;
@@ -119,7 +128,8 @@ interface RpcEvent {
   sourceEventId?: string | undefined;
   messageKind?: string | undefined;
   normalizedMessage?: RpcNormalizedMessage | undefined;
-  pollVote?: RpcPollVoteUpdate | undefined;
+  pollVote?: RpcPollVoteEvent | undefined;
+  objectStateUpdate?: unknown;
   participantChange?: RpcParticipantChangeEvent | undefined;
 }
 
@@ -130,12 +140,16 @@ interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp' | 're
   };
 }
 
-interface RpcPollVoteUpdate extends Omit<PollVoteUpdate, 'interactedAt'> {
+interface RpcPollVoteSnapshot extends Omit<PollVoteSnapshot, 'interactedAt'> {
   interactedAt?: string | undefined;
 }
 
+interface RpcPollVoteEvent extends RpcPollVoteSnapshot {
+  sourceWaMsgId: string;
+}
+
 interface RpcPollVoteReadback extends Omit<PollVoteReadback, 'votes'> {
-  votes: RpcPollVoteUpdate[];
+  votes: RpcPollVoteSnapshot[];
 }
 
 interface RpcParticipantChangeEvent extends Omit<NormalizedParticipantChangeEvent, 'timestamp'> {
@@ -144,6 +158,13 @@ interface RpcParticipantChangeEvent extends Omit<NormalizedParticipantChangeEven
 
 interface ChatMessagesResponse {
   messages: RpcNormalizedMessage[];
+  pollVotes?: RpcPollVoteEvent[] | undefined;
+  objectStateUpdates?: unknown[] | undefined;
+}
+
+interface ObjectStateEventsResponse {
+  pollVotes?: RpcPollVoteEvent[] | undefined;
+  objectStateUpdates?: unknown[] | undefined;
 }
 
 interface SyncChatHistoryResponse {
@@ -379,8 +400,43 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     );
     return {
       ...readback,
-      votes: Array.isArray(readback.votes) ? readback.votes.map(normalizeRpcPollVote) : []
+      votes: Array.isArray(readback.votes) ? readback.votes.map(normalizeRpcPollVoteSnapshot) : []
     };
+  }
+
+  async deleteArchiveShadows(input: ArchiveShadowDeleteInput): Promise<ArchiveShadowMutationResult> {
+    const messageIds = uniqueStrings(input.messageIds ?? []);
+    const chatIds = uniqueStrings(input.chatIds ?? []);
+    if (messageIds.length + chatIds.length > MAX_ARCHIVE_SHADOW_MUTATION_BATCH) {
+      throw new Error(
+        `Archive shadow deletion is limited to ${MAX_ARCHIVE_SHADOW_MUTATION_BATCH} selectors per request.`
+      );
+    }
+    if (messageIds.length === 0 && chatIds.length === 0) {
+      return { deleted: 0, pollCreations: 0, objectStateEvents: 0 };
+    }
+    return this.request<ArchiveShadowMutationResult>('POST', '/v1/archive-shadows/delete', {
+      messageIds,
+      chatIds
+    });
+  }
+
+  pruneArchiveShadows(
+    before: Date,
+    limit = MAX_ARCHIVE_SHADOW_MUTATION_BATCH
+  ): Promise<ArchiveShadowMutationResult> {
+    if (!Number.isFinite(before.getTime())) {
+      return Promise.reject(new Error('Archive shadow prune cutoff must be a valid date.'));
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ARCHIVE_SHADOW_MUTATION_BATCH) {
+      return Promise.reject(new Error(
+        `Archive shadow prune limit must be between 1 and ${MAX_ARCHIVE_SHADOW_MUTATION_BATCH}.`
+      ));
+    }
+    return this.request<ArchiveShadowMutationResult>('POST', '/v1/archive-shadows/prune', {
+      before: before.toISOString(),
+      limit
+    });
   }
 
   async syncChatHistory(chatId: string): Promise<boolean> {
@@ -416,6 +472,50 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
+    const response = await this.requestChatHistoryArchiveReadback(chatId, options, false);
+    return response.messages;
+  }
+
+  async getChatHistoryForArchive(
+    chatId: string,
+    options: ChatMessageFetchOptions = {}
+  ): Promise<ChatHistoryArchiveReadback> {
+    return this.requestChatHistoryArchiveReadback(chatId, options, true);
+  }
+
+  async getPendingObjectStateUpdates(limit = MAX_ARCHIVE_SHADOW_MUTATION_BATCH): Promise<ObjectStateEventReadback> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ARCHIVE_SHADOW_MUTATION_BATCH) {
+      throw new Error(
+        `Object state recovery limit must be between 1 and ${MAX_ARCHIVE_SHADOW_MUTATION_BATCH}.`
+      );
+    }
+    const response = await this.request<ObjectStateEventsResponse>(
+      'GET',
+      `/v1/object-state/pending?limit=${limit}`
+    );
+    return normalizeObjectStateEventReadback(response);
+  }
+
+  async acknowledgeObjectStateUpdates(sourceWaMsgIds: string[]): Promise<ObjectStateEventMutationResult> {
+    const normalized = [...new Set(sourceWaMsgIds.map((value) => value.trim()).filter(Boolean))];
+    if (normalized.length > MAX_ARCHIVE_SHADOW_MUTATION_BATCH) {
+      throw new Error(
+        `Object state acknowledgement is limited to ${MAX_ARCHIVE_SHADOW_MUTATION_BATCH} messages per request.`
+      );
+    }
+    if (normalized.length === 0) {
+      return { deleted: 0 };
+    }
+    return this.request<ObjectStateEventMutationResult>('POST', '/v1/object-state/ack', {
+      sourceWaMsgIds: normalized
+    });
+  }
+
+  private async requestChatHistoryArchiveReadback(
+    chatId: string,
+    options: ChatMessageFetchOptions,
+    includeObjectState: boolean
+  ): Promise<ChatHistoryArchiveReadback> {
     const params = new URLSearchParams();
     if (options.limit !== undefined) {
       params.set('limit', String(Math.max(0, Math.floor(options.limit))));
@@ -425,10 +525,15 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
     const encodedParams = params.toString();
     const query = encodedParams ? `?${encodedParams}` : '';
-    const response = await this.request<ChatMessagesResponse>('GET', `/v1/chats/${encodeURIComponent(chatId)}/messages${query}`);
-    return response.messages
+    const resource = includeObjectState ? 'archive-history' : 'messages';
+    const response = await this.request<ChatMessagesResponse>(
+      'GET',
+      `/v1/chats/${encodeURIComponent(chatId)}/${resource}${query}`
+    );
+    const messages = response.messages
       .map((message) => normalizeRpcMessage(message, chatId))
       .sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime());
+    return { messages, ...normalizeObjectStateEventReadback(response) };
   }
 
   async getQuotedMessageChain(message: NormalizedMessage, options: QuotedMessageChainOptions = {}): Promise<NormalizedMessage[]> {
@@ -1067,8 +1172,12 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       return;
     }
     if (event.type === 'poll_vote' && event.pollVote) {
-      const vote = normalizeRpcPollVote(event.pollVote);
+      const vote = normalizeRpcPollVoteEvent(event.pollVote);
       await this.handlers.onPollVote?.(vote);
+      return;
+    }
+    if (event.type === 'object_state_update' && event.objectStateUpdate) {
+      await this.handlers.onObjectStateUpdate?.(parseObjectStateUpdate(event.objectStateUpdate));
       return;
     }
     if (event.type === 'participant_change' && event.participantChange) {
@@ -1313,7 +1422,7 @@ function isTransportMessageObservationKind(value: unknown): value is TransportMe
   return value === 'content' || value === 'update' || value === 'system';
 }
 
-function normalizeRpcPollVote(vote: RpcPollVoteUpdate): PollVoteUpdate {
+function normalizeRpcPollVoteSnapshot(vote: RpcPollVoteSnapshot): PollVoteSnapshot {
   const { interactedAt, ...rest } = vote;
   return {
     ...rest,
@@ -1323,6 +1432,59 @@ function normalizeRpcPollVote(vote: RpcPollVoteUpdate): PollVoteUpdate {
     selectedOptionNumbers: Array.isArray(vote.selectedOptionNumbers) ? vote.selectedOptionNumbers : [],
     ...(interactedAt ? { interactedAt: new Date(interactedAt) } : {})
   };
+}
+
+function normalizeRpcPollVoteEvent(vote: RpcPollVoteEvent): PollVoteEvent {
+  const sourceWaMsgId = typeof vote.sourceWaMsgId === 'string' ? vote.sourceWaMsgId.trim() : '';
+  if (!sourceWaMsgId) {
+    throw new Error('Whatsmeow poll vote event is missing sourceWaMsgId.');
+  }
+  return {
+    ...normalizeRpcPollVoteSnapshot(vote),
+    sourceWaMsgId
+  };
+}
+
+function normalizeObjectStateEventReadback(response: ObjectStateEventsResponse): ObjectStateEventReadback {
+  const pollVotes = Array.isArray(response.pollVotes)
+    ? response.pollVotes.map(normalizeRpcPollVoteEvent).sort(comparePollVoteEvents)
+    : [];
+  const objectStateUpdates: ObjectStateUpdate[] = Array.isArray(response.objectStateUpdates)
+    ? response.objectStateUpdates.map(parseObjectStateUpdate).sort(compareObjectStateUpdates)
+    : [];
+  return { pollVotes, objectStateUpdates };
+}
+
+function comparePollVoteEvents(left: PollVoteEvent, right: PollVoteEvent): number {
+  return compareHistoryStateUpdates(
+    left.interactedAt,
+    left.sourceWaMsgId,
+    right.interactedAt,
+    right.sourceWaMsgId
+  );
+}
+
+function compareObjectStateUpdates(left: ObjectStateUpdate, right: ObjectStateUpdate): number {
+  return compareHistoryStateUpdates(
+    left.occurredAt,
+    left.sourceWaMsgId,
+    right.occurredAt,
+    right.sourceWaMsgId
+  );
+}
+
+function compareHistoryStateUpdates(
+  leftAt: Date | undefined,
+  leftId: string | undefined,
+  rightAt: Date | undefined,
+  rightId: string | undefined
+): number {
+  const leftTime = leftAt?.getTime();
+  const rightTime = rightAt?.getTime();
+  if (leftTime !== undefined && rightTime !== undefined && leftTime !== rightTime) {
+    return leftTime - rightTime;
+  }
+  return (leftId ?? '').localeCompare(rightId ?? '');
 }
 
 function normalizeRpcParticipantChange(event: RpcParticipantChangeEvent): NormalizedParticipantChangeEvent {

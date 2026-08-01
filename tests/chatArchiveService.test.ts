@@ -1,7 +1,7 @@
 import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { ChatArchiveService, type ChatArchiveMediaStore } from '../src/platform/chatArchive';
-import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { ChatArchiveService, mergeNormalizedMessagePayload, type ChatArchiveMediaStore } from '../src/platform/chatArchive';
+import type { NormalizedMessage, NormalizedMessagePayload, ObjectStateUpdate, PollVoteUpdate } from '../src/platform/transport/transportTypes';
 
 describe('ChatArchiveService', () => {
   it('skips bot, command, and unmanaged group messages by default', async () => {
@@ -134,6 +134,355 @@ describe('ChatArchiveService', () => {
         bodyText: 'decoded message',
         bodyLength: 15,
         messageType: 'chat'
+      })
+    }));
+  });
+
+  it('does not let history replay restore explicitly redacted archive content', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'poll',
+      payloadJson: null,
+      hasMedia: false,
+      searchDocument: {
+        bodyText: '',
+        searchText: '',
+        language: null,
+        expiresAt: new Date('2026-06-12T11:00:00.000Z'),
+        redactedAt: new Date('2026-06-12T11:00:00.000Z')
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessage(message({
+      id: 'redacted-poll',
+      type: 'poll',
+      body: 'Sensitive poll recovered from history'
+    }), { groupId: 'group-1' })).resolves.toEqual({
+      archived: false,
+      reason: 'redacted-message',
+      chatId: 'group@g.us'
+    });
+
+    expect(tx.waMessage.upsert).not.toHaveBeenCalled();
+    expect(tx.waMessageSearchDocument.upsert).not.toHaveBeenCalled();
+  });
+
+  it('merges complementary canonical payload fields and semantic search text', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'event',
+      payloadJson: {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: 'Community walk',
+          startsAt: '2026-06-13T09:00:00.000Z',
+          cancelled: false,
+          extraGuestsAllowed: false
+        }
+      },
+      hasMedia: false,
+      searchDocument: {
+        bodyText: 'Community walk',
+        searchText: 'Community walk 2026-06-13T09:00:00.000Z',
+        language: null,
+        expiresAt: null,
+        redactedAt: null
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessage(message({
+      id: 'event-complementary',
+      type: 'event',
+      body: 'Community walk',
+      payload: {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: 'Community walk',
+          description: 'Meet by the river',
+          location: { name: 'Riverside' },
+          cancelled: false,
+          extraGuestsAllowed: true
+        }
+      }
+    }), { groupId: 'group-1' });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        payloadJson: expect.objectContaining({
+          event: expect.objectContaining({
+            startsAt: '2026-06-13T09:00:00.000Z',
+            description: 'Meet by the river',
+            location: { name: 'Riverside' },
+            extraGuestsAllowed: true
+          })
+        })
+      })
+    }));
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        searchText: expect.stringContaining('Meet by the river')
+      })
+    }));
+  });
+
+  it('converges on the richer canonical payload regardless of observation order', () => {
+    const cases: Array<{
+      partial: NormalizedMessagePayload;
+      rich: NormalizedMessagePayload;
+    }> = [{
+      partial: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Lunch?',
+          options: [{ id: 'soup', name: 'Soup', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      },
+      rich: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Where should we have lunch?',
+          options: [
+            { id: 'soup', name: 'Soup', ordinal: 1 },
+            { id: 'salad', name: 'Salad', ordinal: 2 }
+          ],
+          selectableOptionsCount: 2,
+          endsAt: '2026-06-13T12:00:00.000Z',
+          pollType: 'multiple_choice',
+          allowAddOption: true,
+          hideParticipantName: true
+        }
+      }
+    }, {
+      partial: {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: 'Walk',
+          cancelled: false,
+          extraGuestsAllowed: false
+        }
+      },
+      rich: {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: 'Community walk',
+          description: 'Meet beside the river',
+          startsAt: '2026-06-13T09:00:00.000Z',
+          endsAt: '2026-06-13T11:00:00.000Z',
+          location: { latitude: 38.7, longitude: -9.1, name: 'Riverside' },
+          joinLink: 'https://example.test/walk',
+          cancelled: true,
+          extraGuestsAllowed: true,
+          reminderOffsetSeconds: 900
+        }
+      }
+    }, {
+      partial: {
+        version: 1,
+        kind: 'location',
+        location: { latitude: 38.7, longitude: -9.1, live: true }
+      },
+      rich: {
+        version: 1,
+        kind: 'location',
+        location: {
+          latitude: 38.7,
+          longitude: -9.1,
+          name: 'Riverside meeting point',
+          address: '1 River Road',
+          accuracyMeters: 4,
+          speedMetersPerSecond: 1.5,
+          live: true,
+          sequenceNumber: 8
+        }
+      }
+    }, {
+      partial: {
+        version: 1,
+        kind: 'contacts',
+        contacts: [{
+          displayName: 'Support',
+          phones: ['+351111111111'],
+          vcard: 'BEGIN:VCARD\nEND:VCARD',
+          selfContact: false
+        }]
+      },
+      rich: {
+        version: 1,
+        kind: 'contacts',
+        contacts: [{
+          displayName: 'Community Support',
+          phones: ['+351111111111', '+351222222222'],
+          vcard: 'BEGIN:VCARD\nFN:Community Support\nTEL:+351111111111\nEND:VCARD',
+          selfContact: true
+        }]
+      }
+    }, {
+      partial: {
+        version: 1,
+        kind: 'interactive_response',
+        response: { controlType: 'button', selectedLabel: 'Yes' }
+      },
+      rich: {
+        version: 1,
+        kind: 'interactive_response',
+        response: {
+          controlType: 'button',
+          selectedId: 'confirm-yes',
+          selectedLabel: 'Yes, confirm',
+          selectedIndex: 1
+        }
+      }
+    }];
+
+    for (const { partial, rich } of cases) {
+      expect(mergeNormalizedMessagePayload(partial, rich)).toEqual(rich);
+      expect(mergeNormalizedMessagePayload(rich, partial)).toEqual(rich);
+    }
+  });
+
+  it('replaces synthetic migrated poll option ids when replay supplies canonical ids', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'poll',
+      payloadJson: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Lunch?',
+          options: [{ id: 'legacy:1', name: 'Soup', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      },
+      hasMedia: false,
+      searchDocument: {
+        bodyText: 'Lunch?',
+        searchText: 'Lunch?\nSoup',
+        language: null,
+        expiresAt: null,
+        redactedAt: null
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessage(message({
+      id: 'poll-replay',
+      type: 'poll',
+      body: 'Lunch?',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Lunch?',
+          options: [{ id: 'sha256:soup', name: 'Soup', ordinal: 1 }],
+          selectableOptionsCount: 0,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }
+    }), { groupId: 'group-1' });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        payloadJson: expect.objectContaining({
+          poll: expect.objectContaining({
+            options: [{ id: 'sha256:soup', name: 'Soup', ordinal: 1 }],
+            selectableOptionsCount: 0
+          })
+        })
+      })
+    }));
+  });
+
+  it('preserves distinct same-name contacts unless a phone or vCard identity overlaps', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'multi_vcard',
+      payloadJson: {
+        version: 1,
+        kind: 'contacts',
+        contacts: [{
+          displayName: 'Support',
+          phones: ['+351111111111'],
+          vcard: 'BEGIN:VCARD\nUID:first\nEND:VCARD',
+          selfContact: false
+        }]
+      },
+      hasMedia: false,
+      searchDocument: {
+        bodyText: 'Support',
+        searchText: 'Support +351111111111',
+        language: null,
+        expiresAt: null,
+        redactedAt: null
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessage(message({
+      id: 'contacts-replay',
+      type: 'multi_vcard',
+      body: 'Support',
+      payload: {
+        version: 1,
+        kind: 'contacts',
+        contacts: [{
+          displayName: 'Support',
+          phones: ['+351222222222'],
+          vcard: 'BEGIN:VCARD\nUID:second\nEND:VCARD',
+          selfContact: false
+        }]
+      }
+    }), { groupId: 'group-1' });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        payloadJson: expect.objectContaining({
+          contacts: [
+            expect.objectContaining({ phones: ['+351111111111'] }),
+            expect.objectContaining({ phones: ['+351222222222'] })
+          ]
+        })
       })
     }));
   });
@@ -784,6 +1133,515 @@ describe('ChatArchiveService', () => {
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(3);
   });
 
+  it('reconciles complete poll readback during replay so exports have a current vote snapshot', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const poll = message({
+      id: 'poll-1',
+      type: 'poll',
+      body: 'Choose one',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Choose one',
+          options: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }
+    });
+    const vote = {
+      sourceWaMsgId: 'poll-update-1',
+      pollWaMsgId: 'poll-1',
+      pollChatId: 'group@g.us',
+      voterWid: 'alice@c.us',
+      selectedOptions: [{ id: 'option-a', name: 'Alpha', number: 1 }],
+      selectedOptionIds: ['option-a'],
+      selectedOptionNames: ['Alpha'],
+      selectedOptionNumbers: [1],
+      interactedAt: new Date('2026-06-12T09:40:00.000Z')
+    } satisfies PollVoteUpdate;
+    const getPollVotes = vi.fn(async () => ({
+      pollWaMsgId: 'poll-1',
+      coverage: 'complete' as const,
+      source: 'whatsmeow',
+      votes: [vote]
+    }));
+    const archivePollVote = vi.spyOn(service, 'archivePollVote').mockResolvedValue({
+      archived: true,
+      eventId: 'state-1',
+      sourceWaMsgId: 'poll-update-1',
+      targetWaMsgId: 'poll-1'
+    });
+
+    await service.replayChatHistoryIfEligible(
+      {
+        prepareChatHistoryForArchive: vi.fn(async () => ({ chatId: 'group@g.us' })),
+        getChatMessages: vi.fn(async () => [poll]),
+        getPollVotes
+      } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      { limit: 25 }
+    );
+
+    expect(getPollVotes).toHaveBeenCalledWith('poll-1');
+    expect(archivePollVote).toHaveBeenCalledWith(vote);
+  });
+
+  it('does not turn a source-less current poll snapshot into a timeline event', async () => {
+    const service = new ChatArchiveService({} as never, 'test-bot');
+    vi.spyOn(service, 'archiveMessageIfEligible').mockResolvedValue({
+      archived: true,
+      waMessageId: 'poll-1',
+      chatId: 'group@g.us',
+      scopeIds: ['scope-1']
+    });
+    const poll = message({
+      id: 'poll-1',
+      type: 'poll',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Choose one',
+          options: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }
+    });
+    const archivePollVote = vi.spyOn(service, 'archivePollVote');
+
+    await service.replayChatHistoryIfEligible(
+      {
+        prepareChatHistoryForArchive: vi.fn(async () => ({ chatId: 'group@g.us' })),
+        getChatMessages: vi.fn(async () => [poll]),
+        getPollVotes: vi.fn(async () => ({
+          pollWaMsgId: poll.id,
+          coverage: 'complete' as const,
+          source: 'whatsapp-web.js-private-probe',
+          votes: [{
+            pollWaMsgId: poll.id,
+            pollChatId: 'group@g.us',
+            voterWid: 'alice@c.us',
+            selectedOptions: [{ id: 'option-a', name: 'Alpha', number: 1 }],
+            selectedOptionIds: ['option-a'],
+            selectedOptionNames: ['Alpha'],
+            selectedOptionNumbers: [1]
+          }]
+        }))
+      } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      { limit: 25 }
+    );
+
+    expect(archivePollVote).not.toHaveBeenCalled();
+  });
+
+  it('archives typed history state only after target messages and acknowledges successful sources', async () => {
+    const service = new ChatArchiveService({} as never, 'test-bot');
+    const sequence: string[] = [];
+    vi.spyOn(service, 'archiveMessageIfEligible').mockImplementation(async (candidate) => {
+      sequence.push(`message:${candidate.id}`);
+      return {
+        archived: true,
+        waMessageId: candidate.id,
+        chatId: candidate.chatId,
+        scopeIds: ['scope-1']
+      };
+    });
+    const vote = {
+      sourceWaMsgId: 'vote-update-1',
+      pollWaMsgId: 'poll-origin-1',
+      pollChatId: 'group@g.us',
+      voterWid: 'member@lid',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date('2026-08-04T10:03:00.000Z')
+    } satisfies PollVoteUpdate;
+    const response = {
+      sourceWaMsgId: 'response-update-1',
+      targetWaMsgId: 'event-origin-1',
+      chatId: 'group@g.us',
+      actorWid: 'member@lid',
+      occurredAt: new Date('2026-08-04T10:02:00.000Z'),
+      removed: false,
+      payload: { version: 1 as const, kind: 'event_response' as const, response: 'going' as const }
+    } satisfies ObjectStateUpdate;
+    const outsideWindow = {
+      ...response,
+      sourceWaMsgId: 'response-before-window',
+      occurredAt: new Date('2026-08-04T09:00:00.000Z')
+    } satisfies ObjectStateUpdate;
+    vi.spyOn(service, 'archiveTransportObjectStateUpdate').mockImplementation(async (update) => {
+      sequence.push(`state:${update.sourceWaMsgId}`);
+      return {
+        archived: true,
+        eventId: update.sourceWaMsgId,
+        sourceWaMsgId: update.sourceWaMsgId,
+        targetWaMsgId: update.targetWaMsgId
+      };
+    });
+    vi.spyOn(service, 'archivePollVote').mockImplementation(async (update) => {
+      sequence.push(`state:${update.sourceWaMsgId}`);
+      return {
+        archived: true,
+        eventId: update.sourceWaMsgId ?? '',
+        sourceWaMsgId: update.sourceWaMsgId ?? '',
+        targetWaMsgId: update.pollWaMsgId
+      };
+    });
+    const acknowledgeObjectStateUpdates = vi.fn(async (sourceWaMsgIds: string[]) => ({
+      deleted: sourceWaMsgIds.length
+    }));
+
+    await service.replayChatHistoryIfEligible({
+      prepareChatHistoryForArchive: vi.fn(async () => ({ chatId: 'group@g.us' })),
+      getChatHistoryForArchive: vi.fn(async () => ({
+        messages: [
+          message({ id: 'poll-origin-1', timestamp: new Date('2026-08-04T10:00:00.000Z') }),
+          message({ id: 'event-origin-1', timestamp: new Date('2026-08-04T10:01:00.000Z') })
+        ],
+        pollVotes: [vote],
+        objectStateUpdates: [response, outsideWindow]
+      })),
+      acknowledgeObjectStateUpdates,
+      downloadMedia: vi.fn(async () => null)
+    } as never, 'group@g.us', { scopeIds: ['scope-1'] }, {
+      since: new Date('2026-08-04T10:00:00.000Z'),
+      limit: 25
+    });
+
+    expect(sequence).toEqual([
+      'message:poll-origin-1',
+      'message:event-origin-1',
+      'state:response-update-1',
+      'state:vote-update-1'
+    ]);
+    expect(acknowledgeObjectStateUpdates).toHaveBeenCalledWith([
+      'response-update-1',
+      'vote-update-1'
+    ]);
+  });
+
+  it('keeps failed pending state staged and acknowledges it after a later bounded recovery', async () => {
+    const service = new ChatArchiveService({} as never, 'test-bot');
+    const vote = {
+      sourceWaMsgId: 'vote-update-retry',
+      pollWaMsgId: 'poll-origin-1',
+      pollChatId: 'group@g.us',
+      voterWid: 'member@lid',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date('2026-08-04T10:03:00.000Z')
+    } satisfies PollVoteUpdate;
+    const archivePollVote = vi.spyOn(service, 'archivePollVote')
+      .mockRejectedValueOnce(new Error('database unavailable'))
+      .mockResolvedValueOnce({
+        archived: true,
+        eventId: 'state-1',
+        sourceWaMsgId: vote.sourceWaMsgId,
+        targetWaMsgId: vote.pollWaMsgId
+      });
+    const getPendingObjectStateUpdates = vi.fn(async () => ({
+      pollVotes: [vote],
+      objectStateUpdates: []
+    }));
+    const acknowledgeObjectStateUpdates = vi.fn(async () => ({ deleted: 1 }));
+    const transport = { getPendingObjectStateUpdates, acknowledgeObjectStateUpdates } as never;
+
+    await expect(service.recoverPendingObjectStateUpdates(transport, 10)).resolves.toEqual({
+      supported: true,
+      fetched: 1,
+      archived: 0,
+      acknowledged: 0,
+      deferred: 1
+    });
+    expect(acknowledgeObjectStateUpdates).not.toHaveBeenCalled();
+
+    await expect(service.recoverPendingObjectStateUpdates(transport, 10)).resolves.toEqual({
+      supported: true,
+      fetched: 1,
+      archived: 1,
+      acknowledged: 1,
+      deferred: 0
+    });
+    expect(archivePollVote).toHaveBeenCalledTimes(2);
+    expect(getPendingObjectStateUpdates).toHaveBeenNthCalledWith(1, 10);
+    expect(getPendingObjectStateUpdates).toHaveBeenNthCalledWith(2, 10);
+    expect(acknowledgeObjectStateUpdates).toHaveBeenCalledWith(['vote-update-retry']);
+  });
+
+  it('acknowledges a terminal poison row so a bounded oldest-first queue keeps progressing', async () => {
+    const service = new ChatArchiveService({} as never, 'test-bot');
+    const poison = {
+      sourceWaMsgId: 'false_group@g.us_vote-poison_member@lid',
+      pollWaMsgId: 'false_group@g.us_poll-origin_owner@lid',
+      pollChatId: 'group@g.us',
+      voterWid: 'member@lid',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date('2026-08-04T10:00:00.000Z')
+    } satisfies PollVoteUpdate;
+    const valid = {
+      ...poison,
+      sourceWaMsgId: 'false_group@g.us_vote-valid_member@lid',
+      interactedAt: new Date('2026-08-04T10:01:00.000Z')
+    } satisfies PollVoteUpdate;
+    const pending = [poison, valid];
+    const getPendingObjectStateUpdates = vi.fn(async (limit: number) => ({
+      pollVotes: pending.slice(0, limit),
+      objectStateUpdates: []
+    }));
+    const acknowledgeObjectStateUpdates = vi.fn(async (sourceWaMsgIds: string[]) => {
+      for (const sourceWaMsgId of sourceWaMsgIds) {
+        const index = pending.findIndex((vote) => vote.sourceWaMsgId === sourceWaMsgId);
+        if (index >= 0) {
+          pending.splice(index, 1);
+        }
+      }
+      return { deleted: sourceWaMsgIds.length };
+    });
+    vi.spyOn(service, 'archivePollVote').mockImplementation(async (vote) => vote === poison
+      ? {
+          archived: false,
+          reason: 'invalid-event',
+          sourceWaMsgId: vote.sourceWaMsgId ?? '',
+          targetWaMsgId: vote.pollWaMsgId
+        }
+      : {
+          archived: true,
+          eventId: 'state-valid',
+          sourceWaMsgId: vote.sourceWaMsgId ?? '',
+          targetWaMsgId: vote.pollWaMsgId
+        });
+    const transport = { getPendingObjectStateUpdates, acknowledgeObjectStateUpdates } as never;
+
+    await expect(service.recoverPendingObjectStateUpdates(transport, 1)).resolves.toMatchObject({
+      fetched: 1,
+      archived: 0,
+      acknowledged: 1,
+      deferred: 0
+    });
+    await expect(service.recoverPendingObjectStateUpdates(transport, 1)).resolves.toMatchObject({
+      fetched: 1,
+      archived: 1,
+      acknowledged: 1,
+      deferred: 0
+    });
+    expect(acknowledgeObjectStateUpdates).toHaveBeenNthCalledWith(1, [
+      'false_group@g.us_vote-poison_member@lid'
+    ]);
+    expect(acknowledgeObjectStateUpdates).toHaveBeenNthCalledWith(2, [
+      'false_group@g.us_vote-valid_member@lid'
+    ]);
+    expect(pending).toEqual([]);
+  });
+
+  it('bounds missing-target retries and removes terminal privacy shadows', async () => {
+    const service = new ChatArchiveService({} as never, 'test-bot');
+    const now = new Date('2026-08-04T12:00:00.000Z');
+    const vote = (
+      sourceWaMsgId: string,
+      pollWaMsgId: string,
+      interactedAt: string
+    ): PollVoteUpdate => ({
+      sourceWaMsgId,
+      pollWaMsgId,
+      pollChatId: 'group@g.us',
+      voterWid: 'member@lid',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date(interactedAt)
+    });
+    const staleMissing = vote(
+      'false_group@g.us_vote-stale_member@lid',
+      'false_group@g.us_poll-missing_owner@lid',
+      '2026-08-03T11:59:59.999Z'
+    );
+    const recentMissing = vote(
+      'false_group@g.us_vote-recent_member@lid',
+      'false_group@g.us_poll-recent_owner@lid',
+      '2026-08-04T11:59:00.000Z'
+    );
+    const redacted = vote(
+      'false_group@g.us_vote-redacted_member@lid',
+      'false_group@g.us_poll-redacted_owner@lid',
+      '2026-08-04T11:59:30.000Z'
+    );
+    const expired = vote(
+      'false_group@g.us_vote-expired_member@lid',
+      'false_group@g.us_poll-expired_owner@lid',
+      '2026-08-04T11:59:45.000Z'
+    );
+    vi.spyOn(service, 'archivePollVote').mockImplementation(async (candidate) => ({
+      archived: false,
+      reason: candidate === redacted
+        ? 'target-redacted'
+        : candidate === expired
+          ? 'target-expired'
+          : 'target-not-archived',
+      sourceWaMsgId: candidate.sourceWaMsgId ?? '',
+      targetWaMsgId: candidate.pollWaMsgId
+    }));
+    const deleteArchiveShadows = vi.fn(async () => ({
+      deleted: 3,
+      pollCreations: 3,
+      objectStateEvents: 3
+    }));
+    const acknowledgeObjectStateUpdates = vi.fn(async (sourceWaMsgIds: string[]) => ({
+      deleted: sourceWaMsgIds.length
+    }));
+    const transport = {
+      getPendingObjectStateUpdates: vi.fn(async () => ({
+        pollVotes: [staleMissing, recentMissing, redacted, expired],
+        objectStateUpdates: []
+      })),
+      deleteArchiveShadows,
+      acknowledgeObjectStateUpdates
+    } as never;
+
+    await expect(service.recoverPendingObjectStateUpdates(transport, 10, now)).resolves.toEqual({
+      supported: true,
+      fetched: 4,
+      archived: 0,
+      acknowledged: 3,
+      deferred: 1
+    });
+    expect(deleteArchiveShadows).toHaveBeenCalledWith({
+      messageIds: [
+        'false_group@g.us_poll-missing_owner@lid',
+        'false_group@g.us_poll-redacted_owner@lid',
+        'false_group@g.us_poll-expired_owner@lid'
+      ]
+    });
+    expect(acknowledgeObjectStateUpdates).toHaveBeenCalledWith([
+      'false_group@g.us_vote-stale_member@lid',
+      'false_group@g.us_vote-redacted_member@lid',
+      'false_group@g.us_vote-expired_member@lid'
+    ]);
+  });
+
+  it('keeps a terminal privacy event pending until provider shadow cleanup succeeds', async () => {
+    const service = new ChatArchiveService({} as never, 'test-bot');
+    const redacted = {
+      sourceWaMsgId: 'false_group@g.us_vote-redacted_member@lid',
+      pollWaMsgId: 'false_group@g.us_poll-redacted_owner@lid',
+      pollChatId: 'group@g.us',
+      voterWid: 'member@lid',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date('2026-08-04T11:59:30.000Z')
+    } satisfies PollVoteUpdate;
+    vi.spyOn(service, 'archivePollVote').mockResolvedValue({
+      archived: false,
+      reason: 'target-redacted',
+      sourceWaMsgId: redacted.sourceWaMsgId,
+      targetWaMsgId: redacted.pollWaMsgId
+    });
+    const acknowledgeObjectStateUpdates = vi.fn(async () => ({ deleted: 1 }));
+
+    await expect(service.recoverPendingObjectStateUpdates({
+      getPendingObjectStateUpdates: vi.fn(async () => ({ pollVotes: [redacted], objectStateUpdates: [] })),
+      deleteArchiveShadows: vi.fn(async () => {
+        throw new Error('provider shadow store unavailable');
+      }),
+      acknowledgeObjectStateUpdates
+    } as never, 10, new Date('2026-08-04T12:00:00.000Z'))).resolves.toEqual({
+      supported: true,
+      fetched: 1,
+      archived: 0,
+      acknowledged: 0,
+      deferred: 1
+    });
+    expect(acknowledgeObjectStateUpdates).not.toHaveBeenCalled();
+  });
+
+  it('treats replay until as an exclusive boundary for messages and object state', async () => {
+    const service = new ChatArchiveService({} as never, 'test-bot');
+    const until = new Date('2026-08-04T10:02:00.000Z');
+    const sequence: string[] = [];
+    vi.spyOn(service, 'archiveMessageIfEligible').mockImplementation(async (candidate) => {
+      sequence.push(`message:${candidate.id}`);
+      return {
+        archived: true,
+        waMessageId: candidate.id,
+        chatId: candidate.chatId,
+        scopeIds: ['scope-1']
+      };
+    });
+    vi.spyOn(service, 'archiveTransportObjectStateUpdate').mockImplementation(async (update) => {
+      sequence.push(`state:${update.sourceWaMsgId}`);
+      return {
+        archived: true,
+        eventId: update.sourceWaMsgId,
+        sourceWaMsgId: update.sourceWaMsgId,
+        targetWaMsgId: update.targetWaMsgId
+      };
+    });
+    const stateUpdate = (sourceWaMsgId: string, occurredAt: Date): ObjectStateUpdate => ({
+      sourceWaMsgId,
+      targetWaMsgId: 'event-origin-1',
+      chatId: 'group@g.us',
+      actorWid: 'member@lid',
+      occurredAt,
+      removed: false,
+      payload: { version: 1, kind: 'event_response', response: 'going' }
+    });
+    const acknowledgeObjectStateUpdates = vi.fn(async (sourceWaMsgIds: string[]) => ({
+      deleted: sourceWaMsgIds.length
+    }));
+
+    await service.replayChatHistoryIfEligible({
+      prepareChatHistoryForArchive: vi.fn(async () => ({ chatId: 'group@g.us' })),
+      getChatHistoryForArchive: vi.fn(async () => ({
+        messages: [
+          message({ id: 'event-origin-1', timestamp: new Date('2026-08-04T10:01:00.000Z') }),
+          message({ id: 'message-at-until', timestamp: until })
+        ],
+        pollVotes: [],
+        objectStateUpdates: [
+          stateUpdate('response-before-until', new Date('2026-08-04T10:01:59.999Z')),
+          stateUpdate('response-at-until', until)
+        ]
+      })),
+      acknowledgeObjectStateUpdates,
+      downloadMedia: vi.fn(async () => null)
+    } as never, 'group@g.us', { scopeIds: ['scope-1'] }, { until, limit: 25 });
+
+    expect(sequence).toEqual([
+      'message:event-origin-1',
+      'state:response-before-until'
+    ]);
+    expect(acknowledgeObjectStateUpdates).toHaveBeenCalledWith(['response-before-until']);
+  });
+
   it('uses replay chat display name when archiving private chat history', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({
@@ -1328,6 +2186,128 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('removes poll voter identities and serialized source WIDs from hidden-participant results', async () => {
+    const occurredAt = new Date('2026-06-12T10:05:00.000Z');
+    const serializedSource = 'false_group@g.us_vote_alice@c.us';
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: {
+        findMany: vi.fn(async () => [{
+          id: 'search-doc-poll',
+          waMessageId: 'wa-message-poll',
+          chatId: 'group@g.us',
+          authorWid: 'bot@c.us',
+          fromMe: true,
+          timestamp: new Date('2026-06-12T10:00:00.000Z'),
+          messageType: 'poll',
+          bodyText: 'Private vote',
+          chat: { displayName: 'Group', groupId: 'group-1' },
+          message: {
+            waMsgId: 'poll-1',
+            reply: null,
+            hasMedia: false,
+            payloadJson: {
+              version: 1,
+              kind: 'poll',
+              poll: {
+                question: 'Private vote',
+                options: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }],
+                selectableOptionsCount: 1,
+                allowAddOption: false,
+                hideParticipantName: true
+              }
+            },
+            media: []
+          },
+          mentions: []
+        }])
+      },
+      waMessageReaction: { findMany: vi.fn(async () => []) },
+      waObjectStateEvent: {
+        findMany: vi.fn(async () => [{
+          id: 'state-event-1',
+          sourceWaMsgId: serializedSource,
+          targetWaMsgId: 'poll-1',
+          eventKind: 'POLL_VOTE',
+          actorWid: 'alice@c.us',
+          payloadJson: {
+            version: 1,
+            kind: 'poll_vote',
+            selectedOptions: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }]
+          },
+          occurredAt,
+          removed: false
+        }])
+      },
+      waIdentity: {
+        findMany: vi.fn(async () => [{
+          wid: 'alice@c.us',
+          displayName: 'Alice',
+          aliases: []
+        }])
+      },
+      waContactSnapshot: { findMany: vi.fn(async () => []) }
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    const [result] = await service.listMessages({ chatId: 'group@g.us' });
+    const event = result?.objectStateEvents?.[0];
+    expect(event).toMatchObject({
+      id: expect.stringMatching(/^anonymous:[a-f0-9]{64}$/),
+      sourceWaMsgId: expect.stringMatching(/^anonymous:[a-f0-9]{64}$/),
+      actorWid: null
+    });
+    expect(event).not.toHaveProperty('actorIdentity');
+    expect(result?.pollState).toMatchObject({
+      votes: [],
+      totalVoters: 1,
+      options: [{ id: 'option-a', voteCount: 1, voterWids: [] }]
+    });
+    expect(result?.objectView).toMatchObject({
+      kind: 'poll',
+      totalVoters: 1,
+      options: [{ id: 'option-a', voteCount: 1, voters: [] }]
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain('alice');
+    expect(serialized).not.toContain(serializedSource);
+  });
+
+  it('includes original targets when timeline events fall inside an export window', async () => {
+    const findDocuments = vi.fn(async () => []);
+    const findStateEvents = vi.fn(async () => [{ targetWaMsgId: 'poll-before-window' }]);
+    const findReactions = vi.fn(async () => [{ targetWaMsgId: 'message-before-window' }]);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany: findDocuments },
+      waObjectStateEvent: { findMany: findStateEvents },
+      waMessageReaction: { findMany: findReactions }
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const since = new Date('2026-06-12T10:00:00.000Z');
+    const until = new Date('2026-06-12T11:00:00.000Z');
+
+    await service.listMessages({
+      chatId: 'group@g.us',
+      since,
+      until,
+      includeTimelineEventTargets: true
+    });
+
+    expect(findStateEvents).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ occurredAt: { gte: since, lt: until } })
+    }));
+    expect(findReactions).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ reactedAt: { gte: since, lt: until } })
+    }));
+    expect(findDocuments).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        AND: expect.arrayContaining([{
+          OR: [
+            { timestamp: { gte: since, lt: until } },
+            { message: { waMsgId: { in: ['poll-before-window', 'message-before-window'] } } }
+          ]
+        }])
+      })
+    }));
+  });
+
   it('counts archived messages without loading rows or identities', async () => {
     const count = vi.fn(async (_args: unknown) => 7);
     const findMany = vi.fn();
@@ -1601,6 +2581,11 @@ describe('ChatArchiveService', () => {
 
   it('deletes archived chat rows and stored media for one chat', async () => {
     const deleteMedia = vi.fn(async () => undefined);
+    const deleteArchiveShadows = vi.fn(async () => ({
+      deleted: 2,
+      pollCreations: 1,
+      objectStateEvents: 1
+    }));
     const mediaStore: ChatArchiveMediaStore = {
       write: vi.fn(async () => 'unused'),
       read: vi.fn(async () => null),
@@ -1622,7 +2607,11 @@ describe('ChatArchiveService', () => {
         ])
       },
       $transaction: vi.fn(async (callback) => callback(tx))
-    } as never, 'test-bot', { runtimeBindingId: 'test-bot', mediaStore });
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      mediaStore,
+      archiveShadowStore: { deleteArchiveShadows }
+    });
 
     await expect(service.deleteChat('group@g.us')).resolves.toEqual({
       chatId: 'group@g.us',
@@ -1644,13 +2633,19 @@ describe('ChatArchiveService', () => {
     });
     expect(deleteMedia).toHaveBeenCalledWith('test-bot/media-1.bin');
     expect(deleteMedia).toHaveBeenCalledWith('test-bot/media-2.bin');
+    expect(deleteArchiveShadows).toHaveBeenCalledWith({ chatIds: ['group@g.us'] });
   });
 
   it('redacts and prunes searchable documents without deleting the metadata ledger', async () => {
     const deleteManyMentions = vi.fn(async () => ({ count: 2 }));
     const updateDocument = vi.fn(async () => ({ id: 'search-doc-1' }));
-    const deleteManyDocuments = vi.fn(async () => ({ count: 2 }));
+    const updateManyDocuments = vi.fn(async () => ({ count: 2 }));
     const deleteObjectStateEvents = vi.fn(async () => ({ count: 2 }));
+    const deleteArchiveShadows = vi.fn(async () => ({
+      deleted: 1,
+      pollCreations: 1,
+      objectStateEvents: 0
+    }));
     const db = {
       waMessage: {
         update: vi.fn(async () => ({ id: 'wa-message-row-1' })),
@@ -1680,16 +2675,19 @@ describe('ChatArchiveService', () => {
       waMessageSearchDocument: {
         update: updateDocument,
         findMany: vi.fn(async () => [
-          { id: 'search-doc-1', waMessageId: 'wa-message-row-1' },
-          { id: 'search-doc-2', waMessageId: 'wa-message-row-2' }
+          { id: 'search-doc-1', waMessageId: 'wa-message-row-1', message: { waMsgId: 'msg-1' } },
+          { id: 'search-doc-2', waMessageId: 'wa-message-row-2', message: { waMsgId: 'msg-2' } }
         ]),
-        deleteMany: deleteManyDocuments
+        updateMany: updateManyDocuments
       }
     };
     const transaction = vi.fn(async (operation: unknown) => typeof operation === 'function'
       ? (operation as (tx: typeof db) => Promise<unknown>)(db)
       : Promise.all(operation as Promise<unknown>[]));
-    const service = new ChatArchiveService({ ...db, $transaction: transaction } as never);
+    const service = new ChatArchiveService({ ...db, $transaction: transaction } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      archiveShadowStore: { deleteArchiveShadows }
+    });
 
     await expect(service.redactMessageByWaMsgId('msg-1', new Date('2026-06-12T11:00:00.000Z')))
       .resolves.toEqual({ redacted: true, waMsgId: 'msg-1' });
@@ -1702,16 +2700,48 @@ describe('ChatArchiveService', () => {
         redactedAt: new Date('2026-06-12T11:00:00.000Z')
       }
     });
+    expect(deleteArchiveShadows).toHaveBeenNthCalledWith(1, { messageIds: ['msg-1'] });
 
     await expect(service.pruneExpired(new Date('2026-06-12T12:00:00.000Z'), 10)).resolves.toBe(2);
-    expect(deleteManyDocuments).toHaveBeenCalledWith({
+    expect(updateManyDocuments).toHaveBeenCalledWith({
       where: {
         id: {
           in: ['search-doc-1', 'search-doc-2']
         }
+      },
+      data: {
+        bodyText: '',
+        searchText: '',
+        bodyLength: 0,
+        redactedAt: new Date('2026-06-12T12:00:00.000Z')
       }
     });
     expect(deleteObjectStateEvents).toHaveBeenCalledTimes(2);
+    expect(deleteArchiveShadows).toHaveBeenNthCalledWith(2, { messageIds: ['msg-1', 'msg-2'] });
+  });
+
+  it('does not redact the archive ledger when provider shadow deletion fails', async () => {
+    const transaction = vi.fn();
+    const service = new ChatArchiveService({
+      waMessage: {
+        findFirst: vi.fn(async () => ({
+          id: 'wa-message-row-1',
+          media: [],
+          searchDocument: { id: 'search-doc-1' }
+        }))
+      },
+      $transaction: transaction
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      archiveShadowStore: {
+        deleteArchiveShadows: vi.fn(async () => {
+          throw new Error('provider shadow store unavailable');
+        })
+      }
+    });
+
+    await expect(service.redactMessageByWaMsgId('msg-1')).rejects.toThrow(/shadow store unavailable/);
+    expect(transaction).not.toHaveBeenCalled();
   });
 });
 

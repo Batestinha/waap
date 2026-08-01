@@ -10,7 +10,7 @@ import {
 } from '../../src/platform/transport/capabilities';
 import { createBaileysFeatureTransportProvider, createWebFeatureTransportProvider } from '../../src/platform/transport/factory';
 import { createTransportRouter } from '../../src/platform/transport/router';
-import { MockTransportAdapter, type PollVoteUpdate } from '../support/transportTypes';
+import { MockTransportAdapter, type PollVoteEvent } from '../support/transportTypes';
 
 describe('Feature transport capabilities', () => {
   it('exposes Baileys-owned community mutations only through Baileys', () => {
@@ -33,7 +33,8 @@ describe('Feature transport capabilities', () => {
     const primary = new MockTransportAdapter('primary@mock');
     const baileysFeatures = new MockTransportAdapter('baileys@mock');
     const webFeatures = new MockTransportAdapter('web@mock');
-    const baileysVote: PollVoteUpdate = {
+    const baileysVote: PollVoteEvent = {
+      sourceWaMsgId: 'false_group@g.us_baileys-vote_baileys-voter@c.us',
       pollWaMsgId: 'poll-1',
       pollChatId: 'group@g.us',
       voterWid: 'baileys-voter@c.us',
@@ -42,8 +43,9 @@ describe('Feature transport capabilities', () => {
       selectedOptionNames: ['Option 1'],
       selectedOptionNumbers: [1]
     };
-    const webVote: PollVoteUpdate = {
+    const webVote: PollVoteEvent = {
       ...baileysVote,
+      sourceWaMsgId: 'false_group@g.us_web-vote_web-voter@c.us',
       voterWid: 'web-voter@c.us',
       selectedOptions: [{ id: 'opt-2', name: 'Option 2', number: 2 }],
       selectedOptionIds: ['opt-2'],

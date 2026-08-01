@@ -98,6 +98,10 @@ import { MessageLedger } from '../../platform/transport/messageLedger';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
 import { admitInboundMessage } from './inboundMessageAdmission';
 import {
+  ARCHIVE_RETENTION_SWEEP_INTERVAL_MS,
+  runArchiveRetentionSweep
+} from './archiveRetention';
+import {
   ChatArchiveAccessService,
   ChatArchiveExportService,
   ChatArchiveService,
@@ -164,6 +168,8 @@ const ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT = 200;
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
 const GROUP_PARTICIPANT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+const OBJECT_STATE_ARCHIVE_RECOVERY_INTERVAL_MS = 30_000;
+const OBJECT_STATE_ARCHIVE_RECOVERY_BATCH_SIZE = 250;
 const GROUP_PARTICIPANT_SYNC_ACTIONS = new Set<NormalizedParticipantChangeEvent['action']>([
   'join',
   'leave',
@@ -184,13 +190,15 @@ async function main(): Promise<void> {
   const config = await loadConfigWithDbOverrides(loadedEnv);
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const runtimeTransport = createRuntimeTransport(config, {
+    methodPolicy: await runtimeConfig.providerMethodPolicy()
+  });
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
-    runtimeBindingId: config.RUNTIME_BINDING_ID
+    runtimeBindingId: config.RUNTIME_BINDING_ID,
+    archiveShadowStore: runtimeTransport
   });
-  const transport: TransportAdapter = createChatArchiveTransport(createRuntimeTransport(config, {
-    methodPolicy: await runtimeConfig.providerMethodPolicy()
-  }), {
+  const transport: TransportAdapter = createChatArchiveTransport(runtimeTransport, {
     archive: chatArchive,
     policy: () => runtimeConfig.cachedChatArchivePolicy(config)
   });
@@ -752,6 +760,10 @@ async function main(): Promise<void> {
   let capabilityRefreshInFlight = false;
   let participantRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let participantRefreshInFlight = false;
+  let objectStateArchiveRecoveryTimer: ReturnType<typeof setInterval> | undefined;
+  let objectStateArchiveRecoveryInFlight = false;
+  let archiveRetentionTimer: ReturnType<typeof setInterval> | undefined;
+  let archiveRetentionInFlight = false;
   let officialEventsAdopt: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsTerminate: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsResumeProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
@@ -1238,6 +1250,114 @@ async function main(): Promise<void> {
     }
     clearInterval(participantRefreshTimer);
     participantRefreshTimer = undefined;
+  };
+
+  const recoverPendingObjectStateArchiveUpdates = async (reason: string): Promise<void> => {
+    if (objectStateArchiveRecoveryInFlight) {
+      logger.debug({ reason }, 'Skipping object state archive recovery already in flight');
+      return;
+    }
+    objectStateArchiveRecoveryInFlight = true;
+    try {
+      const result = await chatArchive.recoverPendingObjectStateUpdates(
+        transport,
+        OBJECT_STATE_ARCHIVE_RECOVERY_BATCH_SIZE
+      );
+      if (result.supported && result.fetched > 0) {
+        logger.info({ reason, ...result }, 'Recovered pending WhatsApp object state archive updates');
+      }
+    } catch (error) {
+      logger.warn({ reason, error }, 'WhatsApp object state archive recovery failed');
+    } finally {
+      objectStateArchiveRecoveryInFlight = false;
+    }
+  };
+
+  const startObjectStateArchiveRecoveryTimer = (): void => {
+    if (objectStateArchiveRecoveryTimer) {
+      return;
+    }
+    objectStateArchiveRecoveryTimer = setInterval(() => {
+      void recoverPendingObjectStateArchiveUpdates('interval');
+    }, OBJECT_STATE_ARCHIVE_RECOVERY_INTERVAL_MS);
+    if (
+      typeof objectStateArchiveRecoveryTimer === 'object'
+      && typeof objectStateArchiveRecoveryTimer.unref === 'function'
+    ) {
+      objectStateArchiveRecoveryTimer.unref();
+    }
+  };
+
+  const stopObjectStateArchiveRecoveryTimer = (): void => {
+    if (!objectStateArchiveRecoveryTimer) {
+      return;
+    }
+    clearInterval(objectStateArchiveRecoveryTimer);
+    objectStateArchiveRecoveryTimer = undefined;
+  };
+
+  const sweepArchiveRetention = async (reason: string): Promise<void> => {
+    if (archiveRetentionInFlight) {
+      logger.debug({ reason }, 'Skipping chat archive retention sweep already in flight');
+      return;
+    }
+    archiveRetentionInFlight = true;
+    try {
+      const policy = await runtimeConfig.cachedChatArchivePolicy(config);
+      const result = await runArchiveRetentionSweep({
+        archive: chatArchive,
+        now: new Date(),
+        retentionDays: policy.retentionDays,
+        ...(runtimeTransport.pruneArchiveShadows
+          ? {
+              pruneArchiveShadows: (before: Date, limit: number) =>
+                runtimeTransport.pruneArchiveShadows!(before, limit)
+            }
+          : {})
+      });
+      if (result.prunedArchiveRecords > 0 || result.prunedArchiveShadows > 0) {
+        logger.info({ reason, ...result }, 'Pruned expired chat archive data and provider shadows');
+      }
+    } catch (error) {
+      logger.warn({ reason, error }, 'Chat archive retention sweep failed');
+    } finally {
+      archiveRetentionInFlight = false;
+    }
+  };
+
+  const startArchiveRetentionTimer = (): void => {
+    if (archiveRetentionTimer) {
+      return;
+    }
+    archiveRetentionTimer = setInterval(() => {
+      void sweepArchiveRetention('interval');
+    }, ARCHIVE_RETENTION_SWEEP_INTERVAL_MS);
+    if (typeof archiveRetentionTimer === 'object' && typeof archiveRetentionTimer.unref === 'function') {
+      archiveRetentionTimer.unref();
+    }
+  };
+
+  const stopArchiveRetentionTimer = (): void => {
+    if (!archiveRetentionTimer) {
+      return;
+    }
+    clearInterval(archiveRetentionTimer);
+    archiveRetentionTimer = undefined;
+  };
+
+  const acknowledgeArchivedObjectStateUpdate = async (
+    sourceWaMsgId: string | undefined,
+    kind: string
+  ): Promise<void> => {
+    const normalizedSourceWaMsgId = sourceWaMsgId?.trim();
+    if (!normalizedSourceWaMsgId || !transport.acknowledgeObjectStateUpdates) {
+      return;
+    }
+    try {
+      await transport.acknowledgeObjectStateUpdates([normalizedSourceWaMsgId]);
+    } catch (error) {
+      logger.warn({ error, sourceWaMsgId: normalizedSourceWaMsgId, kind }, 'Unable to acknowledge archived WhatsApp object state update');
+    }
   };
 
   const archiveIncomingMessage = async (message: NormalizedMessage): Promise<ChatArchiveEligibleWriteResult | undefined> => {
@@ -2265,14 +2385,45 @@ async function main(): Promise<void> {
         }
       },
       onPollVote: async (vote) => {
+        const receivedAt = new Date();
         const routeDecision = await accountRouting.routePollVote(vote);
-        if (routeDecision.disposition !== 'process') {
+        if (routeDecision.disposition === 'ignore') {
           logger.debug({
             pollWaMsgId: vote.pollWaMsgId,
             pollChatId: vote.pollChatId,
             accountId: routeDecision.accountId,
             reason: routeDecision.reason
           }, 'Skipped account poll vote');
+          return;
+        }
+        const archiveResult = await chatArchive.archivePollVote(vote, receivedAt).catch((error) => {
+          logger.warn({
+            error,
+            pollWaMsgId: vote.pollWaMsgId,
+            pollChatId: vote.pollChatId,
+            sourceWaMsgId: (vote as typeof vote & { sourceWaMsgId?: string | undefined }).sourceWaMsgId
+          }, 'Poll vote archive write failed');
+          return undefined;
+        });
+        if (archiveResult && !archiveResult.archived) {
+          logger.debug({
+            pollWaMsgId: vote.pollWaMsgId,
+            pollChatId: vote.pollChatId,
+            sourceWaMsgId: archiveResult.sourceWaMsgId,
+            reason: archiveResult.reason
+          }, 'Poll vote was not eligible for the chat archive');
+        }
+        if (archiveResult?.archived) {
+          await acknowledgeArchivedObjectStateUpdate(archiveResult.sourceWaMsgId, 'poll_vote');
+        }
+        if (routeDecision.disposition !== 'process') {
+          logger.debug({
+            pollWaMsgId: vote.pollWaMsgId,
+            pollChatId: vote.pollChatId,
+            accountId: routeDecision.accountId,
+            reason: routeDecision.reason,
+            archived: archiveResult?.archived === true
+          }, 'Skipped operational handling for account poll vote');
           return;
         }
         const prompt = await flowEngine.observeVote(vote, transport);
@@ -2285,7 +2436,43 @@ async function main(): Promise<void> {
         if (vote.pollChatId) {
           await groupManager.ensureCommunityInheritanceForGroup(vote.pollChatId, transport);
         }
-        await pluginEventDispatcher.dispatchPollVote({ vote, receivedAt: new Date() });
+        await pluginEventDispatcher.dispatchPollVote({ vote, receivedAt });
+      },
+      onObjectStateUpdate: async (update) => {
+        const routeDecision = await accountRouting.routeObjectStateUpdate(update);
+        if (routeDecision.disposition === 'ignore') {
+          logger.debug({
+            sourceWaMsgId: update.sourceWaMsgId,
+            targetWaMsgId: update.targetWaMsgId,
+            chatId: update.chatId,
+            kind: update.payload.kind,
+            accountId: routeDecision.accountId,
+            reason: routeDecision.reason
+          }, 'Skipped account WhatsApp object state update');
+          return;
+        }
+        const archiveResult = await chatArchive.archiveTransportObjectStateUpdate(update).catch((error) => {
+          logger.warn({
+            error,
+            sourceWaMsgId: update.sourceWaMsgId,
+            targetWaMsgId: update.targetWaMsgId,
+            chatId: update.chatId,
+            kind: update.payload.kind
+          }, 'WhatsApp object state archive write failed');
+          return undefined;
+        });
+        if (archiveResult && !archiveResult.archived) {
+          logger.debug({
+            sourceWaMsgId: update.sourceWaMsgId,
+            targetWaMsgId: update.targetWaMsgId,
+            chatId: update.chatId,
+            kind: update.payload.kind,
+            reason: archiveResult.reason
+          }, 'WhatsApp object state update was not eligible for the chat archive');
+        }
+        if (archiveResult?.archived) {
+          await acknowledgeArchivedObjectStateUpdate(archiveResult.sourceWaMsgId, update.payload.kind);
+        }
       },
       onParticipantChange: async (event) => {
         await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
@@ -2309,6 +2496,10 @@ async function main(): Promise<void> {
       }
     }
     startPrimaryProviderRefreshTimer();
+    await recoverPendingObjectStateArchiveUpdates('post-start');
+    startObjectStateArchiveRecoveryTimer();
+    await sweepArchiveRetention('post-start');
+    startArchiveRetentionTimer();
     void refreshPrimaryTransportProviderFromDb('post-start');
   } catch (error) {
     runtimeStatus.whatsappReady = false;
@@ -2328,6 +2519,8 @@ async function main(): Promise<void> {
       queue.close(),
       pluginEphemeralStores.close(),
       Promise.resolve(stopPrimaryProviderRefreshTimer()),
+      Promise.resolve(stopObjectStateArchiveRecoveryTimer()),
+      Promise.resolve(stopArchiveRetentionTimer()),
       transport.stop(),
       server.close()
     ]).finally(() => {
@@ -2452,6 +2645,9 @@ const runtimeActionSchemas = {
     since: z.string().trim().datetime().optional(),
     until: z.string().trim().datetime().optional(),
     fromMe: z.boolean().optional()
+  }).strict(),
+  chatArchiveDelete: z.object({
+    chatId: runtimeArchiveChatIdSchema
   }).strict(),
   transportPairingCode: z.object({
     providerId: runtimeTransportProviderIdSchema,
@@ -2863,6 +3059,10 @@ function createRuntimeAdminActions(input: {
             results,
             totals: summarizeChatArchiveReplay(results)
           };
+        }
+        case 'chatArchive.delete': {
+          const parsed = runtimeActionSchemas.chatArchiveDelete.parse(body);
+          return input.chatArchive.deleteChat(parsed.chatId);
         }
         case 'account.refreshContacts':
           return { count: await input.accounts.refreshContacts(input.transport) };

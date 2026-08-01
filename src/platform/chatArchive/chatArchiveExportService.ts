@@ -70,14 +70,19 @@ export class ChatArchiveExportService {
       ...(input.since ? { since: input.since } : {}),
       ...(input.until ? { until: input.until } : {}),
       includeExpired: false,
+      includeTimelineEventTargets: true,
       order: 'asc'
     });
+    const primaryMessages = messages.filter((message) =>
+      (!input.since || message.timestamp >= input.since)
+      && (!input.until || message.timestamp < input.until)
+    );
     const chatTitle = chat?.chatDisplayName || chat?.groupDisplayName || input.chatId;
     const generatedAt = new Date();
     const embeddedMedia = format === 'html'
-      ? await this.embeddedMedia(messages)
+      ? await this.embeddedMedia(primaryMessages)
       : format === 'pdf'
-        ? await this.embeddedMedia(messages, { imagesOnly: true })
+        ? await this.embeddedMedia(primaryMessages, { imagesOnly: true })
         : new Map<string, EmbeddedArchiveMedia>();
     const avatarDataUrls = format === 'html' || format === 'pdf'
       ? await this.archive.avatarDataUrlsForMessages?.(messages) ?? new Map<string, string>()
@@ -91,8 +96,12 @@ export class ChatArchiveExportService {
       generatedAt,
       since: input.since,
       until: input.until,
-      messageCount: messages.length,
-      messages: buildChatArchiveTranscript(messages, { avatarDataUrls }).messages,
+      messageCount: primaryMessages.length,
+      messages: buildChatArchiveTranscript(messages, {
+        avatarDataUrls,
+        ...(input.since ? { since: input.since } : {}),
+        ...(input.until ? { until: input.until } : {})
+      }).messages,
       embeddedMedia
     };
     const buffer = format === 'pdf'
@@ -102,9 +111,9 @@ export class ChatArchiveExportService {
       filename: `${safeFilename(chatTitle)}-archive.${format}`,
       mimeType: mimeTypeForFormat(format),
       buffer,
-      messageCount: messages.length,
-      messageTypeCounts: countMessageTypes(messages),
-      placeholderMessageTypeCounts: countPlaceholderMessageTypes(messages),
+      messageCount: primaryMessages.length,
+      messageTypeCounts: countMessageTypes(primaryMessages),
+      placeholderMessageTypeCounts: countPlaceholderMessageTypes(primaryMessages),
       chatTitle,
       format
     };
@@ -520,7 +529,14 @@ function renderObjectStateEvent(message: ChatArchiveTranscriptMessage): string {
 function objectStateEventAction(message: ChatArchiveTranscriptMessage): string {
   switch (message.objectStateEvent?.event.eventKind) {
     case 'POLL_VOTE':
-      return message.objectStateEvent.event.removed ? 'cleared a vote on' : 'voted on';
+      switch (message.objectStateEvent.pollTransition) {
+        case 'changed':
+          return 'changed their vote on';
+        case 'cleared':
+          return 'cleared a vote on';
+        default:
+          return 'voted on';
+      }
     case 'EVENT_RESPONSE':
       return 'responded to';
     case 'LIVE_LOCATION':
@@ -620,8 +636,9 @@ function renderObjectViewHtml(message: ChatArchiveTranscriptMessage): string {
 
 function renderLocationViewHtml(location: ChatArchiveLocationSummary): string {
   const label = locationViewText(location);
-  return location.mapUrl
-    ? `<a href="${escapeHtml(location.mapUrl)}">${escapeHtml(label)}</a>`
+  const link = location.mapUrl ?? location.url;
+  return link
+    ? `<a href="${escapeHtml(link)}">${escapeHtml(label)}</a>`
     : escapeHtml(label);
 }
 
@@ -631,7 +648,8 @@ function locationViewText(location: ChatArchiveLocationSummary): string {
   return [
     typeof location.name === 'string' ? location.name : undefined,
     typeof location.address === 'string' ? location.address : undefined,
-    latitude !== undefined && longitude !== undefined ? `${latitude}, ${longitude}` : undefined
+    latitude !== undefined && longitude !== undefined ? `${latitude}, ${longitude}` : undefined,
+    typeof location.url === 'string' ? location.url : undefined
   ].filter(Boolean).join(' · ') || 'Location details unavailable';
 }
 

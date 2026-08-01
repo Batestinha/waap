@@ -119,6 +119,19 @@ export interface ChatMessageFetchOptions {
   fromMe?: boolean | undefined;
 }
 
+export interface ObjectStateEventReadback {
+  pollVotes: PollVoteEvent[];
+  objectStateUpdates: ObjectStateUpdate[];
+}
+
+export interface ChatHistoryArchiveReadback extends ObjectStateEventReadback {
+  messages: NormalizedMessage[];
+}
+
+export interface ObjectStateEventMutationResult {
+  deleted: number;
+}
+
 export interface QuotedMessageChainOptions {
   maxDepth?: number | undefined;
   fetchLimit?: number | undefined;
@@ -423,7 +436,7 @@ export const normalizedMessagePayloadSchema = z.discriminatedUnion('kind', [
 ]);
 
 export type NormalizedLocation = z.infer<typeof normalizedLocationSchema>;
-export type NormalizedMessagePayload = z.infer<typeof normalizedMessagePayloadSchema> & JsonValue;
+export type NormalizedMessagePayload = z.infer<typeof normalizedMessagePayloadSchema>;
 
 export function parseNormalizedMessagePayload(payload: unknown): NormalizedMessagePayload {
   return normalizedMessagePayloadSchema.parse(payload) as NormalizedMessagePayload;
@@ -503,7 +516,7 @@ export interface PollVoteSelection {
   number?: number | undefined;
 }
 
-export interface PollVoteUpdate {
+export interface PollVoteSnapshot {
   sourceWaMsgId?: string | undefined;
   pollWaMsgId: string;
   pollChatId?: string | undefined;
@@ -516,14 +529,99 @@ export interface PollVoteUpdate {
   interactedAt?: Date | undefined;
 }
 
+/**
+ * A provider-observed poll update that can be placed on a chronological
+ * timeline. Unlike a current-state poll snapshot, its source is the real
+ * WhatsApp update-message ID.
+ */
+export interface PollVoteEvent extends PollVoteSnapshot {
+  sourceWaMsgId: string;
+}
+
+export function isPollVoteEvent(vote: PollVoteSnapshot): vote is PollVoteEvent {
+  return typeof vote.sourceWaMsgId === 'string' && vote.sourceWaMsgId.trim().length > 0;
+}
+
+/**
+ * Poll consumers historically called the current per-voter state an update.
+ * Keep that domain-facing name while event-producing APIs use PollVoteEvent.
+ */
+export type PollVoteUpdate = PollVoteSnapshot;
+
+export const objectStateUpdatePayloadSchema = z.discriminatedUnion('kind', [
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('event_response'),
+    response: z.enum(['going', 'not_going', 'maybe']),
+    guestCount: z.number().int().nonnegative().optional()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('live_location'),
+    location: z.object({
+      latitude: z.number().finite().min(-90).max(90),
+      longitude: z.number().finite().min(-180).max(180),
+      accuracyMeters: z.number().finite().nonnegative().optional(),
+      speedMetersPerSecond: z.number().finite().nonnegative().optional(),
+      headingDegrees: z.number().finite().min(0).max(360).optional(),
+      sequenceNumber: z.number().int().nonnegative().optional()
+    }).strict()
+  }).strict()
+]);
+
+const objectStateOccurredAtSchema = z.union([
+  z.date(),
+  z.string().datetime({ offset: true })
+]).transform((value) => value instanceof Date ? value : new Date(value));
+
+export const objectStateUpdateSchema = z.object({
+  sourceWaMsgId: z.string().trim().min(1),
+  targetWaMsgId: z.string().trim().min(1),
+  chatId: z.string().trim().min(1),
+  actorWid: z.string().trim().min(1).optional(),
+  occurredAt: objectStateOccurredAtSchema,
+  removed: z.boolean(),
+  payload: objectStateUpdatePayloadSchema
+}).strict().superRefine((update, ctx) => {
+  if (update.payload.kind === 'event_response' && !update.actorWid) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['actorWid'],
+      message: 'Event responses require an actor'
+    });
+  }
+});
+
+export type ObjectStateUpdatePayload = z.infer<typeof objectStateUpdatePayloadSchema> & JsonValue;
+export type ObjectStateUpdate = z.output<typeof objectStateUpdateSchema>;
+
+export function parseObjectStateUpdate(value: unknown): ObjectStateUpdate {
+  return objectStateUpdateSchema.parse(value);
+}
+
+export function validateObjectStateUpdate(value: unknown): boolean {
+  return objectStateUpdateSchema.safeParse(value).success;
+}
+
 export type PollVoteReadbackCoverage = 'complete' | 'incomplete';
 
 export interface PollVoteReadback {
   pollWaMsgId: string;
   coverage: PollVoteReadbackCoverage;
   source: string;
-  votes: PollVoteUpdate[];
+  votes: PollVoteSnapshot[];
   reason?: string | undefined;
+}
+
+export interface ArchiveShadowDeleteInput {
+  messageIds?: string[] | undefined;
+  chatIds?: string[] | undefined;
+}
+
+export interface ArchiveShadowMutationResult {
+  deleted: number;
+  pollCreations: number;
+  objectStateEvents: number;
 }
 
 export interface NormalizedMessageLink {
@@ -649,7 +747,8 @@ export interface TransportEventHandlers {
   onReady?(botWid: string, info?: TransportReadyInfo): Promise<void> | void;
   onDisconnected?(reason: string): Promise<void> | void;
   onMessage?(observation: TransportMessageObservation): Promise<void> | void;
-  onPollVote?(vote: PollVoteUpdate): Promise<void> | void;
+  onPollVote?(vote: PollVoteEvent): Promise<void> | void;
+  onObjectStateUpdate?(update: ObjectStateUpdate): Promise<void> | void;
   onParticipantChange?(event: NormalizedParticipantChangeEvent): Promise<void> | void;
 }
 
@@ -695,9 +794,14 @@ export interface TransportAdapter {
   validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
   getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
   getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback>;
+  deleteArchiveShadows?(input: ArchiveShadowDeleteInput): Promise<ArchiveShadowMutationResult>;
+  pruneArchiveShadows?(before: Date, limit?: number): Promise<ArchiveShadowMutationResult>;
   syncChatHistory?(chatId: string): Promise<boolean>;
   prepareChatHistoryForArchive(chatId: string, options?: ChatHistoryPreparationOptions): Promise<ChatHistoryPreparationResult>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;
+  getChatHistoryForArchive?(chatId: string, options?: ChatMessageFetchOptions): Promise<ChatHistoryArchiveReadback>;
+  getPendingObjectStateUpdates?(limit?: number): Promise<ObjectStateEventReadback>;
+  acknowledgeObjectStateUpdates?(sourceWaMsgIds: string[]): Promise<ObjectStateEventMutationResult>;
   getQuotedMessageChain?(message: NormalizedMessage, options?: QuotedMessageChainOptions): Promise<NormalizedMessage[]>;
   sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
   sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult>;

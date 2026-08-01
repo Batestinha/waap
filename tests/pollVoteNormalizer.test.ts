@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizePollVote } from '../src/platform/transport/pollVoteNormalizer';
+import { normalizePollVote, normalizePollVoteEvent } from '../src/platform/transport/pollVoteNormalizer';
 
 describe('poll vote normalizer', () => {
   it('keeps runtime localId and option names from whatsapp-web.js votes', () => {
@@ -71,5 +71,42 @@ describe('poll vote normalizer', () => {
 
     expect(selfVote).toMatchObject({ fromMe: true });
     expect(otherVote?.fromMe).toBeUndefined();
+  });
+
+  it('uses an exposed WhatsApp poll update key as the chronological event source', () => {
+    const vote = normalizePollVoteEvent({
+      msgKey: {
+        fromMe: false,
+        remote: 'group@g.us',
+        id: 'vote-update-1',
+        participant: 'member@c.us'
+      },
+      parentMsgKey: { _serialized: 'true_group@g.us_poll-msg-6_owner@c.us' },
+      senderUserJid: 'member@c.us',
+      selectedOptions: [{ id: 0, name: '1) Accept' }],
+      timestamp: 1_717_000_000
+    });
+
+    expect(vote).toMatchObject({
+      sourceWaMsgId: 'false_group@g.us_vote-update-1_member@c.us',
+      pollWaMsgId: 'true_group@g.us_poll-msg-6_owner@c.us',
+      voterWid: 'member@c.us'
+    });
+  });
+
+  it('keeps source-less current vote snapshots but does not manufacture a historical event', () => {
+    const rawVote = {
+      parentMsgKey: { _serialized: 'true_group@g.us_poll-msg-7_owner@c.us' },
+      senderUserJid: 'member@c.us',
+      selectedOptions: [{ id: 0, name: '1) Accept' }],
+      timestamp: 1_717_000_000
+    };
+
+    expect(normalizePollVote(rawVote)).toMatchObject({
+      pollWaMsgId: 'true_group@g.us_poll-msg-7_owner@c.us',
+      voterWid: 'member@c.us'
+    });
+    expect(normalizePollVote(rawVote)?.sourceWaMsgId).toBeUndefined();
+    expect(normalizePollVoteEvent(rawVote)).toBeNull();
   });
 });

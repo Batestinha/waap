@@ -2,15 +2,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import {
+  isPollVoteEvent,
   normalizedMessagePayloadSchema,
   type ChatContext,
+  type ChatHistoryArchiveReadback,
   type ChatHistoryPreparationResult,
   type ChatHistorySyncResult,
   type ChatHistorySyncSeedMessage,
   type DownloadedMedia,
   type NormalizedMessage,
+  type NormalizedLocation,
   type NormalizedMessageMention,
   type NormalizedMessagePayload,
+  type ObjectStateUpdate,
+  type PollVoteEvent,
   type PollVoteUpdate,
   type TransportAdapter
 } from '../transport/transportTypes';
@@ -38,7 +43,8 @@ export type ChatArchiveSkipReason =
   | 'command-message'
   | 'community-root-group'
   | 'unmanaged-group'
-  | 'unbound-scope';
+  | 'unbound-scope'
+  | 'redacted-message';
 
 export interface ChatArchiveScopePolicy {
   includePrivateChats?: boolean | undefined;
@@ -72,6 +78,7 @@ export interface ChatArchiveMessageOptions {
 export interface ChatArchiveServiceOptions {
   mediaStore?: ChatArchiveMediaStore | undefined;
   runtimeBindingId?: string | undefined;
+  archiveShadowStore?: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
 }
 
 export type ChatArchiveWriteResult =
@@ -104,14 +111,30 @@ export type ChatArchiveObjectStateWriteResult =
     }
   | {
       archived: false;
-      reason: 'invalid-event' | 'target-not-archived' | 'target-expired';
+      reason: 'invalid-event' | 'target-not-archived' | 'target-redacted' | 'target-expired';
       sourceWaMsgId: string;
       targetWaMsgId: string;
     };
 
+export interface ChatArchiveObjectStateRecoveryResult {
+  supported: boolean;
+  fetched: number;
+  archived: number;
+  acknowledged: number;
+  deferred: number;
+}
+
+interface ChatArchiveObjectStateCandidate {
+  occurredAt?: Date | undefined;
+  sourceWaMsgId: string;
+  targetWaMsgId: string;
+  archive: () => Promise<ChatArchiveObjectStateWriteResult>;
+}
+
 export interface ArchiveObjectStateEventInput {
   sourceWaMsgId: string;
   targetWaMsgId: string;
+  chatId?: string | undefined;
   eventKind: ChatArchiveObjectStateEventKind;
   actorWid?: string | undefined;
   payload: ChatArchiveObjectStatePayload;
@@ -143,6 +166,7 @@ export interface ChatArchiveListMessagesInput {
   fromMe?: boolean | undefined;
   hasText?: boolean | undefined;
   excludeCommandLike?: boolean | undefined;
+  includeTimelineEventTargets?: boolean | undefined;
   since?: Date | undefined;
   until?: Date | undefined;
   includeExpired?: boolean | undefined;
@@ -311,10 +335,13 @@ const ARCHIVE_AVATAR_REFRESH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const ARCHIVE_AVATAR_DOWNLOAD_CONCURRENCY = 4;
 const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
 const BULKY_MEDIA_RETENTION_DAYS = 90;
+const MAX_OBJECT_STATE_RECOVERY_BATCH = 1_000;
+const MISSING_OBJECT_STATE_TARGET_RETRY_MS = 24 * 60 * 60 * 1_000;
 
 export class ChatArchiveService {
   private readonly mediaStore: ChatArchiveMediaStore;
   private readonly runtimeBindingId: string;
+  private readonly archiveShadowStore: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -323,6 +350,7 @@ export class ChatArchiveService {
   ) {
     this.mediaStore = options.mediaStore ?? new LocalChatArchiveMediaStore();
     this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, whatsAppAccountId);
+    this.archiveShadowStore = options.archiveShadowStore;
   }
 
   async archiveMessageIfEligible(
@@ -406,7 +434,8 @@ export class ChatArchiveService {
       syncMessageCount: replayHistorySyncPageSize(replayLimit),
       syncWaitMs: options.syncWaitMs ?? DEFAULT_REPLAY_SYNC_WAIT_MS
     });
-    let messages = await transport.getChatMessages(chatId, fetchOptions);
+    let historyReadback = await this.readChatHistoryForReplay(transport, chatId, fetchOptions);
+    let messages = historyReadback.messages;
     let progress = replayHistoryProgress(messages);
     const syncRounds = options.syncHistory === false ? 1 : replayHistorySyncRoundLimit(replayLimit);
     for (let round = 1; round < syncRounds; round += 1) {
@@ -419,9 +448,11 @@ export class ChatArchiveService {
         syncMessageCount: replayHistorySyncPageSize(replayLimit - messages.length),
         syncWaitMs: options.syncWaitMs ?? DEFAULT_REPLAY_SYNC_WAIT_MS
       });
-      const nextMessages = await transport.getChatMessages(chatId, fetchOptions);
+      const nextReadback = await this.readChatHistoryForReplay(transport, chatId, fetchOptions);
+      const nextMessages = nextReadback.messages;
       const nextProgress = replayHistoryProgress(nextMessages);
       messages = nextMessages;
+      historyReadback = nextReadback;
       if (!replayHistoryProgressed(progress, nextProgress)) {
         break;
       }
@@ -438,7 +469,7 @@ export class ChatArchiveService {
       if (options.since && message.timestamp < options.since) {
         continue;
       }
-      if (options.until && message.timestamp > options.until) {
+      if (options.until && message.timestamp >= options.until) {
         continue;
       }
       considered += 1;
@@ -456,6 +487,18 @@ export class ChatArchiveService {
         skippedReasons[result.reason] = (skippedReasons[result.reason] ?? 0) + 1;
       }
     }
+
+    await this.reconcileReplayedObjectStateUpdates(transport, historyReadback, {
+      chatId,
+      since: options.since,
+      until: options.until
+    });
+
+    await this.reconcileReplayedPollVotes(transport, messages, {
+      chatId,
+      since: options.since,
+      until: options.until
+    });
 
     if (transport.downloadProfilePicture) {
       await this.refreshArchivedChatAvatars(
@@ -476,6 +519,198 @@ export class ChatArchiveService {
       ...(options.since ? { since: options.since } : {}),
       ...(options.until ? { until: options.until } : {})
     };
+  }
+
+  private async readChatHistoryForReplay(
+    transport: TransportAdapter,
+    chatId: string,
+    options: { limit: number; fromMe?: boolean | undefined }
+  ): Promise<ChatHistoryArchiveReadback> {
+    if (typeof transport.getChatHistoryForArchive === 'function') {
+      return transport.getChatHistoryForArchive(chatId, options);
+    }
+    return {
+      messages: await transport.getChatMessages(chatId, options),
+      pollVotes: [],
+      objectStateUpdates: []
+    };
+  }
+
+  private async reconcileReplayedObjectStateUpdates(
+    transport: TransportAdapter,
+    readback: ChatHistoryArchiveReadback,
+    input: { chatId: string; since?: Date | undefined; until?: Date | undefined }
+  ): Promise<void> {
+    const updates = [
+      ...readback.pollVotes
+        .filter((vote) => !vote.pollChatId || vote.pollChatId === input.chatId)
+        .map((vote) => ({
+          occurredAt: vote.interactedAt,
+          sourceWaMsgId: vote.sourceWaMsgId,
+          targetWaMsgId: vote.pollWaMsgId,
+          archive: () => this.archivePollVote(vote)
+        })),
+      ...readback.objectStateUpdates
+        .filter((update) => update.chatId === input.chatId)
+        .map((update) => ({
+          occurredAt: update.occurredAt,
+          sourceWaMsgId: update.sourceWaMsgId,
+          targetWaMsgId: update.targetWaMsgId,
+          archive: () => this.archiveTransportObjectStateUpdate(update)
+        }))
+    ].filter((update) =>
+      update.sourceWaMsgId.trim()
+      && update.occurredAt instanceof Date
+      && Number.isFinite(update.occurredAt.getTime())
+      && (!input.since || update.occurredAt >= input.since)
+      && (!input.until || update.occurredAt < input.until)
+    ).sort((left, right) =>
+      (left.occurredAt?.getTime() ?? 0) - (right.occurredAt?.getTime() ?? 0)
+      || left.sourceWaMsgId.localeCompare(right.sourceWaMsgId)
+    );
+    await this.archiveAndResolveObjectStateCandidates(transport, updates).catch(() => undefined);
+  }
+
+  async recoverPendingObjectStateUpdates(
+    transport: TransportAdapter,
+    limit = 250,
+    now: Date = new Date()
+  ): Promise<ChatArchiveObjectStateRecoveryResult> {
+    if (!transport.getPendingObjectStateUpdates || !transport.acknowledgeObjectStateUpdates) {
+      return { supported: false, fetched: 0, archived: 0, acknowledged: 0, deferred: 0 };
+    }
+    const boundedLimit = Math.min(MAX_OBJECT_STATE_RECOVERY_BATCH, Math.max(1, Math.floor(limit)));
+    const readback = await transport.getPendingObjectStateUpdates(boundedLimit);
+    const rawCandidates: ChatArchiveObjectStateCandidate[] = [
+      ...readback.pollVotes.map((vote) => ({
+        occurredAt: vote.interactedAt,
+        sourceWaMsgId: vote.sourceWaMsgId,
+        targetWaMsgId: vote.pollWaMsgId,
+        archive: () => this.archivePollVote(vote)
+      })),
+      ...readback.objectStateUpdates.map((update) => ({
+        occurredAt: update.occurredAt,
+        sourceWaMsgId: update.sourceWaMsgId,
+        targetWaMsgId: update.targetWaMsgId,
+        archive: () => this.archiveTransportObjectStateUpdate(update)
+      }))
+    ];
+    const candidates = rawCandidates.filter((candidate) => candidate.sourceWaMsgId.trim()).sort((left, right) =>
+      objectStateCandidateTime(left) - objectStateCandidateTime(right)
+      || left.sourceWaMsgId.localeCompare(right.sourceWaMsgId)
+    );
+    const resolved = await this.archiveAndResolveObjectStateCandidates(transport, candidates, now);
+    return {
+      supported: true,
+      fetched: rawCandidates.length,
+      archived: resolved.archived,
+      acknowledged: resolved.acknowledged,
+      deferred: resolved.deferred + rawCandidates.length - candidates.length
+    };
+  }
+
+  private async archiveAndResolveObjectStateCandidates(
+    transport: Pick<
+      TransportAdapter,
+      'acknowledgeObjectStateUpdates' | 'deleteArchiveShadows'
+    >,
+    candidates: readonly ChatArchiveObjectStateCandidate[],
+    now: Date = new Date()
+  ): Promise<{ archived: number; acknowledged: number; deferred: number }> {
+    const sourcesToAcknowledge: string[] = [];
+    const privacyTerminalCandidates: ChatArchiveObjectStateCandidate[] = [];
+    const missingTargetRetryCutoff = now.getTime() - MISSING_OBJECT_STATE_TARGET_RETRY_MS;
+    let archived = 0;
+    let deferred = 0;
+
+    for (const candidate of candidates) {
+      try {
+        const result = await candidate.archive();
+        if (result.archived) {
+          archived += 1;
+          sourcesToAcknowledge.push(candidate.sourceWaMsgId);
+          continue;
+        }
+        if (result.reason === 'invalid-event') {
+          sourcesToAcknowledge.push(candidate.sourceWaMsgId);
+          continue;
+        }
+        if (result.reason === 'target-redacted' || result.reason === 'target-expired') {
+          privacyTerminalCandidates.push(candidate);
+          continue;
+        }
+        if (objectStateCandidateTime(candidate) <= missingTargetRetryCutoff) {
+          privacyTerminalCandidates.push(candidate);
+          continue;
+        }
+        deferred += 1;
+      } catch {
+        deferred += 1;
+      }
+    }
+
+    if (privacyTerminalCandidates.length > 0) {
+      try {
+        await this.deleteTerminalObjectStateShadows(transport, privacyTerminalCandidates);
+        sourcesToAcknowledge.push(...privacyTerminalCandidates.map((candidate) => candidate.sourceWaMsgId));
+      } catch {
+        deferred += privacyTerminalCandidates.length;
+      }
+    }
+
+    const uniqueSourceWaMsgIds = uniqueStrings(sourcesToAcknowledge);
+    if (uniqueSourceWaMsgIds.length > 0) {
+      await transport.acknowledgeObjectStateUpdates?.(uniqueSourceWaMsgIds);
+    }
+    return {
+      archived,
+      acknowledged: uniqueSourceWaMsgIds.length,
+      deferred
+    };
+  }
+
+  private async deleteTerminalObjectStateShadows(
+    transport: Pick<TransportAdapter, 'deleteArchiveShadows'>,
+    candidates: readonly ChatArchiveObjectStateCandidate[]
+  ): Promise<void> {
+    const shadowStore = transport.deleteArchiveShadows ? transport : this.archiveShadowStore;
+    if (!shadowStore?.deleteArchiveShadows) {
+      throw new Error('Archive shadow deletion is unavailable for terminal object state cleanup.');
+    }
+    const targetWaMsgIds = uniqueStrings(candidates.map((candidate) => candidate.targetWaMsgId));
+    for (let offset = 0; offset < targetWaMsgIds.length; offset += MAX_OBJECT_STATE_RECOVERY_BATCH) {
+      await shadowStore.deleteArchiveShadows({
+        messageIds: targetWaMsgIds.slice(offset, offset + MAX_OBJECT_STATE_RECOVERY_BATCH)
+      });
+    }
+  }
+
+  private async reconcileReplayedPollVotes(
+    transport: TransportAdapter,
+    messages: readonly NormalizedMessage[],
+    input: { chatId: string; since?: Date | undefined; until?: Date | undefined }
+  ): Promise<void> {
+    const pollIds = [...new Set(messages
+      .filter((message) => message.chatId === input.chatId)
+      .filter((message) => !input.since || message.timestamp >= input.since)
+      .filter((message) => !input.until || message.timestamp < input.until)
+      .filter((message) => message.payload?.kind === 'poll')
+      .map((message) => message.id))];
+    for (const pollWaMsgId of pollIds) {
+      const readback = await transport.getPollVotes(pollWaMsgId).catch(() => undefined);
+      if (!readback || readback.coverage !== 'complete') {
+        continue;
+      }
+      for (const vote of readback.votes.filter(isPollVoteEvent)) {
+        if (
+          (input.since && (!vote.interactedAt || vote.interactedAt < input.since))
+          || (input.until && (!vote.interactedAt || vote.interactedAt >= input.until))
+        ) {
+          continue;
+        }
+        await this.archivePollVote(vote).catch(() => undefined);
+      }
+    }
   }
 
   private async prepareChatHistoryBeforeReplay(
@@ -581,7 +816,8 @@ export class ChatArchiveService {
                 bodyText: true,
                 searchText: true,
                 language: true,
-                expiresAt: true
+                expiresAt: true,
+                redactedAt: true
               }
             },
             reply: {
@@ -595,6 +831,13 @@ export class ChatArchiveService {
             }
           }
         });
+        if (existingMessage?.searchDocument?.redactedAt) {
+          return {
+            archived: false as const,
+            reason: 'redacted-message' as const,
+            chatId: message.chatId
+          };
+        }
         const existingBodyText = existingMessage?.searchDocument?.bodyText ?? '';
         const existingSearchText = existingMessage?.searchDocument?.searchText ?? existingBodyText;
         const acceptsIncomingBody = Boolean(bodyText) || !existingBodyText;
@@ -809,6 +1052,9 @@ export class ChatArchiveService {
       await Promise.all(oldStorageKeys
         .filter((key) => key !== writtenStorageKey)
         .map((key) => this.mediaStore.delete(key).catch(() => undefined)));
+      if (!result.archived && writtenStorageKey) {
+        await this.mediaStore.delete(writtenStorageKey).catch(() => undefined);
+      }
       if (result.archived && options.downloadProfilePicture) {
         await this.refreshAuthorAvatar(message.authorWid, options.downloadProfilePicture).catch(() => undefined);
       }
@@ -821,14 +1067,15 @@ export class ChatArchiveService {
     }
   }
 
-  async archivePollVote(vote: PollVoteUpdate, receivedAt: Date = new Date()): Promise<ChatArchiveObjectStateWriteResult> {
-    const sourceWaMsgId = (vote as PollVoteUpdate & { sourceWaMsgId?: string | undefined }).sourceWaMsgId?.trim() ?? '';
+  async archivePollVote(vote: PollVoteEvent, receivedAt: Date = new Date()): Promise<ChatArchiveObjectStateWriteResult> {
+    const sourceWaMsgId = vote.sourceWaMsgId.trim();
     const targetWaMsgId = vote.pollWaMsgId.trim();
     const actorWid = vote.voterWid.trim();
     const selectedOptions = normalizePollVoteSelections(vote);
     return this.archiveObjectStateEvent({
       sourceWaMsgId,
       targetWaMsgId,
+      ...(vote.pollChatId ? { chatId: vote.pollChatId } : {}),
       eventKind: 'POLL_VOTE',
       ...(actorWid ? { actorWid } : {}),
       payload: {
@@ -838,6 +1085,19 @@ export class ChatArchiveService {
       },
       occurredAt: vote.interactedAt ?? receivedAt,
       removed: selectedOptions.length === 0
+    });
+  }
+
+  async archiveTransportObjectStateUpdate(update: ObjectStateUpdate): Promise<ChatArchiveObjectStateWriteResult> {
+    return this.archiveObjectStateEvent({
+      sourceWaMsgId: update.sourceWaMsgId,
+      targetWaMsgId: update.targetWaMsgId,
+      chatId: update.chatId,
+      eventKind: update.payload.kind === 'event_response' ? 'EVENT_RESPONSE' : 'LIVE_LOCATION',
+      ...(update.actorWid ? { actorWid: update.actorWid } : {}),
+      payload: update.payload,
+      occurredAt: update.occurredAt,
+      removed: update.removed
     });
   }
 
@@ -870,16 +1130,28 @@ export class ChatArchiveService {
         },
         select: {
           id: true,
+          chatId: true,
+          messageType: true,
+          payloadJson: true,
           searchDocument: {
             select: { expiresAt: true, redactedAt: true }
           }
         }
       });
-      if (!target?.searchDocument || target.searchDocument.redactedAt) {
+      if (!target) {
         return { archived: false as const, reason: 'target-not-archived' as const, sourceWaMsgId, targetWaMsgId };
+      }
+      if (!target.searchDocument || target.searchDocument.redactedAt) {
+        return { archived: false as const, reason: 'target-redacted' as const, sourceWaMsgId, targetWaMsgId };
       }
       if (target.searchDocument.expiresAt && target.searchDocument.expiresAt.getTime() <= Date.now()) {
         return { archived: false as const, reason: 'target-expired' as const, sourceWaMsgId, targetWaMsgId };
+      }
+      if (
+        (input.chatId?.trim() && target.chatId !== input.chatId.trim())
+        || !archiveTargetSupportsStateKind(target, input.eventKind)
+      ) {
+        return { archived: false as const, reason: 'invalid-event' as const, sourceWaMsgId, targetWaMsgId };
       }
 
       const existing = await tx.waObjectStateEvent.findUnique({
@@ -936,7 +1208,7 @@ export class ChatArchiveService {
           occurredAt: existing && existing.occurredAt.getTime() < input.occurredAt.getTime()
             ? existing.occurredAt
             : input.occurredAt,
-          removed: retainExistingObservation ? existing.removed : input.removed === true
+          removed: retainExistingObservation && existing ? existing.removed : input.removed === true
         },
         select: { id: true }
       });
@@ -1001,6 +1273,13 @@ export class ChatArchiveService {
       return [];
     }
     const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
+    const timelineTargetWaMsgIds = input.includeTimelineEventTargets
+      ? await this.timelineEventTargetWaMsgIds(input)
+      : [];
+    const timestampWindow = {
+      ...(input.since ? { gte: input.since } : {}),
+      ...(input.until ? { lt: input.until } : {})
+    };
 
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
       runtimeBindingId: this.runtimeBindingId,
@@ -1014,8 +1293,16 @@ export class ChatArchiveService {
         ...(input.fromMe !== undefined ? [{ fromMe: input.fromMe }] : []),
         ...(input.hasText === true ? [{ bodyText: { not: '' } }] : []),
         ...(input.excludeCommandLike === true ? [{ NOT: { bodyText: { startsWith: '/' } } }] : []),
-        ...(input.since ? [{ timestamp: { gte: input.since } }] : []),
-        ...(input.until ? [{ timestamp: { lt: input.until } }] : [])
+        ...(Object.keys(timestampWindow).length > 0
+          ? [{
+              OR: [
+                { timestamp: timestampWindow },
+                ...(timelineTargetWaMsgIds.length > 0
+                  ? [{ message: { waMsgId: { in: timelineTargetWaMsgIds } } }]
+                  : [])
+              ]
+            }]
+          : [])
       ]
     };
 
@@ -1029,6 +1316,50 @@ export class ChatArchiveService {
     });
 
     return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
+  }
+
+  private async timelineEventTargetWaMsgIds(input: ChatArchiveListMessagesInput): Promise<string[]> {
+    if (!input.since && !input.until) {
+      return [];
+    }
+    const eventWindow = {
+      ...(input.since ? { gte: input.since } : {}),
+      ...(input.until ? { lt: input.until } : {})
+    };
+    const db = this.db as unknown as {
+      waObjectStateEvent?: {
+        findMany(args: unknown): Promise<Array<{ targetWaMsgId: string }>>;
+      };
+      waMessageReaction?: {
+        findMany(args: unknown): Promise<Array<{ targetWaMsgId: string }>>;
+      };
+    };
+    const [stateEvents, reactions] = await Promise.all([
+      db.waObjectStateEvent?.findMany
+        ? db.waObjectStateEvent.findMany({
+            where: {
+              runtimeBindingId: this.runtimeBindingId,
+              occurredAt: eventWindow
+            },
+            select: { targetWaMsgId: true },
+            distinct: ['targetWaMsgId']
+          }).catch(() => [])
+        : Promise.resolve([]),
+      db.waMessageReaction?.findMany
+        ? db.waMessageReaction.findMany({
+            where: {
+              runtimeBindingId: this.runtimeBindingId,
+              reactedAt: eventWindow
+            },
+            select: { targetWaMsgId: true },
+            distinct: ['targetWaMsgId']
+          }).catch(() => [])
+        : Promise.resolve([])
+    ]);
+    return uniqueStrings([
+      ...stateEvents.map((event) => event.targetWaMsgId),
+      ...reactions.map((reaction) => reaction.targetWaMsgId)
+    ]);
   }
 
   async countMessages(input: ChatArchiveListMessagesInput = {}): Promise<number> {
@@ -1301,6 +1632,8 @@ export class ChatArchiveService {
       return { redacted: false, waMsgId };
     }
 
+    await this.deleteArchiveShadows({ messageIds: [waMsgId] });
+
     const storageKeys = (message.media ?? []).flatMap((row) => row.storageKey ? [row.storageKey] : []);
     const operations: Prisma.PrismaPromise<unknown>[] = [
       this.db.waMessage.update({
@@ -1359,6 +1692,7 @@ export class ChatArchiveService {
   }
 
   async deleteChat(chatId: string): Promise<ChatArchiveDeleteResult> {
+    await this.deleteArchiveShadows({ chatIds: [chatId] });
     const media = await this.db.waMessageMedia.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
@@ -1407,13 +1741,19 @@ export class ChatArchiveService {
           lte: now
         }
       },
-      select: { id: true, waMessageId: true },
+      select: {
+        id: true,
+        waMessageId: true,
+        message: { select: { waMsgId: true } }
+      },
       take: clampPositiveInt(limit, 1000, 5000)
     });
     let deletedSearchDocuments = 0;
     if (expired.length > 0) {
       const expiredMessageIds = expired.map((row) => row.waMessageId);
-      const deleted = await this.db.$transaction(async (tx) => {
+      const expiredWaMsgIds = expired.map((row) => row.message.waMsgId);
+      await this.deleteArchiveShadowsInMessageBatches(expiredWaMsgIds);
+      const redacted = await this.db.$transaction(async (tx) => {
         await tx.waObjectStateEvent.deleteMany({
           where: {
             runtimeBindingId: this.runtimeBindingId,
@@ -1427,16 +1767,53 @@ export class ChatArchiveService {
           },
           data: { payloadJson: Prisma.DbNull }
         });
-        return tx.waMessageSearchDocument.deleteMany({
+        await tx.waMessageMention.deleteMany({
+          where: {
+            searchDocumentId: { in: expired.map((row) => row.id) }
+          }
+        });
+        await tx.waMessageReply.deleteMany({
+          where: { waMessageId: { in: expiredMessageIds } }
+        });
+        await tx.waMessageReaction.deleteMany({
+          where: {
+            OR: [
+              { sourceWaMessageId: { in: expiredMessageIds } },
+              {
+                runtimeBindingId: this.runtimeBindingId,
+                targetWaMsgId: { in: expiredWaMsgIds }
+              }
+            ]
+          }
+        });
+        return tx.waMessageSearchDocument.updateMany({
           where: {
             id: { in: expired.map((row) => row.id) }
+          },
+          data: {
+            bodyText: '',
+            searchText: '',
+            bodyLength: 0,
+            redactedAt: now
           }
         });
       });
-      deletedSearchDocuments = deleted.count;
+      deletedSearchDocuments = redacted.count;
     }
     const mediaPruned = await this.pruneExpiredMedia(now, limit);
     return deletedSearchDocuments + mediaPruned;
+  }
+
+  private async deleteArchiveShadowsInMessageBatches(messageIds: string[]): Promise<void> {
+    for (let offset = 0; offset < messageIds.length; offset += 1000) {
+      await this.deleteArchiveShadows({ messageIds: messageIds.slice(offset, offset + 1000) });
+    }
+  }
+
+  private async deleteArchiveShadows(
+    input: { messageIds?: string[] | undefined; chatIds?: string[] | undefined }
+  ): Promise<void> {
+    await this.archiveShadowStore?.deleteArchiveShadows?.(input);
   }
 
   async getMediaDownload(mediaId: string, now: Date = new Date()): Promise<ChatArchiveMediaDownload | null> {
@@ -2003,7 +2380,8 @@ export class ChatArchiveService {
             runtimeBindingId: this.runtimeBindingId,
             targetWaMsgId: { in: targetMessageIds },
             removed: false,
-            emoji: { not: '' }
+            emoji: { not: '' },
+            reactedAt: { lte: objectStateAsOf }
           },
           select: {
             targetWaMsgId: true,
@@ -2045,8 +2423,15 @@ export class ChatArchiveService {
           : Promise.resolve([]))
       ])
       : [[], []];
+    const anonymousPollTargets = new Set(results.flatMap((result) =>
+      result.payload?.kind === 'poll' && result.payload.poll.hideParticipantName
+        ? [result.waMsgId]
+        : []
+    ));
     const reactionWids = reactions.map((reaction) => reaction.reactorWid);
-    const objectStateWids = objectStateRows.flatMap((event) => event.actorWid ? [event.actorWid] : []);
+    const objectStateWids = objectStateRows.flatMap((event) =>
+      event.actorWid && !anonymousPollTargets.has(event.targetWaMsgId) ? [event.actorWid] : []
+    );
     const identityWids = uniqueStrings(results.flatMap((result) => [
       result.authorWid ?? '',
       result.replyTo?.authorWid ?? '',
@@ -2103,10 +2488,17 @@ export class ChatArchiveService {
       ]);
     }
     return results.map((result) => {
-      const objectStateEvents = objectStateByTarget.get(result.waMsgId) ?? [];
-      const pollState = result.payload?.kind === 'poll'
-        ? pollStateAt(objectStateEvents, objectStateAsOf, result.payload.poll.options)
+      const storedObjectStateEvents = objectStateByTarget.get(result.waMsgId) ?? [];
+      const hidePollParticipants = result.payload?.kind === 'poll' && result.payload.poll.hideParticipantName;
+      const objectStateEvents = hidePollParticipants
+        ? anonymizedPollObjectStateEvents(storedObjectStateEvents)
+        : storedObjectStateEvents;
+      const resolvedPollState = result.payload?.kind === 'poll'
+        ? pollStateAt(storedObjectStateEvents, objectStateAsOf, result.payload.poll.options)
         : undefined;
+      const pollState = hidePollParticipants && resolvedPollState
+        ? anonymizedPollState(resolvedPollState)
+        : resolvedPollState;
       const eventResponseState = result.payload?.kind === 'event'
         ? eventResponseStateAt(objectStateEvents, objectStateAsOf)
         : undefined;
@@ -2591,11 +2983,12 @@ function joinSearchText(parts: Array<string | number | undefined>): string {
 }
 
 function richerSearchText(existing: string, incoming: string): string {
-  return semanticTextScore(incoming) >= semanticTextScore(existing) ? incoming : existing;
-}
-
-function semanticTextScore(value: string): number {
-  return new Set(value.toLocaleLowerCase().split(/\s+/).filter(Boolean)).size * 1000 + value.length;
+  const left = existing.trim();
+  const right = incoming.trim();
+  if (!left) return right;
+  if (!right || left.includes(right)) return left;
+  if (right.includes(left)) return right;
+  return `${left}\n${right}`;
 }
 
 function stateAsOf(until: Date | undefined, now: Date | undefined): Date {
@@ -2603,6 +2996,11 @@ function stateAsOf(until: Date | undefined, now: Date | undefined): Date {
     return new Date(until.getTime() - 1);
   }
   return now ?? new Date();
+}
+
+function objectStateCandidateTime(candidate: Pick<ChatArchiveObjectStateCandidate, 'occurredAt'>): number {
+  const timestamp = candidate.occurredAt instanceof Date ? candidate.occurredAt.getTime() : Number.NaN;
+  return Number.isFinite(timestamp) ? timestamp : Number.NEGATIVE_INFINITY;
 }
 
 function normalizePollVoteSelections(vote: PollVoteUpdate): Array<{
@@ -2644,6 +3042,29 @@ function objectStateKindMatchesPayload(
   return (eventKind === 'POLL_VOTE' && payload.kind === 'poll_vote')
     || (eventKind === 'EVENT_RESPONSE' && payload.kind === 'event_response')
     || (eventKind === 'LIVE_LOCATION' && payload.kind === 'live_location');
+}
+
+function archiveTargetSupportsStateKind(
+  target: { messageType?: string | null | undefined; payloadJson?: unknown },
+  eventKind: ChatArchiveObjectStateEventKind
+): boolean {
+  const parsed = normalizedMessagePayloadSchema.safeParse(target.payloadJson);
+  if (parsed.success) {
+    return (eventKind === 'POLL_VOTE' && parsed.data.kind === 'poll')
+      || (eventKind === 'EVENT_RESPONSE' && parsed.data.kind === 'event')
+      || (
+        eventKind === 'LIVE_LOCATION'
+        && parsed.data.kind === 'location'
+        && parsed.data.location.live
+      );
+  }
+  const messageType = target.messageType?.trim().toLowerCase();
+  if (!messageType) {
+    return true;
+  }
+  return (eventKind === 'POLL_VOTE' && messageType.includes('poll'))
+    || (eventKind === 'EVENT_RESPONSE' && messageType.includes('event'))
+    || (eventKind === 'LIVE_LOCATION' && messageType.includes('location'));
 }
 
 function isObjectStateEventKind(value: string): value is ChatArchiveObjectStateEventKind {
@@ -2761,9 +3182,7 @@ function selectArchivePayloadJson(
   const parsedExisting = normalizedMessagePayloadSchema.safeParse(existing);
   const parsedIncoming = normalizedMessagePayloadSchema.safeParse(incoming);
   if (parsedExisting.success && parsedIncoming.success) {
-    return normalizedPayloadCompleteness(parsedIncoming.data) >= normalizedPayloadCompleteness(parsedExisting.data)
-      ? parsedIncoming.data as Prisma.InputJsonValue
-      : parsedExisting.data as Prisma.InputJsonValue;
+    return mergeNormalizedMessagePayload(parsedExisting.data, parsedIncoming.data) as Prisma.InputJsonValue;
   }
   if (parsedIncoming.success) {
     return parsedIncoming.data as Prisma.InputJsonValue;
@@ -2772,6 +3191,200 @@ function selectArchivePayloadJson(
     return parsedExisting.data as Prisma.InputJsonValue;
   }
   return Prisma.DbNull;
+}
+
+export function mergeNormalizedMessagePayload(
+  existing: NormalizedMessagePayload,
+  incoming: NormalizedMessagePayload
+): NormalizedMessagePayload {
+  if (existing.kind !== incoming.kind) {
+    return normalizedPayloadCompleteness(incoming) > normalizedPayloadCompleteness(existing)
+      ? incoming
+      : existing;
+  }
+  switch (existing.kind) {
+    case 'poll': {
+      const next = incoming as Extract<NormalizedMessagePayload, { kind: 'poll' }>;
+      const incomingReplacesLegacyOptions = existing.poll.options.some((option) => option.id.startsWith('legacy:'))
+        && next.poll.options.some((option) => !option.id.startsWith('legacy:'));
+      const incomingIsRicher = incomingReplacesLegacyOptions
+        || normalizedPayloadCompleteness(next.poll) > normalizedPayloadCompleteness(existing.poll);
+      const preferred = incomingIsRicher ? next.poll : existing.poll;
+      const fallback = incomingIsRicher ? existing.poll : next.poll;
+      return {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: richerArchiveString(existing.poll.question, next.poll.question),
+          options: mergeCanonicalPollOptions(existing.poll.options, next.poll.options),
+          selectableOptionsCount: preferred.selectableOptionsCount,
+          ...(preferred.endsAt || fallback.endsAt ? { endsAt: preferred.endsAt ?? fallback.endsAt } : {}),
+          ...(preferred.pollType || fallback.pollType ? { pollType: preferred.pollType ?? fallback.pollType } : {}),
+          allowAddOption: existing.poll.allowAddOption || next.poll.allowAddOption,
+          hideParticipantName: existing.poll.hideParticipantName || next.poll.hideParticipantName
+        }
+      };
+    }
+    case 'event': {
+      const next = incoming as Extract<NormalizedMessagePayload, { kind: 'event' }>;
+      const incomingIsRicher = normalizedPayloadCompleteness(next.event) > normalizedPayloadCompleteness(existing.event);
+      const preferred = incomingIsRicher ? next.event : existing.event;
+      const fallback = incomingIsRicher ? existing.event : next.event;
+      return {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: richerArchiveString(existing.event.title, next.event.title),
+          ...(existing.event.description || next.event.description
+            ? { description: richerArchiveString(existing.event.description ?? '', next.event.description ?? '') }
+            : {}),
+          ...(preferred.startsAt || fallback.startsAt ? { startsAt: preferred.startsAt ?? fallback.startsAt } : {}),
+          ...(preferred.endsAt || fallback.endsAt ? { endsAt: preferred.endsAt ?? fallback.endsAt } : {}),
+          ...(existing.event.location || next.event.location
+            ? { location: mergeArchiveLocation(existing.event.location, next.event.location) }
+            : {}),
+          ...(preferred.joinLink || fallback.joinLink ? { joinLink: preferred.joinLink ?? fallback.joinLink } : {}),
+          cancelled: existing.event.cancelled || next.event.cancelled,
+          extraGuestsAllowed: existing.event.extraGuestsAllowed || next.event.extraGuestsAllowed,
+          ...(preferred.reminderOffsetSeconds !== undefined || fallback.reminderOffsetSeconds !== undefined
+            ? { reminderOffsetSeconds: preferred.reminderOffsetSeconds ?? fallback.reminderOffsetSeconds }
+            : {})
+        }
+      };
+    }
+    case 'location': {
+      const next = incoming as Extract<NormalizedMessagePayload, { kind: 'location' }>;
+      return {
+        version: 1,
+        kind: 'location',
+        location: {
+          ...mergeArchiveLocation(existing.location, next.location),
+          live: existing.location.live || next.location.live,
+          ...(existing.location.sequenceNumber !== undefined || next.location.sequenceNumber !== undefined
+            ? { sequenceNumber: Math.max(existing.location.sequenceNumber ?? -1, next.location.sequenceNumber ?? -1) }
+            : {})
+        }
+      };
+    }
+    case 'contacts': {
+      const next = incoming as Extract<NormalizedMessagePayload, { kind: 'contacts' }>;
+      return {
+        version: 1,
+        kind: 'contacts',
+        contacts: mergeCanonicalContacts(existing.contacts, next.contacts)
+      };
+    }
+    case 'interactive_response': {
+      const next = incoming as Extract<NormalizedMessagePayload, { kind: 'interactive_response' }>;
+      const incomingIsRicher = normalizedPayloadCompleteness(next.response) > normalizedPayloadCompleteness(existing.response);
+      const preferred = incomingIsRicher ? next.response : existing.response;
+      const fallback = incomingIsRicher ? existing.response : next.response;
+      return {
+        version: 1,
+        kind: 'interactive_response',
+        response: {
+          controlType: preferred.controlType,
+          ...(preferred.selectedId || fallback.selectedId
+            ? { selectedId: preferred.selectedId ?? fallback.selectedId }
+            : {}),
+          ...(existing.response.selectedLabel || next.response.selectedLabel
+            ? { selectedLabel: richerArchiveString(existing.response.selectedLabel ?? '', next.response.selectedLabel ?? '') }
+            : {}),
+          ...(preferred.selectedIndex !== undefined || fallback.selectedIndex !== undefined
+            ? { selectedIndex: preferred.selectedIndex ?? fallback.selectedIndex }
+            : {})
+        }
+      };
+    }
+  }
+}
+
+function mergeCanonicalPollOptions(
+  existing: Extract<NormalizedMessagePayload, { kind: 'poll' }>['poll']['options'],
+  incoming: Extract<NormalizedMessagePayload, { kind: 'poll' }>['poll']['options']
+): Extract<NormalizedMessagePayload, { kind: 'poll' }>['poll']['options'] {
+  const merged = [...existing];
+  for (const option of incoming) {
+    const index = merged.findIndex((candidate) =>
+      candidate.id === option.id
+      || candidate.ordinal === option.ordinal
+      || candidate.name.trim().toLocaleLowerCase() === option.name.trim().toLocaleLowerCase()
+    );
+    if (index < 0) {
+      merged.push(option);
+    } else {
+      const current = merged[index]!;
+      merged[index] = {
+        id: current.id.startsWith('legacy:') && !option.id.startsWith('legacy:')
+          ? option.id
+          : current.id || option.id,
+        name: richerArchiveString(current.name, option.name),
+        ordinal: current.ordinal || option.ordinal
+      };
+    }
+  }
+  return merged.sort((left, right) => left.ordinal - right.ordinal);
+}
+
+function mergeCanonicalContacts(
+  existing: Extract<NormalizedMessagePayload, { kind: 'contacts' }>['contacts'],
+  incoming: Extract<NormalizedMessagePayload, { kind: 'contacts' }>['contacts']
+): Extract<NormalizedMessagePayload, { kind: 'contacts' }>['contacts'] {
+  const merged = [...existing];
+  for (const contact of incoming) {
+    const index = merged.findIndex((candidate) =>
+      candidate.phones.some((phone) => contact.phones.includes(phone))
+      || Boolean(
+        candidate.vcard?.trim()
+        && contact.vcard?.trim()
+        && candidate.vcard.trim() === contact.vcard.trim()
+      )
+    );
+    if (index < 0) {
+      merged.push(contact);
+      continue;
+    }
+    const current = merged[index]!;
+    merged[index] = {
+      ...(current.displayName || contact.displayName
+        ? { displayName: richerArchiveString(current.displayName ?? '', contact.displayName ?? '') }
+        : {}),
+      phones: uniqueStrings([...current.phones, ...contact.phones]),
+      ...(current.vcard || contact.vcard
+        ? { vcard: richerArchiveString(current.vcard ?? '', contact.vcard ?? '') }
+        : {}),
+      selfContact: current.selfContact || contact.selfContact
+    };
+  }
+  return merged;
+}
+
+function mergeArchiveLocation(
+  existing: NormalizedLocation | undefined,
+  incoming: NormalizedLocation | undefined
+): NormalizedLocation {
+  const left = existing ?? {};
+  const right = incoming ?? {};
+  const incomingIsRicher = normalizedPayloadCompleteness(right) > normalizedPayloadCompleteness(left);
+  const preferred = incomingIsRicher ? right : left;
+  const fallback = incomingIsRicher ? left : right;
+  return {
+    ...fallback,
+    ...preferred,
+    ...(left.name || right.name ? { name: richerArchiveString(left.name ?? '', right.name ?? '') } : {}),
+    ...(left.address || right.address ? { address: richerArchiveString(left.address ?? '', right.address ?? '') } : {}),
+    ...(left.description || right.description
+      ? { description: richerArchiveString(left.description ?? '', right.description ?? '') }
+      : {})
+  };
+}
+
+function richerArchiveString(existing: string, incoming: string): string {
+  const left = existing.trim();
+  const right = incoming.trim();
+  if (!left) return right;
+  if (!right) return left;
+  return right.length > left.length ? right : left;
 }
 
 async function runSerializableArchiveTransaction<T>(
@@ -2905,6 +3518,35 @@ export function formatChatArchiveAuthor(message: Pick<ChatArchiveSearchResult, '
     return 'You';
   }
   return 'Unknown participant';
+}
+
+function anonymizedPollObjectStateEvents(
+  events: readonly ChatArchiveObjectStateEvent[]
+): ChatArchiveObjectStateEvent[] {
+  return events.map((event) => {
+    const publicEventId = `anonymous:${hashBody(`${event.id}\0${event.sourceWaMsgId}`)}`;
+    return {
+      id: publicEventId,
+      sourceWaMsgId: publicEventId,
+      targetWaMsgId: event.targetWaMsgId,
+      eventKind: event.eventKind,
+      actorWid: null,
+      payload: event.payload,
+      occurredAt: event.occurredAt,
+      removed: event.removed
+    };
+  });
+}
+
+function anonymizedPollState(state: ChatArchivePollState): ChatArchivePollState {
+  return {
+    ...state,
+    votes: [],
+    options: state.options.map((option) => ({
+      ...option,
+      voterWids: []
+    }))
+  };
 }
 
 function isCommandBody(value: string): boolean {

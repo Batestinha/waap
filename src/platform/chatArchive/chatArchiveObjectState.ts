@@ -26,11 +26,11 @@ export const liveLocationStateEventPayloadSchema = z.object({
   version: z.literal(1),
   kind: z.literal('live_location'),
   location: z.object({
-    latitude: z.number().finite(),
-    longitude: z.number().finite(),
+    latitude: z.number().finite().min(-90).max(90),
+    longitude: z.number().finite().min(-180).max(180),
     accuracyMeters: z.number().finite().nonnegative().optional(),
     speedMetersPerSecond: z.number().finite().nonnegative().optional(),
-    headingDegrees: z.number().finite().optional(),
+    headingDegrees: z.number().finite().min(0).max(360).optional(),
     sequenceNumber: z.number().int().nonnegative().optional()
   }).strict()
 }).strict();
@@ -127,7 +127,8 @@ export function pollStateAt(
     ) {
       continue;
     }
-    const existing = latestByActor.get(event.actorWid);
+    const actorKey = stateActorKey(event);
+    const existing = latestByActor.get(actorKey);
     if (
       !existing
       || existing.occurredAt.getTime() < event.occurredAt.getTime()
@@ -136,7 +137,7 @@ export function pollStateAt(
         && existing.sourceWaMsgId.localeCompare(event.sourceWaMsgId) < 0
       )
     ) {
-      latestByActor.set(event.actorWid, event as ChatArchiveObjectStateEvent & { payload: PollVoteStateEventPayload });
+      latestByActor.set(actorKey, event as ChatArchiveObjectStateEvent & { payload: PollVoteStateEventPayload });
     }
   }
 
@@ -161,7 +162,7 @@ export function pollStateAt(
   }
   for (const vote of votes) {
     for (const option of vote.selectedOptions) {
-      const key = pollOptionKey(option);
+      const key = matchingPollOptionKey(option, declaredOptions);
       const state = optionStates.get(key) ?? {
         ...option,
         voteCount: 0,
@@ -197,9 +198,10 @@ export function eventResponseStateAt(
     ) {
       continue;
     }
-    const existing = latestByActor.get(event.actorWid);
+    const actorKey = stateActorKey(event);
+    const existing = latestByActor.get(actorKey);
     if (!existing || stateEventIsLater(event, existing)) {
-      latestByActor.set(event.actorWid, event as ChatArchiveObjectStateEvent & {
+      latestByActor.set(actorKey, event as ChatArchiveObjectStateEvent & {
         payload: z.infer<typeof eventResponseStateEventPayloadSchema>;
       });
     }
@@ -235,11 +237,10 @@ export function liveLocationStateAt(
     && event.payload.kind === 'live_location'
     && !event.removed
     && event.occurredAt.getTime() <= asOf.getTime());
-  const latest = candidates.sort((left, right) => {
-    const sequenceDifference = (right.payload.location.sequenceNumber ?? -1)
-      - (left.payload.location.sequenceNumber ?? -1);
-    return sequenceDifference || -compareStateEvents(left, right);
-  })[0];
+  const latest = candidates.sort((left, right) =>
+    -compareStateEvents(left, right)
+    || (right.payload.location.sequenceNumber ?? -1) - (left.payload.location.sequenceNumber ?? -1)
+  )[0];
   if (!latest) {
     return undefined;
   }
@@ -251,6 +252,27 @@ export function liveLocationStateAt(
     sourceWaMsgId: latest.sourceWaMsgId,
     asOf
   };
+}
+
+function stateActorKey(event: Pick<ChatArchiveObjectStateEvent, 'actorWid' | 'actorIdentity'>): string {
+  return event.actorIdentity?.wids[0]
+    ?? event.actorIdentity?.lids[0]
+    ?? event.actorIdentity?.aliases[0]
+    ?? event.actorWid
+    ?? '';
+}
+
+function matchingPollOptionKey(
+  selection: { id?: string | undefined; name?: string | undefined; ordinal?: number | undefined },
+  declaredOptions: ReadonlyArray<{ id?: string | undefined; name?: string | undefined; ordinal?: number | undefined }>
+): string {
+  const normalizedName = selection.name?.trim().toLocaleLowerCase();
+  const declared = declaredOptions.find((option) =>
+    Boolean(selection.id && option.id === selection.id)
+    || (selection.ordinal !== undefined && option.ordinal === selection.ordinal)
+    || Boolean(normalizedName && option.name?.trim().toLocaleLowerCase() === normalizedName)
+  );
+  return pollOptionKey(declared ?? selection);
 }
 
 function pollOptionKey(option: { id?: string | undefined; name?: string | undefined; ordinal?: number | undefined }): string {

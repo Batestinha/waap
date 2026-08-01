@@ -542,6 +542,112 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('reads and acknowledges bounded durable object state updates', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url).includes('/v1/object-state/pending')) {
+        return jsonResponse({
+          pollVotes: [{
+            sourceWaMsgId: 'vote-update-1',
+            pollWaMsgId: 'poll-origin-1',
+            pollChatId: 'group@g.us',
+            voterWid: 'member@lid',
+            selectedOptions: [{ id: 'alpha', name: 'Alpha', number: 1 }],
+            selectedOptionIds: ['alpha'],
+            selectedOptionNames: ['Alpha'],
+            selectedOptionNumbers: [1],
+            interactedAt: '2026-08-04T10:06:00.000Z'
+          }],
+          objectStateUpdates: [{
+            sourceWaMsgId: 'response-update-1',
+            targetWaMsgId: 'event-origin-1',
+            chatId: 'group@g.us',
+            actorWid: 'member@lid',
+            occurredAt: '2026-08-04T10:05:00.000Z',
+            removed: false,
+            payload: { version: 1, kind: 'event_response', response: 'going', guestCount: 1 }
+          }]
+        });
+      }
+      expect(init?.body).toBe(JSON.stringify({
+        sourceWaMsgIds: ['vote-update-1', 'response-update-1']
+      }));
+      return jsonResponse({ deleted: 2 });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getPendingObjectStateUpdates?.(250)).resolves.toEqual({
+      pollVotes: [expect.objectContaining({
+        sourceWaMsgId: 'vote-update-1',
+        interactedAt: new Date('2026-08-04T10:06:00.000Z')
+      })],
+      objectStateUpdates: [expect.objectContaining({
+        sourceWaMsgId: 'response-update-1',
+        occurredAt: new Date('2026-08-04T10:05:00.000Z'),
+        payload: { version: 1, kind: 'event_response', response: 'going', guestCount: 1 }
+      })]
+    });
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:32145/v1/object-state/pending?limit=250',
+      expect.objectContaining({ method: 'GET' })
+    );
+
+    await expect(adapter.acknowledgeObjectStateUpdates?.([
+      'vote-update-1',
+      ' response-update-1 ',
+      'vote-update-1'
+    ])).resolves.toEqual({ deleted: 2 });
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
+      'http://127.0.0.1:32145/v1/object-state/ack',
+      expect.objectContaining({ method: 'POST' })
+    );
+    await expect(adapter.getPendingObjectStateUpdates?.(1_001)).rejects.toThrow(/between 1 and 1000/);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects durable poll history rows without an update-message ID', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      pollVotes: [{
+        pollWaMsgId: 'poll-origin-1',
+        pollChatId: 'group@g.us',
+        voterWid: 'member@lid',
+        selectedOptions: [],
+        selectedOptionIds: [],
+        selectedOptionNames: [],
+        selectedOptionNumbers: [],
+        interactedAt: '2026-08-04T10:06:00.000Z'
+      }],
+      objectStateUpdates: []
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getPendingObjectStateUpdates?.(250)).rejects.toThrow(/missing sourceWaMsgId/);
+  });
+
+  it('rejects unsafe fields in pending object state payloads', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      pollVotes: [],
+      objectStateUpdates: [{
+        sourceWaMsgId: 'response-update-1',
+        targetWaMsgId: 'event-origin-1',
+        chatId: 'group@g.us',
+        actorWid: 'member@lid',
+        occurredAt: '2026-08-04T10:05:00.000Z',
+        removed: false,
+        payload: {
+          version: 1,
+          kind: 'event_response',
+          response: 'going',
+          messageSecret: 'must-not-cross-rpc'
+        }
+      }]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getPendingObjectStateUpdates?.(10)).rejects.toThrow();
+  });
+
   it('builds quoted message chains from daemon chat messages', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messages: [
@@ -875,6 +981,101 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('rejects daemon poll vote events without a real update-message ID', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onPollVote = vi.fn();
+    (adapter as unknown as { handlers: { onPollVote: typeof onPollVote } }).handlers = { onPollVote };
+
+    await expect((adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'poll_vote',
+      at: '2026-07-15T12:00:00.000Z',
+      pollVote: {
+        pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+        pollChatId: 'group@g.us',
+        voterWid: 'member@lid',
+        selectedOptions: [],
+        selectedOptionIds: [],
+        selectedOptionNames: [],
+        selectedOptionNumbers: []
+      }
+    })).rejects.toThrow(/missing sourceWaMsgId/);
+    expect(onPollVote).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      sourceWaMsgId: 'false_group@g.us_event-response-1_member@lid',
+      targetWaMsgId: 'true_group@g.us_event-1_bot@lid',
+      chatId: 'group@g.us',
+      actorWid: 'member@lid',
+      occurredAt: '2026-08-04T10:05:00.000Z',
+      removed: false,
+      payload: { version: 1, kind: 'event_response', response: 'going', guestCount: 1 }
+    },
+    {
+      sourceWaMsgId: 'false_group@g.us_location-2_member@lid',
+      targetWaMsgId: 'false_group@g.us_location-1_member@lid',
+      chatId: 'group@g.us',
+      actorWid: 'member@lid',
+      occurredAt: '2026-08-04T11:00:00.000Z',
+      removed: false,
+      payload: {
+        version: 1,
+        kind: 'live_location',
+        location: { latitude: 38.7223, longitude: -9.1393, sequenceNumber: 4 }
+      }
+    }
+  ])('validates and emits daemon $payload.kind state updates', async (objectStateUpdate) => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onObjectStateUpdate = vi.fn();
+    (adapter as unknown as {
+      handlers: { onObjectStateUpdate: typeof onObjectStateUpdate };
+    }).handlers = { onObjectStateUpdate };
+
+    await (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'object_state_update',
+      at: objectStateUpdate.occurredAt,
+      objectStateUpdate
+    });
+
+    expect(onObjectStateUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      sourceWaMsgId: objectStateUpdate.sourceWaMsgId,
+      targetWaMsgId: objectStateUpdate.targetWaMsgId,
+      occurredAt: new Date(objectStateUpdate.occurredAt),
+      payload: objectStateUpdate.payload
+    }));
+  });
+
+  it('rejects encrypted fields in object state RPC events', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onObjectStateUpdate = vi.fn();
+    (adapter as unknown as {
+      handlers: { onObjectStateUpdate: typeof onObjectStateUpdate };
+    }).handlers = { onObjectStateUpdate };
+
+    await expect((adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'object_state_update',
+      at: '2026-08-04T10:05:00.000Z',
+      objectStateUpdate: {
+        sourceWaMsgId: 'response-1',
+        targetWaMsgId: 'event-1',
+        chatId: 'group@g.us',
+        actorWid: 'member@lid',
+        occurredAt: '2026-08-04T10:05:00.000Z',
+        removed: false,
+        payload: {
+          version: 1,
+          kind: 'event_response',
+          response: 'going',
+          encIV: 'must-not-cross-rpc'
+        }
+      }
+    })).rejects.toThrow();
+    expect(onObjectStateUpdate).not.toHaveBeenCalled();
+  });
+
   it('reads durable poll vote snapshots from the daemon', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       pollWaMsgId: 'true_group@g.us_poll_bot@lid',
@@ -912,6 +1113,82 @@ describe('WhatsmeowRpcAdapter', () => {
       'http://127.0.0.1:32145/v1/polls/true_group%40g.us_poll_bot%40lid/votes',
       expect.objectContaining({ method: 'GET' })
     );
+  });
+
+  it('accepts a current poll snapshot without an update-message ID', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+      coverage: 'complete',
+      source: 'whatsmeow',
+      votes: [{
+        pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+        pollChatId: 'group@g.us',
+        voterWid: 'member@lid',
+        selectedOptions: [],
+        selectedOptionIds: [],
+        selectedOptionNames: [],
+        selectedOptionNumbers: []
+      }]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    const readback = await adapter.getPollVotes('true_group@g.us_poll_bot@lid');
+    expect(readback.votes).toEqual([
+      expect.objectContaining({ pollWaMsgId: 'true_group@g.us_poll_bot@lid', voterWid: 'member@lid' })
+    ]);
+    expect(readback.votes[0]?.sourceWaMsgId).toBeUndefined();
+  });
+
+  it('deletes and prunes generic archive shadows through bounded daemon requests', async () => {
+    const mutationResult = { deleted: 3, pollCreations: 1, objectStateEvents: 2 };
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse(mutationResult));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.deleteArchiveShadows?.({
+      messageIds: [
+        'true_group@g.us_poll-1_bot@lid',
+        'true_group@g.us_poll-1_bot@lid',
+        'true_group@g.us_poll-2_bot@lid'
+      ],
+      chatIds: ['group@g.us', 'group@g.us']
+    })).resolves.toEqual(mutationResult);
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:32145/v1/archive-shadows/delete',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          messageIds: [
+            'true_group@g.us_poll-1_bot@lid',
+            'true_group@g.us_poll-2_bot@lid'
+          ],
+          chatIds: ['group@g.us']
+        })
+      })
+    );
+
+    const before = new Date('2026-07-01T00:00:00.000Z');
+    await expect(adapter.pruneArchiveShadows?.(before, 250)).resolves.toEqual(mutationResult);
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
+      'http://127.0.0.1:32145/v1/archive-shadows/prune',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ before: before.toISOString(), limit: 250 })
+      })
+    );
+
+    await expect(adapter.pruneArchiveShadows?.(before, 1001)).rejects.toThrow(/between 1 and 1000/);
+    await expect(adapter.deleteArchiveShadows?.({
+      messageIds: Array.from({ length: 1000 }, (_, index) => `message-${index}`),
+      chatIds: ['one-too-many@g.us']
+    })).rejects.toThrow(/limited to 1000/);
+    await expect(adapter.deleteArchiveShadows?.({})).resolves.toEqual({
+      deleted: 0,
+      pollCreations: 0,
+      objectStateEvents: 0
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it('normalizes ready event bot JIDs before notifying handlers', async () => {
@@ -979,6 +1256,10 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(provider.capabilities.has('pinMessage')).toBe(true);
     expect(provider.capabilities.has('unpinMessage')).toBe(true);
     expect(provider.capabilities.has('getCurrentBotWid')).toBe(true);
+    expect(provider.capabilities.has('deleteArchiveShadows')).toBe(true);
+    expect(provider.capabilities.has('pruneArchiveShadows')).toBe(true);
+    expect(provider.capabilities.has('getPendingObjectStateUpdates')).toBe(true);
+    expect(provider.capabilities.has('acknowledgeObjectStateUpdates')).toBe(true);
   });
 });
 

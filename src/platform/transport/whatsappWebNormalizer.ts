@@ -170,13 +170,16 @@ export function normalizeWhatsappWebMessage(
     fallback: `${chatId}:${raw.timestamp ?? Date.now()}`
   });
   const timestampSeconds = raw.timestamp ?? Math.floor(Date.now() / 1000);
-  const body = raw.body ?? '';
+  const rawBody = raw.body ?? '';
   const isForwarded = raw.isForwarded ?? raw._data?.isForwarded ?? forwardedFromScore(raw.forwardingScore ?? raw._data?.forwardingScore);
   const mediaMimeType = raw.mimetype ?? raw._data?.mimetype;
   const type = raw.type ?? 'unknown';
   const media = mediaMetadata(raw, mediaMimeType);
   const history = messageHistoryMetadata(raw);
   const payload = messagePayload(raw, type);
+  const body = payload?.kind === 'contacts'
+    ? payload.contacts.flatMap((contact) => contact.displayName ? [contact.displayName] : []).join(', ')
+    : rawBody;
   const quotedMessageId = normalizeQuotedMessageKey(raw, chatId, options.currentBotWid);
   const reaction = type.toLowerCase() === 'reaction'
     ? normalizeReaction(raw, body, chatId, options.currentBotWid)
@@ -352,7 +355,10 @@ function messagePayload(
 ): NormalizedMessagePayload | undefined {
   const normalizedType = type.toLowerCase();
   if (normalizedType === 'location') {
-    return parseNormalizedMessagePayload({ version: 1, kind: 'location', location: locationPayload(raw) });
+    const location = locationPayload(raw);
+    return location
+      ? parseNormalizedMessagePayload({ version: 1, kind: 'location', location })
+      : undefined;
   }
   if (normalizedType === 'vcard' || normalizedType === 'multi_vcard') {
     return parseNormalizedMessagePayload({ version: 1, kind: 'contacts', contacts: contactPayload(raw) });
@@ -394,7 +400,9 @@ function messageHistoryMetadata(raw: RawMessageLike): MessageHistoryMetadata {
   };
 }
 
-function locationPayload(raw: RawMessageLike): NormalizedLocation & { live: boolean; sequenceNumber?: number | undefined } {
+function locationPayload(
+  raw: RawMessageLike
+): (NormalizedLocation & { live: boolean; sequenceNumber?: number | undefined }) | undefined {
   const latitude = coordinate(raw.location?.latitude ?? raw._data?.latitude ?? raw._data?.lat ?? raw._data?.degreesLatitude, -90, 90);
   const longitude = coordinate(raw.location?.longitude ?? raw._data?.longitude ?? raw._data?.lng ?? raw._data?.degreesLongitude, -180, 180);
   const url = safeHttpUrl(raw.location?.url);
@@ -405,6 +413,10 @@ function locationPayload(raw: RawMessageLike): NormalizedLocation & { live: bool
   const speedMetersPerSecond = nonNegativeNumber(raw.location?.speedMetersPerSecond);
   const heading = headingDegrees(raw.location?.headingDegrees);
   const sequenceNumber = nonNegativeInteger(raw.location?.sequenceNumber);
+  if (latitude === undefined && longitude === undefined && !name && !address && !description && !url &&
+    accuracyMeters === undefined && speedMetersPerSecond === undefined && heading === undefined) {
+    return undefined;
+  }
   return {
     ...(latitude !== undefined ? { latitude } : {}),
     ...(longitude !== undefined ? { longitude } : {}),

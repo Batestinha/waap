@@ -5,6 +5,7 @@ import { FlowPromptManager } from '../src/adminBot/flows/flowPromptManager';
 import {
   MockTransportAdapter,
   type PollVoteReadback,
+  type PollVoteEvent,
   type PollVoteUpdate
 } from './support/transportTypes';
 
@@ -1169,8 +1170,9 @@ function numberedOptions(count: number) {
   }));
 }
 
-function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, optionNumber: number): PollVoteUpdate {
+function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, optionNumber: number): PollVoteEvent {
   return {
+    sourceWaMsgId: `false_mock@g.us_vote-${optionNumber}_${voterWid}`,
     pollWaMsgId,
     voterWid,
     selectedOptions: [{ name: optionName, number: optionNumber }],

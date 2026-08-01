@@ -11,7 +11,7 @@ import {
 } from './messageIds';
 import { normalizeWhatsappWebMessage } from './whatsappWebNormalizer';
 import { downloadProfilePictureUrl } from './profilePicture';
-import { normalizePollVote } from './pollVoteNormalizer';
+import { normalizePollVote, normalizePollVoteEvent } from './pollVoteNormalizer';
 import { acceptedPairingCode } from './pairingCode';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { recordTransportRawError } from './rawErrorLog';
@@ -269,9 +269,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
     client.on('vote_update', (vote: any) => {
       return this.runEventHandler('vote_update', async () => {
-        const normalizedVote = normalizePollVote(vote);
+        const normalizedVote = normalizePollVoteEvent(vote);
         if (normalizedVote) {
           await this.handlers.onPollVote?.(normalizedVote);
+        } else {
+          logger.debug('Skipping WhatsApp Web poll update without a real update-message ID');
         }
       });
     });

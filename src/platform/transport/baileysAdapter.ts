@@ -46,9 +46,9 @@ import type {
   NormalizedParticipantChangeEvent,
   OutboundSendResult,
   PollContentValidation,
+  PollVoteEvent,
   PollVoteReadback,
   PollVoteSelection,
-  PollVoteUpdate,
   ScheduledEventInput,
   SendDocumentOptions,
   SendMediaOptions,
@@ -1347,15 +1347,16 @@ function quotedMessageForOptions(options: SendTextOptions | undefined, messages:
   return quoted;
 }
 
-function votesFromPollUpdates(pollMessage: WAMessage, updates: readonly proto.IPollUpdate[], currentBotWid: string | undefined): PollVoteUpdate[] {
+function votesFromPollUpdates(pollMessage: WAMessage, updates: readonly proto.IPollUpdate[], currentBotWid: string | undefined): PollVoteEvent[] {
   const pollWaMsgId = serializedIdFromMessageKey(pollMessage.key);
   if (!pollWaMsgId) {
     return [];
   }
   const optionByHash = pollOptionHashMap(pollMessage.message);
   return updates.flatMap((update) => {
+    const sourceWaMsgId = serializedIdFromMessageKey(update.pollUpdateMessageKey ?? {});
     const voterWid = platformWid(update.pollUpdateMessageKey?.participant ?? update.pollUpdateMessageKey?.remoteJid ?? '');
-    if (!voterWid) {
+    if (!sourceWaMsgId || !voterWid) {
       return [];
     }
     const selectedOptions = (update.vote?.selectedOptions ?? []).map((hash, index) => {
@@ -1368,6 +1369,7 @@ function votesFromPollUpdates(pollMessage: WAMessage, updates: readonly proto.IP
       } satisfies PollVoteSelection;
     });
     return [{
+      sourceWaMsgId,
       pollWaMsgId,
       ...(pollMessage.key.remoteJid ? { pollChatId: platformWid(pollMessage.key.remoteJid) } : {}),
       voterWid,

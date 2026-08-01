@@ -8,7 +8,11 @@ import {
 import { ChatArchiveService, type ChatArchiveSearchResult } from '../src/platform/chatArchive/chatArchiveService';
 import { buildChatArchiveTranscript } from '../src/platform/chatArchive/chatArchiveTranscript';
 import { buildChatArchiveObjectView } from '../src/platform/chatArchive/chatArchiveObjectView';
-import type { NormalizedMessagePayload, PollVoteUpdate } from '../src/platform/transport/transportTypes';
+import type {
+  NormalizedMessagePayload,
+  ObjectStateUpdate,
+  PollVoteUpdate
+} from '../src/platform/transport/transportTypes';
 
 describe('chat archive object state', () => {
   it('derives poll totals from each actor latest vote at the transcript cutoff', () => {
@@ -31,6 +35,106 @@ describe('chat archive object state', () => {
         { id: 'option-a', voteCount: 0, voterWids: [] },
         { id: 'option-b', voteCount: 1, voterWids: ['alice@c.us'] }
       ]
+    });
+  });
+
+  it('counts PN and LID observations for one identity as a single current vote', () => {
+    const identity = {
+      displayName: 'Alice',
+      wids: ['351900000000@c.us'],
+      lids: ['123456789@lid'],
+      aliases: ['351900000000@c.us', '123456789@lid']
+    };
+    const events = [
+      { ...voteEvent('vote-pn', '351900000000@c.us', ['option-a'], '2026-08-01T10:01:00.000Z'), actorIdentity: identity },
+      { ...voteEvent('vote-lid', '123456789@lid', ['option-b'], '2026-08-01T10:02:00.000Z'), actorIdentity: identity }
+    ];
+
+    expect(pollStateAt(events, new Date('2026-08-01T10:03:00.000Z'))).toMatchObject({
+      totalVoters: 1,
+      votes: [{ actorWid: '123456789@lid', selectedOptions: [{ id: 'option-b' }] }]
+    });
+  });
+
+  it('matches replayed vote hashes to migrated options by name or ordinal', () => {
+    const event = {
+      ...voteEvent('vote-replayed', 'alice@c.us', ['sha256-option-id'], '2026-08-01T10:01:00.000Z'),
+      payload: {
+        version: 1 as const,
+        kind: 'poll_vote' as const,
+        selectedOptions: [{ id: 'sha256-option-id', name: 'Alpha', ordinal: 1 }]
+      }
+    };
+
+    expect(pollStateAt([event], new Date('2026-08-01T10:02:00.000Z'), [
+      { id: 'legacy:0', name: 'Alpha', ordinal: 1 }
+    ])).toMatchObject({
+      options: [{ id: 'legacy:0', name: 'Alpha', ordinal: 1, voteCount: 1 }]
+    });
+  });
+
+  it('renders dynamically added poll options retained only in vote state', () => {
+    const event = {
+      ...voteEvent('vote-added', 'alice@c.us', ['added-id'], '2026-08-01T10:01:00.000Z'),
+      payload: {
+        version: 1 as const,
+        kind: 'poll_vote' as const,
+        selectedOptions: [{ id: 'added-id', name: 'Added by member', ordinal: 2 }]
+      }
+    };
+    const state = pollStateAt([event], new Date('2026-08-01T10:02:00.000Z'), [
+      { id: 'option-a', name: 'Alpha', ordinal: 1 }
+    ]);
+
+    expect(buildChatArchiveObjectView({
+      messageType: 'poll',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Add one',
+          options: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: true,
+          hideParticipantName: false
+        }
+      },
+      pollState: state
+    })).toMatchObject({
+      options: [
+        { id: 'option-a', voteCount: 0 },
+        { id: 'added-id', name: 'Added by member', voteCount: 1 }
+      ]
+    });
+  });
+
+  it('uses the chronologically latest live-location update even when its sequence is absent', () => {
+    const older = stateEvent(
+      'live-older',
+      'LIVE_LOCATION',
+      'alice@c.us',
+      {
+        version: 1,
+        kind: 'live_location',
+        location: { latitude: 38.7, longitude: -9.1, sequenceNumber: 10 }
+      },
+      '2026-08-01T10:01:00.000Z'
+    );
+    const final = stateEvent(
+      'live-final',
+      'LIVE_LOCATION',
+      'alice@c.us',
+      {
+        version: 1,
+        kind: 'live_location',
+        location: { latitude: 38.8, longitude: -9.2 }
+      },
+      '2026-08-01T10:02:00.000Z'
+    );
+
+    expect(liveLocationStateAt([older, final], new Date('2026-08-01T10:03:00.000Z'))).toMatchObject({
+      sourceWaMsgId: 'live-final',
+      location: { latitude: 38.8, longitude: -9.2 }
     });
   });
 
@@ -63,6 +167,42 @@ describe('chat archive object state', () => {
       'option-b',
       'cleared vote'
     ]);
+    expect(transcript.messages.slice(1).map((message) => message.objectStateEvent?.pollTransition)).toEqual([
+      'voted',
+      'changed',
+      'cleared'
+    ]);
+  });
+
+  it('applies transcript windows to reaction-like state events without requiring the original poll in range', () => {
+    const events = [
+      voteEvent('vote-before', 'alice@c.us', ['option-a'], '2026-08-01T10:01:00.000Z'),
+      voteEvent('vote-inside', 'alice@c.us', ['option-b'], '2026-08-01T10:02:00.000Z'),
+      voteEvent('vote-after', 'alice@c.us', ['option-a'], '2026-08-01T10:03:00.000Z')
+    ];
+    const archived = {
+      ...pollMessage(events, pollStateAt(events, new Date('2026-08-01T10:02:59.999Z'))),
+      reactions: [{
+        sourceMessageId: 'reaction-after',
+        reactorWid: 'bob@c.us',
+        emoji: '👍',
+        removed: false,
+        timestamp: new Date('2026-08-01T10:03:00.000Z')
+      }]
+    };
+
+    const transcript = buildChatArchiveTranscript([archived], {
+      since: new Date('2026-08-01T10:01:30.000Z'),
+      until: new Date('2026-08-01T10:02:30.000Z')
+    });
+
+    expect(transcript.messages).toHaveLength(1);
+    expect(transcript.messages[0]).toMatchObject({
+      id: 'vote-inside',
+      kind: 'object-state-event',
+      text: 'option-b',
+      objectStateEvent: { pollTransition: 'changed' }
+    });
   });
 
   it('archives poll changes idempotently by their update-message id', async () => {
@@ -71,6 +211,19 @@ describe('chat archive object state', () => {
       waMessage: {
         findUnique: vi.fn(async () => ({
           id: 'poll-row-1',
+          chatId: 'group@g.us',
+          messageType: 'poll',
+          payloadJson: {
+            version: 1,
+            kind: 'poll',
+            poll: {
+              question: 'Choose',
+              options: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }],
+              selectableOptionsCount: 1,
+              allowAddOption: false,
+              hideParticipantName: false
+            }
+          },
           searchDocument: { expiresAt: null, redactedAt: null }
         }))
       },
@@ -122,6 +275,133 @@ describe('chat archive object state', () => {
         }
       })
     }));
+  });
+
+  it.each([
+    {
+      payload: {
+        version: 1,
+        kind: 'event_response',
+        response: 'maybe',
+        guestCount: 2
+      },
+      eventKind: 'EVENT_RESPONSE'
+    },
+    {
+      payload: {
+        version: 1,
+        kind: 'live_location',
+        location: {
+          latitude: 38.7223,
+          longitude: -9.1393,
+          sequenceNumber: 4
+        }
+      },
+      eventKind: 'LIVE_LOCATION'
+    }
+  ] as const)('maps $eventKind transport updates into canonical archive state', async ({ payload, eventKind }) => {
+    const service = new ChatArchiveService({} as never, 'account-1', { runtimeBindingId: 'binding-1' });
+    const archiveObjectStateEvent = vi.spyOn(service, 'archiveObjectStateEvent').mockResolvedValue({
+      archived: true,
+      eventId: 'state-event-1',
+      sourceWaMsgId: 'update-1',
+      targetWaMsgId: 'object-1'
+    });
+    const update = {
+      sourceWaMsgId: 'update-1',
+      targetWaMsgId: 'object-1',
+      chatId: 'group@g.us',
+      actorWid: 'alice@c.us',
+      occurredAt: new Date('2026-08-01T10:01:00.000Z'),
+      removed: false,
+      payload
+    } satisfies ObjectStateUpdate;
+
+    await expect(service.archiveTransportObjectStateUpdate(update)).resolves.toMatchObject({ archived: true });
+    expect(archiveObjectStateEvent).toHaveBeenCalledWith({
+      sourceWaMsgId: 'update-1',
+      targetWaMsgId: 'object-1',
+      chatId: 'group@g.us',
+      eventKind,
+      actorWid: 'alice@c.us',
+      payload,
+      occurredAt: new Date('2026-08-01T10:01:00.000Z'),
+      removed: false
+    });
+  });
+
+  it('rejects cross-chat or wrong-object mutable state before persistence', async () => {
+    const upsert = vi.fn();
+    const tx = {
+      waMessage: {
+        findUnique: vi.fn(async () => ({
+          id: 'poll-row-1',
+          chatId: 'group-a@g.us',
+          messageType: 'poll',
+          payloadJson: {
+            version: 1,
+            kind: 'poll',
+            poll: {
+              question: 'Choose',
+              options: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }],
+              selectableOptionsCount: 1,
+              allowAddOption: false,
+              hideParticipantName: false
+            }
+          },
+          searchDocument: { expiresAt: null, redactedAt: null }
+        }))
+      },
+      waObjectStateEvent: {
+        findUnique: vi.fn(),
+        upsert
+      }
+    };
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (operation) => operation(tx))
+    } as never, 'account-1', { runtimeBindingId: 'binding-1' });
+
+    await expect(service.archiveObjectStateEvent({
+      sourceWaMsgId: 'rsvp-1',
+      targetWaMsgId: 'poll-1',
+      chatId: 'group-b@g.us',
+      eventKind: 'EVENT_RESPONSE',
+      actorWid: 'alice@c.us',
+      payload: { version: 1, kind: 'event_response', response: 'going' },
+      occurredAt: new Date('2026-08-01T10:01:00.000Z')
+    })).resolves.toMatchObject({ archived: false, reason: 'invalid-event' });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a redacted target from a target that has not been archived yet', async () => {
+    const tx = {
+      waMessage: {
+        findUnique: vi.fn(async () => ({
+          id: 'poll-row-1',
+          chatId: 'group@g.us',
+          messageType: 'poll',
+          payloadJson: null,
+          searchDocument: {
+            expiresAt: null,
+            redactedAt: new Date('2026-08-01T10:00:00.000Z')
+          }
+        }))
+      }
+    };
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (operation) => operation(tx))
+    } as never, 'account-1', { runtimeBindingId: 'binding-1' });
+
+    await expect(service.archiveObjectStateEvent({
+      sourceWaMsgId: 'false_group@g.us_vote-update-1_alice@lid',
+      targetWaMsgId: 'false_group@g.us_poll-origin-1_owner@lid',
+      chatId: 'group@g.us',
+      eventKind: 'POLL_VOTE',
+      actorWid: 'alice@lid',
+      payload: { version: 1, kind: 'poll_vote', selectedOptions: [] },
+      occurredAt: new Date('2026-08-01T10:01:00.000Z'),
+      removed: true
+    })).resolves.toMatchObject({ archived: false, reason: 'target-redacted' });
   });
 
   it('does not let a partial replay overwrite a richer state observation', async () => {
@@ -213,9 +493,22 @@ describe('chat archive object state', () => {
       kind: 'poll',
       options: [{ voteCount: 1, voters: [] }]
     });
-    expect(buildChatArchiveTranscript([archived]).messages[1]).toMatchObject({
-      author: { name: 'Anonymous voter' }
+    const transcript = buildChatArchiveTranscript([archived]);
+    expect(transcript.messages[0]).toMatchObject({
+      pollState: {
+        totalVoters: 1,
+        votes: [],
+        options: [{ voteCount: 1, voterWids: [] }]
+      }
     });
+    expect(transcript.messages[1]).toMatchObject({
+      author: { name: 'Anonymous voter' },
+      objectStateEvent: {
+        event: { actorWid: null }
+      }
+    });
+    expect(transcript.messages[1]?.objectStateEvent?.event.actorIdentity).toBeUndefined();
+    expect(JSON.stringify(transcript)).not.toContain('alice@c.us');
   });
 
   it('derives current RSVP and live-location snapshots while retaining state history', () => {

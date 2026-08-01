@@ -192,6 +192,12 @@ const chatArchiveDeleteInputSchema = z.object({
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam
 }).strict();
+const chatArchiveDeleteResultSchema = z.object({
+  chatId: z.string().trim().min(1),
+  deletedMessages: z.number().int().nonnegative(),
+  deletedMedia: z.number().int().nonnegative(),
+  deletedChat: z.boolean()
+}).strict();
 const chatArchiveExportInputSchema = z.object({
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam,
@@ -2705,7 +2711,13 @@ export class OperatorConsoleOperationsService {
   async deleteChatArchive(input: unknown) {
     const parsed: ChatArchiveDeleteInput = chatArchiveDeleteInputSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
-    const result = await this.chatArchiveForRuntime(context).deleteChat(parsed.chatId);
+    const result = chatArchiveDeleteResultSchema.parse(
+      await this.executeRuntimeBridgeActionForBinding(
+        'chatArchive.delete',
+        { chatId: parsed.chatId },
+        context.runtimeBindingId
+      )
+    );
     if (result.deletedMessages === 0 && !result.deletedChat) {
       throw httpError(404, `Unknown archived chat: ${parsed.chatId}`);
     }

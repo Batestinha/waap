@@ -1,26 +1,140 @@
 import type { ReactElement } from 'react';
-import { Alert, Button, Card, Descriptions, List, Progress, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, List, Progress, Space, Tag, Timeline, Typography } from 'antd';
 import { Download, ExternalLink, MapPin } from 'lucide-react';
 import { asArray, asRecord, stringValue } from '../../components/value';
 
 export function ArchiveObjectView(props: { message: unknown }): ReactElement | null {
-  const view = asRecord(asRecord(props.message).objectView);
+  const message = asRecord(props.message);
+  const view = asRecord(message.objectView);
+  let object: ReactElement | null;
   switch (stringValue(view.kind)) {
     case 'poll':
-      return <PollView view={view} />;
+      object = <PollView view={view} />;
+      break;
     case 'event':
-      return <EventView view={view} />;
+      object = <EventView view={view} />;
+      break;
     case 'location':
-      return <LocationView view={view} />;
+      object = <LocationView view={view} />;
+      break;
     case 'contacts':
-      return <ContactsView view={view} />;
+      object = <ContactsView view={view} />;
+      break;
     case 'interactive_response':
-      return <InteractiveResponseView view={view} />;
+      object = <InteractiveResponseView view={view} />;
+      break;
     case 'unsupported':
-      return <Alert showIcon type="info" message="Unsupported WhatsApp object" description={stringValue(view.detectedType, 'Unknown type')} />;
+      object = <Alert showIcon type="info" message="Unsupported WhatsApp object" description={stringValue(view.detectedType, 'Unknown type')} />;
+      break;
     default:
-      return null;
+      object = null;
   }
+  const hasActivity = asArray(message.objectStateEvents).length > 0;
+  if (!object && !hasActivity) {
+    return null;
+  }
+  return (
+    <Space direction="vertical" size="large" className="full-width">
+      {object}
+      {hasActivity ? <ObjectStateTimeline message={message} hidePollVoters={view.hideParticipantName === true} /> : null}
+    </Space>
+  );
+}
+
+function ObjectStateTimeline(props: { message: Record<string, unknown>; hidePollVoters: boolean }): ReactElement | null {
+  const events = asArray(props.message.objectStateEvents)
+    .map(asRecord)
+    .sort((left, right) => stringValue(left.occurredAt).localeCompare(stringValue(right.occurredAt)));
+  if (events.length === 0) {
+    return null;
+  }
+  const latestPollVoteByActor = new Map<string, Record<string, unknown>>();
+  const items = events.map((event) => {
+    const transition = pollVoteTransition(event, latestPollVoteByActor);
+    const actorWid = stringValue(event.actorWid);
+    if (stringValue(event.eventKind) === 'POLL_VOTE' && actorWid) {
+      latestPollVoteByActor.set(actorWid, event);
+    }
+    return {
+      children: (
+        <Space direction="vertical" size={1}>
+          <Typography.Text>{objectStateEventText(event, props.hidePollVoters, transition)}</Typography.Text>
+          <Typography.Text type="secondary">{stringValue(event.occurredAt)}</Typography.Text>
+        </Space>
+      )
+    };
+  });
+  return (
+    <Card title="Object activity">
+      <Timeline items={items} />
+    </Card>
+  );
+}
+
+function objectStateEventText(
+  event: Record<string, unknown>,
+  hidePollVoters: boolean,
+  pollTransition?: 'voted' | 'changed' | 'cleared' | undefined
+): string {
+  const kind = stringValue(event.eventKind);
+  const payload = asRecord(event.payload);
+  const identity = asRecord(event.actorIdentity);
+  const actor = kind === 'POLL_VOTE' && hidePollVoters
+    ? 'Anonymous voter'
+    : stringValue(identity.displayName, 'Participant');
+  if (kind === 'POLL_VOTE') {
+    const options = asArray(payload.selectedOptions)
+      .map(asRecord)
+      .map((option) => stringValue(option.name, stringValue(option.id, String(option.ordinal ?? ''))))
+      .filter(Boolean);
+    return event.removed === true || options.length === 0
+      ? `${actor} cleared their vote`
+      : pollTransition === 'changed'
+        ? `${actor} changed their vote: ${options.join(', ')}`
+        : `${actor} voted: ${options.join(', ')}`;
+  }
+  if (kind === 'EVENT_RESPONSE') {
+    const guestCount = numberValue(payload.guestCount);
+    return `${actor} responded: ${stringValue(payload.response, 'unknown')}${guestCount > 0 ? ` (+${guestCount})` : ''}`;
+  }
+  if (kind === 'LIVE_LOCATION') {
+    const location = asRecord(payload.location);
+    const coordinates = [location.latitude, location.longitude]
+      .filter((value) => typeof value === 'number')
+      .join(', ');
+    return `${actor} updated a live location${coordinates ? `: ${coordinates}` : ''}`;
+  }
+  return `${actor} updated this object`;
+}
+
+function pollVoteTransition(
+  event: Record<string, unknown>,
+  latestByActor: ReadonlyMap<string, Record<string, unknown>>
+): 'voted' | 'changed' | 'cleared' | undefined {
+  if (stringValue(event.eventKind) !== 'POLL_VOTE') {
+    return undefined;
+  }
+  const actorWid = stringValue(event.actorWid);
+  const selected = pollSelectionKeys(asRecord(event.payload));
+  if (event.removed === true || selected.length === 0) {
+    return 'cleared';
+  }
+  const previous = actorWid ? latestByActor.get(actorWid) : undefined;
+  if (!previous || previous.removed === true) {
+    return 'voted';
+  }
+  const previousSelected = pollSelectionKeys(asRecord(previous.payload));
+  return previousSelected.length > 0
+    && (previousSelected.length !== selected.length || previousSelected.some((key, index) => key !== selected[index]))
+    ? 'changed'
+    : 'voted';
+}
+
+function pollSelectionKeys(payload: Record<string, unknown>): string[] {
+  return asArray(payload.selectedOptions)
+    .map(asRecord)
+    .map((option) => `${stringValue(option.id)}\0${stringValue(option.name)}\0${String(option.ordinal ?? '')}`)
+    .sort();
 }
 
 function PollView(props: { view: Record<string, unknown> }): ReactElement {
@@ -108,14 +222,15 @@ function LocationSummary(props: { location: Record<string, unknown> }): ReactEle
   const coordinates = [props.location.latitude, props.location.longitude]
     .filter((value) => typeof value === 'number')
     .join(', ');
+  const locationLink = props.location.mapUrl ?? props.location.url;
   return (
     <Space direction="vertical" size={2}>
       {props.location.name ? <Typography.Text strong>{stringValue(props.location.name)}</Typography.Text> : null}
       {props.location.address ? <Typography.Text>{stringValue(props.location.address)}</Typography.Text> : null}
       {props.location.description ? <Typography.Text type="secondary">{stringValue(props.location.description)}</Typography.Text> : null}
       {coordinates ? <Typography.Text code>{coordinates}</Typography.Text> : null}
-      {props.location.mapUrl ? (
-        <Button type="link" size="small" icon={<ExternalLink size={14} />} href={stringValue(props.location.mapUrl)} target="_blank" rel="noreferrer">Open map</Button>
+      {locationLink ? (
+        <Button type="link" size="small" icon={<ExternalLink size={14} />} href={stringValue(locationLink)} target="_blank" rel="noreferrer">Open location</Button>
       ) : null}
     </Space>
   );

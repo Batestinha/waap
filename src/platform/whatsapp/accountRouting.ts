@@ -1,7 +1,11 @@
-import { createHash } from 'node:crypto';
 import { type PrismaClient, WhatsAppSessionRole } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import type { NormalizedMessage, PollVoteUpdate, TransportMessageObservation } from '../transport/transportTypes';
+import type {
+  NormalizedMessage,
+  ObjectStateUpdate,
+  PollVoteEvent,
+  TransportMessageObservation
+} from '../transport/transportTypes';
 import { resolveWhatsAppAccountId, resolveRuntimeBindingId, resolveWhatsAppSessionId } from '../tenancy/accountTenant';
 import { normalizedPlatformWid } from './accountService';
 
@@ -100,23 +104,23 @@ export class WhatsAppAccountRoutingService {
     });
   }
 
-  async routePollVote(vote: PollVoteUpdate): Promise<AccountRouteDecision> {
+  async routePollVote(vote: PollVoteEvent): Promise<AccountRouteDecision> {
     const route = await this.routableSession();
     if ('disposition' in route) {
       return route;
-    }
-    if (route.role !== WhatsAppSessionRole.ACTIVE_ROUTED) {
-      return {
-        disposition: 'ignore',
-        accountId: route.accountId,
-        reason: route.role.toLowerCase()
-      };
     }
     if (!vote.pollChatId) {
       return {
         disposition: 'ignore',
         accountId: route.accountId,
         reason: 'missing-poll-chat-id'
+      };
+    }
+    if (route.role !== WhatsAppSessionRole.ACTIVE_ROUTED) {
+      return {
+        disposition: 'archive-only',
+        accountId: route.accountId,
+        reason: route.role.toLowerCase()
       };
     }
     const claim = await this.claimProcessing({
@@ -130,6 +134,27 @@ export class WhatsAppAccountRoutingService {
           disposition: 'archive-only',
           accountId: claim.accountId,
           reason: claim.reason
+        };
+  }
+
+  async routeObjectStateUpdate(update: ObjectStateUpdate): Promise<AccountRouteDecision> {
+    const route = await this.routableSession();
+    if ('disposition' in route) {
+      return route;
+    }
+    if (!update.chatId.trim()) {
+      return {
+        disposition: 'ignore',
+        accountId: route.accountId,
+        reason: 'missing-object-state-chat-id'
+      };
+    }
+    return route.role === WhatsAppSessionRole.ACTIVE_ROUTED
+      ? { disposition: 'process', accountId: route.accountId }
+      : {
+          disposition: 'archive-only',
+          accountId: route.accountId,
+          reason: route.role.toLowerCase()
         };
   }
 
@@ -332,16 +357,6 @@ function uniqueStrings(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
 
-function pollVoteProcessingKey(vote: PollVoteUpdate): string {
-  const revision = vote.interactedAt?.toISOString() ?? `selection:${pollVoteSelectionRevision(vote)}`;
-  return `poll:${vote.pollWaMsgId}:${vote.voterWid}:${revision}`;
-}
-
-function pollVoteSelectionRevision(vote: PollVoteUpdate): string {
-  const selection = {
-    ids: [...vote.selectedOptionIds].map(String).sort(),
-    numbers: [...vote.selectedOptionNumbers].sort((left, right) => left - right),
-    names: [...vote.selectedOptionNames].map(String).sort()
-  };
-  return createHash('sha256').update(JSON.stringify(selection)).digest('hex');
+function pollVoteProcessingKey(vote: PollVoteEvent): string {
+  return vote.sourceWaMsgId;
 }

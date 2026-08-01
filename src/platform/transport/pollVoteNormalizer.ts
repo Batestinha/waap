@@ -1,7 +1,11 @@
-import { jidString, normalizeWhatsAppMessageId } from './messageIds';
-import type { PollVoteUpdate } from './transportTypes';
+import { equivalentWhatsAppMessageIds, jidString, normalizeWhatsAppMessageId } from './messageIds';
+import type { PollVoteEvent, PollVoteSnapshot } from './transportTypes';
 
-export function normalizePollVote(vote: any): PollVoteUpdate | null {
+export function normalizePollVote(vote: any): PollVoteSnapshot | null {
+  return normalizePollVoteSnapshot(vote);
+}
+
+export function normalizePollVoteSnapshot(vote: any): PollVoteSnapshot | null {
   const pollChatId = jidString(vote?.parentMessage?.id?.remote) ??
     (typeof vote?.parentMessage?.from === 'string' ? vote.parentMessage.from : undefined);
   const pollWaMsgId =
@@ -29,7 +33,9 @@ export function normalizePollVote(vote: any): PollVoteUpdate | null {
   if (!pollWaMsgId || !voterWid) {
     return null;
   }
+  const sourceWaMsgId = normalizePollVoteSourceId(vote, pollChatId, voterWid, isFromMeVote(vote));
   return {
+    ...(sourceWaMsgId ? { sourceWaMsgId } : {}),
     pollWaMsgId,
     pollChatId,
     voterWid,
@@ -40,6 +46,51 @@ export function normalizePollVote(vote: any): PollVoteUpdate | null {
     selectedOptionNumbers,
     interactedAt: timestampToDate(vote?.interractedAtTs ?? vote?.timestamp)
   };
+}
+
+export function normalizePollVoteEvent(vote: any): PollVoteEvent | null {
+  const snapshot = normalizePollVoteSnapshot(vote);
+  const sourceWaMsgId = snapshot?.sourceWaMsgId?.trim();
+  if (!snapshot || !sourceWaMsgId || equivalentWhatsAppMessageIds(sourceWaMsgId, snapshot.pollWaMsgId)) {
+    return null;
+  }
+  return {
+    ...snapshot,
+    sourceWaMsgId
+  };
+}
+
+function normalizePollVoteSourceId(
+  vote: any,
+  pollChatId: string | undefined,
+  voterWid: string,
+  fromMe: boolean | undefined
+): string | undefined {
+  const candidates = [
+    vote?.sourceWaMsgId,
+    vote?.msgKey,
+    vote?.pollUpdateMessageKey,
+    vote?.updateMessageKey,
+    vote?.messageKey,
+    vote?.id,
+    vote?._data?.msgKey,
+    vote?._data?.pollUpdateMessageKey,
+    vote?._data?.updateMessageKey,
+    vote?._data?.messageKey,
+    vote?._data?.id
+  ];
+  for (const candidate of candidates) {
+    const normalized = normalizeWhatsAppMessageId({
+      id: candidate,
+      ...(fromMe !== undefined ? { fromMe } : {}),
+      ...(pollChatId ? { remoteChatId: pollChatId } : {}),
+      participantWid: voterWid
+    });
+    if (normalized) {
+      return normalized;
+    }
+  }
+  return undefined;
 }
 
 function normalizePollMessageId(value: any, vote: any, pollChatId: string | undefined): string | undefined {

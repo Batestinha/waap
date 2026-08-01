@@ -20,10 +20,39 @@ import (
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 )
+
+type historyPollMessageSecretStore struct {
+	secret []byte
+	sender types.JID
+}
+
+func (s historyPollMessageSecretStore) PutMessageSecrets(context.Context, []store.MessageSecretInsert) error {
+	return nil
+}
+
+func (s historyPollMessageSecretStore) PutMessageSecret(
+	context.Context,
+	types.JID,
+	types.JID,
+	types.MessageID,
+	[]byte,
+) error {
+	return nil
+}
+
+func (s historyPollMessageSecretStore) GetMessageSecret(
+	context.Context,
+	types.JID,
+	types.JID,
+	types.MessageID,
+) ([]byte, types.JID, error) {
+	return s.secret, s.sender, nil
+}
 
 func TestEventsStreamFlushesInitialComment(t *testing.T) {
 	server := NewServer(Config{})
@@ -130,6 +159,21 @@ func TestSupportedMethodsIncludesAccountDisplayName(t *testing.T) {
 
 func TestSupportedMethodsIncludesNativeMessagePinning(t *testing.T) {
 	for _, want := range []string{"pinMessage", "unpinMessage"} {
+		found := false
+		for _, method := range supportedMethods {
+			if method == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("supportedMethods does not include %s", want)
+		}
+	}
+}
+
+func TestSupportedMethodsIncludesPollShadowRetention(t *testing.T) {
+	for _, want := range []string{"deleteArchiveShadows", "pruneArchiveShadows"} {
 		found := false
 		for _, method := range supportedMethods {
 			if method == want {
@@ -1068,6 +1112,9 @@ func TestNormalizedMessagePayloadProjectsSafeCanonicalObjects(t *testing.T) {
 	if contacts == nil || len(contacts.Contacts) != 1 || len(contacts.Contacts[0].Phones) != 2 || !contacts.Contacts[0].SelfContact || contacts.Contacts[0].VCard != vcard {
 		t.Fatalf("contacts payload = %#v", contacts)
 	}
+	if body := messageBody(&waE2E.Message{ContactMessage: &waE2E.ContactMessage{Vcard: proto.String(vcard)}}); body != "" {
+		t.Fatalf("nameless contact body exposed vCard: %q", body)
+	}
 
 	response := normalizedMessagePayloadForMessage(&waE2E.Message{TemplateButtonReplyMessage: &waE2E.TemplateButtonReplyMessage{
 		SelectedID:          proto.String("confirm"),
@@ -1113,6 +1160,462 @@ func assertCanonicalPayloadFixtures(t *testing.T, payloads []*rpc.NormalizedMess
 	}
 	if !reflect.DeepEqual(actual, expected) {
 		t.Fatalf("projected canonical payloads = %s, want fixture %s", actualJSON, expectedJSON)
+	}
+}
+
+func TestBuildEventResponseStateUpdateProjectsSafeSemanticFields(t *testing.T) {
+	event := &events.Message{Info: types.MessageInfo{
+		MessageSource: types.MessageSource{
+			Chat:    types.NewJID("120363429396203662", types.GroupServer),
+			Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+			IsGroup: true,
+		},
+		ID:        "event-response-1",
+		Timestamp: time.Date(2026, 8, 4, 10, 0, 0, 0, time.UTC),
+	}}
+	responseTimestamp := time.Date(2026, 8, 4, 10, 5, 0, 0, time.UTC)
+	update, err := buildEventResponseStateUpdate(
+		event,
+		"true_120363429396203662@g.us_event-1_351920121402@c.us",
+		&waE2E.EventResponseMessage{
+			Response:        waE2E.EventResponseMessage_MAYBE.Enum(),
+			TimestampMS:     proto.Int64(responseTimestamp.UnixMilli()),
+			ExtraGuestCount: proto.Int32(2),
+		},
+		"351920121402@c.us",
+	)
+	if err != nil {
+		t.Fatalf("buildEventResponseStateUpdate() error = %v", err)
+	}
+	if update.SourceWaMsgID != "false_120363429396203662@g.us_event-response-1_118000720031768@lid" ||
+		update.ActorWid != "118000720031768@lid" || update.OccurredAt != responseTimestamp.Format(time.RFC3339Nano) {
+		t.Fatalf("event response identity = %#v", update)
+	}
+	if update.Payload.Kind != "event_response" || update.Payload.Response != "maybe" || update.Payload.GuestCount == nil || *update.Payload.GuestCount != 2 {
+		t.Fatalf("event response payload = %#v", update.Payload)
+	}
+	encoded, err := json.Marshal(update)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	for _, unsafe := range []string{"encPayload", "encIV", "messageSecret", "protobuf"} {
+		if strings.Contains(string(encoded), unsafe) {
+			t.Fatalf("object state update contains unsafe field %q: %s", unsafe, encoded)
+		}
+	}
+}
+
+func TestLiveLocationStateUpdateEmitsInsteadOfNormalMessage(t *testing.T) {
+	server := NewServer(Config{})
+	server.polls = newMemoryPollRegistry()
+	server.pollAccountID = "351920121402@c.us"
+	subscriberID, eventChannel := server.broker.Subscribe()
+	defer server.broker.Unsubscribe(subscriberID)
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:    types.NewJID("120363429396203662", types.GroupServer),
+				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				IsGroup: true,
+			},
+			ID:        "live-update-1",
+			Timestamp: time.Date(2026, 8, 4, 11, 0, 0, 0, time.UTC),
+		},
+		Message: &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+			DegreesLatitude:  proto.Float64(38.7223),
+			DegreesLongitude: proto.Float64(-9.1393),
+			SequenceNumber:   proto.Int64(4),
+			JPEGThumbnail:    []byte("private-thumbnail"),
+			ContextInfo: &waE2E.ContextInfo{
+				StanzaID:    proto.String("live-origin-1"),
+				RemoteJID:   proto.String("120363429396203662@g.us"),
+				Participant: proto.String("118000720031768@lid"),
+			},
+		}},
+	}
+
+	server.handleWhatsmeowEvent(event)
+	got := receiveBrokerEvent(t, eventChannel)
+	if got.Type != "object_state_update" || got.ObjectStateUpdate == nil || got.NormalizedMessage != nil {
+		t.Fatalf("broker event = %#v", got)
+	}
+	update := got.ObjectStateUpdate
+	if update.SourceWaMsgID != "false_120363429396203662@g.us_live-update-1_118000720031768@lid" ||
+		update.TargetWaMsgID != "false_120363429396203662@g.us_live-origin-1_118000720031768@lid" {
+		t.Fatalf("live location ids = %#v", update)
+	}
+	if update.Payload.Location == nil || update.Payload.Location.Latitude != 38.7223 || update.Payload.Location.SequenceNumber == nil || *update.Payload.Location.SequenceNumber != 4 {
+		t.Fatalf("live location payload = %#v", update.Payload)
+	}
+	encoded, err := json.Marshal(update)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	if strings.Contains(string(encoded), "private-thumbnail") || strings.Contains(string(encoded), "JPEGThumbnail") {
+		t.Fatalf("live location state leaks thumbnail: %s", encoded)
+	}
+	assertNoBrokerEvent(t, eventChannel)
+}
+
+func TestObjectStateUpdateRetriesAfterBrokerBackpressure(t *testing.T) {
+	server := NewServer(Config{})
+	server.polls = newMemoryPollRegistry()
+	server.pollAccountID = "351920121402@c.us"
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:    types.NewJID("120363429396203662", types.GroupServer),
+				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				IsGroup: true,
+			},
+			ID:        "live-update-backpressure",
+			Timestamp: time.Date(2026, 8, 4, 11, 0, 0, 0, time.UTC),
+		},
+		Message: &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+			DegreesLatitude:  proto.Float64(38.7223),
+			DegreesLongitude: proto.Float64(-9.1393),
+			SequenceNumber:   proto.Int64(2),
+			ContextInfo: &waE2E.ContextInfo{
+				StanzaID:    proto.String("live-origin-1"),
+				RemoteJID:   proto.String("120363429396203662@g.us"),
+				Participant: proto.String("118000720031768@lid"),
+			},
+		}},
+	}
+	server.broker.backlog = make([]rpc.Event, brokerBacklogCapacity)
+	server.handleWhatsmeowEvent(event)
+	if len(server.broker.backlog) != brokerBacklogCapacity {
+		t.Fatalf("backlog length = %d, want full backlog without lossy append", len(server.broker.backlog))
+	}
+
+	server.broker.backlog = nil
+	subscriberID, eventChannel := server.broker.Subscribe()
+	defer server.broker.Unsubscribe(subscriberID)
+	server.handleWhatsmeowEvent(event)
+	got := receiveBrokerEvent(t, eventChannel)
+	if got.Type != "object_state_update" || got.ObjectStateUpdate == nil || got.ObjectStateUpdate.SourceWaMsgID == "" {
+		t.Fatalf("retried object state event = %#v", got)
+	}
+
+	server.handleWhatsmeowEvent(event)
+	assertNoBrokerEvent(t, eventChannel)
+}
+
+func TestInitialLiveLocationWithoutTargetRemainsANormalMessage(t *testing.T) {
+	server := NewServer(Config{})
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:   types.NewJID("118000720031768", types.HiddenUserServer),
+				Sender: types.NewJID("118000720031768", types.HiddenUserServer),
+			},
+			ID:        "live-origin-1",
+			Timestamp: time.Date(2026, 8, 4, 11, 0, 0, 0, time.UTC),
+		},
+		Message: &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+			DegreesLatitude:  proto.Float64(38.7223),
+			DegreesLongitude: proto.Float64(-9.1393),
+		}},
+	}
+
+	update, detected, err := server.normalizeObjectStateUpdate(event)
+	if err != nil || detected || update != nil {
+		t.Fatalf("normalizeObjectStateUpdate() = %#v, detected %t, error %v", update, detected, err)
+	}
+}
+
+func TestNewLiveLocationThatQuotesAnotherMessageIsNotAStateUpdate(t *testing.T) {
+	server := NewServer(Config{})
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:    types.NewJID("120363429396203662", types.GroupServer),
+				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				IsGroup: true,
+			},
+			ID:        "live-origin-quoted",
+			Timestamp: time.Date(2026, 8, 4, 11, 0, 0, 0, time.UTC),
+		},
+		Message: &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+			DegreesLatitude:  proto.Float64(38.7223),
+			DegreesLongitude: proto.Float64(-9.1393),
+			SequenceNumber:   proto.Int64(0),
+			ContextInfo: &waE2E.ContextInfo{
+				StanzaID:    proto.String("quoted-chat-message"),
+				RemoteJID:   proto.String("120363429396203662@g.us"),
+				Participant: proto.String("351920121402@c.us"),
+			},
+		}},
+	}
+
+	update, detected, err := server.normalizeObjectStateUpdate(event)
+	if err != nil || detected || update != nil {
+		t.Fatalf("normalizeObjectStateUpdate() = %#v, detected %t, error %v", update, detected, err)
+	}
+}
+
+func TestEncryptedEventResponseIsNeverEmittedAsANormalMessageWhenDecryptionFails(t *testing.T) {
+	server := NewServer(Config{})
+	subscriberID, eventChannel := server.broker.Subscribe()
+	defer server.broker.Unsubscribe(subscriberID)
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:    types.NewJID("120363429396203662", types.GroupServer),
+				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				IsGroup: true,
+			},
+			ID:        "event-response-encrypted",
+			Timestamp: time.Date(2026, 8, 4, 11, 0, 0, 0, time.UTC),
+		},
+		Message: &waE2E.Message{EncEventResponseMessage: &waE2E.EncEventResponseMessage{
+			EventCreationMessageKey: &waCommon.MessageKey{
+				RemoteJID:   proto.String("120363429396203662@g.us"),
+				Participant: proto.String("351920121402@c.us"),
+				ID:          proto.String("event-1"),
+			},
+			EncPayload: []byte("ciphertext"),
+			EncIV:      []byte("private-iv"),
+		}},
+	}
+
+	server.handleWhatsmeowEvent(event)
+	assertNoBrokerEvent(t, eventChannel)
+	if len(server.messageObservations) != 0 {
+		t.Fatalf("failed decryption consumed message observation retry state: %#v", server.messageObservations)
+	}
+}
+
+func TestMutableObjectStateMessageClassifiesHistoryUpdatesOnly(t *testing.T) {
+	pollUpdate := &events.Message{Message: &waE2E.Message{PollUpdateMessage: &waE2E.PollUpdateMessage{}}}
+	eventResponse := &events.Message{Message: &waE2E.Message{EncEventResponseMessage: &waE2E.EncEventResponseMessage{}}}
+	liveUpdate := &events.Message{Message: &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+		SequenceNumber: proto.Int64(1),
+	}}}
+	initialLiveLocation := &events.Message{Message: &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+		SequenceNumber: proto.Int64(0),
+	}}}
+
+	if !mutableObjectStateMessage(pollUpdate) {
+		t.Fatal("poll update was not classified as mutable object state")
+	}
+	if !mutableObjectStateMessage(eventResponse) {
+		t.Fatal("encrypted event response was not classified as mutable object state")
+	}
+	if !mutableObjectStateMessage(liveUpdate) {
+		t.Fatal("live-location update was not classified as mutable object state")
+	}
+	if mutableObjectStateMessage(initialLiveLocation) {
+		t.Fatal("initial live location was incorrectly classified as a state update")
+	}
+}
+
+func TestBuildObjectStateUpdateAllowsActorlessLiveLocationOnly(t *testing.T) {
+	event := &events.Message{Info: types.MessageInfo{
+		MessageSource: types.MessageSource{Chat: types.NewJID("120363429396203662", types.GroupServer), IsGroup: true},
+		ID:            "actorless-live-update",
+		Timestamp:     time.Date(2026, 8, 4, 11, 0, 0, 0, time.UTC),
+	}}
+	live, err := buildObjectStateUpdate(event, "false_120363429396203662@g.us_live-origin", event.Info.Timestamp, rpc.ObjectStateUpdatePayload{
+		Version: 1,
+		Kind:    "live_location",
+		Location: &rpc.ObjectStateLiveLocation{
+			Latitude:  38.7223,
+			Longitude: -9.1393,
+		},
+	}, "")
+	if err != nil || live == nil || live.ActorWid != "" {
+		t.Fatalf("actorless live update = %#v, error %v", live, err)
+	}
+	response, err := buildObjectStateUpdate(event, "false_120363429396203662@g.us_event-origin", event.Info.Timestamp, rpc.ObjectStateUpdatePayload{
+		Version:  1,
+		Kind:     "event_response",
+		Response: "going",
+	}, "")
+	if err == nil || response != nil {
+		t.Fatalf("actorless event response = %#v, error %v", response, err)
+	}
+}
+
+func TestHistoryLiveLocationUpdateIsTypedAndIdempotent(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	server := NewServer(Config{})
+	server.polls = registry
+	server.pollAccountID = "351920121402@c.us"
+	chat := types.NewJID("120363429396203662", types.GroupServer)
+	sender := types.NewJID("118000720031768", types.HiddenUserServer)
+	origin := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: chat, Sender: sender, IsGroup: true},
+			ID:            "live-origin-history",
+			Timestamp:     time.Date(2026, 8, 4, 10, 0, 0, 0, time.UTC),
+		},
+		Message: &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+			DegreesLatitude:  proto.Float64(38.7223),
+			DegreesLongitude: proto.Float64(-9.1393),
+		}},
+	}
+	update := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: chat, Sender: sender, IsGroup: true},
+			ID:            "live-update-history",
+			Timestamp:     time.Date(2026, 8, 4, 10, 5, 0, 0, time.UTC),
+		},
+		Message: &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+			DegreesLatitude:  proto.Float64(38.7230),
+			DegreesLongitude: proto.Float64(-9.1400),
+			SequenceNumber:   proto.Int64(2),
+			ContextInfo: &waE2E.ContextInfo{
+				StanzaID:    proto.String("live-origin-history"),
+				RemoteJID:   proto.String(chat.String()),
+				Participant: proto.String(sender.String()),
+			},
+		}},
+	}
+
+	server.storeParsedHistoryMessages([]*events.Message{update, origin})
+	server.storeParsedHistoryMessages([]*events.Message{origin, update})
+
+	messages, err := server.chatMessages(chat.String(), 10, false, false)
+	if err != nil {
+		t.Fatalf("chatMessages() error = %v", err)
+	}
+	if len(messages) != 1 || messages[0].Payload == nil || messages[0].Payload.Kind != "location" {
+		t.Fatalf("history messages = %#v, want only the initial location", messages)
+	}
+	pollVotes, updates, err := registry.ReadObjectStateEvents(context.Background(), server.pollAccountID, chat.String(), 10)
+	if err != nil {
+		t.Fatalf("ReadObjectStateEvents() error = %v", err)
+	}
+	if len(pollVotes) != 0 || len(updates) != 1 {
+		t.Fatalf("typed state readback = %#v votes, %#v updates", pollVotes, updates)
+	}
+	if updates[0].SourceWaMsgID == messages[0].ID || updates[0].Payload.Kind != "live_location" {
+		t.Fatalf("typed live-location update = %#v", updates[0])
+	}
+}
+
+func TestHistoryPollVoteChangeAndClearAreChronologicalAndIdempotentWhenReplayedOutOfOrder(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	server := NewServer(Config{})
+	server.polls = registry
+	server.pollAccountID = "351920121402@c.us"
+	chat := types.NewJID("120363429396203662", types.GroupServer)
+	pollOwner := types.NewJID("351910000001", types.DefaultUserServer)
+	voter := types.NewJID("351920121402", types.DefaultUserServer)
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	server.client = whatsmeow.NewClient(&store.Device{
+		ID:  &voter,
+		LID: types.NewJID("118000720031768", types.HiddenUserServer),
+		MsgSecrets: historyPollMessageSecretStore{
+			secret: secret,
+			sender: pollOwner,
+		},
+	}, waLog.Noop)
+	base := time.Date(2026, 8, 4, 10, 0, 0, 0, time.UTC)
+	origin := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: chat, Sender: pollOwner, IsGroup: true},
+			ID:            "poll-origin-history",
+			Timestamp:     base,
+		},
+		Message: pollCreationMessage("Alpha", "Beta"),
+	}
+	optionHashes := whatsmeow.HashPollOptions([]string{"Alpha", "Beta"})
+	buildUpdate := func(id string, selectedOptions [][]byte, at time.Time) *events.Message {
+		t.Helper()
+		pollUpdate, err := server.client.EncryptPollVote(context.Background(), &origin.Info, &waE2E.PollVoteMessage{
+			SelectedOptions: selectedOptions,
+		})
+		if err != nil {
+			t.Fatalf("EncryptPollVote(%q) error = %v", id, err)
+		}
+		return &events.Message{
+			Info: types.MessageInfo{
+				MessageSource: types.MessageSource{
+					Chat:     chat,
+					Sender:   voter,
+					IsGroup:  true,
+					IsFromMe: true,
+				},
+				ID:        types.MessageID(id),
+				Timestamp: at,
+			},
+			Message: &waE2E.Message{PollUpdateMessage: pollUpdate},
+		}
+	}
+	vote := buildUpdate("poll-vote-history", [][]byte{optionHashes[0]}, base.Add(time.Minute))
+	change := buildUpdate("poll-change-history", [][]byte{optionHashes[1]}, base.Add(2*time.Minute))
+	clear := buildUpdate("poll-clear-history", [][]byte{}, base.Add(3*time.Minute))
+	if err := server.registerPollCreation(
+		context.Background(),
+		server.normalizeMessage(origin, true),
+		origin,
+		origin.Message,
+	); err != nil {
+		t.Fatalf("registerPollCreation() error = %v", err)
+	}
+	normalizedVote, detected, err := server.normalizePollVote(vote)
+	if err != nil || !detected || normalizedVote == nil {
+		t.Fatalf("normalizePollVote() = %#v, detected %t, error %v", normalizedVote, detected, err)
+	}
+	if len(registry.votes) != 0 || len(registry.pollEvents) != 0 {
+		t.Fatalf("normalization advanced durable poll state before atomic store: votes %#v events %#v", registry.votes, registry.pollEvents)
+	}
+	if err := server.storeDurablePollVote(normalizedVote); err != nil {
+		t.Fatalf("storeDurablePollVote() error = %v", err)
+	}
+	if len(registry.votes) != 1 || len(registry.pollEvents) != 1 {
+		t.Fatalf("atomic poll store = votes %#v events %#v", registry.votes, registry.pollEvents)
+	}
+	registry.votes = map[string]map[string]rpc.PollVoteUpdate{}
+	registry.pollEvents = map[string]rpc.PollVoteUpdate{}
+
+	server.storeParsedHistoryMessages([]*events.Message{clear, vote, origin, change})
+	server.storeParsedHistoryMessages([]*events.Message{change, origin, clear, vote})
+
+	messages, err := server.chatMessages(chat.String(), 10, false, false)
+	if err != nil {
+		t.Fatalf("chatMessages() error = %v", err)
+	}
+	if len(messages) != 1 || messages[0].Payload == nil || messages[0].Payload.Kind != "poll" {
+		t.Fatalf("history messages = %#v, want only the original poll", messages)
+	}
+	_, currentVotes, found, err := registry.ReadVotes(
+		context.Background(),
+		server.pollAccountID,
+		messages[0].ID,
+	)
+	if err != nil || !found || len(currentVotes) != 1 {
+		t.Fatalf("ReadVotes() = %#v, found %t, error %v", currentVotes, found, err)
+	}
+	if currentVotes[0].SourceWaMsgID != pollVoteSourceMessageID(clear, server.currentBotWid()) ||
+		len(currentVotes[0].SelectedOptions) != 0 {
+		t.Fatalf("current poll state = %#v, want the chronological clear", currentVotes[0])
+	}
+	stagedVotes, updates, err := registry.ReadObjectStateEvents(
+		context.Background(),
+		server.pollAccountID,
+		chat.String(),
+		10,
+	)
+	if err != nil || len(updates) != 0 || len(stagedVotes) != 3 {
+		t.Fatalf("durable poll chronology = %#v votes, %#v updates, error %v", stagedVotes, updates, err)
+	}
+	wantSources := []string{
+		pollVoteSourceMessageID(vote, server.currentBotWid()),
+		pollVoteSourceMessageID(change, server.currentBotWid()),
+		pollVoteSourceMessageID(clear, server.currentBotWid()),
+	}
+	for index, wantSource := range wantSources {
+		if stagedVotes[index].SourceWaMsgID != wantSource {
+			t.Fatalf("durable poll event %d source = %q, want %q", index, stagedVotes[index].SourceWaMsgID, wantSource)
+		}
+	}
+	if len(stagedVotes[0].SelectedOptionNames) != 1 || stagedVotes[0].SelectedOptionNames[0] != "Alpha" ||
+		len(stagedVotes[1].SelectedOptionNames) != 1 || stagedVotes[1].SelectedOptionNames[0] != "Beta" ||
+		len(stagedVotes[2].SelectedOptions) != 0 {
+		t.Fatalf("durable vote/change/clear payloads = %#v", stagedVotes)
 	}
 }
 

@@ -1,0 +1,92 @@
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ArchiveObjectView } from './ArchiveObjectView';
+
+describe('operator-console archive object rendering', () => {
+  beforeAll(() => vi.stubGlobal('React', React));
+  afterAll(() => vi.unstubAllGlobals());
+
+  it('renders the cutoff poll snapshot without inventing hidden voters', () => {
+    const html = renderToStaticMarkup(<ArchiveObjectView message={{
+      objectView: {
+        kind: 'poll',
+        question: 'Where should we meet?',
+        selectableOptionsCount: 1,
+        hideParticipantName: true,
+        totalVoters: 2,
+        asOf: '2026-08-01T10:00:00.000Z',
+        options: [
+          { id: 'beach', name: 'Beach', ordinal: 1, voteCount: 2, voters: [] },
+          { id: 'park', name: 'Park', ordinal: 2, voteCount: 0, voters: [] }
+        ]
+      },
+      objectStateEvents: [{
+        eventKind: 'POLL_VOTE',
+        actorWid: 'secret-voter@c.us',
+        actorIdentity: { displayName: 'Secret Voter' },
+        occurredAt: '2026-08-01T09:59:00.000Z',
+        removed: false,
+        payload: {
+          version: 1,
+          kind: 'poll_vote',
+          selectedOptions: [{ id: 'beach', name: 'Beach', ordinal: 1 }]
+        }
+      }]
+    }} />);
+
+    expect(html).toContain('Where should we meet?');
+    expect(html).toContain('2 voters');
+    expect(html).toContain('Beach');
+    expect(html).toContain('Anonymous voter voted: Beach');
+    expect(html).not.toContain('Secret Voter');
+    expect(html).not.toContain('@c.us');
+  });
+
+  it('uses the retained URL for a location without coordinates', () => {
+    const html = renderToStaticMarkup(<ArchiveObjectView message={{
+      objectView: {
+        kind: 'location',
+        live: false,
+        location: {
+          name: 'Meeting point',
+          url: 'https://maps.example.test/place/meeting-point'
+        }
+      }
+    }} />);
+
+    expect(html).toContain('Meeting point');
+    expect(html).toContain('href="https://maps.example.test/place/meeting-point"');
+  });
+
+  it('labels a later poll selection as a vote change', () => {
+    const baseEvent = {
+      eventKind: 'POLL_VOTE',
+      actorWid: 'member@c.us',
+      actorIdentity: { displayName: 'Member' },
+      removed: false
+    };
+    const html = renderToStaticMarkup(<ArchiveObjectView message={{
+      objectView: {
+        kind: 'poll',
+        question: 'Choose',
+        selectableOptionsCount: 1,
+        hideParticipantName: false,
+        totalVoters: 1,
+        options: []
+      },
+      objectStateEvents: [{
+        ...baseEvent,
+        occurredAt: '2026-08-01T09:59:00.000Z',
+        payload: { kind: 'poll_vote', selectedOptions: [{ id: 'a', name: 'Alpha' }] }
+      }, {
+        ...baseEvent,
+        occurredAt: '2026-08-01T10:00:00.000Z',
+        payload: { kind: 'poll_vote', selectedOptions: [{ id: 'b', name: 'Beta' }] }
+      }]
+    }} />);
+
+    expect(html).toContain('Member voted: Alpha');
+    expect(html).toContain('Member changed their vote: Beta');
+  });
+});

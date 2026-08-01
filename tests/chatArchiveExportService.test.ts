@@ -336,14 +336,85 @@ describe('ChatArchiveExportService', () => {
       chatId: 'group@g.us',
       format: 'json'
     })).buffer.toString('utf8');
+    const text = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'txt'
+    })).buffer.toString('utf8');
 
     expect(html).toContain('Poll · Where should we meet?');
     expect(html).toContain('Beach</span><strong>0</strong>');
     expect(html).toContain('Bob voted on:');
+    expect(html).toContain('Bob changed their vote on:');
     expect(html).toContain('Bob cleared a vote on:');
     expect(html).toContain('cleared vote');
+    expect(text).toContain('Poll snapshot: 0 voters');
+    expect(text).toContain('*Bob voted on:*\n  > Alice Display: Where should we meet?\n  Beach');
+    expect(text).toContain('*Bob changed their vote on:*\n  > Alice Display: Where should we meet?\n  Park');
+    expect(text).toContain('*Bob cleared a vote on:*\n  > Alice Display: Where should we meet?\n  cleared vote');
     expect(json).toContain('"kind": "poll"');
     expect(json).toContain('"sourceWaMsgId": "vote-1"');
+  });
+
+  it('pseudonymizes hidden poll event identifiers in JSON exports', async () => {
+    const serializedSource = 'false_group@g.us_vote_alice@c.us';
+    const poll = message('Private vote', {
+      waMsgId: 'poll-private',
+      authorWid: 'bot@c.us',
+      authorIdentity: { displayName: 'Bot', wids: ['bot@c.us'], lids: [], aliases: ['bot@c.us'] },
+      fromMe: true,
+      messageType: 'poll_creation',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Private vote',
+          options: [{ id: 'yes', name: 'Yes', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: true
+        }
+      },
+      objectStateEvents: [{
+        id: 'vote-row-alice',
+        sourceWaMsgId: serializedSource,
+        targetWaMsgId: 'poll-private',
+        eventKind: 'POLL_VOTE',
+        actorWid: 'alice@c.us',
+        actorIdentity: { displayName: 'Alice', wids: ['alice@c.us'], lids: [], aliases: ['alice@c.us'] },
+        payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'yes', name: 'Yes', ordinal: 1 }] },
+        occurredAt: new Date('2026-06-01T10:01:00.000Z'),
+        removed: false
+      }],
+      objectView: {
+        kind: 'poll',
+        question: 'Private vote',
+        selectableOptionsCount: 1,
+        allowAddOption: false,
+        hideParticipantName: true,
+        totalVoters: 1,
+        options: [{ id: 'yes', name: 'Yes', ordinal: 1, voteCount: 1, voters: [] }]
+      }
+    });
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [poll])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const json = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json'
+    })).buffer.toString('utf8');
+
+    expect(json).toMatch(/"id": "anonymous:[a-f0-9]{64}"/);
+    expect(json).toMatch(/"sourceWaMsgId": "anonymous:[a-f0-9]{64}"/);
+    expect(json.toLowerCase()).not.toContain('alice');
+    expect(json).not.toContain(serializedSource);
   });
 
   it('embeds retained media without exposing storage metadata in the visual archive', async () => {

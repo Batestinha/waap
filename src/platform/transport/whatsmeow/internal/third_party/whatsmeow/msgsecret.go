@@ -259,6 +259,36 @@ func (cli *Client) DecryptPollVote(ctx context.Context, vote *events.Message) (*
 	return &msg, nil
 }
 
+// DecryptEventResponse decrypts an event RSVP. The plaintext contains only the
+// response enum, its timestamp and the optional extra-guest count.
+func (cli *Client) DecryptEventResponse(ctx context.Context, response *events.Message) (*waE2E.EventResponseMessage, error) {
+	if response == nil || response.Message == nil {
+		return nil, ErrNotEncryptedEventResponse
+	}
+	encResponse := response.Message.GetEncEventResponseMessage()
+	if encResponse == nil {
+		return nil, ErrNotEncryptedEventResponse
+	}
+	if encResponse.GetEventCreationMessageKey() == nil || encResponse.GetEventCreationMessageKey().GetID() == "" {
+		return nil, fmt.Errorf("failed to decrypt event response: original event key is missing")
+	}
+	plaintext, err := cli.decryptMsgSecret(
+		ctx,
+		response,
+		EncSecretEventResponse,
+		encResponse,
+		encResponse.GetEventCreationMessageKey(),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decrypt event response: %w", err)
+	}
+	var msg waE2E.EventResponseMessage
+	if err := proto.Unmarshal(plaintext, &msg); err != nil {
+		return nil, fmt.Errorf("failed to decode event response protobuf: %w", err)
+	}
+	return &msg, nil
+}
+
 func (cli *Client) DecryptSecretEncryptedMessage(ctx context.Context, evt *events.Message) (*waE2E.Message, error) {
 	encMessage := evt.Message.GetSecretEncryptedMessage()
 	if encMessage == nil {

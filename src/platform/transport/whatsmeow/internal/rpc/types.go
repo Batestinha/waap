@@ -38,6 +38,7 @@ type Event struct {
 	MessageKind       MessageKind                       `json:"messageKind,omitempty"`
 	NormalizedMessage *NormalizedMessage                `json:"normalizedMessage,omitempty"`
 	PollVote          *PollVoteUpdate                   `json:"pollVote,omitempty"`
+	ObjectStateUpdate *ObjectStateUpdate                `json:"objectStateUpdate,omitempty"`
 	ParticipantChange *NormalizedParticipantChangeEvent `json:"participantChange,omitempty"`
 }
 
@@ -413,6 +414,57 @@ type PollVoteReadback struct {
 	Reason      string           `json:"reason,omitempty"`
 }
 
+type DeleteArchiveShadowsRequest struct {
+	MessageIDs []string `json:"messageIds"`
+	ChatIDs    []string `json:"chatIds"`
+}
+
+type PruneArchiveShadowsRequest struct {
+	Before string `json:"before"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+type ArchiveShadowMutationResponse struct {
+	Deleted           int64 `json:"deleted"`
+	PollCreations     int64 `json:"pollCreations"`
+	ObjectStateEvents int64 `json:"objectStateEvents"`
+}
+
+type AcknowledgeObjectStateEventsRequest struct {
+	SourceWaMsgIDs []string `json:"sourceWaMsgIds"`
+}
+
+type ObjectStateEventMutationResponse struct {
+	Deleted int64 `json:"deleted"`
+}
+
+type ObjectStateLiveLocation struct {
+	Latitude             float64  `json:"latitude"`
+	Longitude            float64  `json:"longitude"`
+	AccuracyMeters       *float64 `json:"accuracyMeters,omitempty"`
+	SpeedMetersPerSecond *float64 `json:"speedMetersPerSecond,omitempty"`
+	HeadingDegrees       *float64 `json:"headingDegrees,omitempty"`
+	SequenceNumber       *int64   `json:"sequenceNumber,omitempty"`
+}
+
+type ObjectStateUpdatePayload struct {
+	Version    int                      `json:"version"`
+	Kind       string                   `json:"kind"`
+	Response   string                   `json:"response,omitempty"`
+	GuestCount *int32                   `json:"guestCount,omitempty"`
+	Location   *ObjectStateLiveLocation `json:"location,omitempty"`
+}
+
+type ObjectStateUpdate struct {
+	SourceWaMsgID string                   `json:"sourceWaMsgId"`
+	TargetWaMsgID string                   `json:"targetWaMsgId"`
+	ChatID        string                   `json:"chatId"`
+	ActorWid      string                   `json:"actorWid,omitempty"`
+	OccurredAt    string                   `json:"occurredAt"`
+	Removed       bool                     `json:"removed"`
+	Payload       ObjectStateUpdatePayload `json:"payload"`
+}
+
 type NormalizedParticipantChangeEvent struct {
 	ID           string   `json:"id"`
 	ChatID       string   `json:"chatId"`
@@ -423,7 +475,14 @@ type NormalizedParticipantChangeEvent struct {
 }
 
 type ChatMessagesResponse struct {
-	Messages []NormalizedMessage `json:"messages"`
+	Messages           []NormalizedMessage `json:"messages"`
+	PollVotes          []PollVoteUpdate    `json:"pollVotes"`
+	ObjectStateUpdates []ObjectStateUpdate `json:"objectStateUpdates"`
+}
+
+type ObjectStateEventsResponse struct {
+	PollVotes          []PollVoteUpdate    `json:"pollVotes"`
+	ObjectStateUpdates []ObjectStateUpdate `json:"objectStateUpdates"`
 }
 
 type SyncChatHistoryRequest struct {

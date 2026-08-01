@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { WhatsAppSessionRole } from '@prisma/client';
 import { WhatsAppAccountRoutingService } from '../src/platform/whatsapp/accountRouting';
-import type { NormalizedMessage, PollVoteUpdate, TransportMessageObservation } from '../src/platform/transport/transportTypes';
+import type {
+  NormalizedMessage,
+  ObjectStateUpdate,
+  PollVoteEvent,
+  TransportMessageObservation
+} from '../src/platform/transport/transportTypes';
 
 describe('WhatsAppAccountRoutingService', () => {
   it('classifies active routed content without claiming it', async () => {
@@ -174,7 +179,7 @@ describe('WhatsAppAccountRoutingService', () => {
     expect(db.whatsAppAccountProcessingReceipt.createMany).toHaveBeenCalledWith({
       data: [{
         whatsAppAccountId: 'account-a',
-        waMsgId: expect.stringMatching(/^poll:poll-1:user@c\.us:selection:[a-f0-9]{64}$/),
+        waMsgId: 'false_chat-1@g.us_vote-1_user@c.us',
         chatId: 'chat-1@g.us',
         firstRuntimeBindingId: 'binding-a'
       }],
@@ -195,18 +200,35 @@ describe('WhatsAppAccountRoutingService', () => {
     });
     expect(db.whatsAppAccountProcessingReceipt.createMany).toHaveBeenCalledWith(expect.objectContaining({
       data: [expect.objectContaining({
-        waMsgId: 'poll:poll-1:user@c.us:2026-07-31T09:37:40.000Z'
+        waMsgId: 'false_chat-1@g.us_vote-1_user@c.us'
       })]
     }));
   });
 
-  it('deduplicates exact timestamp-less poll retries while admitting changed selections', async () => {
+  it('archives poll votes observed by an archive-only session without operational handling', async () => {
+    const db = routingDbFixture({
+      session: sessionFixture({ role: WhatsAppSessionRole.ARCHIVE_ONLY })
+    });
+    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+
+    await expect(service.routePollVote(pollVote())).resolves.toEqual({
+      disposition: 'archive-only',
+      accountId: 'account-a',
+      reason: 'archive_only'
+    });
+    expect(db.whatsAppAccountProcessingReceipt.createMany).not.toHaveBeenCalled();
+  });
+
+  it('deduplicates the same poll update message while admitting a distinct update message', async () => {
     const db = routingDbFixture();
     const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
 
     await service.routePollVote(pollVote({ selectedOptionIds: ['option-a'] }));
     await service.routePollVote(pollVote({ selectedOptionIds: ['option-a'] }));
-    await service.routePollVote(pollVote({ selectedOptionIds: ['option-b'] }));
+    await service.routePollVote(pollVote({
+      sourceWaMsgId: 'false_chat-1@g.us_vote-2_user@c.us',
+      selectedOptionIds: ['option-b']
+    }));
 
     const keys = db.whatsAppAccountProcessingReceipt.createMany.mock.calls.map(
       ([input]) => input.data[0]!.waMsgId
@@ -224,6 +246,31 @@ describe('WhatsAppAccountRoutingService', () => {
       accountId: 'account-a',
       reason: 'missing-poll-chat-id'
     });
+  });
+
+  it('routes mutable object state from the active session without claiming command processing', async () => {
+    const db = routingDbFixture();
+    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+
+    await expect(service.routeObjectStateUpdate(objectStateUpdate())).resolves.toEqual({
+      disposition: 'process',
+      accountId: 'account-a'
+    });
+    expect(db.whatsAppAccountProcessingReceipt.createMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps mutable object state archival enabled for an archive-only session', async () => {
+    const db = routingDbFixture({
+      session: sessionFixture({ role: WhatsAppSessionRole.ARCHIVE_ONLY })
+    });
+    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+
+    await expect(service.routeObjectStateUpdate(objectStateUpdate())).resolves.toEqual({
+      disposition: 'archive-only',
+      accountId: 'account-a',
+      reason: 'archive_only'
+    });
+    expect(db.whatsAppAccountProcessingReceipt.createMany).not.toHaveBeenCalled();
   });
 
   it('reuses runtime binding and session context inside the cache window', async () => {
@@ -250,6 +297,24 @@ describe('WhatsAppAccountRoutingService', () => {
     expect(db.whatsAppSession.findUnique).toHaveBeenCalledTimes(2);
   });
 });
+
+function objectStateUpdate(overrides: Partial<ObjectStateUpdate> = {}): ObjectStateUpdate {
+  return {
+    sourceWaMsgId: 'event-response-1',
+    targetWaMsgId: 'event-1',
+    chatId: 'chat-1@g.us',
+    actorWid: 'user@c.us',
+    occurredAt: new Date('2026-08-01T10:00:00.000Z'),
+    removed: false,
+    payload: {
+      version: 1,
+      kind: 'event_response',
+      response: 'going',
+      guestCount: 1
+    },
+    ...overrides
+  };
+}
 
 interface FixtureSession {
   id: string;
@@ -342,8 +407,9 @@ function message(input: Partial<NormalizedMessage>): NormalizedMessage {
   };
 }
 
-function pollVote(overrides: Partial<PollVoteUpdate> = {}): PollVoteUpdate {
+function pollVote(overrides: Partial<PollVoteEvent> = {}): PollVoteEvent {
   return {
+    sourceWaMsgId: 'false_chat-1@g.us_vote-1_user@c.us',
     pollWaMsgId: 'poll-1',
     pollChatId: 'chat-1@g.us',
     voterWid: 'user@c.us',

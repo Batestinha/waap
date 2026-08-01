@@ -4257,6 +4257,17 @@ describe('operator console', () => {
                   totals: { fetched: 5, considered: 5, archived: 4, skipped: 1, skippedReasons: {} }
                 }
               }
+          : urlText.includes('/internal/admin/actions/chatArchive.delete')
+            ? {
+                ok: true,
+                actionId: 'chatArchive.delete',
+                result: {
+                  chatId: '120363427548927966@g.us',
+                  deletedMessages: 4,
+                  deletedMedia: 1,
+                  deletedChat: true
+                }
+              }
           : urlText.includes('/internal/admin/actions/whatsapp.account.displayName.set')
             ? {
                 ok: true,
@@ -4342,6 +4353,14 @@ describe('operator console', () => {
       ok: true,
       result: { updated: true, displayName: 'Bot Platform' }
     });
+    await expect(runtimeOperations.deleteChatArchive({
+      chatId: '120363427548927966@g.us',
+      runtimeBindingId: 'docker-local'
+    })).resolves.toMatchObject({
+      deletedMessages: 4,
+      deletedMedia: 1,
+      deletedChat: true
+    });
     expect(fetchMock).toHaveBeenNthCalledWith(1, new URL('http://localhost:3000/internal/runtime/status'), expect.objectContaining({
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bridge-token'
@@ -4390,6 +4409,15 @@ describe('operator console', () => {
       method: 'POST',
       body: JSON.stringify({
         displayName: 'Bot Platform'
+      }),
+      headers: expect.objectContaining({
+        'x-wa-bot-admin-token': 'bridge-token'
+      })
+    }));
+    expect(fetchMock).toHaveBeenNthCalledWith(12, new URL('http://localhost:3000/internal/admin/actions/chatArchive.delete'), expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: '120363427548927966@g.us'
       }),
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bridge-token'
