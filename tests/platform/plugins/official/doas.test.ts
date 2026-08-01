@@ -2,6 +2,7 @@ import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { planDoasActions } from '../../../../src/plugins/official/doas/actionPlanner';
 import { registerDoasAssistantTools } from '../../../../src/plugins/official/doas/assistantTools';
+import { DOAS_ACTIONS, DOAS_COMMAND_METADATA } from '../../../../src/plugins/official/doas/commands';
 import { parseDoasConfig } from '../../../../src/plugins/official/doas/config';
 import { doasPlugin } from '../../../../src/plugins/official/doas';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
@@ -24,6 +25,36 @@ describe('official.doas', () => {
         includeParentByDefault: false
       }
     });
+  });
+
+  it('registers distinct per-route help metadata without the legacy action union', async () => {
+    const harness = commandHarness(doasPlugin, { enabled: true });
+    const routes = harness.router.listCommands().filter((command) => command.namespace === 'doas');
+    const routeNames = ['status', ...DOAS_ACTIONS];
+    const usages = routes.map((command) => command.metadata.help?.usage);
+
+    expect(Object.keys(DOAS_COMMAND_METADATA)).toEqual(routeNames);
+    expect(routes.map((command) => command.subcommand)).toEqual(routeNames);
+    expect(usages.every((usage): usage is string => Boolean(usage))).toBe(true);
+    expect(new Set(usages).size).toBe(routes.length);
+
+    for (const route of routes) {
+      const commandName = route.subcommand as keyof typeof DOAS_COMMAND_METADATA;
+      expect(route.metadata.help).toMatchObject({
+        usage: DOAS_COMMAND_METADATA[commandName].usage,
+        descriptionKey: DOAS_COMMAND_METADATA[commandName].descriptionKey
+      });
+      expect(doasManifest.defaultMessages[DOAS_COMMAND_METADATA[commandName].descriptionKey]).toBeTruthy();
+      expect(doasManifest.defaultMessages[DOAS_COMMAND_METADATA[commandName].exampleKey]).toBeTruthy();
+    }
+
+    expect(DOAS_COMMAND_METADATA.remove.usage).toContain('/doas remove @person');
+    expect(DOAS_COMMAND_METADATA.remove.usage).not.toContain('status|lock|unlock');
+    expect(usages.join('\n')).not.toContain('/doas status|lock|unlock');
+
+    const invalid = await harness.run('/doas remove --fanout unsupported');
+    expect(invalid.text).toContain('Usage: /doas remove @person');
+    expect(invalid.text).not.toContain('status|lock|unlock');
   });
 
   it('plans group locks through command actions', async () => {

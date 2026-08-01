@@ -20,7 +20,7 @@ const SCOPE_TARGET: CommandTargetSpec = {
   fallback: 'current_scope'
 };
 
-const DOAS_ACTIONS = [
+export const DOAS_ACTIONS = [
   'lock',
   'unlock',
   'delete',
@@ -58,6 +58,362 @@ const DOAS_ACTIONS = [
   'dismantle-group',
   'dismantle-community'
 ] as const satisfies readonly DoasActionName[];
+
+export type DoasHelpTopic =
+  | 'messages'
+  | 'members'
+  | 'settings'
+  | 'invites'
+  | 'communities'
+  | 'lifecycle';
+
+export type DoasCommandName = 'status' | DoasActionName;
+
+export interface DoasCommandMetadata {
+  topic: DoasHelpTopic;
+  usage: string;
+  descriptionKey: string;
+  exampleKey: string;
+  mutation: CommandMetadata['mutation'];
+  dangerous: boolean;
+  requiresManagedGroup: boolean;
+}
+
+export const DOAS_COMMAND_METADATA = {
+  status: {
+    topic: 'settings',
+    usage: '/doas status [--chat <group>]',
+    descriptionKey: 'official.doas.help.status.description',
+    exampleKey: 'official.doas.help.status.example',
+    mutation: 'none',
+    dangerous: false,
+    requiresManagedGroup: true
+  },
+  lock: {
+    topic: 'messages',
+    usage: '/doas lock [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.lock.description',
+    exampleKey: 'official.doas.help.lock.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  unlock: {
+    topic: 'messages',
+    usage: '/doas unlock [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.unlock.description',
+    exampleKey: 'official.doas.help.unlock.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  delete: {
+    topic: 'messages',
+    usage: '/doas delete [reason] [--chat <group>]',
+    descriptionKey: 'official.doas.help.delete.description',
+    exampleKey: 'official.doas.help.delete.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  pin: {
+    topic: 'messages',
+    usage: '/doas pin [24h|7d|30d] [reason] [--chat <group>]',
+    descriptionKey: 'official.doas.help.pin.description',
+    exampleKey: 'official.doas.help.pin.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  unpin: {
+    topic: 'messages',
+    usage: '/doas unpin [reason] [--chat <group>]',
+    descriptionKey: 'official.doas.help.unpin.description',
+    exampleKey: 'official.doas.help.unpin.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  send: {
+    topic: 'messages',
+    usage: '/doas send <text> [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.send.description',
+    exampleKey: 'official.doas.help.send.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'send-media': {
+    topic: 'messages',
+    usage: '/doas send-media <media-path> [caption] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.send-media.description',
+    exampleKey: 'official.doas.help.send-media.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'send-document': {
+    topic: 'messages',
+    usage: '/doas send-document <document-path> [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.send-document.description',
+    exampleKey: 'official.doas.help.send-document.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  approve: {
+    topic: 'members',
+    usage: '/doas approve @person [reason] [--chat <group>]',
+    descriptionKey: 'official.doas.help.approve.description',
+    exampleKey: 'official.doas.help.approve.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  reject: {
+    topic: 'members',
+    usage: '/doas reject @person [reason] [--chat <group>]',
+    descriptionKey: 'official.doas.help.reject.description',
+    exampleKey: 'official.doas.help.reject.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  add: {
+    topic: 'members',
+    usage: '/doas add @person [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.add.description',
+    exampleKey: 'official.doas.help.add.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'add-history': {
+    topic: 'members',
+    usage: '/doas add-history @person [@person ...] [--history 25|50|100] [--invite|--no-invite] [--comment <text>] [--chat <group>] [--confirm]',
+    descriptionKey: 'official.doas.help.add-history.description',
+    exampleKey: 'official.doas.help.add-history.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  remove: {
+    topic: 'members',
+    usage: '/doas remove @person [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.remove.description',
+    exampleKey: 'official.doas.help.remove.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  promote: {
+    topic: 'members',
+    usage: '/doas promote @person [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.promote.description',
+    exampleKey: 'official.doas.help.promote.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  demote: {
+    topic: 'members',
+    usage: '/doas demote @person [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.demote.description',
+    exampleKey: 'official.doas.help.demote.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  subject: {
+    topic: 'settings',
+    usage: '/doas subject <text> [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.subject.description',
+    exampleKey: 'official.doas.help.subject.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  description: {
+    topic: 'settings',
+    usage: '/doas description <text> [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.description.description',
+    exampleKey: 'official.doas.help.description.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  picture: {
+    topic: 'settings',
+    usage: '/doas picture <image-path> [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.picture.description',
+    exampleKey: 'official.doas.help.picture.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'picture-clear': {
+    topic: 'settings',
+    usage: '/doas picture-clear [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.picture-clear.description',
+    exampleKey: 'official.doas.help.picture-clear.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'info-lock': {
+    topic: 'settings',
+    usage: '/doas info-lock [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.info-lock.description',
+    exampleKey: 'official.doas.help.info-lock.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'info-unlock': {
+    topic: 'settings',
+    usage: '/doas info-unlock [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.info-unlock.description',
+    exampleKey: 'official.doas.help.info-unlock.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'member-add': {
+    topic: 'members',
+    usage: '/doas member-add admins|all [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.member-add.description',
+    exampleKey: 'official.doas.help.member-add.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'join-approval': {
+    topic: 'members',
+    usage: '/doas join-approval on|off [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.join-approval.description',
+    exampleKey: 'official.doas.help.join-approval.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  disappearing: {
+    topic: 'settings',
+    usage: '/doas disappearing off|24h|7d|90d [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.disappearing.description',
+    exampleKey: 'official.doas.help.disappearing.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'report-to-admin': {
+    topic: 'settings',
+    usage: '/doas report-to-admin on|off [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.report-to-admin.description',
+    exampleKey: 'official.doas.help.report-to-admin.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'invite-link': {
+    topic: 'invites',
+    usage: '/doas invite-link [--chat <group>]',
+    descriptionKey: 'official.doas.help.invite-link.description',
+    exampleKey: 'official.doas.help.invite-link.example',
+    mutation: 'none',
+    dangerous: false,
+    requiresManagedGroup: true
+  },
+  'revoke-invite': {
+    topic: 'invites',
+    usage: '/doas revoke-invite [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.revoke-invite.description',
+    exampleKey: 'official.doas.help.revoke-invite.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'unlink-community': {
+    topic: 'communities',
+    usage: '/doas unlink-community [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.unlink-community.description',
+    exampleKey: 'official.doas.help.unlink-community.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  leave: {
+    topic: 'lifecycle',
+    usage: '/doas leave [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.leave.description',
+    exampleKey: 'official.doas.help.leave.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'create-group': {
+    topic: 'lifecycle',
+    usage: '/doas create-group --title <title> [--members <person,...>] [--invite|--no-invite] [--confirm]',
+    descriptionKey: 'official.doas.help.create-group.description',
+    exampleKey: 'official.doas.help.create-group.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: false
+  },
+  'delete-chat': {
+    topic: 'lifecycle',
+    usage: '/doas delete-chat [reason] [--chat <group>] [--confirm]',
+    descriptionKey: 'official.doas.help.delete-chat.description',
+    exampleKey: 'official.doas.help.delete-chat.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'create-community': {
+    topic: 'communities',
+    usage: '/doas create-community --title <title> [--description <text>] [--confirm]',
+    descriptionKey: 'official.doas.help.create-community.description',
+    exampleKey: 'official.doas.help.create-community.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: false
+  },
+  'create-child-group': {
+    topic: 'communities',
+    usage: '/doas create-child-group --title <title> [--members <person,...>] [--invite|--no-invite] [--chat <community>] [--confirm]',
+    descriptionKey: 'official.doas.help.create-child-group.description',
+    exampleKey: 'official.doas.help.create-child-group.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'community-group-create': {
+    topic: 'communities',
+    usage: '/doas community-group-create everyone|admins [reason] [--chat <community>] [--confirm]',
+    descriptionKey: 'official.doas.help.community-group-create.description',
+    exampleKey: 'official.doas.help.community-group-create.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'dismantle-group': {
+    topic: 'lifecycle',
+    usage: '/doas dismantle-group [reason] [--chat <group>] [--fanout children|all] [--confirm]',
+    descriptionKey: 'official.doas.help.dismantle-group.description',
+    exampleKey: 'official.doas.help.dismantle-group.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  },
+  'dismantle-community': {
+    topic: 'communities',
+    usage: '/doas dismantle-community [reason] [--chat <community>] [--confirm]',
+    descriptionKey: 'official.doas.help.dismantle-community.description',
+    exampleKey: 'official.doas.help.dismantle-community.example',
+    mutation: 'durable',
+    dangerous: true,
+    requiresManagedGroup: true
+  }
+} as const satisfies Record<DoasCommandName, DoasCommandMetadata>;
 
 const MEMBERSHIP_ACTIONS = new Set<DoasActionName>(['approve', 'reject', 'add', 'add-history', 'remove', 'member-add', 'join-approval']);
 const ADMIN_ACTIONS = new Set<DoasActionName>(['promote', 'demote']);
@@ -104,11 +460,7 @@ export function registerDoasCommands(context: PluginCommandContext): void {
   const runtime = requireOfficialCommandRuntime(context);
   const router = context.router;
 
-  router.register('doas', 'status', doasCommand(DOAS_PERMISSIONS.inspect, {
-    mutation: 'none',
-    auditAction: 'doas.status',
-    dangerous: false
-  }), async (ctx) => {
+  router.register('doas', 'status', doasCommand(DOAS_PERMISSIONS.inspect, 'status'), async (ctx) => {
     if (ctx.message.context === 'group' && ctx.targets?.chat?.source === 'flag') {
       return { handled: true, text: ctx.t('official.doas.groupChatFlagPrivateOnly') };
     }
@@ -132,13 +484,8 @@ export function registerDoasCommands(context: PluginCommandContext): void {
   });
 
   for (const actionName of DOAS_ACTIONS) {
-    const actionMeta = metadataForAction(actionName);
-    router.register('doas', actionName, doasCommand(permissionForAction(actionName), {
-      auditAction: `doas.${actionName}`,
-      mutation: actionMeta.mutation,
-      dangerous: actionMeta.dangerous,
-      requiresManagedGroup: actionMeta.requiresManagedGroup
-    }), async (ctx) => {
+    const actionMeta = DOAS_COMMAND_METADATA[actionName];
+    router.register('doas', actionName, doasCommand(permissionForAction(actionName), actionName), async (ctx) => {
       if (ctx.message.context === 'group' && ctx.targets?.chat?.source === 'flag') {
         return { handled: true, text: ctx.t('official.doas.groupChatFlagPrivateOnly') };
       }
@@ -151,7 +498,10 @@ export function registerDoasCommands(context: PluginCommandContext): void {
 
       const parsed = parseDoasArgs(effectiveArgs(ctx));
       if (parsed.invalidFanout) {
-        return { handled: true, text: ctx.t('official.doas.usage') };
+        return {
+          handled: true,
+          text: ctx.t('official.doas.help.usage', { usage: actionMeta.usage })
+        };
       }
       const primary = primaryTarget(ctx);
       if (!primary && actionRequiresPrimaryTarget(actionName)) {
@@ -217,14 +567,9 @@ export function registerDoasCommands(context: PluginCommandContext): void {
   }
 }
 
-function doasCommand(permission: string, input: {
-  mutation?: CommandMetadata['mutation'] | undefined;
-  auditAction: string;
-  dangerous?: boolean | undefined;
-  requiresManagedGroup?: boolean | undefined;
-}): CommandMetadata {
-  const mutation = input.mutation ?? 'durable';
-  const requiresManagedGroup = input.requiresManagedGroup ?? true;
+function doasCommand(permission: string, commandName: DoasCommandName): CommandMetadata {
+  const commandMetadata = DOAS_COMMAND_METADATA[commandName];
+  const { mutation, requiresManagedGroup } = commandMetadata;
   return {
     plane: 'group_operation',
     interaction: 'either_same_chat',
@@ -240,17 +585,17 @@ function doasCommand(permission: string, input: {
     } : {}),
     targets: [CHAT_TARGET, SCOPE_TARGET],
     mutation,
-    auditAction: input.auditAction,
-    ...(input.dangerous !== undefined ? { dangerous: input.dangerous } : {}),
+    auditAction: `doas.${commandName}`,
+    dangerous: commandMetadata.dangerous,
     assistant: {
-      intentTags: ['doas', input.auditAction.replace(/^doas\./, '')],
+      intentTags: ['doas', commandName],
       executable: true,
-      requiresConfirmation: mutation !== 'none' || Boolean(input.dangerous)
+      requiresConfirmation: mutation !== 'none' || commandMetadata.dangerous
     },
     help: {
       familyKey: 'official.doas.help.family',
-      descriptionKey: 'official.doas.help.command',
-      usage: '/doas status|lock|unlock|delete|pin|unpin|send|send-media|send-document|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-create|dismantle-group|dismantle-community'
+      descriptionKey: commandMetadata.descriptionKey,
+      usage: commandMetadata.usage
     }
   };
 }
@@ -302,20 +647,6 @@ function permissionForAction(actionName: DoasActionName): string {
     return DOAS_PERMISSIONS.admin;
   }
   return DOAS_PERMISSIONS.moderate;
-}
-
-function metadataForAction(actionName: DoasActionName): {
-  mutation: CommandMetadata['mutation'];
-  dangerous: boolean;
-  requiresManagedGroup: boolean;
-} {
-  if (actionName === 'invite-link') {
-    return { mutation: 'none', dangerous: false, requiresManagedGroup: true };
-  }
-  if (actionName === 'create-group' || actionName === 'create-community') {
-    return { mutation: 'durable', dangerous: true, requiresManagedGroup: false };
-  }
-  return { mutation: 'durable', dangerous: true, requiresManagedGroup: true };
 }
 
 function actionRequiresPrimaryTarget(actionName: DoasActionName): boolean {
