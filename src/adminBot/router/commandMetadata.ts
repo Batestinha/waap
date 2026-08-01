@@ -49,6 +49,7 @@ export interface CommandHelpMetadata {
   exampleKeys?: string[] | undefined;
   aliases?: string[] | undefined;
   keywords?: string[] | undefined;
+  requiredConfigBooleanPath?: string | undefined;
 }
 
 export interface CommandTargetSpec {

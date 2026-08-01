@@ -60,7 +60,14 @@ export const helpAvailabilityMetadataSchema: z.ZodType<HelpAvailabilityMetadata>
   requiresCurrentManagedGroupMembership: z.boolean().optional(),
   allowCurrentManagedGroupMember: z.boolean().optional(),
   allowCurrentManagedGroupMemberConfigPath: z.string().trim().min(1).optional(),
+  requiredConfigBooleanPath: z.string().trim().min(1).optional(),
   requiredBotCapabilities: z.array(z.string().trim().min(1)).optional()
+}).strict();
+
+const pluginHelpConfigBooleanInstructionSchema = z.object({
+  configPath: z.string().trim().min(1),
+  trueKey: helpTextKeySchema,
+  falseKey: helpTextKeySchema
 }).strict();
 
 export const pluginHelpTopicSchema = z.object({
@@ -71,6 +78,7 @@ export const pluginHelpTopicSchema = z.object({
   commands: z.array(helpCommandSchema).optional(),
   instructionKeys: z.array(helpTextKeySchema).optional(),
   exampleKeys: z.array(helpTextKeySchema).optional(),
+  configBooleanInstructions: z.array(pluginHelpConfigBooleanInstructionSchema).optional(),
   keywords: z.array(z.string().trim().min(1)).optional(),
   availability: helpAvailabilityMetadataSchema.optional()
 }).strict();

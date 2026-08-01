@@ -7,6 +7,7 @@ export * from './context';
 export * from './coreTools';
 export * from './coverage';
 export * from './invocationPolicy';
+export * from './helpTools';
 export * from './limits';
 export * from './model';
 export * from './quoteThread';

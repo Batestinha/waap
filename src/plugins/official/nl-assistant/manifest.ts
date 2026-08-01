@@ -33,7 +33,6 @@ export const assistantManifest: PluginManifest = {
           'official.nl-assistant.help.ask.groupStart',
           'official.nl-assistant.help.ask.groupContinue',
           'official.nl-assistant.help.ask.private',
-          'official.nl-assistant.help.ask.execution',
           'official.nl-assistant.help.ask.confirmation'
         ],
         exampleKeys: [
@@ -46,8 +45,14 @@ export const assistantManifest: PluginManifest = {
           requiredAccessPlane: 'group_member',
           permission: 'assistant.allowed',
           requiresCurrentManagedGroupMembership: true,
-          allowCurrentManagedGroupMember: true
-        }
+          allowCurrentManagedGroupMemberConfigPath: 'access.allowScopeMemberMentions',
+          requiredConfigBooleanPath: 'enabled'
+        },
+        configBooleanInstructions: [{
+          configPath: 'allowCommandExecution',
+          trueKey: 'official.nl-assistant.help.ask.executionEnabled',
+          falseKey: 'official.nl-assistant.help.ask.executionDisabled'
+        }]
       },
       {
         topicId: 'manage-assistant',

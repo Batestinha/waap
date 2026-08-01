@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { AssistantConfig } from './config';
-import type { AssistantContext } from './context';
+import type { AssistantModelContext } from './context';
 import { createAssistantModel, type AssistantModel } from './model';
 import type {
   AssistantToolCall,
@@ -47,7 +47,7 @@ export interface AssistantTurnHistoryEntry {
 
 export interface AssistantRunInput {
   question: string;
-  context: AssistantContext;
+  context: AssistantModelContext;
   config: AssistantConfig;
   tools: AssistantToolDescriptor[];
   model?: AssistantModel | undefined;

@@ -17,6 +17,10 @@ const messages: Record<string, string> = {
   'topic.members.instructions': 'Mention the exact person and confirm the change.',
   'topic.messages.title': 'Messages',
   'topic.messages.summary': 'Manage messages.',
+  'topic.assistant.title': 'Ask the assistant',
+  'topic.assistant.summary': 'Ask scoped questions.',
+  'topic.assistant.execution.enabled': 'Command execution is enabled.',
+  'topic.assistant.execution.disabled': 'Command execution is disabled.',
   'leaf.remove.title': 'Remove a member',
   'leaf.remove.description': 'Remove one person from the selected group.',
   'leaf.remove.example': '/doas remove @person --confirm',
@@ -294,5 +298,74 @@ describe('help availability', () => {
       ...context,
       botCapabilities: capabilities({ canRemoveMembers: false })
     })).resolves.toEqual([]);
+  });
+
+  it('filters instruction topics and renders status instructions from effective boolean config', async () => {
+    const manifest = doasManifest();
+    manifest.help!.topics!.push({
+      topicId: 'assistant',
+      titleKey: 'topic.assistant.title',
+      summaryKey: 'topic.assistant.summary',
+      availability: { requiredConfigBooleanPath: 'assistant.enabled' },
+      configBooleanInstructions: [{
+        configPath: 'assistant.allowCommandExecution',
+        trueKey: 'topic.assistant.execution.enabled',
+        falseKey: 'topic.assistant.execution.disabled'
+      }]
+    });
+
+    const disabled = await buildHelpCatalog({
+      commands: doasCommands(),
+      manifests: [manifest],
+      t,
+      availability: availability({
+        catalog: {
+          listManifests: () => [manifest],
+          enabledFor: async () => true,
+          configFor: async () => ({ assistant: { enabled: false, allowCommandExecution: true } })
+        }
+      })
+    });
+    expect(disabled.features[0]?.topics.map((topic) => topic.topicId)).not.toContain('assistant');
+
+    const visible = await buildHelpCatalog({
+      commands: doasCommands(),
+      manifests: [manifest],
+      t,
+      availability: availability({
+        catalog: {
+          listManifests: () => [manifest],
+          enabledFor: async () => true,
+          configFor: async () => ({ assistant: { enabled: true, allowCommandExecution: false } })
+        }
+      })
+    });
+    const assistant = visible.features[0]?.topics.find((topic) => topic.topicId === 'assistant');
+    expect(assistant?.instructions).toContain('Command execution is disabled.');
+    expect(assistant?.instructions).not.toContain('Command execution is enabled.');
+  });
+
+  it('does not resurrect leaves from an unavailable declared topic in the fallback topic', async () => {
+    const manifest = doasManifest();
+    const members = manifest.help?.topics?.find((topic) => topic.topicId === 'members');
+    members!.availability = { requiredConfigBooleanPath: 'members.enabled' };
+
+    const catalog = await buildHelpCatalog({
+      commands: doasCommands(),
+      manifests: [manifest],
+      t,
+      availability: availability({
+        catalog: {
+          listManifests: () => [manifest],
+          enabledFor: async () => true,
+          configFor: async () => ({ members: { enabled: false } })
+        }
+      })
+    });
+
+    expect(catalog.features.flatMap((feature) => feature.topics).map((topic) => topic.topicId))
+      .not.toContain('members');
+    expect(catalog.features.flatMap((feature) => feature.topics).flatMap((topic) => topic.leaves)
+      .map((leaf) => leaf.route)).not.toContain('/doas remove');
   });
 });

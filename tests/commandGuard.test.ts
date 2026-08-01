@@ -276,22 +276,22 @@ describe('CommandGuard private plugin managed target authorization', () => {
   it('collapses multiple eligible groups in one community to one private target', async () => {
     const db = privateManagedDb({
       accessRecords: [
-        managedAccessRecord({ id: 'access-child-a', groupId: 'group-child-a', scopeId: 'scope-child-a' }),
-        managedAccessRecord({ id: 'access-child-b', groupId: 'group-child-b', scopeId: 'scope-child-b' })
+        managedAccessRecord({ id: 'access-child-a', groupId: 'group-child-a', scopeId: 'scope-community' }),
+        managedAccessRecord({ id: 'access-child-b', groupId: 'group-child-b', scopeId: 'scope-community' })
       ],
       groups: [
         managedGroup({
           id: 'group-child-a',
           chatId: 'child-a@g.us',
           displayName: 'Child A',
-          scopeId: 'scope-child-a',
+          scopeId: 'scope-community',
           linkedParentChatId: 'community@g.us'
         }),
         managedGroup({
           id: 'group-child-b',
           chatId: 'child-b@g.us',
           displayName: 'Child B',
-          scopeId: 'scope-child-b',
+          scopeId: 'scope-community',
           linkedParentChatId: 'community@g.us'
         }),
         managedGroup({
@@ -301,7 +301,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
           scopeId: 'scope-community'
         })
       ],
-      enabledScopes: ['scope-child-a', 'scope-child-b']
+      enabledScopes: ['scope-community']
     });
     const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
@@ -357,8 +357,8 @@ describe('CommandGuard private plugin managed target authorization', () => {
         allowed: false,
         privateManagedTargetSelection: {
           choices: [
-            { id: 'community-a@g.us', label: 'Community A' },
-            { id: 'community-b@g.us', label: 'Community B' }
+            { id: 'scope-child-a:community-a@g.us', label: 'Community A' },
+            { id: 'scope-child-b:community-b@g.us', label: 'Community B' }
           ]
         }
       });
@@ -373,7 +373,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
 
     await expect(guard.authorize({
       ...privatePluginContext(['payload']),
-      privateManagedTargetId: 'community-b@g.us'
+      privateManagedTargetId: 'scope-child-b:community-b@g.us'
     }, privatePluginMetadata())).resolves.toMatchObject({
       allowed: true,
       groupId: 'group-child-b',
@@ -382,14 +382,14 @@ describe('CommandGuard private plugin managed target authorization', () => {
     });
     await expect(guard.authorize({
       ...privatePluginContext(['payload']),
-      privateManagedTargetId: 'community-removed@g.us'
+      privateManagedTargetId: 'scope-removed:community-removed@g.us'
     }, privatePluginMetadata())).resolves.toMatchObject({
       allowed: false,
       reasonKey: 'core.guard.privateManagedTargetUnavailable'
     });
   });
 
-  it('adds chat references only when ambiguous private targets share a display name', async () => {
+  it('uses human-readable subgroup qualifiers when private targets share a display name', async () => {
     const db = privateManagedDb({
       accessRecords: [
         managedAccessRecord({ id: 'access-child-a', groupId: 'group-child-a', scopeId: 'scope-child-a' }),
@@ -432,13 +432,13 @@ describe('CommandGuard private plugin managed target authorization', () => {
         allowed: false,
         privateManagedTargetSelection: {
           choices: [
-            { id: 'community-a@g.us', label: 'Community (community-a@g.us)' },
-            { id: 'community-b@g.us', label: 'Community (community-b@g.us)' }
+            { id: 'scope-child-a:community-a@g.us', label: 'Community — Child A' },
+            { id: 'scope-child-b:community-b@g.us', label: 'Community — Child B' }
           ]
         }
       });
 
-    await expect(guard.authorize(privatePluginContext(['Community (community-b@g.us)', 'payload']), privatePluginMetadata()))
+    await expect(guard.authorize(privatePluginContext(['Community — Child B', 'payload']), privatePluginMetadata()))
       .resolves.toMatchObject({
         allowed: true,
         groupId: 'group-child-b',
@@ -762,6 +762,7 @@ function privateManagedDb(input: {
       })
     },
     waIdentity: {
+      findMany: vi.fn(async () => [{ id: testIdentity.id }]),
       findFirst: vi.fn(async () => ({ ...testIdentity, subowners: [], aliases: [{ wid: testIdentity.wid }] })),
       findUnique: vi.fn(async ({ where, include }: {
         where: { id?: string; wid?: string };
@@ -804,7 +805,7 @@ function privateManagedDb(input: {
     identityAccessRecord: {
       findMany: vi.fn(async (args: {
         where: {
-          identityId?: string;
+          identityId?: string | { in?: string[] };
           active?: boolean;
           sourceKind?: { in?: KnownAccessSourceKind[] };
           group?: { is?: { enrollmentStatus?: EnrollmentStatus; runtimeBindingId?: string } };
@@ -843,7 +844,7 @@ function privateManagedDb(input: {
 function accessRecordMatches(
   record: PrivateManagedAccessRecord,
   where: {
-    identityId?: string;
+    identityId?: string | { in?: string[] };
     active?: boolean;
     sourceKind?: { in?: KnownAccessSourceKind[] };
     group?: { is?: { id?: string; chatId?: string; enrollmentStatus?: EnrollmentStatus; runtimeBindingId?: string } };
@@ -851,7 +852,10 @@ function accessRecordMatches(
   },
   groupsById: Map<string, PrivateManagedGroup>
 ): boolean {
-  if (where.identityId && record.identityId !== where.identityId) {
+  if (typeof where.identityId === 'string' && record.identityId !== where.identityId) {
+    return false;
+  }
+  if (typeof where.identityId === 'object' && where.identityId.in && !where.identityId.in.includes(record.identityId)) {
     return false;
   }
   if (where.active !== undefined && record.active !== where.active) {

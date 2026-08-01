@@ -162,6 +162,12 @@ class HelpAvailabilityEvaluator {
       if (!this.context.scopeId || !(await this.isPluginEnabled(metadata.pluginId))) {
         return false;
       }
+      if (
+        help.requiredConfigBooleanPath
+        && !(await this.configBooleanAvailable(metadata.pluginId, help.requiredConfigBooleanPath))
+      ) {
+        return false;
+      }
     }
 
     const requiresMembership = metadata.requiresCurrentManagedGroupMembership ??
@@ -216,7 +222,22 @@ class HelpAvailabilityEvaluator {
     }))) {
       return false;
     }
+    if (
+      availability.requiredConfigBooleanPath
+      && !(await this.configBooleanAvailable(pluginId, availability.requiredConfigBooleanPath))
+    ) {
+      return false;
+    }
     return botCapabilitiesSatisfy(availability.requiredBotCapabilities ?? [], this.context.botCapabilities);
+  }
+
+  private async configBooleanAvailable(pluginId: string, path: string): Promise<boolean> {
+    for (const actorWid of this.context.actorWids) {
+      if (nestedConfigBoolean(await this.pluginConfig(pluginId, actorWid), path) === true) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private async isPluginEnabled(pluginId: string): Promise<boolean> {

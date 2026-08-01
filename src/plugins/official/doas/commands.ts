@@ -1,7 +1,7 @@
 import type { CommandMetadata, CommandTargetSpec } from '../../../adminBot/router/commandMetadata';
 import type { CommandContext } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
-import type { GroupHistoryMessageCount, TransportFile } from '../../../platform/transport/transportTypes';
+import type { GroupCapabilities, GroupHistoryMessageCount, TransportFile } from '../../../platform/transport/transportTypes';
 import { requireOfficialCommandRuntime, requireScopeId } from '../shared';
 import { isDestructiveBotTargetAction, planDoasActions, type DoasActionName, type DoasExecutionTarget, type DoasPlanRejection } from './actionPlanner';
 import { parseDoasConfig, type DoasConfig } from './config';
@@ -584,6 +584,7 @@ function doasCommand(permission: string, commandName: DoasCommandName): CommandM
       }
     } : {}),
     targets: [CHAT_TARGET, SCOPE_TARGET],
+    requiredBotCapabilities: requiredBotCapabilitiesFor(commandName),
     mutation,
     auditAction: `doas.${commandName}`,
     dangerous: commandMetadata.dangerous,
@@ -600,9 +601,64 @@ function doasCommand(permission: string, commandName: DoasCommandName): CommandM
       usage: commandMetadata.usage,
       exampleKeys: [commandMetadata.exampleKey],
       aliases: commandName === 'remove' ? ['kick'] : [],
-      keywords: ['doas', commandMetadata.topic, commandName]
+      keywords: ['doas', commandMetadata.topic, commandName],
+      ...(commandName === 'status' ? {} : { requiredConfigBooleanPath: 'enabled' })
     }
   };
+}
+
+function requiredBotCapabilitiesFor(commandName: DoasCommandName): Array<keyof GroupCapabilities> {
+  switch (commandName) {
+    case 'status':
+    case 'create-group':
+    case 'create-community':
+    case 'delete-chat':
+      return [];
+    case 'send':
+    case 'send-media':
+    case 'send-document':
+      return ['botIsMember', 'canSend'];
+    case 'delete':
+    case 'pin':
+    case 'unpin':
+      return ['botIsAdmin', 'canDeleteMessages'];
+    case 'approve':
+    case 'reject':
+    case 'join-approval':
+      return ['botIsAdmin', 'canApproveMembers'];
+    case 'add':
+    case 'add-history':
+    case 'member-add':
+    case 'create-child-group':
+      return ['botIsAdmin', 'canAddMembers'];
+    case 'remove':
+      return ['botIsAdmin', 'canRemoveMembers'];
+    case 'promote':
+    case 'demote':
+      return ['botIsAdmin', 'canPromoteDemote'];
+    case 'subject':
+      return ['botIsAdmin', 'canChangeInfo', 'canSetSubject'];
+    case 'description':
+      return ['botIsAdmin', 'canChangeInfo', 'canSetDescription'];
+    case 'picture':
+    case 'picture-clear':
+    case 'info-lock':
+    case 'info-unlock':
+      return ['botIsAdmin', 'canChangeInfo'];
+    case 'invite-link':
+    case 'revoke-invite':
+      return ['botIsAdmin', 'canManageInvite'];
+    case 'lock':
+    case 'unlock':
+    case 'disappearing':
+    case 'report-to-admin':
+    case 'community-group-create':
+    case 'unlink-community':
+    case 'leave':
+    case 'dismantle-group':
+    case 'dismantle-community':
+      return ['botIsAdmin'];
+  }
 }
 
 function permissionForAction(actionName: DoasActionName): string {

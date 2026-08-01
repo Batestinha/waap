@@ -11,6 +11,7 @@ import { resolveDoasFanoutTargets } from '../../../../src/plugins/official/doas/
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import { MockTransportAdapter } from '../../../support/transportTypes';
 import { commandHarness } from './testUtils';
+import { filterAvailableHelpCommands } from '../../../../src/adminBot/router/helpAvailability';
 
 describe('official.doas', () => {
   it('validates its manifest and default config', () => {
@@ -51,10 +52,52 @@ describe('official.doas', () => {
     expect(DOAS_COMMAND_METADATA.remove.usage).toContain('/doas remove @person');
     expect(DOAS_COMMAND_METADATA.remove.usage).not.toContain('status|lock|unlock');
     expect(usages.join('\n')).not.toContain('/doas status|lock|unlock');
+    expect(routes.find((route) => route.subcommand === 'remove')?.metadata.requiredBotCapabilities)
+      .toEqual(['botIsAdmin', 'canRemoveMembers']);
+    expect(routes.find((route) => route.subcommand === 'send')?.metadata.requiredBotCapabilities)
+      .toEqual(['botIsMember', 'canSend']);
 
     const invalid = await harness.run('/doas remove --fanout unsupported');
     expect(invalid.text).toContain('Usage: /doas remove @person');
     expect(invalid.text).not.toContain('status|lock|unlock');
+  });
+
+  it('keeps status discoverable but hides mutations when Do As is disabled', async () => {
+    const harness = commandHarness(doasPlugin, { enabled: false });
+    const routes = harness.router.listCommands().filter((command) => command.namespace === 'doas');
+    const visible = await filterAvailableHelpCommands(routes, {
+      surface: 'group',
+      knownType: 'bot_group',
+      accessPlanes: ['group_admin'],
+      actorWids: ['admin@c.us'],
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      catalog: {
+        listManifests: () => [doasManifest],
+        enabledFor: async () => true,
+        configFor: async () => ({ enabled: false })
+      },
+      botCapabilities: {
+        botIsMember: true,
+        botIsAdmin: true,
+        botIsSuperAdmin: false,
+        canSend: true,
+        canChangeInfo: true,
+        canAddMembers: true,
+        canRemoveMembers: true,
+        canPromoteDemote: true,
+        canDeleteMessages: true,
+        canApproveMembers: true,
+        canManageInvite: true,
+        canSetSubject: true,
+        canSetDescription: true
+      },
+      explainPermission: async () => ({ allowed: true, reasons: [] }),
+      hasCurrentManagedGroupMembership: async () => true
+    });
+
+    expect(visible.map((command) => command.subcommand)).toEqual(['status']);
   });
 
   it('plans group locks through command actions', async () => {

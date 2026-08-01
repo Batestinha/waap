@@ -3,15 +3,16 @@ import type { PluginRuntimeContext } from '../../../platform/pluginRuntime/runti
 import type { PluginMessageEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
 import {
   parseAssistantConfig,
+  isAssistantHelpQuery,
   type AssistantInvocationKind,
   type AssistantModel,
   type AssistantQuotaStore
 } from '../../../platform/nlAssistant';
 import { askAssistant } from './service';
 import { mentionWids } from '../../../platform/transport/transportTypes';
+import { explainManagedAssistantAccess } from './accessPolicy';
 
 const pluginId = 'official.nl-assistant';
-const assistantAllowedPermission = 'assistant.allowed';
 
 export interface AssistantHookOptions {
   model?: AssistantModel | undefined;
@@ -31,19 +32,14 @@ export function createAssistantHooks(
         return;
       }
 
-      const permission = await context.explainPermission?.({
-        actorWid: event.actorWid,
-        action: assistantAllowedPermission,
+      const permission = await explainManagedAssistantAccess({
+        actorWids: [event.actorWid, ...(event.actorAliases ?? [])],
         scopeId: event.scopeId,
-        pluginId,
         ...(event.groupId ? { groupId: event.groupId } : {}),
         ...(event.groupWid ? { groupWid: event.groupWid } : {}),
-        requiresCurrentManagedGroupMembership: true,
-        ...(config.access.allowScopeMemberMentions ? { allowCurrentManagedGroupMember: true } : {})
-      }) ?? {
-        allowed: false,
-        reasons: ['Permission explanation is unavailable.']
-      };
+        config,
+        ...(context.explainPermission ? { explainPermission: context.explainPermission } : {})
+      });
       if (!permission.allowed) {
         return [{
           type: 'audit.record',
@@ -81,6 +77,21 @@ export function createAssistantHooks(
         }];
       }
 
+      const helpSnapshot = isAssistantHelpQuery(question) && context.assistantHelpSnapshotFor
+        ? await context.assistantHelpSnapshotFor({
+            message: event.message,
+            actor: {
+              wid: event.actorWid,
+              aliases: event.actorAliases?.length ? event.actorAliases : [event.actorWid],
+              fromMe: event.message.fromMe
+            },
+            scopeId: event.scopeId,
+            ...(event.groupId ? { groupId: event.groupId } : {}),
+            ...(event.groupWid ? { groupWid: event.groupWid } : {}),
+            surface: 'group'
+          })
+        : undefined;
+
       const result = await askAssistant({
         message: event.message,
         actor: {
@@ -96,6 +107,7 @@ export function createAssistantHooks(
         invocation,
         chatSurface: 'group',
         question,
+        ...(helpSnapshot ? { helpSnapshot } : {}),
         config,
         runtime: {
           config: context.config,

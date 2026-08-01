@@ -11,12 +11,38 @@ import type {
   PluginRuntimeCatalog
 } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { GroupCapabilities } from '../../platform/transport/transportTypes';
+import {
+  assistantHelpReferenceSchema,
+  projectAssistantHelpSnapshot,
+  resolveAssistantHelpSelection,
+  type AssistantHelpReference,
+  type AssistantHelpSnapshot
+} from '../../platform/nlAssistant/helpTools';
+import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
-import { buildHelpCatalog } from './helpCatalog';
-import { parseHelpQuery, resolveHelpQuery } from './helpQuery';
+import {
+  buildHelpCatalog,
+  type HelpCatalog,
+  type HelpFeatureNode,
+  type HelpLeafNode,
+  type HelpTopicNode
+} from './helpCatalog';
+import {
+  parseHelpQuery,
+  resolveHelpQuery,
+  type HelpQuerySelection,
+  type ParsedHelpQuery
+} from './helpQuery';
 import { renderHelpSelection } from './helpRenderer';
 import { actorIdentityWids } from '../../platform/identity/messageActor';
 import { accessPlaneAvailable, requiredPrincipalAvailable } from './helpAvailability';
+import {
+  privateManagedTargetLabels,
+  PrivateManagedTargetResolver,
+  selectPrivateManagedTargetPrefix,
+  type PrivateManagedTarget
+} from './privateManagedTargetResolver';
+import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 
 interface HelpVisibility {
   classification: KnownAccountClassification;
@@ -24,6 +50,7 @@ interface HelpVisibility {
   principals: CommandPrincipal[];
   surface: 'private' | 'group';
   actorWids: string[];
+  query: ParsedHelpQuery;
   scopeId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -36,6 +63,39 @@ export interface HelpAudience {
   accessPlanes: AccessPlane[];
   principals?: CommandPrincipal[] | undefined;
 }
+
+/**
+ * Result returned by the account runtime's assistant adapter. HelpCommand
+ * validates the reference against both the scoped snapshot and catalog before
+ * rendering it. Omitting a selection requests the normal deterministic
+ * ranked/root fallback while still allowing audit actions to be returned.
+ */
+export interface ScopedAssistantHelpResult {
+  selection?: AssistantHelpReference | undefined;
+  explanation?: string | undefined;
+  pluginActions?: PluginAction[] | undefined;
+}
+
+/**
+ * The callback receives a public projection of an already-filtered catalog.
+ * The target fields exist for authorization/auditing in the trusted runtime;
+ * they must not be forwarded into the assistant model context.
+ */
+export interface ScopedAssistantHelpInput {
+  query: string;
+  snapshot: AssistantHelpSnapshot;
+  context: CommandContext;
+  target: {
+    surface: 'private' | 'group';
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+  };
+}
+
+export type ResolveScopedAssistantHelp = (
+  input: ScopedAssistantHelpInput
+) => Promise<ScopedAssistantHelpResult | undefined>;
 
 export interface HelpCommandOptions {
   db?: PrismaClient | undefined;
@@ -60,6 +120,8 @@ export interface HelpCommandOptions {
     groupId?: string | undefined;
     groupWid?: string | undefined;
   }) => Promise<boolean>) | undefined;
+  privateManagedTargetResolver?: PrivateManagedTargetResolver | undefined;
+  resolveNaturalLanguageHelp?: ResolveScopedAssistantHelp | undefined;
 }
 
 export function registerHelpCommand(router: CommandRouter, options: HelpCommandOptions = {}): void {
@@ -175,13 +237,14 @@ function formatCommand(command: RegisteredCommand): string {
   return command.subcommand === '*' ? `/${command.namespace}` : `/${command.namespace} ${command.subcommand}`;
 }
 
-class HelpCommand {
+export class HelpCommand {
   private readonly db: PrismaClient;
   private readonly access: IdentityAccessService;
   private readonly knownAccounts: KnownAccountService;
   private readonly whatsAppAccountId: string;
   private readonly runtimeBindingId: string;
   private readonly policy: PolicyEngine;
+  private readonly privateManagedTargets: PrivateManagedTargetResolver;
 
   constructor(
     private readonly router: CommandRouter,
@@ -193,6 +256,12 @@ class HelpCommand {
     this.access = options.access ?? new IdentityAccessService(this.db, this.whatsAppAccountId, this.runtimeBindingId);
     this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access, undefined, this.whatsAppAccountId, this.runtimeBindingId);
     this.policy = new PolicyEngine(this.db, this.whatsAppAccountId, this.runtimeBindingId);
+    this.privateManagedTargets = options.privateManagedTargetResolver ?? new PrivateManagedTargetResolver(
+      this.db,
+      this.access,
+      new PluginScopeResolver(this.db, this.whatsAppAccountId, this.runtimeBindingId),
+      this.runtimeBindingId
+    );
   }
 
   async handle(context: CommandContext): Promise<CommandResult> {
@@ -225,24 +294,163 @@ class HelpCommand {
           ((input) => this.access.hasCurrentManagedGroupMembership(input))
       }
     });
-    const selection = resolveHelpQuery(catalog, parseHelpQuery(context.command.args));
-    const text = renderHelpSelection(catalog, selection, context.t);
+    const deterministicSelection = resolveHelpQuery(catalog, visibility.query);
+    const assistant = await this.resolveNaturalLanguageSelection(
+      context,
+      visibility,
+      catalog,
+      deterministicSelection
+    );
+    const selection = assistant?.selection ?? deterministicSelection;
+    const rendered = renderHelpSelection(catalog, selection, context.t);
+    const text = assistant?.intro
+      ? `${assistant.intro}\n\n${rendered}`
+      : rendered;
     return {
       handled: true,
-      response: { kind: 'text', text }
+      response: { kind: 'text', text },
+      ...(assistant?.pluginActions?.length ? { pluginActions: assistant.pluginActions } : {})
+    };
+  }
+
+  private async resolveNaturalLanguageSelection(
+    context: CommandContext,
+    visibility: HelpVisibility,
+    catalog: HelpCatalog,
+    deterministicSelection: HelpQuerySelection
+  ): Promise<{
+    selection: HelpQuerySelection;
+    intro?: string | undefined;
+    pluginActions?: PluginAction[] | undefined;
+  } | undefined> {
+    const callback = this.options.resolveNaturalLanguageHelp;
+    if (!callback || !visibility.query.query || deterministicSelection.exact) {
+      return undefined;
+    }
+
+    const snapshot = projectAssistantHelpSnapshot(catalog);
+    let result: ScopedAssistantHelpResult | undefined;
+    try {
+      result = await callback({
+        query: visibility.query.query,
+        snapshot,
+        context,
+        target: {
+          surface: visibility.surface,
+          ...(visibility.scopeId ? { scopeId: visibility.scopeId } : {}),
+          ...(visibility.groupId ? { groupId: visibility.groupId } : {}),
+          ...(visibility.groupWid ? { groupWid: visibility.groupWid } : {})
+        }
+      });
+    } catch {
+      return undefined;
+    }
+    if (!result) {
+      return undefined;
+    }
+
+    const parsed = assistantHelpReferenceSchema.safeParse(result.selection);
+    if (!parsed.success) {
+      return result.pluginActions?.length
+        ? { selection: deterministicSelection, pluginActions: result.pluginActions }
+        : undefined;
+    }
+    const reference = parsed.data;
+    const selection = selectionForAssistantReference(catalog, snapshot, reference, visibility.query.page);
+    if (!selection) {
+      return result.pluginActions?.length
+        ? { selection: deterministicSelection, pluginActions: result.pluginActions }
+        : undefined;
+    }
+    const deterministicExplanation = assistantSelectionSummary(selection);
+    const proposedExplanation = result.explanation?.trim();
+    const explanation = proposedExplanation === deterministicExplanation
+      ? proposedExplanation
+      : deterministicExplanation;
+    return {
+      selection,
+      intro: context.t('core.help.assistantMatch', {
+        title: assistantSelectionTitle(selection),
+        explanation
+      }),
+      ...(result.pluginActions?.length ? { pluginActions: result.pluginActions } : {})
     };
   }
 
   private async resolveVisibility(context: CommandContext): Promise<HelpVisibility> {
+    const query = parseHelpQuery(context.command.args);
+    const actorWids = actorIdentityWids(context.actor ?? context.message.senderWid);
     if (context.message.context === 'private') {
       const classification = await this.classifyActor(context);
+      if (!classification.known) {
+        return {
+          classification,
+          accessPlanes: classification.accessPlanes,
+          principals: await this.resolvePrincipals(context, classification.accessPlanes),
+          surface: 'private',
+          actorWids,
+          query,
+          ...(context.scopeId ? { scopeId: context.scopeId } : {})
+        };
+      }
+
+      const targets = await this.privateManagedTargets.list({
+        actorWids,
+        collapseCommunities: true
+      });
+      const explicitTarget = selectPrivateManagedTargetPrefix(targets, query.query);
+      if (explicitTarget.kind === 'selected') {
+        return this.privateManagedTargetVisibility(context, explicitTarget.target, {
+          ...query,
+          query: explicitTarget.remainingText
+        });
+      }
+      if (explicitTarget.kind === 'ambiguous') {
+        return {
+          classification,
+          accessPlanes: classification.accessPlanes,
+          principals: await this.resolvePrincipals(context, classification.accessPlanes),
+          surface: 'private',
+          actorWids,
+          query,
+          unavailableReason: this.privateTargetPrompt(context.t, explicitTarget.targets)
+        };
+      }
+      // A platform administrator keeps the platform catalog as the default,
+      // but may explicitly prefix a human group/community name to inspect the
+      // same scoped catalog that ingress and execution use for that target.
+      if (classification.accessPlanes.includes('bot_admin')) {
+        return {
+          classification,
+          accessPlanes: classification.accessPlanes,
+          principals: await this.resolvePrincipals(context, classification.accessPlanes),
+          surface: 'private',
+          actorWids,
+          query,
+          ...(context.scopeId ? { scopeId: context.scopeId } : {})
+        };
+      }
+      if (targets.length === 1) {
+        return this.privateManagedTargetVisibility(context, targets[0]!, query);
+      }
+      if (targets.length > 1) {
+        return {
+          classification,
+          accessPlanes: classification.accessPlanes,
+          principals: await this.resolvePrincipals(context, classification.accessPlanes),
+          surface: 'private',
+          actorWids,
+          query,
+          unavailableReason: this.privateTargetPrompt(context.t, targets)
+        };
+      }
       return {
         classification,
         accessPlanes: classification.accessPlanes,
         principals: await this.resolvePrincipals(context, classification.accessPlanes),
         surface: 'private',
-        actorWids: actorIdentityWids(context.actor ?? context.message.senderWid),
-        ...(context.scopeId ? { scopeId: context.scopeId } : {})
+        actorWids,
+        query
       };
     }
 
@@ -263,7 +471,8 @@ class HelpCommand {
         accessPlanes: [],
         principals: await this.resolvePrincipals(context, classification.accessPlanes),
         surface: 'group',
-        actorWids: actorIdentityWids(context.actor ?? context.message.senderWid),
+        actorWids,
+        query,
         unavailableReason: classification.known
           ? context.t('core.help.unavailableInGroup')
           : undefined
@@ -286,7 +495,8 @@ class HelpCommand {
       accessPlanes: classification.accessPlanes,
       principals: await this.resolvePrincipals(context, classification.accessPlanes),
       surface: 'group',
-      actorWids: actorIdentityWids(context.actor ?? context.message.senderWid),
+      actorWids,
+      query,
       ...(scopeId ? { scopeId } : {}),
       groupId,
       groupWid,
@@ -294,11 +504,41 @@ class HelpCommand {
     };
   }
 
+  private async privateManagedTargetVisibility(
+    context: CommandContext,
+    target: PrivateManagedTarget,
+    query: ParsedHelpQuery
+  ): Promise<HelpVisibility> {
+    const classification = await this.classifyActor(context, {
+      scopeId: target.scopeId,
+      groupId: target.groupId
+    });
+    const botCapabilities = await context.transport.getGroupCapabilities(target.groupWid).catch(() => undefined);
+    return {
+      classification,
+      accessPlanes: classification.accessPlanes,
+      principals: await this.resolvePrincipals(context, classification.accessPlanes),
+      surface: 'private',
+      actorWids: actorIdentityWids(context.actor ?? context.message.senderWid),
+      query,
+      scopeId: target.scopeId,
+      groupId: target.groupId,
+      groupWid: target.groupWid,
+      ...(botCapabilities ? { botCapabilities } : {})
+    };
+  }
+
+  private privateTargetPrompt(t: TranslateFn, targets: PrivateManagedTarget[]): string {
+    return t('core.help.privateTargetAmbiguous', {
+      targets: privateManagedTargetLabels(targets).slice(0, 8).map((label) => `- ${label}`).join('\n')
+    });
+  }
+
   private async classifyActor(
     context: CommandContext,
     scope: { scopeId?: string | undefined; groupId?: string | undefined } = {}
   ): Promise<KnownAccountClassification> {
-    const wids = context.actor?.aliases ?? [context.message.senderWid];
+    const wids = actorIdentityWids(context.actor ?? context.message.senderWid);
     const classifications = await Promise.all(
       wids.map((wid) =>
         this.knownAccounts.classify({
@@ -328,33 +568,56 @@ class HelpCommand {
   }
 
   private async resolvePrincipals(context: CommandContext, accessPlanes: AccessPlane[]): Promise<CommandPrincipal[]> {
-    const aliases = context.actor?.aliases ?? [context.message.senderWid];
-    const principals = new Set<CommandPrincipal>();
-    if (accessPlanes.includes('bot_admin')) {
-      principals.add('bot_admin');
-    }
-    if (await this.db.whatsAppSession.findFirst({ where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: aliases } } })) {
-      principals.add('bound_owner');
-    }
-    const identity = await this.db.waIdentity.findFirst({
-      where: {
-        OR: [
-          { wid: { in: aliases } },
-          { aliases: { some: { wid: { in: aliases } } } }
-        ]
-      },
-      include: {
-        subowners: {
-          where: { whatsAppAccountId: this.whatsAppAccountId },
-          take: 1
-        }
-      }
+    return resolveHelpPrincipals({
+      db: this.db,
+      whatsAppAccountId: this.whatsAppAccountId,
+      runtimeBindingId: this.runtimeBindingId,
+      actorWids: actorIdentityWids(context.actor ?? context.message.senderWid),
+      accessPlanes
     });
-    if (activeSubownerStatus(identity) === 'ACTIVE') {
-      principals.add('active_subowner');
-    }
-    return [...principals];
   }
+}
+
+export async function resolveHelpPrincipals(input: {
+  db: PrismaClient;
+  whatsAppAccountId: string;
+  runtimeBindingId: string;
+  actorWids: string[];
+  accessPlanes: AccessPlane[];
+}): Promise<CommandPrincipal[]> {
+  const actorWids = [...new Set(input.actorWids.map((wid) => wid.trim()).filter(Boolean))];
+  const principals = new Set<CommandPrincipal>();
+  if (input.accessPlanes.includes('bot_admin')) {
+    principals.add('bot_admin');
+  }
+  if (actorWids.length > 0 && await input.db.whatsAppSession.findFirst({
+    where: {
+      runtimeBindings: { some: { id: input.runtimeBindingId } },
+      wid: { in: actorWids }
+    }
+  })) {
+    principals.add('bound_owner');
+  }
+  const identity = actorWids.length > 0
+    ? await input.db.waIdentity.findFirst({
+        where: {
+          OR: [
+            { wid: { in: actorWids } },
+            { aliases: { some: { wid: { in: actorWids } } } }
+          ]
+        },
+        include: {
+          subowners: {
+            where: { whatsAppAccountId: input.whatsAppAccountId },
+            take: 1
+          }
+        }
+      })
+    : null;
+  if (activeSubownerStatus(identity) === 'ACTIVE') {
+    principals.add('active_subowner');
+  }
+  return [...principals];
 }
 
 function compareClassificationStrength(left: KnownAccountClassification, right: KnownAccountClassification): number {
@@ -380,4 +643,79 @@ function activeSubownerStatus(identity: unknown): string | undefined {
     subowners?: Array<{ status?: string }>;
   } | null | undefined;
   return shaped?.subowners?.[0]?.status ?? shaped?.subowner?.status;
+}
+
+function selectionForAssistantReference(
+  catalog: HelpCatalog,
+  snapshot: AssistantHelpSnapshot,
+  reference: AssistantHelpReference,
+  page: number
+): HelpQuerySelection | undefined {
+  if (!resolveAssistantHelpSelection(snapshot, reference)) {
+    return undefined;
+  }
+  const feature = catalog.features.find((candidate) => candidate.featureId === reference.featureId);
+  if (!feature) {
+    return undefined;
+  }
+  if (!reference.topicId) {
+    return assistantFeatureSelection(feature, page);
+  }
+  const topic = feature.topics.find((candidate) => candidate.topicId === reference.topicId);
+  if (!topic) {
+    return undefined;
+  }
+  if (!reference.leafId) {
+    return assistantTopicSelection(feature, topic, page);
+  }
+  const leaf = topic.leaves.find((candidate) => candidate.leafId === reference.leafId);
+  return leaf ? assistantLeafSelection(feature, topic, leaf) : undefined;
+}
+
+function assistantFeatureSelection(feature: HelpFeatureNode, page: number): HelpQuerySelection {
+  return { kind: 'feature', feature, page, exact: false };
+}
+
+function assistantTopicSelection(
+  feature: HelpFeatureNode,
+  topic: HelpTopicNode,
+  page: number
+): HelpQuerySelection {
+  return { kind: 'topic', feature, topic, page, exact: false };
+}
+
+function assistantLeafSelection(
+  feature: HelpFeatureNode,
+  topic: HelpTopicNode,
+  leaf: HelpLeafNode
+): HelpQuerySelection {
+  return { kind: 'leaf', feature, topic, leaf, page: 1, exact: true };
+}
+
+function assistantSelectionTitle(selection: HelpQuerySelection): string {
+  switch (selection.kind) {
+    case 'feature':
+      return selection.feature.title;
+    case 'topic':
+      return selection.topic.title;
+    case 'leaf':
+      return selection.leaf.title;
+    case 'root':
+    case 'matches':
+      return '';
+  }
+}
+
+function assistantSelectionSummary(selection: HelpQuerySelection): string {
+  switch (selection.kind) {
+    case 'feature':
+      return selection.feature.summary;
+    case 'topic':
+      return selection.topic.summary;
+    case 'leaf':
+      return selection.leaf.description;
+    case 'root':
+    case 'matches':
+      return '';
+  }
 }

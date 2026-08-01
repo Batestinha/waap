@@ -32,6 +32,7 @@ import {
   parseAssistantConfig,
   resolveAssistantQuoteThread,
   runAssistant,
+  type AssistantHelpSnapshot,
   type AssistantTool,
   type AssistantModel
 } from '../../../../src/platform/nlAssistant';
@@ -173,6 +174,72 @@ describe('official.nl-assistant', () => {
     }));
     expect(explainPermission).not.toHaveBeenCalledWith(expect.objectContaining({
       action: 'plugin.configure'
+    }));
+  });
+
+  it.each([
+    '@bot how to remove someone?',
+    '@bot como remover alguém?'
+  ])('delegates group help questions through the scoped help snapshot callback: %s', async (body) => {
+    const snapshot = {
+      version: 1,
+      features: [{
+        featureId: 'doas',
+        title: 'Do As',
+        summary: 'Manage a group.',
+        aliases: ['doas'],
+        topics: [{
+          topicId: 'members',
+          title: 'Members',
+          summary: 'Manage members.',
+          instructions: ['You must be a group admin.'],
+          examples: [],
+          keywords: ['remove'],
+          requiresConfirmation: true,
+          dangerous: true,
+          leaves: [{
+            leafId: '/doas remove',
+            title: 'Remove a member',
+            description: 'Remove one member.',
+            usage: '/doas remove @person',
+            examples: ['/doas remove @Alice'],
+            aliases: ['/doas remove'],
+            keywords: ['remove'],
+            requiresConfirmation: true,
+            dangerous: true
+          }]
+        }]
+      }]
+    } satisfies AssistantHelpSnapshot;
+    const assistantHelpSnapshotFor = vi.fn().mockResolvedValue(snapshot);
+    const hooks = createAssistantHooks(assistantRuntime(
+      { enabled: true },
+      { assistantHelpSnapshotFor }
+    ), {
+      model: fakeModel({
+        kind: 'tool_calls',
+        calls: [{
+          id: 'help-get-1',
+          name: 'assistant.help.get',
+          input: { featureId: 'doas', topicId: 'members', leafId: '/doas remove' }
+        }]
+      })
+    });
+
+    const actions = await hooks.onMessage?.(messageEvent({
+      body,
+      mentionedWids: ['bot@mock']
+    }));
+
+    expect(assistantHelpSnapshotFor).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      surface: 'group'
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: expect.stringContaining('/doas remove @person')
     }));
   });
 
@@ -2531,6 +2598,7 @@ function assistantHarness(input: {
 
 function assistantRuntime(config: Record<string, unknown>, input: {
   explainPermission?: ReturnType<typeof vi.fn> | undefined;
+  assistantHelpSnapshotFor?: ReturnType<typeof vi.fn> | undefined;
 } = {}) {
   return {
     ...runtimeContext({
@@ -2549,6 +2617,9 @@ function assistantRuntime(config: Record<string, unknown>, input: {
       })
     },
     botCapabilitiesFor: vi.fn().mockResolvedValue(capabilities()),
+    ...(input.assistantHelpSnapshotFor
+      ? { assistantHelpSnapshotFor: input.assistantHelpSnapshotFor }
+      : {}),
     explainPermission: input.explainPermission ?? vi.fn().mockResolvedValue({
       allowed: true,
       reasons: ['Allowed to perform assistant.allowed.']

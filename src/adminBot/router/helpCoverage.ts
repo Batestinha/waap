@@ -94,6 +94,10 @@ function validateManifestHelp(manifest: PluginManifest, problems: string[]): voi
     for (const key of topic.exampleKeys ?? []) {
       requireDefaultMessage(manifest, key, `topic ${topic.topicId} example`, problems);
     }
+    for (const instruction of topic.configBooleanInstructions ?? []) {
+      requireDefaultMessage(manifest, instruction.trueKey, `topic ${topic.topicId} true config instruction`, problems);
+      requireDefaultMessage(manifest, instruction.falseKey, `topic ${topic.topicId} false config instruction`, problems);
+    }
     for (const command of topic.commands ?? []) {
       if (!manifest.commands.some((candidate) => normalizeCommandUsage(candidate) === normalizeCommandUsage(command))) {
         problems.push(`${manifest.pluginId} help topic ${topic.topicId} references undeclared command ${command}.`);

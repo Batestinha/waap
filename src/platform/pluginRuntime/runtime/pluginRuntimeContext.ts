@@ -38,6 +38,7 @@ import type {
   AssistantAmbientConversationContext,
   AssistantConversationContext,
   AssistantInvocationKind,
+  AssistantHelpSnapshot,
   AssistantPlatformContext,
   ResolveAssistantAmbientConversationInput,
   AssistantRunRegistry,
@@ -176,6 +177,14 @@ export interface PluginRuntimeContext {
     signal?: AbortSignal | undefined;
   }): Promise<void>;
   commandInventory?(): ReturnType<CommandRouter['listCommands']>;
+  assistantHelpSnapshotFor?(input: {
+    message: NormalizedMessage;
+    actor: MessageActor;
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    surface: AssistantChatSurface;
+  }): Promise<AssistantHelpSnapshot | undefined>;
   assistantPlatformContext?(): Promise<AssistantPlatformContext>;
   assistantTools?: AssistantTool[] | undefined;
   assistantRunRegistry?: AssistantRunRegistry | undefined;

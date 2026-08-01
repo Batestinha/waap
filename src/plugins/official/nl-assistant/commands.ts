@@ -211,8 +211,8 @@ async function toolContextFromPending(
     ...(pending.plane === 'managed_group' ? { requiresCurrentManagedGroupMembership: true } : {}),
     ...(pending.plane === 'managed_group' && config.access.allowScopeMemberMentions ? { allowCurrentManagedGroupMember: true } : {})
   }) ?? {
-    allowed: true,
-    reasons: [`Command authorization succeeded for ${permissionAction}.`]
+    allowed: false,
+    reasons: [`Permission explanation is unavailable for ${permissionAction}.`]
   };
   const groupWid = pending.groupWid ?? (pending.plane === 'managed_group' ? pending.message.chatId : undefined);
   const botCapabilities = pending.plane === 'managed_group' && groupWid && context.botCapabilitiesFor
@@ -291,7 +291,7 @@ async function toolContextFromPending(
     ...(runtime.mediaStore ? { mediaStore: runtime.mediaStore } : {}),
     flowEngine: context.flowEngine,
     ephemeralStore: runtime.ephemeralStore,
-    ...(context.executeCommand ? { executeCommand: context.executeCommand } : {}),
+    ...(permission.allowed && context.executeCommand ? { executeCommand: context.executeCommand } : {}),
     ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
     ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {})
   };

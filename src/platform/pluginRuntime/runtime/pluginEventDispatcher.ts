@@ -42,6 +42,7 @@ import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '
 import type {
   AssistantChatSurface,
   AssistantConversationContext,
+  AssistantHelpSnapshot,
   AssistantInvocationKind,
   AssistantPlatformContext,
   AssistantRunRegistry,
@@ -72,6 +73,14 @@ export interface PluginEventDispatcherDeps {
   flowEngine?: FlowEngine | undefined;
   executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
   commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
+  assistantHelpSnapshotFor?: ((input: {
+    message: NormalizedMessage;
+    actor: MessageActor;
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    surface: AssistantChatSurface;
+  }) => Promise<AssistantHelpSnapshot | undefined>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
   assistantTools?: AssistantTool[] | undefined;
   assistantRunRegistry?: AssistantRunRegistry | undefined;
@@ -521,6 +530,7 @@ export class PluginEventDispatcher {
       ...(this.deps.flowEngine ? { flowEngine: this.deps.flowEngine } : {}),
       ...(this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),
       ...(this.deps.commandInventory ? { commandInventory: this.deps.commandInventory } : {}),
+      ...(this.deps.assistantHelpSnapshotFor ? { assistantHelpSnapshotFor: this.deps.assistantHelpSnapshotFor } : {}),
       ...(this.deps.assistantPlatformContext ? { assistantPlatformContext: this.deps.assistantPlatformContext } : {}),
       ...(this.deps.assistantTools ? { assistantTools: this.deps.assistantTools } : {}),
       ...(this.deps.assistantRunRegistry ? { assistantRunRegistry: this.deps.assistantRunRegistry } : {}),

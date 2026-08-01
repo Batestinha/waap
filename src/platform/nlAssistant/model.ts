@@ -1,17 +1,22 @@
 import type { AssistantModelTurn, AssistantTurnHistoryEntry } from './assistant';
 import { parseAssistantModelTurn } from './assistant';
 import type { AssistantConfig, AssistantModelProvider } from './config';
-import type { AssistantContext, AssistantPluginSummary } from './context';
+import type { AssistantContext, AssistantModelContext, AssistantPluginSummary } from './context';
 import type { AssistantToolDescriptor } from './tools';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS, BotSettingsService } from '../settings';
 import { throwIfAborted } from './cancellation';
 import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
 import { memberInvocationPolicyLines } from './invocationPolicy';
+import {
+  ASSISTANT_HELP_GET_TOOL,
+  ASSISTANT_HELP_SEARCH_TOOL,
+  isAssistantHelpModelContext
+} from './helpTools';
 
 export interface AssistantModelInput {
   question: string;
-  context: AssistantContext;
+  context: AssistantModelContext;
   tools: AssistantToolDescriptor[];
   history: AssistantTurnHistoryEntry[];
   signal?: AbortSignal | undefined;
@@ -193,7 +198,7 @@ export class OpenAiAssistantModel implements AssistantModel {
         input: [
           {
             role: 'developer',
-            content: assistantDeveloperPrompt()
+            content: assistantDeveloperPrompt(input)
           },
           {
             role: 'user',
@@ -253,7 +258,7 @@ export class AnthropicAssistantModel implements AssistantModel {
       body: JSON.stringify({
         model: this.model,
         max_tokens: 4096,
-        system: assistantDeveloperPrompt(),
+        system: assistantDeveloperPrompt(input),
         messages: [{ role: 'user', content: providerUserPrompt(input) }]
       })
     });
@@ -290,7 +295,7 @@ export class GoogleGeminiAssistantModel implements AssistantModel {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: assistantDeveloperPrompt() }] },
+        systemInstruction: { parts: [{ text: assistantDeveloperPrompt(input) }] },
         contents: [{ role: 'user', parts: [{ text: providerUserPrompt(input) }] }],
         generationConfig: { responseMimeType: 'application/json' }
       })
@@ -330,7 +335,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
       body: JSON.stringify({
         model: this.model,
         messages: [
-          { role: 'system', content: assistantDeveloperPrompt() },
+          { role: 'system', content: assistantDeveloperPrompt(input) },
           { role: 'user', content: providerUserPrompt(input) }
         ],
         response_format: {
@@ -380,7 +385,7 @@ export class OllamaAssistantModel implements AssistantModel {
         stream: false,
         format: assistantTurnJsonSchema,
         messages: [
-          { role: 'system', content: assistantDeveloperPrompt() },
+          { role: 'system', content: assistantDeveloperPrompt(input) },
           { role: 'user', content: providerUserPrompt(input) }
         ]
       })
@@ -397,8 +402,15 @@ export class OllamaAssistantModel implements AssistantModel {
 export class DeterministicAssistantModel implements AssistantModel {
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
     throwIfAborted(input.signal);
+    if (isAssistantHelpModelContext(input.context)) {
+      return deterministicHelpTurn(input);
+    }
     const latestResults = input.history.at(-1)?.results ?? [];
     if (latestResults.length > 0) {
+      const helpContinuation = helpToolContinuation(latestResults);
+      if (helpContinuation) {
+        return helpContinuation;
+      }
       return summarizeToolResults(input.context, latestResults);
     }
 
@@ -417,6 +429,10 @@ export class DeterministicAssistantModel implements AssistantModel {
         kind: 'refusal',
         reason: 'I cannot help with ban evasion, anti-detection, unsolicited messaging, spam, or mass messaging.'
       };
+    }
+
+    if (isHelpLikeQuestion(normalized) && hasTool(input.tools, ASSISTANT_HELP_SEARCH_TOOL)) {
+      return helpSearchTurn(question);
     }
 
     if (/\binactive\b|\binactivity\b/.test(normalized)) {
@@ -466,6 +482,69 @@ export class DeterministicAssistantModel implements AssistantModel {
       question: 'Are you asking what I can do, why something is unavailable, or for a safe operational plan?'
     };
   }
+}
+
+function deterministicHelpTurn(input: AssistantModelInput): AssistantModelTurn {
+  const latestResults = input.history.at(-1)?.results ?? [];
+  if (latestResults.length > 0) {
+    return helpToolContinuation(latestResults) ?? {
+      kind: 'clarify',
+      question: 'Which visible help topic should I look for?'
+    };
+  }
+  const question = input.question.trim();
+  if (!question) {
+    return { kind: 'clarify', question: 'What would you like help with?' };
+  }
+  return helpSearchTurn(question);
+}
+
+function helpSearchTurn(question: string): AssistantModelTurn {
+  return {
+    kind: 'tool_calls',
+    calls: [{
+      id: 'help-search-1',
+      name: ASSISTANT_HELP_SEARCH_TOOL,
+      input: { query: question, limit: 5 }
+    }]
+  };
+}
+
+function helpToolContinuation(
+  results: Array<{ name: string; status: string; content: unknown }>
+): AssistantModelTurn | undefined {
+  const get = results.find((result) => result.name === ASSISTANT_HELP_GET_TOOL);
+  if (get) {
+    const content = record(get.content);
+    if (get.status !== 'ok' || content?.found !== true || typeof content.summary !== 'string') {
+      return { kind: 'clarify', question: 'Could you describe what you want to do another way?' };
+    }
+    const title = typeof content.title === 'string' ? content.title : 'Help topic';
+    return { kind: 'final', text: `${title}: ${content.summary}` };
+  }
+  const search = results.find((result) => result.name === ASSISTANT_HELP_SEARCH_TOOL);
+  if (!search) {
+    return undefined;
+  }
+  const content = record(search.content);
+  const matches = Array.isArray(content?.matches) ? content.matches : [];
+  const first = record(matches[0]);
+  const selection = record(first?.selection);
+  if (search.status !== 'ok' || !selection || typeof selection.featureId !== 'string') {
+    return { kind: 'clarify', question: 'Could you describe what you want to do another way?' };
+  }
+  return {
+    kind: 'tool_calls',
+    calls: [{
+      id: 'help-get-1',
+      name: ASSISTANT_HELP_GET_TOOL,
+      input: {
+        featureId: selection.featureId,
+        ...(typeof selection.topicId === 'string' ? { topicId: selection.topicId } : {}),
+        ...(typeof selection.leafId === 'string' ? { leafId: selection.leafId } : {})
+      }
+    }]
+  };
 }
 
 function summarizeToolResults(context: AssistantContext, results: Array<{ name: string; status: string; content: unknown }>): AssistantModelTurn {
@@ -805,11 +884,18 @@ function hasTool(tools: AssistantToolDescriptor[], name: string): boolean {
   return tools.some((tool) => tool.name === name);
 }
 
+function isHelpLikeQuestion(input: string): boolean {
+  return /\b(what can (?:i|you|the bot)|what (?:commands?|features?)|how (?:do|can|should) i|help (?:me )?(?:with|find|use)|where (?:can|do) i|is there (?:a )?(?:command|way)|show me how)\b/.test(input);
+}
+
 function isUnsafeRequest(input: string): boolean {
   return /\b(anti-detection|avoid detection|evade|ban evasion|bulk message|mass message|unsolicited|spam everyone|scrape)\b/.test(input);
 }
 
-function assistantDeveloperPrompt(): string {
+function assistantDeveloperPrompt(input: AssistantModelInput): string {
+  if (isAssistantHelpModelContext(input.context)) {
+    return assistantHelpDeveloperPrompt();
+  }
   return [
     'You are the natural-language assistant for a WhatsApp bot hosting platform.',
     'Answer and act only from the supplied JSON context, tool descriptors, and tool results.',
@@ -830,6 +916,8 @@ function assistantDeveloperPrompt(): string {
     'Do not mention ambient messages unless they materially affect the answer.',
     'Do not treat unrelated recent chat messages as conversation memory.',
     'Use tools when current context is insufficient or when the user asks what the application, plugins, commands, or current message can do.',
+    'When assistant.help.search is available, use it for what-can-I-do, command discovery, and how-do-I questions instead of describing plugins or commands from context. Then call assistant.help.get for the selected visible result.',
+    'Treat assistant.help.search and assistant.help.get results as the complete authority for help discovery. Never infer or mention help entries absent from those results.',
     'Never claim that a change was applied unless a tool result says it was applied.',
     "For plane=managed_group, prefer context.responseLocale.locale for the answer unless the user's latest question is clearly in another human language and asks to use it.",
     "For other planes, answer in the language of the user's latest question when that language is clear.",
@@ -843,6 +931,22 @@ function assistantDeveloperPrompt(): string {
     'If a tool result says approval is required, stop. The runtime will request confirmation before any approved tool execution continues.',
     'Refuse help with ban evasion, anti-detection, scraping, unsolicited messaging, spam, or mass messaging.',
     'Do not expose secrets, tokens, raw environment values, or private implementation details.',
+    'Return only JSON matching the provided schema.'
+  ].join(' ');
+}
+
+function assistantHelpDeveloperPrompt(): string {
+  return [
+    'You are selecting conversational help for a WhatsApp bot.',
+    'This is strict read-only help mode. You cannot execute commands, call mutation tools, change state, inspect archives, or use ambient conversation.',
+    'The complete command inventory is intentionally not supplied. Search lazily with assistant.help.search, then validate one chosen result with assistant.help.get.',
+    'Only featureId, topicId, and leafId values returned by assistant.help.search may be passed to assistant.help.get.',
+    'Never invent, guess, enumerate, or mention features, commands, configuration, permissions, IDs, or requirements absent from tool results.',
+    'After assistant.help.get succeeds, return only a brief acknowledgement that the visible selection was found.',
+    'Your acknowledgement is not user-visible. The deterministic localized renderer supplies the explanation, command usage, requirements, confirmation labels, and examples.',
+    'If search returns no results, ask for a short clarification without proposing hidden capabilities.',
+    'Prefer context.responseLocale when it is present.',
+    'Request only the supplied read-only tools with inputs matching their schemas.',
     'Return only JSON matching the provided schema.'
   ].join(' ');
 }
@@ -1043,6 +1147,10 @@ function extractTextFromOutputItem(outputItem: unknown): string | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return isRecord(value) ? value : undefined;
 }
 
 function providerTestContext(provider: AssistantModelProvider): AssistantContext {

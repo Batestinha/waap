@@ -7,13 +7,25 @@ import {
   buildAssistantContext,
   checkAssistantQuota,
   commandInventoryForAssistant,
+  createAssistantHelpModelContext,
+  createAssistantHelpTools,
   createCoreAssistantTools,
+  createAssistantModel,
   createAssistantModelFromSettings,
   resolveAssistantModelProviderFromSettings,
   runAssistant,
   StaticAssistantToolRegistry,
   isAssistantCancellation,
   throwIfAborted,
+  exactAssistantHelpMatch,
+  assistantHelpGetOutput,
+  isAssistantHelpQuery,
+  rankAssistantHelpMatches,
+  resolveAssistantHelpSelection,
+  sanitizeAssistantHelpExplanation,
+  assistantHelpReferenceSchema,
+  ASSISTANT_HELP_GET_TOOL,
+  ASSISTANT_HELP_SEARCH_TOOL,
   type AssistantRunRegistry,
   type AssistantRunResult,
   type AssistantConfig,
@@ -28,7 +40,11 @@ import {
   type ResolveAssistantAmbientConversationInput,
   type AssistantTool,
   type AssistantToolContext,
-  type AssistantThreadRole
+  type AssistantThreadRole,
+  type AssistantHelpSnapshot,
+  type AssistantHelpReference,
+  type AssistantHelpMatch,
+  type ResolvedAssistantHelpSelection
 } from '../../../platform/nlAssistant';
 import type { AppConfig } from '../../../platform/config/runtimeConfig';
 import { logger } from '../../../platform/logging/logger';
@@ -43,10 +59,18 @@ import {
   type NormalizedMessage,
   type QuotePolicy
 } from '../../../platform/transport/transportTypes';
-import type { LocaleResolutionContext, ResolvedLocale, TranslateFn } from '../../../platform/i18n';
+import {
+  CORE_EN_MESSAGES,
+  type LocaleResolutionContext,
+  type MessageParams,
+  type ResolvedLocale,
+  type TranslateFn
+} from '../../../platform/i18n';
 import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginActions } from './auditAdapter';
+import { explainManagedAssistantAccess } from './accessPolicy';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { executeAssistantToolCall } from './execution';
+import { assistantMessages } from './messages';
 
 const pluginId = 'official.nl-assistant';
 
@@ -65,6 +89,9 @@ export interface AssistantConversationRuntime {
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
+    groupWid?: string | undefined;
+    requiresCurrentManagedGroupMembership?: boolean | undefined;
+    allowCurrentManagedGroupMember?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
   assistantTools?: AssistantTool[] | undefined;
@@ -119,6 +146,7 @@ export interface AssistantConversationInput {
   botWids?: string[] | undefined;
   isQuoteReplyToBot?: boolean | undefined;
   signal?: AbortSignal | undefined;
+  helpSnapshot?: AssistantHelpSnapshot | undefined;
 }
 
 export interface AssistantConversationResult {
@@ -127,7 +155,294 @@ export interface AssistantConversationResult {
   pluginActions: PluginAction[];
 }
 
+export type AssistantHelpFallbackReason =
+  | 'assistant-disabled'
+  | 'question-too-long'
+  | 'unauthorized'
+  | 'provider-unavailable'
+  | 'quota-blocked'
+  | 'provider-failure'
+  | 'ai-unresolved'
+  | 'no-match';
+
+export type AssistantHelpConversationResult =
+  | {
+      kind: 'selection';
+      selection: AssistantHelpReference;
+      explanation: string;
+      usedAi: boolean;
+      source: 'exact' | 'ai';
+      pluginActions: PluginAction[];
+    }
+  | {
+      kind: 'matches';
+      matches: AssistantHelpMatch[];
+      usedAi: false;
+      reason: AssistantHelpFallbackReason;
+      pluginActions: PluginAction[];
+    }
+  | {
+      kind: 'root';
+      usedAi: false;
+      reason: AssistantHelpFallbackReason;
+      pluginActions: PluginAction[];
+    };
+
+export interface AssistantHelpConversationInput extends Omit<AssistantConversationInput, 'question' | 'helpSnapshot'> {
+  query: string;
+  snapshot: AssistantHelpSnapshot;
+}
+
+/**
+ * Selects help semantically while keeping deterministic catalog rendering
+ * authoritative. The model receives no command inventory, config, archive,
+ * ambient messages, caller IDs, or scope IDs; it can only search/get the
+ * supplied already-filtered snapshot through the two read-only help tools.
+ */
+export async function askAssistantHelp(
+  input: AssistantHelpConversationInput
+): Promise<AssistantHelpConversationResult> {
+  const exact = exactAssistantHelpMatch(input.snapshot, input.query);
+  if (exact) {
+    return {
+      kind: 'selection',
+      selection: exact.selection,
+      explanation: selectionSummary(exact),
+      usedAi: false,
+      source: 'exact',
+      pluginActions: []
+    };
+  }
+
+  if (input.query.trim().length > input.config.maxQuestionLength) {
+    return deterministicHelpFallback(input, 'question-too-long');
+  }
+
+  if (!input.config.enabled) {
+    return deterministicHelpFallback(input, 'assistant-disabled');
+  }
+
+  const permission = input.plane === 'managed_group'
+    ? await explainManagedAssistantAccess({
+        actorWids: actorWids(input.actor),
+        scopeId: input.scopeId,
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+        config: input.config,
+        ...(input.runtime.explainPermission
+          ? { explainPermission: input.runtime.explainPermission }
+          : {})
+      })
+    : await input.runtime.explainPermission?.({
+        actorWid: input.actor.wid,
+        action: 'ops.read',
+        scopeId: input.scopeId,
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(input.groupWid ? { groupWid: input.groupWid } : {})
+      });
+  if (!permission?.allowed) {
+    return deterministicHelpFallback(input, 'unauthorized', [helpFallbackAuditAction('unauthorized')]);
+  }
+
+  const responseLocale = await resolveAssistantResponseLocale({ ...input, question: input.query });
+  const translate = responseLocale && input.runtime.translateResolvedLocale
+    ? input.runtime.translateResolvedLocale(responseLocale)
+    : undefined;
+
+  let effectiveProvider: AssistantConfig['model']['provider'];
+  try {
+    effectiveProvider = input.model
+      ? input.config.model.provider
+      : await resolveAssistantModelProviderFromSettings(input.config, input.runtime.config);
+  } catch (error) {
+    return deterministicHelpFallback(input, 'provider-failure', [
+      helpFallbackAuditAction('provider-failure'),
+      assistantAuditRecordToPluginAction(assistantFailureAuditRecord({
+        invocation: input.invocation,
+        chatSurface: input.chatSurface,
+        threadRole: assistantThreadRole(input.invocation),
+        question: input.query,
+        config: input.config,
+        error
+      }))
+    ]);
+  }
+  if (effectiveProvider === 'deterministic' && !input.model) {
+    return deterministicHelpFallback(input, 'provider-unavailable', [helpFallbackAuditAction('provider-unavailable')]);
+  }
+
+  const assistantConfig: AssistantConfig = {
+    ...input.config,
+    allowCommandExecution: false,
+    ambientContext: {
+      ...input.config.ambientContext,
+      enabled: false
+    },
+    model: {
+      ...input.config.model,
+      provider: effectiveProvider
+    }
+  };
+  const quota = await checkAssistantQuota({
+    quotaKey: pluginId,
+    config: assistantConfig,
+    actorWid: input.actor.wid,
+    scopeId: input.scopeId,
+    invocation: input.invocation,
+    chatSurface: input.chatSurface,
+    threadRole: assistantThreadRole(input.invocation),
+    plane: input.plane,
+    ...(translate ? { translate } : {}),
+    ...(input.quotaStore ? { store: input.quotaStore } : {}),
+    now: input.now ?? input.message.timestamp
+  });
+  if (quota.kind === 'blocked') {
+    return deterministicHelpFallback(input, 'quota-blocked', [
+      ...assistantAuditRecordsToPluginActions(quota.auditRecords),
+      helpFallbackAuditAction('quota-blocked')
+    ]);
+  }
+
+  const runHandle = input.runtime.runRegistry?.start({
+    runtimeBindingId: input.runtime.config.RUNTIME_BINDING_ID,
+    chatId: input.message.chatId,
+    actorWids: actorWids(input.actor),
+    scopeId: input.scopeId,
+    ...(input.groupId ? { groupId: input.groupId } : {}),
+    ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+    source: 'help:' + assistantRequestSource({ ...input, question: input.query }),
+    question: input.query,
+    startedAt: input.now ?? input.message.timestamp
+  });
+  const signal = input.signal ?? runHandle?.signal;
+  const toolPluginActions: PluginAction[] = [];
+  try {
+    throwIfAborted(signal);
+    const toolRegistry = new StaticAssistantToolRegistry(createAssistantHelpTools(input.snapshot));
+    const tools = toolRegistry.list().map((tool) => tool.descriptor);
+    const modelContext = createAssistantHelpModelContext(responseLocale?.locale);
+    const toolAssistantContext = await buildAssistantContext({
+      plane: input.plane,
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+      ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+      actorWid: input.actor.wid,
+      assistantConfig,
+      permission,
+      commandInventory: [],
+      tools
+    });
+    const toolContext: AssistantToolContext = {
+      appConfig: input.runtime.config,
+      assistantConfig,
+      plane: input.plane,
+      invocation: input.invocation,
+      chatSurface: input.chatSurface,
+      threadRole: assistantThreadRole(input.invocation),
+      ...(signal ? { signal } : {}),
+      message: input.message,
+      actor: input.actor,
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+      ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+      context: toolAssistantContext,
+      ...(translate ? { translate } : {}),
+      ephemeralStore: input.runtime.ephemeralStore
+    };
+    const model = input.model ?? await createAssistantModelFromSettings(assistantConfig, input.runtime.config);
+    const run = await runAssistant({
+      question: input.query,
+      context: modelContext,
+      config: assistantConfig,
+      tools,
+      model,
+      maxSteps: 4,
+      ...(signal ? { signal } : {}),
+      cancelledText: localizedHelpText(translate, 'official.nl-assistant.cancelled'),
+      executeTool: async (call) => {
+        const executed = await executeAssistantToolCall({
+          call,
+          config: assistantConfig,
+          plane: input.plane,
+          invocation: input.invocation,
+          chatSurface: input.chatSurface,
+          threadRole: assistantThreadRole(input.invocation),
+          message: input.message,
+          actor: input.actor,
+          scopeId: input.scopeId,
+          ...(input.groupId ? { groupId: input.groupId } : {}),
+          ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+          ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+          toolContext,
+          runtime: {
+            ephemeralStore: input.runtime.ephemeralStore,
+            toolRegistry
+          },
+          ...(signal ? { signal } : {})
+        });
+        toolPluginActions.push(...executed.pluginActions);
+        return executed.result;
+      }
+    });
+    const selection = helpSelectionFromRun(input.snapshot, run);
+    const auditActions = [
+      ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
+      assistantAuditRecordToPluginAction(assistantInteractionAuditRecord({
+        invocation: input.invocation,
+        chatSurface: input.chatSurface,
+        threadRole: assistantThreadRole(input.invocation),
+        decisionKind: selection ? 'help-selection' : 'help-unresolved',
+        question: input.query,
+        config: assistantConfig,
+        proposedCommandCount: 0
+      })),
+      ...toolPluginActions
+    ];
+    if (!selection) {
+      return deterministicHelpFallback(input, 'ai-unresolved', auditActions);
+    }
+    return {
+      kind: 'selection',
+      selection: selection.selection,
+      explanation: selectionSummary(selection),
+      usedAi: true,
+      source: 'ai',
+      pluginActions: auditActions
+    };
+  } catch (error) {
+    if (isAssistantCancellation(error)) {
+      return deterministicHelpFallback(input, 'ai-unresolved', [helpFallbackAuditAction('cancelled')]);
+    }
+    logger.warn({
+      error,
+      pluginId,
+      scopeId: input.scopeId,
+      messageId: input.message.id
+    }, 'Assistant help selection failed; using deterministic matches');
+    return deterministicHelpFallback(input, 'provider-failure', [
+      helpFallbackAuditAction('provider-failure'),
+      assistantAuditRecordToPluginAction(assistantFailureAuditRecord({
+        invocation: input.invocation,
+        chatSurface: input.chatSurface,
+        threadRole: assistantThreadRole(input.invocation),
+        question: input.query,
+        config: assistantConfig,
+        error
+      }))
+    ]);
+  } finally {
+    if (runHandle) {
+      input.runtime.runRegistry?.finish(runHandle.id);
+    }
+  }
+}
+
 export async function askAssistant(input: AssistantConversationInput): Promise<AssistantConversationResult> {
+  if (input.helpSnapshot && isAssistantHelpQuery(input.question)) {
+    return askAssistantFromHelpCatalog(input);
+  }
   const runHandle = input.runtime.runRegistry?.start({
     runtimeBindingId: input.runtime.config.RUNTIME_BINDING_ID,
     chatId: input.message.chatId,
@@ -154,6 +469,44 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
   }
 }
 
+async function askAssistantFromHelpCatalog(
+  input: AssistantConversationInput
+): Promise<AssistantConversationResult> {
+  const translate = await resolveAssistantTranslate(input);
+  if (!input.helpSnapshot) {
+    return {
+      text: localizedHelpNoMatch(translate),
+      reply: true,
+      pluginActions: []
+    };
+  }
+
+  const { question, helpSnapshot, ...conversation } = input;
+  const result = await askAssistantHelp({
+    ...conversation,
+    query: question,
+    snapshot: helpSnapshot,
+    ...(conversation.model || conversation.config.model.provider !== 'deterministic'
+      ? {}
+      : { model: createAssistantModel(conversation.config) })
+  });
+  if (result.kind !== 'selection' && result.reason === 'unauthorized') {
+    const denied = await assistantAuthorizationDeniedResult(
+      input,
+      input.plane === 'platform_admin' ? 'ops.read' : 'assistant.allowed'
+    );
+    return {
+      ...denied,
+      pluginActions: [...denied.pluginActions, ...result.pluginActions]
+    };
+  }
+  return {
+    text: renderAssistantHelpResult(helpSnapshot, result, question, translate),
+    reply: true,
+    pluginActions: result.pluginActions
+  };
+}
+
 async function askAssistantWithSignal(
   input: AssistantConversationInput,
   signal?: AbortSignal | undefined
@@ -171,20 +524,31 @@ async function askAssistantWithSignal(
     }
   };
   const permissionAction = input.plane === 'platform_admin' ? 'ops.read' : 'assistant.allowed';
-  const permission = await input.runtime.explainPermission?.({
-    actorWid: input.actor.wid,
-    action: permissionAction,
-    scopeId: input.scopeId,
-    ...(input.plane === 'managed_group' ? { pluginId } : {}),
-    ...(input.groupId ? { groupId: input.groupId } : {}),
-    ...(input.groupWid ? { groupWid: input.groupWid } : {}),
-    ...(input.plane === 'managed_group' ? { requiresCurrentManagedGroupMembership: true } : {}),
-    ...(input.plane === 'managed_group' && input.config.access.allowScopeMemberMentions ? { allowCurrentManagedGroupMember: true } : {})
-  }) ?? {
-    allowed: true,
-    reasons: [`Command authorization succeeded for ${permissionAction}.`]
-  };
+  const permission = input.plane === 'managed_group'
+    ? await explainManagedAssistantAccess({
+        actorWids: actorWids(input.actor),
+        scopeId: input.scopeId,
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+        config: input.config,
+        ...(input.runtime.explainPermission
+          ? { explainPermission: input.runtime.explainPermission }
+          : {})
+      })
+    : await input.runtime.explainPermission?.({
+        actorWid: input.actor.wid,
+        action: permissionAction,
+        scopeId: input.scopeId,
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(input.groupWid ? { groupWid: input.groupWid } : {})
+      }) ?? {
+        allowed: false,
+        reasons: [`Permission explanation is unavailable for ${permissionAction}.`]
+      };
   throwIfAborted(signal);
+  if (!permission.allowed) {
+    return assistantAuthorizationDeniedResult(input, permissionAction);
+  }
   const groupWid = input.groupWid ?? (input.plane === 'managed_group' ? input.message.chatId : undefined);
   const botCapabilities = input.plane === 'managed_group' && groupWid && input.runtime.botCapabilitiesFor
     ? await input.runtime.botCapabilitiesFor(groupWid).catch(() => undefined)
@@ -224,8 +588,9 @@ async function askAssistantWithSignal(
     input.scopeId
   );
   throwIfAborted(signal);
+  const helpTools = input.helpSnapshot ? createAssistantHelpTools(input.helpSnapshot) : [];
   const toolRegistry = new StaticAssistantToolRegistry([
-    ...createCoreAssistantTools().filter((tool) =>
+    ...createCoreAssistantTools({ helpTools }).filter((tool) =>
       assistantConfig.allowCommandExecution || tool.descriptor.name !== 'command.execute'
     ),
     ...pluginAssistantTools
@@ -328,7 +693,7 @@ async function askAssistantWithSignal(
     tools,
     model,
     ...(signal ? { signal } : {}),
-    cancelledText: translate?.('official.nl-assistant.cancelled', {}) ?? 'Assistant request cancelled.',
+    cancelledText: localizedHelpText(translate, 'official.nl-assistant.cancelled'),
     beforeFirstModelTurn: () => sendAcknowledgement(input, assistantConfig, translate, signal),
     executeTool: async (call) => {
       const executed = await executeAssistantToolCall({
@@ -356,8 +721,9 @@ async function askAssistantWithSignal(
       return executed.result;
     }
   });
+  const responseText = assistantRunResponseText(result, translate);
   return {
-    text: result.text,
+    text: responseText,
     reply: assistantResultShouldReply(result),
     pluginActions: [
       ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
@@ -376,6 +742,130 @@ async function askAssistantWithSignal(
   };
 }
 
+function assistantRunResponseText(result: AssistantRunResult, translate: TranslateFn | undefined): string {
+  if (helpRunHasNoVisibleMatch(result)) {
+    return localizedHelpNoMatch(translate);
+  }
+  return result.text;
+}
+
+function renderAssistantHelpResult(
+  snapshot: AssistantHelpSnapshot,
+  result: AssistantHelpConversationResult,
+  query: string,
+  translate: TranslateFn | undefined
+): string {
+  if (result.kind === 'root') {
+    return localizedHelpNoMatch(translate);
+  }
+  if (result.kind === 'matches') {
+    if (result.matches.length === 0) {
+      return localizedHelpNoMatch(translate);
+    }
+    return [
+      localizedHelpText(translate, 'core.help.matchesTitle', { query }),
+      ...result.matches.map((match, index) =>
+        `${index + 1}. ${match.title} — ${match.summary}${match.usage ? `\n   ${match.usage}` : ''}`
+      )
+    ].join('\n');
+  }
+
+  const resolved = resolveAssistantHelpSelection(snapshot, result.selection);
+  const details = resolved ? assistantHelpGetOutput(snapshot, result.selection) : { found: false as const };
+  if (!resolved || !details.found) {
+    return localizedHelpNoMatch(translate);
+  }
+  const labels = [
+    details.dangerous ? localizedHelpText(translate, 'core.help.dangerousLabel') : undefined,
+    details.requiresConfirmation ? localizedHelpText(translate, 'core.help.confirmationLabel') : undefined
+  ].filter((value): value is string => Boolean(value));
+  const lines = [
+    `${details.title}${labels.length > 0 ? ` [${labels.join(' · ')}]` : ''} — ${details.summary}`
+  ];
+  const explanation = sanitizeAssistantHelpExplanation(snapshot, result.selection, result.explanation);
+  if (explanation && explanation !== details.summary && !lines[0]!.includes(explanation)) {
+    lines.unshift(explanation);
+  }
+  if (details.usage) {
+    lines.push(`${localizedHelpText(translate, 'core.help.usageLabel')}: ${details.usage}`);
+  }
+  appendLocalizedHelpSection(lines, localizedHelpText(translate, 'core.help.instructionsLabel'), details.instructions);
+  appendLocalizedHelpSection(lines, localizedHelpText(translate, 'core.help.examplesLabel'), details.examples);
+  if (details.children.length > 0) {
+    lines.push(localizedHelpText(translate, 'core.help.indexIntro'));
+    lines.push(...details.children.map((child, index) =>
+      `${index + 1}. ${child.title} — ${child.summary}${child.usage ? `\n   ${child.usage}` : ''}`
+    ));
+  }
+  return lines.join('\n');
+}
+
+function appendLocalizedHelpSection(
+  lines: string[],
+  title: string | undefined,
+  entries: readonly string[]
+): void {
+  const uniqueEntries = [...new Set(entries.map((entry) => entry.trim()).filter(Boolean))];
+  if (uniqueEntries.length === 0) {
+    return;
+  }
+  if (title) {
+    lines.push(`${title}:`);
+  }
+  lines.push(...uniqueEntries.map((entry) => `• ${entry}`));
+}
+
+function localizedHelpNoMatch(translate: TranslateFn | undefined): string {
+  return localizedHelpText(translate, 'official.nl-assistant.help.noMatch');
+}
+
+function localizedHelpText(
+  translate: TranslateFn | undefined,
+  key: string,
+  params: MessageParams = {}
+): string {
+  const translated = translate?.(key, params)?.trim();
+  if (translated && translated !== key) {
+    return translated;
+  }
+  const catalogKey = key.startsWith('core.') ? key.slice('core.'.length) : key;
+  const template = assistantMessages[key] ?? CORE_EN_MESSAGES[catalogKey];
+  if (!template) {
+    throw new Error(`Missing localized assistant help message: ${key}`);
+  }
+  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (match, name: string) => {
+    if (!(name in params)) {
+      return match;
+    }
+    const value = params[name];
+    return value instanceof Date ? value.toISOString() : value === null || value === undefined ? '' : String(value);
+  });
+}
+
+function helpRunHasNoVisibleMatch(result: AssistantRunResult): boolean {
+  for (const entry of result.history) {
+    for (const toolResult of entry.results) {
+      if (
+        (toolResult.name === ASSISTANT_HELP_SEARCH_TOOL || toolResult.name === ASSISTANT_HELP_GET_TOOL) &&
+        toolResult.status !== 'ok'
+      ) {
+        return true;
+      }
+      if (toolResult.name === ASSISTANT_HELP_SEARCH_TOOL && toolResult.status === 'ok' && isRecord(toolResult.content)) {
+        if (Array.isArray(toolResult.content.matches) && toolResult.content.matches.length === 0) {
+          return true;
+        }
+      }
+      if (toolResult.name === ASSISTANT_HELP_GET_TOOL && toolResult.status === 'ok' && isRecord(toolResult.content)) {
+        if (toolResult.content.found === false) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 async function enabledAssistantTools(
   tools: AssistantTool[],
   catalog: PluginRuntimeCatalog | undefined,
@@ -392,6 +882,54 @@ async function enabledAssistantTools(
     }
   }));
   return tools.filter((_tool, index) => visibility[index]);
+}
+
+function deterministicHelpFallback(
+  input: AssistantHelpConversationInput,
+  reason: AssistantHelpFallbackReason,
+  pluginActions: PluginAction[] = []
+): AssistantHelpConversationResult {
+  const matches = rankAssistantHelpMatches(input.snapshot, input.query, 5);
+  return matches.length > 0
+    ? { kind: 'matches', matches, usedAi: false, reason, pluginActions }
+    : { kind: 'root', usedAi: false, reason: reason === 'no-match' ? reason : 'no-match', pluginActions };
+}
+
+function helpSelectionFromRun(
+  snapshot: AssistantHelpSnapshot,
+  run: AssistantRunResult
+): ResolvedAssistantHelpSelection | undefined {
+  for (const entry of [...run.history].reverse()) {
+    for (const result of [...entry.results].reverse()) {
+      if (result.name !== ASSISTANT_HELP_GET_TOOL || result.status !== 'ok' || !isRecord(result.content)) {
+        continue;
+      }
+      if (result.content.found !== true || !isRecord(result.content.selection)) {
+        continue;
+      }
+      const parsed = assistantHelpReferenceSchema.safeParse(result.content.selection);
+      if (!parsed.success) {
+        continue;
+      }
+      const selection = resolveAssistantHelpSelection(snapshot, parsed.data);
+      if (selection) {
+        return selection;
+      }
+    }
+  }
+  return undefined;
+}
+
+function selectionSummary(selection: ResolvedAssistantHelpSelection): string {
+  return selection.leaf?.description ?? selection.topic?.summary ?? selection.feature.summary;
+}
+
+function helpFallbackAuditAction(reason: string): PluginAction {
+  return {
+    type: 'audit.record',
+    action: 'assistant.help.fallback',
+    metadataJson: { reason }
+  };
 }
 
 function assistantResultShouldReply(result: AssistantRunResult): boolean {
@@ -468,7 +1006,7 @@ async function sendAcknowledgement(
     config.acknowledgement.text,
     translate,
     'official.nl-assistant.acknowledged',
-    'I received your request and started thinking.'
+    localizedHelpText(undefined, 'official.nl-assistant.acknowledged')
   );
   if (!text) {
     return;
@@ -503,10 +1041,26 @@ async function assistantCancellationResult(input: AssistantConversationInput): P
       '',
       translate,
       'official.nl-assistant.cancelled',
-      'Assistant request cancelled.'
-    ) || 'Assistant request cancelled.',
+      localizedHelpText(undefined, 'official.nl-assistant.cancelled')
+    ),
     reply: true,
     pluginActions: []
+  };
+}
+
+async function assistantAuthorizationDeniedResult(
+  input: AssistantConversationInput,
+  permissionAction: string
+): Promise<AssistantConversationResult> {
+  const translate = await resolveAssistantTranslate(input);
+  return {
+    text: localizedHelpText(translate, 'official.nl-assistant.permissionDenied'),
+    reply: true,
+    pluginActions: [{
+      type: 'audit.record',
+      action: 'assistant.authorization.denied',
+      metadataJson: { permissionAction }
+    }]
   };
 }
 
@@ -528,8 +1082,8 @@ async function assistantFailureResult(
       input.config.failure.text,
       translate,
       'official.nl-assistant.failed',
-      'I could not complete that assistant request. Please try again later.'
-    ) || 'I could not complete that assistant request. Please try again later.',
+      localizedHelpText(undefined, 'official.nl-assistant.failed')
+    ),
     reply: true,
     pluginActions: [
       assistantAuditRecordToPluginAction(assistantFailureAuditRecord({
@@ -559,4 +1113,8 @@ function configuredOrLocalizedText(
 ): string {
   const custom = configured.trim();
   return custom || translate?.(key, {})?.trim() || fallback;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }

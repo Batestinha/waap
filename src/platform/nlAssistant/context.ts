@@ -12,8 +12,10 @@ import type {
 } from '../pluginRuntime/runtime/pluginRuntimeContext';
 import type { AssistantConfig } from './config';
 import type { AssistantToolDescriptor } from './tools';
+import type { AssistantHelpModelContext } from './helpTools';
 
 export type AssistantPlane = 'managed_group' | 'platform_admin';
+export type AssistantModelContext = AssistantContext | AssistantHelpModelContext;
 
 export interface AssistantContext {
   plane: AssistantPlane;

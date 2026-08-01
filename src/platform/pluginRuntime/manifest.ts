@@ -63,7 +63,14 @@ export interface HelpAvailabilityMetadata {
   requiresCurrentManagedGroupMembership?: boolean | undefined;
   allowCurrentManagedGroupMember?: boolean | undefined;
   allowCurrentManagedGroupMemberConfigPath?: string | undefined;
+  requiredConfigBooleanPath?: string | undefined;
   requiredBotCapabilities?: string[] | undefined;
+}
+
+export interface PluginHelpConfigBooleanInstruction {
+  configPath: string;
+  trueKey: string;
+  falseKey: string;
 }
 
 export interface PluginHelpTopic {
@@ -74,6 +81,7 @@ export interface PluginHelpTopic {
   commands?: string[] | undefined;
   instructionKeys?: string[] | undefined;
   exampleKeys?: string[] | undefined;
+  configBooleanInstructions?: PluginHelpConfigBooleanInstruction[] | undefined;
   keywords?: string[] | undefined;
   availability?: HelpAvailabilityMetadata | undefined;
 }
@@ -254,6 +262,10 @@ function validateHelpMetadata(manifest: PluginManifest): void {
     requireDefaultMessage(manifest, topic.summaryKey, `help topic ${topic.topicId} summary`);
     for (const key of [...(topic.instructionKeys ?? []), ...(topic.exampleKeys ?? [])]) {
       requireDefaultMessage(manifest, key, `help topic ${topic.topicId}`);
+    }
+    for (const instruction of topic.configBooleanInstructions ?? []) {
+      requireDefaultMessage(manifest, instruction.trueKey, `help topic ${topic.topicId}`);
+      requireDefaultMessage(manifest, instruction.falseKey, `help topic ${topic.topicId}`);
     }
     for (const command of topic.commands ?? []) {
       if (!manifest.commands.includes(command)) {

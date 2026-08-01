@@ -31,14 +31,19 @@ const commandExecuteOutputSchema = z.object({
   [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: z.boolean().optional()
 }).strict();
 
-export function createCoreAssistantTools(): AssistantTool[] {
+export interface CreateCoreAssistantToolsOptions {
+  helpTools?: AssistantTool[] | undefined;
+}
+
+export function createCoreAssistantTools(options: CreateCoreAssistantToolsOptions = {}): AssistantTool[] {
+  const helpTools = options.helpTools ?? [];
   return [
-    pluginsDescribeTool(),
-    commandsExplainTool(),
+    ...(helpTools.length === 0 ? [pluginsDescribeTool(), commandsExplainTool()] : []),
     scopeStatusTool(),
     capabilitiesInspectTool(),
     messageInspectTool(),
-    commandExecuteTool()
+    commandExecuteTool(),
+    ...helpTools
   ];
 }
 

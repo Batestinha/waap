@@ -4,6 +4,7 @@ import type { RegisteredCommand } from './commandRouter';
 import {
   filterAvailableHelpCommands,
   instructionTopicAvailable,
+  nestedConfigBoolean,
   type HelpAvailabilityContext
 } from './helpAvailability';
 
@@ -110,6 +111,9 @@ async function hierarchicalFeature(
 ): Promise<HelpFeatureNode | undefined> {
   const help = manifest.help!;
   const leaves = commands.map((command) => leafFor(command, input.t));
+  const topicConfig = help.topics?.some((topic) => (topic.configBooleanInstructions?.length ?? 0) > 0)
+    ? await resolvedHelpTopicConfig(manifest.pluginId, input.availability)
+    : {};
   const topics: HelpTopicNode[] = [];
   for (const [index, topicMetadata] of (help.topics ?? []).entries()) {
     const declaredCommands = new Set((topicMetadata.commands ?? []).map(normalizeSearchText));
@@ -125,17 +129,19 @@ async function hierarchicalFeature(
     if (commandBacked && topicLeaves.length === 0) {
       continue;
     }
-    if (!commandBacked && !(await instructionTopicAvailable(
+    // A command explicitly assigned to a topic must not be resurrected in the
+    // fallback topic when that topic is unavailable to this caller.
+    for (const leaf of topicLeaves) {
+      assignedRoutes.add(leaf.route);
+    }
+    if (!(await instructionTopicAvailable(
       topicMetadata.availability,
       manifest.pluginId,
       input.availability
     ))) {
       continue;
     }
-    for (const leaf of topicLeaves) {
-      assignedRoutes.add(leaf.route);
-    }
-    topics.push(topicForMetadata(topicMetadata, topicLeaves, help.featureId, index, input.t));
+    topics.push(topicForMetadata(topicMetadata, topicLeaves, help.featureId, index, input.t, topicConfig));
   }
 
   const unassignedLeaves = leaves.filter((leaf) => !assignedRoutes.has(leaf.route));
@@ -181,11 +187,18 @@ function topicForMetadata(
   leaves: HelpLeafNode[],
   featureId: string,
   index: number,
-  t: TranslateFn
+  t: TranslateFn,
+  config: Record<string, unknown>
 ): HelpTopicNode {
   const title = t(metadata.titleKey);
   const summary = t(metadata.summaryKey);
-  const instructions = (metadata.instructionKeys ?? []).map((key) => t(key));
+  const instructions = [
+    ...(metadata.instructionKeys ?? []).map((key) => t(key)),
+    ...(metadata.configBooleanInstructions ?? []).flatMap((instruction) => {
+      const value = nestedConfigBoolean(config, instruction.configPath);
+      return value === undefined ? [] : [t(value ? instruction.trueKey : instruction.falseKey)];
+    })
+  ];
   const examples = (metadata.exampleKeys ?? []).map((key) => t(key));
   const keywords = uniqueStrings([metadata.topicId, ...(metadata.keywords ?? []), title]);
   return {
@@ -211,6 +224,20 @@ function topicForMetadata(
       ...leaves.map((leaf) => leaf.searchText)
     ])
   };
+}
+
+async function resolvedHelpTopicConfig(
+  pluginId: string,
+  availability: HelpAvailabilityContext
+): Promise<Record<string, unknown>> {
+  if (!availability.catalog || !availability.scopeId) {
+    return {};
+  }
+  try {
+    return await availability.catalog.configFor(pluginId, availability.scopeId, availability.actorWids[0]);
+  } catch {
+    return {};
+  }
 }
 
 function fallbackFeatures(commands: RegisteredCommand[], t: TranslateFn): HelpFeatureNode[] {

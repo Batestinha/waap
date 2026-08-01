@@ -86,6 +86,10 @@ describe('official plugin registry', () => {
         for (const key of [...(topic.instructionKeys ?? []), ...(topic.exampleKeys ?? [])]) {
           expect(manifest.defaultMessages[key], `${manifest.pluginId}/${topic.topicId} ${key}`).toBeTruthy();
         }
+        for (const instruction of topic.configBooleanInstructions ?? []) {
+          expect(manifest.defaultMessages[instruction.trueKey], `${manifest.pluginId}/${topic.topicId} ${instruction.trueKey}`).toBeTruthy();
+          expect(manifest.defaultMessages[instruction.falseKey], `${manifest.pluginId}/${topic.topicId} ${instruction.falseKey}`).toBeTruthy();
+        }
       }
     }
 

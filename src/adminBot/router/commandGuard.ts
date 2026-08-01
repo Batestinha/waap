@@ -1,4 +1,4 @@
-import { EnrollmentStatus, KnownAccessSourceKind, SubownerStatus, type PrismaClient } from '@prisma/client';
+import { SubownerStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../platform/db/prisma';
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
@@ -9,12 +9,25 @@ import { ActionRateLimiter } from '../../platform/security/actionRateLimiter';
 import type { GroupCapabilities } from '../../platform/transport/transportTypes';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import { PluginManager } from '../../platform/pluginRuntime/manager/pluginManager';
-import { PluginScopeResolver, type ResolvedPluginScope } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
+import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { OFFICIAL_PLUGIN_MANIFESTS, PLUGIN_MANIFESTS } from '../../platform/pluginRuntime/registry';
 import { resolveCommandTargets, type ResolvedCommandTarget, type ResolvedCommandTargets } from './commandTargets';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../platform/tenancy/accountTenant';
 import type { MessageParams } from '../../platform/i18n';
 import { capabilityIsAvailable, nestedConfigBoolean } from './helpAvailability';
+import {
+  matchPrivateManagedTargets,
+  privateManagedTargetSelection,
+  PrivateManagedTargetResolver,
+  selectPrivateManagedTargetArgs,
+  type PrivateManagedTarget,
+  type PrivateManagedTargetSelection
+} from './privateManagedTargetResolver';
+
+export type {
+  PrivateManagedTargetChoice,
+  PrivateManagedTargetSelection
+} from './privateManagedTargetResolver';
 
 export interface GuardDecision {
   allowed: boolean;
@@ -32,58 +45,13 @@ export interface GuardDecision {
   privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
 }
 
-export interface PrivateManagedTargetChoice {
-  id: string;
-  label: string;
-}
-
-export interface PrivateManagedTargetSelection {
-  choices: PrivateManagedTargetChoice[];
-}
-
 export interface GuardReasonMessage {
   key: string;
   params?: MessageParams | undefined;
 }
 
-type CommandManagementMode = NonNullable<GuardDecision['managementMode']>;
-
-interface PrivateManagedGroupRecord {
-  id: string;
-  chatId: string;
-  displayName: string;
-  managementMode: CommandManagementMode;
-  communityMetadata?: {
-    linkedParentChatId: string | null;
-  } | null | undefined;
-}
-
-interface ConcretePrivateManagedTarget {
-  group: PrivateManagedGroupRecord;
-  scope: ResolvedPluginScope;
-}
-
-interface LogicalPrivateManagedTarget {
-  logicalKey: string;
-  scopeId: string;
-  groupId: string;
-  groupWid: string;
-  managementMode: CommandManagementMode;
-  displayName: string;
-  matchNames: string[];
-}
-
-interface PrivateManagedTargetResolution {
-  scopeId: string;
-  groupId: string;
-  groupWid: string;
-  managementMode: CommandManagementMode;
-  consumedArgs: number;
-  displayName: string;
-}
-
 type PrivateManagedTargetDecision =
-  | { kind: 'resolved'; target: PrivateManagedTargetResolution }
+  | { kind: 'resolved'; target: PrivateManagedTarget; consumedArgs: number }
   | { kind: 'selection_required'; selection: PrivateManagedTargetSelection }
   | { kind: 'denied'; reason: string; reasonKey?: string | undefined; reasonParams?: MessageParams | undefined };
 
@@ -93,6 +61,7 @@ export class CommandGuard {
   private readonly rateLimiter: ActionRateLimiter;
   private readonly scopeResolver: PluginScopeResolver;
   private readonly pluginManager: PluginManager;
+  private readonly privateManagedTargets: PrivateManagedTargetResolver;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -103,6 +72,12 @@ export class CommandGuard {
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.rateLimiter = new ActionRateLimiter(db, 60_000, this.runtimeBindingId);
     this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
+    this.privateManagedTargets = new PrivateManagedTargetResolver(
+      db,
+      this.access,
+      this.scopeResolver,
+      this.runtimeBindingId
+    );
     this.pluginManager = new PluginManager(db, [...PLUGIN_MANIFESTS, ...OFFICIAL_PLUGIN_MANIFESTS], new PrismaAuditLogger(db), {
       whatsAppAccountId,
       runtimeBindingId: this.runtimeBindingId
@@ -199,7 +174,7 @@ export class CommandGuard {
       remainingArgs = consumePrivateManagedTargetArgs(
         remainingArgs,
         metadata.privateManagedTarget.explicitArgPosition ?? 0,
-        privateTarget.target.consumedArgs
+        privateTarget.consumedArgs
       );
       targets = this.withInferredScopeTarget(targets, scopeId);
     }
@@ -537,20 +512,12 @@ export class CommandGuard {
     switch (spec.mode) {
       case 'infer_group_or_community': {
         const actorWids = actorIdentityWids(context.actor ?? context.message.senderWid);
-        const identity = await this.findActorIdentityForPrincipal(actorWids);
-        if (!identity) {
-          return {
-            kind: 'denied',
-            reason: context.t('core.guard.privateManagedTargetUnavailable'),
-            reasonKey: 'core.guard.privateManagedTargetUnavailable'
-          };
-        }
-
-        const concreteTargets = await this.eligiblePrivateManagedTargets(identity.id, pluginId);
-        const logicalTargets = await this.logicalPrivateManagedTargets(
-          concreteTargets,
-          Boolean(spec.collapseCommunities)
-        );
+        const logicalTargets = await this.privateManagedTargets.list({
+          actorWids,
+          pluginId,
+          collapseCommunities: Boolean(spec.collapseCommunities),
+          enabledFor: (candidatePluginId, scopeId) => this.isPluginEnabled(candidatePluginId, scopeId)
+        });
         if (logicalTargets.length === 0) {
           return {
             kind: 'denied',
@@ -560,9 +527,9 @@ export class CommandGuard {
         }
 
         if (context.privateManagedTargetId) {
-          const selected = logicalTargets.find((target) => target.logicalKey === context.privateManagedTargetId);
+          const selected = logicalTargets.find((target) => target.id === context.privateManagedTargetId);
           return selected
-            ? { kind: 'resolved', target: toPrivateManagedTargetResolution(selected, 0) }
+            ? { kind: 'resolved', target: selected, consumedArgs: 0 }
             : {
                 kind: 'denied',
                 reason: context.t('core.guard.privateManagedTargetUnavailable'),
@@ -574,9 +541,11 @@ export class CommandGuard {
           ? targets[spec.explicitTargetName]
           : undefined;
         if (explicitTarget?.id) {
-          const exactMatches = matchingPrivateManagedTargets(logicalTargets, explicitTarget.id);
+          const exactMatches = matchPrivateManagedTargets(logicalTargets, explicitTarget.id, {
+            includeInternalIds: true
+          });
           if (exactMatches.length === 1) {
-            return { kind: 'resolved', target: toPrivateManagedTargetResolution(exactMatches[0]!, 0) };
+            return { kind: 'resolved', target: exactMatches[0]!, consumedArgs: 0 };
           }
           if (exactMatches.length > 1) {
             return {
@@ -592,23 +561,28 @@ export class CommandGuard {
         }
 
         if (spec.explicitArgPosition !== undefined) {
-          const explicitArg = remainingArgs[spec.explicitArgPosition];
-          if (explicitArg) {
-            const exactMatches = matchingPrivateManagedTargets(logicalTargets, explicitArg);
-            if (exactMatches.length === 1) {
-              return { kind: 'resolved', target: toPrivateManagedTargetResolution(exactMatches[0]!, 1) };
-            }
-            if (exactMatches.length > 1) {
-              return {
-                kind: 'selection_required',
-                selection: privateManagedTargetSelection(exactMatches)
-              };
-            }
+          const selected = selectPrivateManagedTargetArgs(
+            logicalTargets,
+            remainingArgs,
+            spec.explicitArgPosition
+          );
+          if (selected.kind === 'selected') {
+            return {
+              kind: 'resolved',
+              target: selected.target,
+              consumedArgs: selected.consumedArgs
+            };
+          }
+          if (selected.kind === 'ambiguous') {
+            return {
+              kind: 'selection_required',
+              selection: privateManagedTargetSelection(selected.targets)
+            };
           }
         }
 
         if (logicalTargets.length === 1) {
-          return { kind: 'resolved', target: toPrivateManagedTargetResolution(logicalTargets[0]!, 0) };
+          return { kind: 'resolved', target: logicalTargets[0]!, consumedArgs: 0 };
         }
 
         return {
@@ -617,133 +591,6 @@ export class CommandGuard {
         };
       }
     }
-  }
-
-  private async eligiblePrivateManagedTargets(
-    identityId: string,
-    pluginId: string
-  ): Promise<ConcretePrivateManagedTarget[]> {
-    const accessRecords = await this.db.identityAccessRecord.findMany({
-      where: {
-        runtimeBindingId: this.runtimeBindingId,
-        identityId,
-        active: true,
-        sourceKind: {
-          in: [
-            KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
-            KnownAccessSourceKind.MANAGED_GROUP_ADMIN
-          ]
-        },
-        group: {
-          is: {
-            runtimeBindingId: this.runtimeBindingId,
-            enrollmentStatus: EnrollmentStatus.ENROLLED
-          }
-        }
-      },
-      include: {
-        group: {
-          include: {
-            communityMetadata: true
-          }
-        }
-      },
-      orderBy: { id: 'asc' }
-    });
-
-    const groupsById = new Map<string, PrivateManagedGroupRecord>();
-    for (const record of accessRecords as Array<{ group?: PrivateManagedGroupRecord | null }>) {
-      if (record.group) {
-        groupsById.set(record.group.id, record.group);
-      }
-    }
-
-    const targets: ConcretePrivateManagedTarget[] = [];
-    for (const group of groupsById.values()) {
-      const scopes = await this.scopeResolver.resolveGroupScopes(group.chatId);
-      const enabledScope = await this.firstPluginEnabledScope(pluginId, scopes);
-      if (enabledScope) {
-        targets.push({ group, scope: enabledScope });
-      }
-    }
-    return targets;
-  }
-
-  private async firstPluginEnabledScope(
-    pluginId: string,
-    scopes: ResolvedPluginScope[]
-  ): Promise<ResolvedPluginScope | undefined> {
-    for (const scope of scopes) {
-      if (await this.isPluginEnabled(pluginId, scope.scopeId)) {
-        return scope;
-      }
-    }
-    return undefined;
-  }
-
-  private async logicalPrivateManagedTargets(
-    targets: ConcretePrivateManagedTarget[],
-    collapseCommunities: boolean
-  ): Promise<LogicalPrivateManagedTarget[]> {
-    const parentChatIds = collapseCommunities
-      ? unique(targets
-        .map((target) => target.group.communityMetadata?.linkedParentChatId)
-        .filter((chatId): chatId is string => Boolean(chatId)))
-      : [];
-    const parentGroups = await this.parentCommunityGroups(parentChatIds);
-    const logicalTargets = new Map<string, LogicalPrivateManagedTarget>();
-
-    for (const target of targets) {
-      const parentChatId = target.group.communityMetadata?.linkedParentChatId;
-      const logicalKey = collapseCommunities && parentChatId
-        ? parentChatId
-        : target.group.chatId;
-      const parentGroup = parentGroups.get(logicalKey);
-      const displayName = parentGroup?.displayName ?? target.group.displayName ?? logicalKey;
-      const matchNames = unique([
-        logicalKey,
-        displayName,
-        parentGroup?.chatId,
-        parentGroup?.displayName,
-        target.group.chatId,
-        target.group.displayName
-      ].filter((value): value is string => Boolean(value)));
-      const existing = logicalTargets.get(logicalKey);
-      if (existing) {
-        existing.matchNames = unique([...existing.matchNames, ...matchNames]);
-        continue;
-      }
-
-      logicalTargets.set(logicalKey, {
-        logicalKey,
-        scopeId: target.scope.scopeId,
-        groupId: target.scope.groupId,
-        groupWid: target.scope.groupWid,
-        managementMode: target.scope.managementMode,
-        displayName,
-        matchNames
-      });
-    }
-
-    return [...logicalTargets.values()].sort((left, right) =>
-      left.displayName.localeCompare(right.displayName) || left.logicalKey.localeCompare(right.logicalKey)
-    );
-  }
-
-  private async parentCommunityGroups(parentChatIds: string[]): Promise<Map<string, PrivateManagedGroupRecord>> {
-    if (parentChatIds.length === 0) {
-      return new Map();
-    }
-    const groups = await this.db.groupRegistry.findMany({
-      where: {
-        runtimeBindingId: this.runtimeBindingId,
-        chatId: { in: parentChatIds }
-      },
-      include: {
-        communityMetadata: true
-      }
-    });
-    return new Map((groups as PrivateManagedGroupRecord[]).map((group) => [group.chatId, group]));
   }
 
   private withInferredScopeTarget(targets: ResolvedCommandTargets, scopeId: string): ResolvedCommandTargets {
@@ -784,70 +631,11 @@ export class CommandGuard {
   }
 }
 
-function matchingPrivateManagedTargets(
-  targets: LogicalPrivateManagedTarget[],
-  input: string
-): LogicalPrivateManagedTarget[] {
-  const normalizedInput = normalizePrivateManagedTargetName(input);
-  if (!normalizedInput) {
-    return [];
-  }
-  const displayLabels = displayLabelsForPrivateManagedTargets(targets);
-  return targets.filter((target, index) =>
-    [
-      ...target.matchNames,
-      displayLabels[index]
-    ].some((name) => name && normalizePrivateManagedTargetName(name) === normalizedInput)
-  );
-}
-
-function toPrivateManagedTargetResolution(
-  target: LogicalPrivateManagedTarget,
-  consumedArgs: number
-): PrivateManagedTargetResolution {
-  return {
-    scopeId: target.scopeId,
-    groupId: target.groupId,
-    groupWid: target.groupWid,
-    managementMode: target.managementMode,
-    consumedArgs,
-    displayName: target.displayName
-  };
-}
-
-function privateManagedTargetSelection(
-  targets: LogicalPrivateManagedTarget[]
-): PrivateManagedTargetSelection {
-  const labels = displayLabelsForPrivateManagedTargets(targets);
-  return {
-    choices: targets.map((target, index) => ({
-      id: target.logicalKey,
-      label: labels[index] ?? target.displayName
-    }))
-  };
-}
-
-function displayLabelsForPrivateManagedTargets(targets: LogicalPrivateManagedTarget[]): string[] {
-  const displayNameCounts = new Map<string, number>();
-  for (const target of targets) {
-    displayNameCounts.set(target.displayName, (displayNameCounts.get(target.displayName) ?? 0) + 1);
-  }
-  return targets.map((target) =>
-    (displayNameCounts.get(target.displayName) ?? 0) > 1
-      ? `${target.displayName} (${target.logicalKey})`
-      : target.displayName
-  );
-}
-
 function consumePrivateManagedTargetArgs(args: string[], position: number, count: number): string[] {
   if (count <= 0) {
     return args;
   }
   return args.filter((_, index) => index < position || index >= position + count);
-}
-
-function normalizePrivateManagedTargetName(value: string): string {
-  return value.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function unique<T>(values: T[]): T[] {
