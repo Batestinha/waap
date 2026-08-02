@@ -78,6 +78,7 @@ export interface PrivateManagedTargetSpec {
   explicitTargetName?: string | undefined;
   explicitArgPosition?: number | undefined;
   collapseCommunities?: boolean | undefined;
+  qualifyWithCommunity?: boolean | undefined;
 }
 
 export const INTERACTION_PROFILES: Record<InteractionProfileId, InteractionProfile> = {

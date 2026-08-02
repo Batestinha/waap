@@ -68,6 +68,39 @@ describe('PrivateManagedTargetResolver', () => {
       .not.toContain('@g.us');
   });
 
+  it('keeps exact child targets and qualifies their labels with the community name', async () => {
+    const fixture = resolverFixture([
+      group('child-a', 'child-a@g.us', 'Announcements', 'scope-community', 'community@g.us'),
+      group('child-b', 'child-b@g.us', 'Planning', 'scope-community', 'community@g.us'),
+      group('community', 'community@g.us', 'Neighbourhood', 'scope-community')
+    ], ['child-a', 'child-b']);
+
+    const targets = await fixture.resolver.list({
+      actorWids: ['person@c.us'],
+      collapseCommunities: false,
+      qualifyWithCommunity: true
+    });
+
+    expect(targets).toMatchObject([
+      {
+        id: 'scope-community:child-a@g.us',
+        groupId: 'child-a',
+        groupWid: 'child-a@g.us',
+        displayName: 'Announcements — Neighbourhood'
+      },
+      {
+        id: 'scope-community:child-b@g.us',
+        groupId: 'child-b',
+        groupWid: 'child-b@g.us',
+        displayName: 'Planning — Neighbourhood'
+      }
+    ]);
+    expect(privateManagedTargetSelection(targets).choices.map((choice) => choice.label)).toEqual([
+      'Announcements — Neighbourhood',
+      'Planning — Neighbourhood'
+    ]);
+  });
+
   it('keeps distinct effective scopes under one community and qualifies them with human subgroup names', async () => {
     const fixture = resolverFixture([
       group('child-alpha', 'child-alpha@g.us', 'Alpha Group', 'scope-alpha', 'community@g.us'),

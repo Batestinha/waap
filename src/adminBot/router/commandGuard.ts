@@ -516,6 +516,7 @@ export class CommandGuard {
           actorWids,
           pluginId,
           collapseCommunities: Boolean(spec.collapseCommunities),
+          qualifyWithCommunity: Boolean(spec.qualifyWithCommunity),
           enabledFor: (candidatePluginId, scopeId) => this.isPluginEnabled(candidatePluginId, scopeId)
         });
         if (logicalTargets.length === 0) {

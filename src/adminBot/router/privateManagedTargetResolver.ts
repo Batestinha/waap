@@ -29,6 +29,7 @@ export interface PrivateManagedTargetListInput {
   actorWids: string[];
   pluginId?: string | undefined;
   collapseCommunities?: boolean | undefined;
+  qualifyWithCommunity?: boolean | undefined;
   enabledFor?: ((pluginId: string, scopeId: string) => Promise<boolean>) | undefined;
   available?: ((target: PrivateManagedTarget) => Promise<boolean>) | undefined;
 }
@@ -57,20 +58,24 @@ export class PrivateManagedTargetResolver {
     for (const groupTarget of groupTargets) {
       const group = await this.groupRecord(groupTarget.groupWid);
       const parentChatId = group?.communityMetadata?.linkedParentChatId?.trim();
-      const parent = input.collapseCommunities && parentChatId
+      const parent = (input.collapseCommunities || input.qualifyWithCommunity) && parentChatId
         ? await this.groupRecord(parentChatId)
         : undefined;
+      const physicalDisplayName = firstNonEmpty([
+        group?.displayName,
+        groupTarget.displayName
+      ]) ?? groupTarget.displayName;
+      const displayName = input.collapseCommunities
+        ? firstNonEmpty([parent?.displayName, physicalDisplayName]) ?? physicalDisplayName
+        : input.qualifyWithCommunity && parent?.displayName
+          ? `${physicalDisplayName} — ${parent.displayName}`
+          : physicalDisplayName;
       const resolvedScopes = await this.scopes.resolveGroupScopes(groupTarget.groupWid).catch(() => []);
       const availableTargets = await this.availableTargets({
         input,
         scopes: resolvedScopes,
         logicalWid: input.collapseCommunities && parentChatId ? parentChatId : groupTarget.groupWid,
-        displayName: firstNonEmpty([
-          parent?.displayName,
-          group?.displayName,
-          groupTarget.displayName,
-          resolvedScopes[0]?.groupDisplayName
-        ]) ?? groupTarget.displayName,
+        displayName,
         matchNames: uniqueHumanNames([
           parent?.displayName,
           group?.displayName,
