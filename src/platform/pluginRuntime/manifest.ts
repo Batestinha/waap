@@ -9,6 +9,12 @@ import {
   pluginServiceMethodKey,
   type PluginServiceDeclaration
 } from './pluginServices';
+import {
+  PLUGIN_EXTERNAL_ACTION_ACCESS,
+  PLUGIN_EXTERNAL_ACTION_ID_PATTERN,
+  PLUGIN_EXTERNAL_ACTION_SCOPES,
+  type PluginExternalActionDeclaration
+} from './pluginExternalActions';
 
 export type PluginKind = 'managed_group';
 
@@ -141,6 +147,7 @@ export interface PluginManifest {
   dangerousActions: string[];
   backgroundJobs: string[];
   cancellation: PluginCancellationManifest;
+  externalActions?: PluginExternalActionDeclaration[] | undefined;
   services?: PluginServiceDeclaration[] | undefined;
   dependencies?: PluginDependency[] | undefined;
   databases?: PluginDatabaseManifest[] | undefined;
@@ -169,8 +176,13 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
       throw new Error(`Invalid event subscription for ${manifest.pluginId}: ${String(subscription)}`);
     }
   }
-  if (manifest.commands.length === 0 && eventSubscriptions.length === 0 && (manifest.services ?? []).length === 0) {
-    throw new Error(`Plugin ${manifest.pluginId} must declare at least one command, event subscription, or service.`);
+  if (
+    manifest.commands.length === 0 &&
+    eventSubscriptions.length === 0 &&
+    (manifest.services ?? []).length === 0 &&
+    (manifest.externalActions ?? []).length === 0
+  ) {
+    throw new Error(`Plugin ${manifest.pluginId} must declare at least one command, event subscription, service, or external action.`);
   }
   for (const command of manifest.commands) {
     const reserved = reservedCoreCommandNamespace(command);
@@ -194,6 +206,7 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
     }
   }
   validateServiceDeclarations(manifest);
+  validateExternalActionDeclarations(manifest);
   const databaseNames = new Set<string>();
   for (const database of manifest.databases ?? []) {
     if (!/^[a-z][a-z0-9_-]*$/.test(database.name)) {
@@ -347,6 +360,31 @@ function validateServiceDeclarations(manifest: PluginManifest): void {
       if (method.timeoutMs !== undefined && (!Number.isInteger(method.timeoutMs) || method.timeoutMs < 1)) {
         throw new Error(`Invalid service method timeout for ${manifest.pluginId}: ${service.serviceId}.${method.name}`);
       }
+    }
+  }
+}
+
+function validateExternalActionDeclarations(manifest: PluginManifest): void {
+  const actionIds = new Set<string>();
+  for (const action of manifest.externalActions ?? []) {
+    if (!PLUGIN_EXTERNAL_ACTION_ID_PATTERN.test(action.actionId)) {
+      throw new Error(`Invalid external action id for ${manifest.pluginId}: ${action.actionId}`);
+    }
+    if (actionIds.has(action.actionId)) {
+      throw new Error(`Duplicate external action for ${manifest.pluginId}: ${action.actionId}`);
+    }
+    actionIds.add(action.actionId);
+    if (!(PLUGIN_EXTERNAL_ACTION_ACCESS as readonly string[]).includes(action.access)) {
+      throw new Error(`Invalid external action access for ${manifest.pluginId}: ${action.actionId}`);
+    }
+    if (!(PLUGIN_EXTERNAL_ACTION_SCOPES as readonly string[]).includes(action.scope)) {
+      throw new Error(`Invalid external action scope for ${manifest.pluginId}: ${action.actionId}`);
+    }
+    if (action.description !== undefined && !action.description.trim()) {
+      throw new Error(`External action ${action.actionId} for ${manifest.pluginId} has an empty description.`);
+    }
+    if (action.timeoutMs !== undefined && (!Number.isInteger(action.timeoutMs) || action.timeoutMs < 1 || action.timeoutMs > 300_000)) {
+      throw new Error(`Invalid external action timeout for ${manifest.pluginId}: ${action.actionId}`);
     }
   }
 }

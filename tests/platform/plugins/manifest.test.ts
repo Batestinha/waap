@@ -16,7 +16,29 @@ describe('plugin manifest v0.2 validation', () => {
 
   it('rejects plugins with neither commands nor event subscriptions', () => {
     expect(() => validatePluginManifest(manifest({ commands: [] })))
-      .toThrow('must declare at least one command, event subscription, or service');
+      .toThrow('must declare at least one command, event subscription, service, or external action');
+  });
+
+  it('accepts external-action-only plugins and validates their declarations', () => {
+    expect(() => validatePluginManifest(manifest({
+      commands: [],
+      externalActions: [{
+        actionId: 'test.callback.received',
+        access: 'mutation',
+        scope: 'scope',
+        timeoutMs: 15_000
+      }]
+    }))).not.toThrow();
+
+    expect(() => validatePluginManifest(manifest({
+      externalActions: [{ actionId: 'Invalid callback', access: 'read', scope: 'account' }]
+    }))).toThrow('Invalid external action id');
+    expect(() => validatePluginManifest(manifest({
+      externalActions: [
+        { actionId: 'test.callback.received', access: 'read', scope: 'account' },
+        { actionId: 'test.callback.received', access: 'mutation', scope: 'scope' }
+      ]
+    }))).toThrow('Duplicate external action');
   });
 
   it('accepts service-only plugins', () => {

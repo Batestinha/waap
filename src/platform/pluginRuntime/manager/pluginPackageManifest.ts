@@ -6,6 +6,12 @@ import type { BotPlugin } from '../types';
 import type { HelpAvailabilityMetadata, PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginHelpMetadata, PluginKind, PluginManifest } from '../manifest';
 import { PLUGIN_CANCELLATION_MODES, PLUGIN_CANCELLATION_SCOPES, PLUGIN_EVENT_SUBSCRIPTIONS } from '../manifest';
 import { PLUGIN_SERVICE_ACCESS, PLUGIN_SERVICE_ID_PATTERN, PLUGIN_SERVICE_METHOD_PATTERN } from '../pluginServices';
+import {
+  PLUGIN_EXTERNAL_ACTION_ACCESS,
+  PLUGIN_EXTERNAL_ACTION_ID_PATTERN,
+  PLUGIN_EXTERNAL_ACTION_SCOPES,
+  type PluginExternalActionDeclaration
+} from '../pluginExternalActions';
 import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
@@ -185,6 +191,14 @@ export const pluginServiceDeclarationSchema = z.object({
   }
 });
 
+export const pluginExternalActionDeclarationSchema: z.ZodType<PluginExternalActionDeclaration> = z.object({
+  actionId: z.string().regex(PLUGIN_EXTERNAL_ACTION_ID_PATTERN, 'Invalid external action id'),
+  access: z.enum(PLUGIN_EXTERNAL_ACTION_ACCESS),
+  scope: z.enum(PLUGIN_EXTERNAL_ACTION_SCOPES),
+  description: z.string().trim().min(1).max(1000).optional(),
+  timeoutMs: z.number().int().min(1).max(300000).optional()
+}).strict();
+
 export const pluginPackageManifestSchema = z.object({
   schemaVersion: z.literal(1),
   pluginId: pluginIdSchema,
@@ -203,6 +217,7 @@ export const pluginPackageManifestSchema = z.object({
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
   cancellation: pluginCancellationManifestSchema,
+  externalActions: z.array(pluginExternalActionDeclarationSchema).default([]),
   services: z.array(pluginServiceDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
@@ -216,10 +231,15 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
-  if (manifest.commands.length === 0 && manifest.eventSubscriptions.length === 0 && manifest.services.length === 0) {
+  if (
+    manifest.commands.length === 0 &&
+    manifest.eventSubscriptions.length === 0 &&
+    manifest.services.length === 0 &&
+    manifest.externalActions.length === 0
+  ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Plugin package must declare at least one command, event subscription, or service',
+      message: 'Plugin package must declare at least one command, event subscription, service, or external action',
       path: ['commands']
     });
   }
@@ -263,6 +283,17 @@ export const pluginPackageManifestSchema = z.object({
       });
     }
     serviceIds.add(service.serviceId);
+  }
+  const externalActionIds = new Set<string>();
+  for (const [index, action] of manifest.externalActions.entries()) {
+    if (externalActionIds.has(action.actionId)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate external action ${action.actionId}`,
+        path: ['externalActions', index, 'actionId']
+      });
+    }
+    externalActionIds.add(action.actionId);
   }
   for (const [workflowIndex, workflow] of (manifest.assistant?.workflows ?? []).entries()) {
     for (const [commandIndex, command] of workflow.commands.entries()) {
@@ -351,6 +382,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     dangerousActions: packageManifest.dangerousActions,
     backgroundJobs: packageManifest.backgroundJobs,
     cancellation: packageManifest.cancellation,
+    externalActions: packageManifest.externalActions,
     services: packageManifest.services,
     dependencies: packageManifest.dependencies,
     databases: packageManifest.databases,
@@ -390,6 +422,11 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
   compareArray('backgroundJobs', runtimeManifest.backgroundJobs, packageManifest.backgroundJobs);
   compareJson('cancellation', normalizeCancellationManifest(runtimeManifest.cancellation), packageManifest.cancellation);
+  compareJson(
+    'externalActions',
+    normalizeExternalActionDeclarations(runtimeManifest.externalActions ?? []),
+    normalizeExternalActionDeclarations(packageManifest.externalActions)
+  );
   compareJson('services', normalizeServiceDeclarations(runtimeManifest.services ?? []), normalizeServiceDeclarations(packageManifest.services));
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
@@ -419,6 +456,18 @@ function normalizeServiceDeclarations(
       requiredPermissions: method.requiredPermissions ?? [],
       timeoutMs: method.timeoutMs
     }))
+  }));
+}
+
+function normalizeExternalActionDeclarations(
+  actions: NonNullable<PluginManifest['externalActions']> | PluginPackageManifest['externalActions']
+) {
+  return actions.map((action) => ({
+    actionId: action.actionId,
+    access: action.access,
+    scope: action.scope,
+    description: action.description,
+    timeoutMs: action.timeoutMs
   }));
 }
 

@@ -80,6 +80,7 @@ import { nativeControlById, nativeControlByRuntimeActionId, nativeControlStates,
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
+import { PluginExternalActionRegistry } from '../../platform/pluginRuntime/runtime/pluginExternalActionRegistry';
 import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createRedisPluginEphemeralStoreFactory, type PluginEphemeralStore } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -156,7 +157,12 @@ import { addressBookSyncManifest } from '../../plugins/official/address-book-syn
 import { parseAddressBookSyncConfig, type AddressBookSyncConfig } from '../../plugins/official/address-book-sync/config';
 import { ADDRESS_BOOK_SYNC_PLUGIN_ID, planAddressBookSync } from '../../plugins/official/address-book-sync/sync';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
-import type { PluginCancellationRegistration, PluginCommandContext, PluginServiceRegistrationContext } from '../../platform/pluginRuntime/types';
+import type {
+  PluginCancellationRegistration,
+  PluginCommandContext,
+  PluginExternalActionRegistrationContext,
+  PluginServiceRegistrationContext
+} from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 import { replayTargetChats } from './chatArchiveReplayTargets';
 import { accountIdentityMatchesWid, cleanWhatsAppAccountDisplayName, formattedPhoneNumber, normalizedPlatformWid } from '../../platform/whatsapp/accountService';
@@ -538,6 +544,13 @@ async function main(): Promise<void> {
     logger,
     explainPermission: (input) => pluginPolicy.explain(input)
   });
+  const loadedPluginIds = new Set(loadedPlugins.map((plugin) => plugin.manifest.pluginId));
+  const pluginExternalActionRegistry = new PluginExternalActionRegistry({
+    pluginManager,
+    isPluginLoaded: (pluginId) => loadedPluginIds.has(pluginId),
+    audit: new PrismaAuditLogger(prisma),
+    logger
+  });
   const assistantPlatformContext = async () => {
     const [
       jobCounts,
@@ -831,6 +844,7 @@ async function main(): Promise<void> {
       currentBotWids: () => currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined),
       audit: new PrismaAuditLogger(prisma),
       queue,
+      pluginExternalActions: pluginExternalActionRegistry,
       officialEventsAdopt: async (body) => {
         if (!officialEventsAdopt) {
           throw new Error('official.community-events adoption is not initialized.');
@@ -2042,8 +2056,31 @@ async function main(): Promise<void> {
       }
     };
   };
+  const pluginExternalActionRegistrationContextFor = (
+    plugin: (typeof loadedPlugins)[number]
+  ): PluginExternalActionRegistrationContext => {
+    const shared = pluginServiceRegistrationContextFor(plugin);
+    return {
+      ...shared,
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+      runtimeBindingId: config.RUNTIME_BINDING_ID,
+      platform: {
+        transport: {
+          sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
+          getContactAliases: (wid) => transport.getContactAliases(wid),
+          getKnownContacts: () => transport.getKnownContacts(),
+          isKnownContact: (wid) => transport.isKnownContact(wid)
+        },
+        communityOperations: pluginCommunityOperations
+      }
+    };
+  };
   for (const plugin of loadedPlugins) {
     pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
+    pluginExternalActionRegistry.register(
+      plugin,
+      plugin.registerExternalActions?.(pluginExternalActionRegistrationContextFor(plugin))
+    );
   }
   officialEventsAdopt = async (body: unknown): Promise<unknown> => {
     const parsed = runtimeActionSchemas.officialEventsAdopt.parse(body);
@@ -2785,6 +2822,7 @@ function createRuntimeAdminActions(input: {
   currentBotWids: () => string[] | undefined;
   audit: PrismaAuditLogger;
   queue: ReturnType<typeof createJobQueue>;
+  pluginExternalActions: PluginExternalActionRegistry;
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
   officialEventsTerminate: (body: unknown) => Promise<unknown>;
   officialEventsResumeProvisioning: (body: unknown) => Promise<unknown>;
@@ -3229,6 +3267,9 @@ function createRuntimeAdminActions(input: {
           return { requesterWid };
         }
         default:
+          if (input.pluginExternalActions.handles(actionId)) {
+            return input.pluginExternalActions.execute(actionId, body);
+          }
           throw httpError(404, `Unknown runtime admin action: ${actionId}`);
       }
     }

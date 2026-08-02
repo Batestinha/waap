@@ -212,6 +212,36 @@ describe('plugin package manifest', () => {
     }))).toThrow('Duplicate service method');
   });
 
+  it('validates external action declarations without importing plugin code', () => {
+    const parsed = pluginPackageManifestSchema.parse(packageManifest({
+      commands: [],
+      externalActions: [{
+        actionId: 'vendor.callback.albumObserved',
+        access: 'mutation',
+        scope: 'scope',
+        description: 'Accept an album callback.',
+        timeoutMs: 30_000
+      }]
+    }));
+
+    expect(parsed.externalActions).toEqual([{
+      actionId: 'vendor.callback.albumObserved',
+      access: 'mutation',
+      scope: 'scope',
+      description: 'Accept an album callback.',
+      timeoutMs: 30_000
+    }]);
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      externalActions: [{ actionId: 'invalid callback', access: 'read', scope: 'account' }]
+    }))).toThrow('Invalid external action id');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      externalActions: [
+        { actionId: 'vendor.callback.received', access: 'read', scope: 'account' },
+        { actionId: 'vendor.callback.received', access: 'mutation', scope: 'scope' }
+      ]
+    }))).toThrow('Duplicate external action');
+  });
+
   it('parses strict optional hierarchical help metadata without changing schema version', () => {
     const help = {
       featureId: 'vendor-feature',

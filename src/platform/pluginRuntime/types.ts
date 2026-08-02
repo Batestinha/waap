@@ -23,6 +23,7 @@ import type {
 } from '../transport/transportTypes';
 import type { PluginManifest } from './manifest';
 import type { PluginServiceCaller, PluginServiceRegistration } from './pluginServices';
+import type { PluginExternalActionRegistration } from './pluginExternalActions';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './runtime/pluginCommandExecution';
@@ -241,6 +242,21 @@ export interface PluginServiceRegistrationContext {
   };
 }
 
+export type PluginExternalActionTransport = Pick<
+  TransportAdapter,
+  'sendText' | 'getContactAliases' | 'getKnownContacts' | 'isKnownContact'
+>;
+
+export interface PluginExternalActionRegistrationContext
+  extends Omit<PluginServiceRegistrationContext, 'platform'> {
+  whatsAppAccountId: string;
+  runtimeBindingId: string;
+  platform: {
+    transport: PluginExternalActionTransport;
+    communityOperations?: PluginCommunityOperations | undefined;
+  };
+}
+
 export interface PluginGroupTitleChangeIntent {
   sourcePluginId: string;
   requestedTitle: string;
@@ -294,6 +310,9 @@ export interface BotPlugin {
   registerHooks?(context: PluginRuntimeContext): PluginRuntimeHooks | void;
   registerAssistantTools?(context: PluginCommandContext): AssistantTool[] | void;
   registerServices?(context: PluginServiceRegistrationContext): PluginServiceRegistration[] | void;
+  registerExternalActions?(
+    context: PluginExternalActionRegistrationContext
+  ): PluginExternalActionRegistration[] | void;
   lifecycle?: PluginLifecycleHooks | undefined;
 }
 
