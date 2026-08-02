@@ -77,6 +77,61 @@ func TestMessageObservationWaitsForRecoveredQuotedPinContent(t *testing.T) {
 	}
 }
 
+func TestMessageObservationWaitsForDecodedTextWhenRawProjectionIsOpaque(t *testing.T) {
+	server := NewServer(Config{})
+	subscriberID, eventChannel := server.broker.Subscribe()
+	defer server.broker.Unsubscribe(subscriberID)
+
+	shell := groupObservationEvent("opaque-pin-command", "text", &waE2E.Message{})
+	shell.RawMessage = &waE2E.Message{
+		RequestPhoneNumberMessage: &waE2E.RequestPhoneNumberMessage{},
+	}
+	server.handleWhatsmeowEvent(shell)
+
+	assertNoBrokerEvent(t, eventChannel)
+	if state := server.messageObservations[sourceMessageEventID(shell, server.normalizeMessage(shell, false))]; state == nil || !state.pending || state.hasBest {
+		t.Fatalf("opaque text shell observation state = %#v, want pending without decoded content", state)
+	}
+	if journal := server.messages[shell.Info.Chat.String()]; len(journal) != 0 {
+		t.Fatalf("opaque text shell journal = %#v, want empty", journal)
+	}
+
+	recovered := groupObservationEvent("opaque-pin-command", "text", &waE2E.Message{
+		ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+			Text: proto.String("/pin"),
+			ContextInfo: &waE2E.ContextInfo{
+				StanzaID:    proto.String("message-to-pin"),
+				RemoteJID:   proto.String("120363412501842744@g.us"),
+				Participant: proto.String("56560625647847@lid"),
+			},
+		},
+	})
+	server.handleWhatsmeowEvent(recovered)
+
+	got := receiveBrokerEvent(t, eventChannel)
+	if got.MessageKind != rpc.MessageKindContent || got.NormalizedMessage == nil {
+		t.Fatalf("recovered command event = %#v, want first content emission", got)
+	}
+	if got.NormalizedMessage.Body != "/pin" || got.NormalizedMessage.ReplyTo == nil {
+		t.Fatalf("recovered command projection = %#v", got.NormalizedMessage)
+	}
+	if got.NormalizedMessage.ReplyTo.MessageID != "false_120363412501842744@g.us_message-to-pin_56560625647847@lid" {
+		t.Fatalf("recovered command ReplyTo = %#v", got.NormalizedMessage.ReplyTo)
+	}
+	journal := server.messages[recovered.Info.Chat.String()]
+	if len(journal) != 1 || journal[0].message.Body != "/pin" || journal[0].message.ReplyTo == nil {
+		t.Fatalf("recovered command journal = %#v", journal)
+	}
+
+	server.handleWhatsmeowEvent(recovered)
+	server.handleWhatsmeowEvent(shell)
+	assertNoBrokerEvent(t, eventChannel)
+	journal = server.messages[recovered.Info.Chat.String()]
+	if len(journal) != 1 || journal[0].message.Body != "/pin" || journal[0].message.ReplyTo == nil {
+		t.Fatalf("journal after retransmit and stale shell = %#v", journal)
+	}
+}
+
 func TestMessageEmissionReservationCanBeReleasedAndRetried(t *testing.T) {
 	server := NewServer(Config{})
 	event := groupObservationEvent("retry-message", "text", &waE2E.Message{Conversation: proto.String("hello")})

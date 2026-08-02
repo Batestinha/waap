@@ -395,12 +395,26 @@ func classifyMessageProjection(event *events.Message, normalized rpc.NormalizedM
 	if strings.TrimSpace(normalized.Body) != "" {
 		return messageDecodeComplete
 	}
+	if isTextMessageType(normalized.Type) {
+		// Opaque protobuf fields do not substitute for a decoded text body. Keep
+		// the projection pending so a richer revision owns the live emission.
+		return messageDecodeIncomplete
+	}
 	for _, message := range eventMessageCandidates(event) {
 		if messageHasStructuredSemanticContent(message) {
 			return messageDecodeComplete
 		}
 	}
 	return messageDecodeIncomplete
+}
+
+func isTextMessageType(messageType string) bool {
+	switch strings.ToLower(strings.TrimSpace(messageType)) {
+	case "chat", "text":
+		return true
+	default:
+		return false
+	}
 }
 
 func isKnownSystemMessageType(messageType string) bool {
