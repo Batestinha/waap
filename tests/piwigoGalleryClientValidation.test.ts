@@ -1,0 +1,113 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  PiwigoApiError,
+  PiwigoGalleryClient
+} from '../src/plugins/official/piwigo-gallery/piwigoClient';
+
+describe('PiwigoGalleryClient response validation', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('rejects a malformed success envelope with request metadata', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      stat: 'success',
+      result: { extensions: ['jpg'] }
+    }, 502)));
+
+    const error = await rejectedError(client().acceptedTypes());
+
+    expect(error).toBeInstanceOf(PiwigoApiError);
+    expect(error).toMatchObject({
+      name: 'PiwigoApiError',
+      message: 'Piwigo returned an invalid response envelope for wabp.piwigo.media.acceptedTypes.',
+      method: 'wabp.piwigo.media.acceptedTypes',
+      httpStatus: 502,
+      piwigoCode: undefined,
+      cause: expect.any(Error)
+    });
+  });
+
+  it('rejects a stat:ok envelope whose method result has the wrong shape', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      stat: 'ok',
+      result: {
+        extensions: 'jpg',
+        max_file_size: -1
+      }
+    })));
+
+    const error = await rejectedError(client().acceptedTypes());
+
+    expect(error).toBeInstanceOf(PiwigoApiError);
+    expect(error).toMatchObject({
+      message: 'Piwigo returned an invalid result for wabp.piwigo.media.acceptedTypes.',
+      method: 'wabp.piwigo.media.acceptedTypes',
+      httpStatus: 200,
+      piwigoCode: undefined,
+      cause: expect.any(Error)
+    });
+  });
+
+  it('exposes Piwigo failure code and HTTP status on typed API errors', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      stat: 'fail',
+      err: 4012,
+      message: 'Bot secret rejected.'
+    }, 403)));
+
+    const error = await rejectedError(client().acceptedTypes());
+
+    expect(error).toBeInstanceOf(PiwigoApiError);
+    expect(error).toMatchObject({
+      name: 'PiwigoApiError',
+      message: 'Bot secret rejected.',
+      method: 'wabp.piwigo.media.acceptedTypes',
+      httpStatus: 403,
+      piwigoCode: 4012
+    });
+  });
+
+  it('preserves stat:ok results even when the HTTP response is non-2xx', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      stat: 'ok',
+      result: {
+        extensions: ['jpg', 'png'],
+        media_only: true,
+        max_file_size: 12_000_000
+      }
+    }, 401)));
+
+    await expect(client().acceptedTypes()).resolves.toEqual({
+      extensions: ['jpg', 'png'],
+      media_only: true,
+      max_file_size: 12_000_000
+    });
+  });
+});
+
+function client(): PiwigoGalleryClient {
+  return new PiwigoGalleryClient({
+    piwigoBaseUrl: 'https://gallery.example',
+    botSecret: 'secret'
+  });
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'content-type': 'application/json' }
+  });
+}
+
+async function rejectedError(operation: Promise<unknown>): Promise<Error> {
+  try {
+    await operation;
+  } catch (error) {
+    if (error instanceof Error) {
+      return error;
+    }
+    throw new Error('Expected the Piwigo client to reject with an Error.', { cause: error });
+  }
+  throw new Error('Expected the Piwigo client operation to reject.');
+}
