@@ -78,6 +78,32 @@ export interface FlowStartResult {
   privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
 }
 
+interface FlowStartOptions {
+  definition: FlowDefinition;
+  scopeId?: string | undefined;
+  initialData?: Record<string, unknown> | undefined;
+  initialHistory?: string[] | undefined;
+  privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
+}
+
+export interface FlowStartInput extends FlowStartOptions {
+  message: NormalizedMessage;
+  conversationChatId?: string | undefined;
+  conversationContext?: 'private' | 'group' | undefined;
+}
+
+export interface FlowPrivateContinuationStartInput extends FlowStartOptions {
+  originMessage: NormalizedMessage;
+  recipientWid: string;
+}
+
+interface FlowSessionStartInput extends FlowStartOptions {
+  originMessage: NormalizedMessage;
+  conversationChatId: string;
+  conversationContext: 'private' | 'group';
+  identityId: string;
+}
+
 export class FlowEngine {
   private readonly definitions = new Map<string, FlowDefinition>();
   private readonly promptHandlers = new Map<string, FlowPromptLockHandler[]>();
@@ -222,17 +248,38 @@ export class FlowEngine {
     return handled;
   }
 
-  async startFlow(input: {
-    definition: FlowDefinition;
-    message: NormalizedMessage;
-    scopeId?: string | undefined;
-    conversationChatId?: string | undefined;
-    conversationContext?: 'private' | 'group' | undefined;
-    initialData?: Record<string, unknown> | undefined;
-    initialHistory?: string[] | undefined;
-    privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
-  }): Promise<FlowStartResult> {
-    assertContext(input.definition, input.message);
+  async startFlow(input: FlowStartInput): Promise<FlowStartResult> {
+    assertContext(input.definition, input.message.context);
+    return this.startFlowSession({
+      definition: input.definition,
+      originMessage: input.message,
+      conversationChatId: input.conversationChatId ?? input.message.chatId,
+      conversationContext: input.conversationContext ?? input.message.context,
+      identityId: input.message.senderWid,
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.initialData ? { initialData: input.initialData } : {}),
+      ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
+      ...(input.privateDeliveryFallback ? { privateDeliveryFallback: input.privateDeliveryFallback } : {})
+    });
+  }
+
+  async startPrivateContinuation(input: FlowPrivateContinuationStartInput): Promise<FlowStartResult> {
+    assertContext(input.definition, 'private');
+    const recipientWid = normalizePrivateFlowRecipient(input.recipientWid);
+    return this.startFlowSession({
+      definition: input.definition,
+      originMessage: input.originMessage,
+      conversationChatId: recipientWid,
+      conversationContext: 'private',
+      identityId: recipientWid,
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.initialData ? { initialData: input.initialData } : {}),
+      ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
+      ...(input.privateDeliveryFallback ? { privateDeliveryFallback: input.privateDeliveryFallback } : {})
+    });
+  }
+
+  private async startFlowSession(input: FlowSessionStartInput): Promise<FlowStartResult> {
     this.register(input.definition);
     const state: FlowState = {
       currentStepId: input.definition.initialStepId,
@@ -248,12 +295,12 @@ export class FlowEngine {
     const data: Prisma.FlowSessionUncheckedCreateInput = {
       runtimeBindingId: this.runtimeBindingId,
       flowType: input.definition.flowType,
-      chatId: input.conversationChatId ?? input.message.chatId,
-      originChatId: input.message.chatId,
-      originContext: input.message.context === 'private' ? 'PRIVATE' : 'GROUP',
-      conversationChatId: input.conversationChatId ?? input.message.chatId,
-      conversationContext: (input.conversationContext ?? input.message.context) === 'private' ? 'PRIVATE' : 'GROUP',
-      identityId: input.message.senderWid,
+      chatId: input.conversationChatId,
+      originChatId: input.originMessage.chatId,
+      originContext: input.originMessage.context === 'private' ? 'PRIVATE' : 'GROUP',
+      conversationChatId: input.conversationChatId,
+      conversationContext: input.conversationContext === 'private' ? 'PRIVATE' : 'GROUP',
+      identityId: input.identityId,
       stateJson: state as unknown as Prisma.InputJsonValue,
       expiresAt: new Date(Date.now() + input.definition.timeoutMinutes * 60_000),
       ...(input.scopeId ? { scopeId: input.scopeId } : {})
@@ -985,13 +1032,21 @@ function defaultCoreT(key: string, params?: Record<string, unknown>): string {
   return template.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (_match, name: string) => String(params?.[name] ?? ''));
 }
 
-function assertContext(definition: FlowDefinition, message: NormalizedMessage): void {
-  if (definition.context === 'private' && message.context !== 'private') {
+function assertContext(definition: FlowDefinition, context: 'private' | 'group'): void {
+  if (definition.context === 'private' && context !== 'private') {
     throw new Error('This flow must be started in a private chat.');
   }
-  if (definition.context === 'group' && message.context !== 'group') {
+  if (definition.context === 'group' && context !== 'group') {
     throw new Error('This flow must be started in a group chat.');
   }
+}
+
+function normalizePrivateFlowRecipient(recipientWid: string): string {
+  const normalized = recipientWid.trim();
+  if (!normalized || normalized.endsWith('@g.us')) {
+    throw new Error('A private flow continuation requires a private recipient WID.');
+  }
+  return normalized;
 }
 
 function uniqueFlowWids(values: Array<string | undefined | null>): string[] {
