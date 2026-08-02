@@ -1,0 +1,461 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  createPluginDatabaseRegistry,
+  migratePluginDatabases,
+  type PluginDatabaseRegistry
+} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+import {
+  PIWIGO_GALLERY_PLUGIN_ID,
+  piwigoGalleryDatabases
+} from '../../../../src/plugins/official/piwigo-gallery/manifest';
+import {
+  GalleryStorageInvariantError,
+  appendBatchFile,
+  claimAlbumAnnouncement,
+  claimBatchFinalization,
+  completeAlbumAnnouncement,
+  completeBatchFinalization,
+  consumeRegistrationOtp,
+  createBatch,
+  galleryDatabase,
+  getActiveBatchForActorWids,
+  getAlbumAnnouncement,
+  getBatch,
+  getDraft,
+  getLinkRequestForWid,
+  getRegistrationOtp,
+  importLegacyPiwigoGalleryRecords,
+  markBatchFileUploaded,
+  requestBatchFinalization,
+  saveAlbumAnnouncement,
+  saveDraft,
+  saveLinkRequest,
+  saveRegistrationOtp,
+  type GalleryUploadBatch
+} from '../../../../src/plugins/official/piwigo-gallery/store';
+
+describe('official.piwigo-gallery SQLite store', () => {
+  const roots: string[] = [];
+  const registries: PluginDatabaseRegistry[] = [];
+
+  afterEach(async () => {
+    for (const registry of registries.splice(0)) registry.closeAll();
+    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  });
+
+  it('isolates state by WhatsApp account and keeps the physical group target immutable', async () => {
+    const rootDir = await temporaryRoot();
+    const first = await openStore(rootDir, 'account-a');
+    const second = await openStore(rootDir, 'account-b');
+
+    saveLinkRequest(first.db, linkRequest());
+    expect(getLinkRequestForWid(first.db, 'actor@c.us')).toMatchObject({ requestId: 'link-1' });
+    expect(getLinkRequestForWid(second.db, 'actor@c.us')).toBeUndefined();
+
+    const draft = uploadDraft();
+    expect(saveDraft(first.db, draft)).toMatchObject({ version: 1, groupWid: 'target@g.us' });
+    expect(() => saveDraft(first.db, {
+      ...draft,
+      groupWid: 'sibling@g.us',
+      chatId: 'sibling@g.us',
+      version: 1
+    })).toThrow(GalleryStorageInvariantError);
+    expect(getDraft(first.db, draft.scopeId, draft.flowSessionId)).toMatchObject({
+      groupWid: 'target@g.us',
+      chatId: 'target@g.us',
+      version: 1
+    });
+  });
+
+  it('creates a batch and active aliases in the same transaction', async () => {
+    const { db } = await isolatedStore();
+    const draft = uploadDraft();
+    saveDraft(db, draft);
+
+    const stored = createBatch(db, uploadBatch(), { draftFlowSessionId: draft.flowSessionId });
+
+    expect(stored).toMatchObject({ status: 'collecting', version: 1, deadlineGeneration: 1 });
+    expect(getDraft(db, draft.scopeId, draft.flowSessionId)).toBeUndefined();
+    expect(getActiveBatchForActorWids(db, 'scope-1', 'target@g.us', ['actor@lid']))
+      .toMatchObject({ id: 'batch-1' });
+
+    expect(() => createBatch(db, { ...uploadBatch(), id: 'batch-2' }))
+      .toThrow(/already has active gallery upload/);
+    expect(getBatch(db, 'scope-1', 'batch-2')).toBeUndefined();
+  });
+
+  it('appends files without lost updates and rejects stale deadline jobs and competing workers', async () => {
+    const { db } = await isolatedStore();
+    createBatch(db, uploadBatch());
+
+    const first = appendBatchFile(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      file: stagedFile('message-1', 'media-1'),
+      acceptedAt: '2026-08-02T12:01:00.000Z',
+      autoFinalizeAt: '2026-08-02T12:31:00.000Z'
+    });
+    expect(first).toMatchObject({
+      kind: 'appended',
+      fileCount: 1,
+      batch: { version: 2, deadlineGeneration: 2, lastAcceptedAt: '2026-08-02T12:01:00.000Z' }
+    });
+
+    const second = appendBatchFile(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      file: stagedFile('message-2', 'media-2'),
+      acceptedAt: '2026-08-02T12:02:00.000Z',
+      autoFinalizeAt: '2026-08-02T12:32:00.000Z'
+    });
+    expect(second).toMatchObject({ kind: 'appended', fileCount: 2, batch: { version: 3, deadlineGeneration: 3 } });
+
+    const duplicate = appendBatchFile(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      file: stagedFile('message-2', 'discard-this-media'),
+      acceptedAt: '2026-08-02T12:03:00.000Z',
+      autoFinalizeAt: '2026-08-02T12:33:00.000Z'
+    });
+    expect(duplicate).toMatchObject({ kind: 'duplicate', fileCount: 2, batch: { version: 3, deadlineGeneration: 3 } });
+
+    expect(claimBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      deadlineGeneration: 2,
+      claimId: 'worker-stale',
+      claimedAt: '2026-08-02T12:40:00.000Z',
+      claimExpiresAt: '2026-08-02T12:45:00.000Z'
+    })).toMatchObject({ kind: 'stale_deadline', batch: { deadlineGeneration: 3 } });
+
+    expect(claimBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      deadlineGeneration: 3,
+      claimId: 'worker-a',
+      claimedAt: '2026-08-02T12:40:00.000Z',
+      claimExpiresAt: '2026-08-02T12:45:00.000Z'
+    })).toMatchObject({ kind: 'claimed', batch: { status: 'finalizing', finalizationClaimId: 'worker-a' } });
+
+    expect(claimBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      deadlineGeneration: 3,
+      claimId: 'worker-b',
+      claimedAt: '2026-08-02T12:41:00.000Z',
+      claimExpiresAt: '2026-08-02T12:46:00.000Z'
+    })).toMatchObject({ kind: 'already_claimed', batch: { finalizationClaimId: 'worker-a' } });
+
+    for (const [messageId, imageId] of [['message-1', 101], ['message-2', 102]] as const) {
+      expect(markBatchFileUploaded(db, {
+        scopeId: 'scope-1',
+        batchId: 'batch-1',
+        messageId,
+        claimId: 'worker-a',
+        imageId,
+        albumLabel: 'Target album',
+        uploadedAt: '2026-08-02T12:42:00.000Z'
+      })).toMatchObject({ kind: 'uploaded', file: { status: 'uploaded', imageId } });
+    }
+
+    expect(completeBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      claimId: 'worker-a',
+      status: 'completed',
+      completedAt: '2026-08-02T12:43:00.000Z'
+    })).toMatchObject({ kind: 'completed', batch: { status: 'completed', deadlineGeneration: 4 } });
+    expect(getActiveBatchForActorWids(db, 'scope-1', 'target@g.us', ['actor@c.us'])).toBeUndefined();
+  });
+
+  it('increments the generation for manual finalization and makes the prior job harmless', async () => {
+    const { db } = await isolatedStore();
+    createBatch(db, uploadBatch());
+    appendBatchFile(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      file: stagedFile('message-1', 'media-1'),
+      acceptedAt: '2026-08-02T12:01:00.000Z',
+      autoFinalizeAt: '2026-08-02T12:31:00.000Z'
+    });
+
+    const requested = requestBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      requestedAt: '2026-08-02T12:05:00.000Z'
+    });
+    expect(requested).toMatchObject({ kind: 'queued', batch: { deadlineGeneration: 3, autoFinalizeAt: '2026-08-02T12:05:00.000Z' } });
+    expect(claimBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      deadlineGeneration: 2,
+      claimId: 'old-job',
+      claimedAt: '2026-08-02T12:31:00.000Z',
+      claimExpiresAt: '2026-08-02T12:36:00.000Z'
+    })).toMatchObject({ kind: 'stale_deadline' });
+    expect(claimBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      deadlineGeneration: 3,
+      claimId: 'manual-job',
+      claimedAt: '2026-08-02T12:05:00.000Z',
+      claimExpiresAt: '2026-08-02T12:10:00.000Z',
+      forced: true
+    })).toMatchObject({ kind: 'claimed' });
+  });
+
+  it('atomically consumes registration OTP attempts', async () => {
+    const { db } = await isolatedStore();
+    saveRegistrationOtp(db, {
+      requestId: 'otp-1',
+      wid: 'actor@c.us',
+      displayName: 'Actor',
+      otpHash: 'correct-hash',
+      expiresAt: '2026-08-02T12:10:00.000Z',
+      attempts: 0,
+      createdAt: '2026-08-02T12:00:00.000Z'
+    });
+    expect(consumeRegistrationOtp(db, {
+      requestId: 'otp-1',
+      candidateHash: 'wrong--hash',
+      now: '2026-08-02T12:01:00.000Z',
+      maxAttempts: 2
+    })).toEqual({ kind: 'invalid', attempts: 1, locked: false });
+    expect(getRegistrationOtp(db, 'otp-1')).toMatchObject({ attempts: 1 });
+    expect(consumeRegistrationOtp(db, {
+      requestId: 'otp-1',
+      candidateHash: 'correct-hash',
+      now: '2026-08-02T12:02:00.000Z',
+      maxAttempts: 2
+    })).toMatchObject({ kind: 'verified', request: { wid: 'actor@c.us', displayName: 'Actor' } });
+    expect(getRegistrationOtp(db, 'otp-1')).toBeUndefined();
+  });
+
+  it('claims an announcement once and records its terminal delivery atomically', async () => {
+    const { db } = await isolatedStore();
+    saveAlbumAnnouncement(db, {
+      id: 'announcement-1',
+      dedupeKey: 'event:1',
+      scopeId: 'scope-1',
+      albumName: 'Album',
+      siteLabel: 'gallery.example',
+      userDisplayName: 'Actor',
+      files: [{ imageId: 1, filename: 'photo.jpg', mimeType: 'image/jpeg' }],
+      observedAt: '2026-08-02T12:00:00.000Z',
+      announceAt: '2026-08-02T13:00:00.000Z',
+      status: 'pending'
+    });
+    expect(claimAlbumAnnouncement(db, {
+      scopeId: 'scope-1',
+      announcementId: 'announcement-1',
+      claimId: 'announcer-a',
+      claimedAt: '2026-08-02T13:00:00.000Z',
+      claimExpiresAt: '2026-08-02T13:05:00.000Z'
+    })).toMatchObject({ kind: 'claimed', announcement: { claimId: 'announcer-a', version: 2 } });
+    expect(claimAlbumAnnouncement(db, {
+      scopeId: 'scope-1',
+      announcementId: 'announcement-1',
+      claimId: 'announcer-b',
+      claimedAt: '2026-08-02T13:01:00.000Z',
+      claimExpiresAt: '2026-08-02T13:06:00.000Z'
+    })).toMatchObject({ kind: 'already_claimed' });
+    expect(completeAlbumAnnouncement(db, {
+      scopeId: 'scope-1',
+      announcementId: 'announcement-1',
+      claimId: 'announcer-a',
+      status: 'announced',
+      completedAt: '2026-08-02T13:02:00.000Z'
+    })).toMatchObject({ status: 'announced', announcedAt: '2026-08-02T13:02:00.000Z', version: 3 });
+  });
+
+  it('idempotently imports live legacy records without overwriting newer SQLite state', async () => {
+    const { db } = await isolatedStore();
+    const records = legacyRecords();
+
+    const imported = importLegacyPiwigoGalleryRecords(db, records, '2026-08-02T13:00:00.000Z');
+    expect(imported.skipped).toEqual([]);
+    expect(imported.importedRecordIds).toHaveLength(records.length);
+    expect(getBatch(db, 'scope-1', 'legacy-batch')).toMatchObject({
+      status: 'finalizing',
+      deadlineGeneration: 1,
+      files: [{ messageId: 'legacy-message', status: 'staged' }]
+    });
+    expect(getActiveBatchForActorWids(db, 'scope-1', 'target@g.us', ['actor@lid']))
+      .toMatchObject({ id: 'legacy-batch' });
+    expect(getDraft(db, 'scope-1', 'legacy-flow')).toMatchObject({ groupWid: 'target@g.us' });
+    expect(getLinkRequestForWid(db, 'actor@lid')).toMatchObject({ requestId: 'legacy-link' });
+    expect(getAlbumAnnouncement(db, 'scope-1', 'legacy-announcement')).toMatchObject({
+      status: 'pending',
+      files: [{ imageId: 50 }]
+    });
+    expect(getRegistrationOtp(db, 'legacy-otp')).toMatchObject({ attempts: 1 });
+
+    saveLinkRequest(db, { ...linkRequest(), requestToken: 'LEGACYTOKEN', siteLabel: 'newer.example' });
+    const repeated = importLegacyPiwigoGalleryRecords(db, records, '2026-08-02T14:00:00.000Z');
+    expect(repeated.alreadyImportedRecordIds).toHaveLength(records.length);
+    expect(getLinkRequestForWid(db, 'actor@c.us')).toMatchObject({ siteLabel: 'newer.example' });
+  });
+
+  async function temporaryRoot(): Promise<string> {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'piwigo-gallery-store-'));
+    roots.push(root);
+    return root;
+  }
+
+  async function isolatedStore() {
+    return openStore(await temporaryRoot(), 'account-a');
+  }
+
+  async function openStore(rootDir: string, whatsAppAccountId: string) {
+    const options = {
+      rootDir,
+      whatsAppAccountId,
+      pluginId: PIWIGO_GALLERY_PLUGIN_ID,
+      declarations: piwigoGalleryDatabases,
+      packageDir: path.resolve('src/plugins/official/piwigo-gallery')
+    };
+    await migratePluginDatabases(options);
+    const registry = createPluginDatabaseRegistry(options);
+    registries.push(registry);
+    return { registry, db: galleryDatabase(registry) };
+  }
+});
+
+function uploadDraft() {
+  return {
+    flowSessionId: 'flow-1',
+    flowType: 'official.piwigo-gallery.upload.v1',
+    scopeId: 'scope-1',
+    groupId: 'group-record-1',
+    groupWid: 'target@g.us',
+    chatId: 'target@g.us',
+    actorWid: 'actor@c.us',
+    actorAliases: ['actor@lid'],
+    actorIdentityId: 'identity-1',
+    piwigoLinkedWid: 'actor@c.us',
+    actorLabel: 'Actor',
+    acceptedExtensions: ['jpg', 'png'],
+    maxFileBytes: 10_000_000,
+    autoFinalizeMinutes: 30,
+    createdAt: '2026-08-02T12:00:00.000Z'
+  };
+}
+
+function uploadBatch(): GalleryUploadBatch {
+  return {
+    id: 'batch-1',
+    status: 'collecting',
+    scopeId: 'scope-1',
+    groupId: 'group-record-1',
+    groupWid: 'target@g.us',
+    chatId: 'target@g.us',
+    actorWid: 'actor@c.us',
+    actorAliases: ['actor@lid'],
+    actorIdentityId: 'identity-1',
+    piwigoLinkedWid: 'actor@c.us',
+    actorLabel: 'Actor',
+    onde: 'Sintra',
+    quando: '2026-08-02',
+    withUserIds: [10],
+    acceptedExtensions: ['jpg'],
+    maxFileBytes: 10_000_000,
+    autoFinalizeMinutes: 30,
+    files: [],
+    createdAt: '2026-08-02T12:00:00.000Z',
+    updatedAt: '2026-08-02T12:00:00.000Z',
+    autoFinalizeAt: '2026-08-02T12:30:00.000Z'
+  };
+}
+
+function stagedFile(messageId: string, mediaId: string) {
+  return {
+    mediaId,
+    messageId,
+    filename: `${messageId}.jpg`,
+    mimeType: 'image/jpeg',
+    sizeBytes: 100,
+    status: 'staged' as const
+  };
+}
+
+function linkRequest() {
+  return {
+    requestId: 'link-1',
+    requestToken: 'TOKEN1',
+    phone: '+351 910 000 000',
+    whatsappJid: 'actor@c.us',
+    whatsappAliases: ['actor@lid'],
+    siteLabel: 'gallery.example',
+    linkChoiceCount: 1,
+    scopeOptions: [{ scopeId: 'scope-1', label: 'Target group' }],
+    createdAt: '2026-08-02T12:00:00.000Z',
+    expiresAt: '2026-08-02T12:10:00.000Z'
+  };
+}
+
+function legacyRecords() {
+  return [
+    {
+      id: 'legacy-batch-record',
+      scopeId: 'scope-1',
+      key: 'upload-batch:legacy-batch',
+      valueJson: {
+        ...uploadBatch(),
+        id: 'legacy-batch',
+        status: 'uploading',
+        groupWid: undefined,
+        files: [stagedFile('legacy-message', 'legacy-media')]
+      }
+    },
+    {
+      id: 'legacy-active-record',
+      scopeId: 'scope-1',
+      key: 'active-upload:target@g.us:actor@lid',
+      valueJson: { batchId: 'legacy-batch' }
+    },
+    {
+      id: 'legacy-draft-record',
+      scopeId: 'scope-1',
+      key: 'upload-draft:legacy-flow',
+      valueJson: { ...uploadDraft(), flowSessionId: 'legacy-flow', groupWid: undefined }
+    },
+    {
+      id: 'legacy-link-record',
+      scopeId: null,
+      key: 'link-request:LEGACYTOKEN',
+      valueJson: { ...linkRequest(), requestId: 'legacy-link', requestToken: 'LEGACYTOKEN' }
+    },
+    {
+      id: 'legacy-announcement-record',
+      scopeId: 'scope-1',
+      key: 'album-announcement:legacy-announcement',
+      valueJson: {
+        id: 'legacy-announcement',
+        dedupeKey: 'event:50',
+        scopeId: 'scope-1',
+        albumName: 'New album',
+        siteLabel: 'gallery.example',
+        userDisplayName: 'Actor',
+        files: [{ imageId: 50, filename: 'photo.jpg', mimeType: 'image/jpeg' }],
+        observedAt: '2026-08-02T12:00:00.000Z',
+        announceAt: '2026-08-02T14:00:00.000Z',
+        status: 'pending'
+      }
+    },
+    {
+      id: 'legacy-otp-record',
+      scopeId: null,
+      key: 'registration-otp:legacy-otp',
+      valueJson: {
+        requestId: 'legacy-otp',
+        wid: 'actor@c.us',
+        otpHash: 'legacy-hash',
+        expiresAt: '2026-08-02T12:10:00.000Z',
+        attempts: 1
+      }
+    }
+  ];
+}

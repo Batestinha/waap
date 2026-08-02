@@ -4,7 +4,7 @@
   "name": "Piwigo Gallery",
   "description": "WhatsApp document upload workflow for managed Piwigo galleries.",
   "kind": "managed_group",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.piwigo-gallery",
@@ -98,6 +98,15 @@
     "piwigo-gallery.announce-new-album",
     "piwigo-gallery.media-dump-hint"
   ],
+  "databases": [
+    {
+      "name": "gallery",
+      "engine": "sqlite",
+      "scope": "account",
+      "migrations": "migrations/gallery"
+    }
+  ],
+  "dataVersion": "2",
   "cancellation": {
     "workflows": [
       {

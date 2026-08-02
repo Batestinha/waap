@@ -1272,7 +1272,7 @@
       ],
       "versions": [
         {
-          "version": "0.1.0",
+          "version": "0.2.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -1304,6 +1304,15 @@
             "piwigo-gallery.announce-new-album",
             "piwigo-gallery.media-dump-hint"
           ],
+          "databases": [
+            {
+              "name": "gallery",
+              "engine": "sqlite",
+              "scope": "account",
+              "migrations": "migrations/gallery"
+            }
+          ],
+          "dataVersion": "2",
           "cancellation": {
             "workflows": [
               {
