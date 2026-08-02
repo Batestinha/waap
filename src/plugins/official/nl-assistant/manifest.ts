@@ -30,10 +30,13 @@ export const assistantManifest: PluginManifest = {
         summaryKey: 'official.nl-assistant.help.ask.summary',
         order: 10,
         instructionKeys: [
+          'official.nl-assistant.help.ask.private',
+          'official.nl-assistant.help.ask.privateContinue',
           'official.nl-assistant.help.ask.groupStart',
           'official.nl-assistant.help.ask.groupContinue',
-          'official.nl-assistant.help.ask.private',
-          'official.nl-assistant.help.ask.confirmation'
+          'official.nl-assistant.help.ask.confirmation',
+          'official.nl-assistant.help.ask.cancel',
+          'official.nl-assistant.help.ask.help'
         ],
         exampleKeys: [
           'official.nl-assistant.help.ask.example.group',

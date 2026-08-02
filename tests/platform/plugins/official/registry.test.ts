@@ -104,7 +104,23 @@ describe('official plugin registry', () => {
       ...(askAssistant?.instructionKeys ?? []),
       ...(askAssistant?.exampleKeys ?? [])
     ].map((key) => assistant.defaultMessages[key]).join('\n');
-    expect(askAssistantHelp).toContain('In a private chat, ask the bot directly.');
+    expect(askAssistantHelp).toContain('Private chats — new conversation: Send a normal message.');
+    expect(askAssistantHelp).toContain(
+      'Private chats — continuing a conversation: Reply to an assistant message.'
+    );
+    expect(askAssistantHelp).toContain(
+      'Groups — new conversation: Mention the assistant in your message.'
+    );
+    expect(askAssistantHelp).toContain(
+      'Groups — continuing a conversation: Reply to an assistant message and mention the assistant again.'
+    );
+    expect(askAssistantHelp).toContain(
+      'Use /cancel to stop the current assistant request, pending approval, or guided interaction.'
+    );
+    expect(askAssistantHelp).toContain(
+      'Use /help or /help <question> to browse available features or ask how to do something.'
+    );
+    expect(askAssistantHelp).not.toContain('/stop');
     expect(askAssistantHelp).not.toContain('exact name');
     expect(askAssistantHelp).not.toContain('Climbing Community:');
 
@@ -116,7 +132,25 @@ describe('official plugin registry', () => {
       ...(askAssistant?.instructionKeys ?? []),
       ...(askAssistant?.exampleKeys ?? [])
     ].map((key) => ptAssistantMessages[key]).join('\n');
-    expect(ptAskAssistantHelp).toContain('Numa conversa privada, pergunta diretamente ao bot.');
+    expect(ptAskAssistantHelp).toContain(
+      'Conversas privadas — nova conversa: envia uma mensagem normal.'
+    );
+    expect(ptAskAssistantHelp).toContain(
+      'Conversas privadas — continuar uma conversa: responde a uma mensagem do assistente.'
+    );
+    expect(ptAskAssistantHelp).toContain(
+      'Grupos — nova conversa: menciona o assistente na tua mensagem.'
+    );
+    expect(ptAskAssistantHelp).toContain(
+      'Grupos — continuar uma conversa: responde a uma mensagem do assistente e volta a mencionar o assistente.'
+    );
+    expect(ptAskAssistantHelp).toContain(
+      'Usa /cancel para interromper o pedido atual ao assistente, uma aprovação pendente ou uma interação guiada.'
+    );
+    expect(ptAskAssistantHelp).toContain(
+      'Usa /help ou /help <pergunta> para explorar as funcionalidades disponíveis ou perguntar como fazer algo.'
+    );
+    expect(ptAskAssistantHelp).not.toContain('/stop');
     expect(ptAskAssistantHelp).not.toContain('nome exato');
     expect(ptAskAssistantHelp).not.toContain('Comunidade de Escalada:');
 
