@@ -99,6 +99,26 @@ describe('official plugin registry', () => {
       'manage-assistant'
     ]);
     expect(assistant.help?.topics?.find((topic) => topic.topicId === 'ask-assistant')?.commands).toBeUndefined();
+    const askAssistant = assistant.help?.topics?.find((topic) => topic.topicId === 'ask-assistant');
+    const askAssistantHelp = [
+      ...(askAssistant?.instructionKeys ?? []),
+      ...(askAssistant?.exampleKeys ?? [])
+    ].map((key) => assistant.defaultMessages[key]).join('\n');
+    expect(askAssistantHelp).toContain('In a private chat, ask the bot directly.');
+    expect(askAssistantHelp).not.toContain('exact name');
+    expect(askAssistantHelp).not.toContain('Climbing Community:');
+
+    const ptAssistantMessages = JSON.parse(readFileSync(
+      path.join(process.cwd(), 'language-packs/pt-PT/official.nl-assistant.json'),
+      'utf8'
+    )) as Record<string, string>;
+    const ptAskAssistantHelp = [
+      ...(askAssistant?.instructionKeys ?? []),
+      ...(askAssistant?.exampleKeys ?? [])
+    ].map((key) => ptAssistantMessages[key]).join('\n');
+    expect(ptAskAssistantHelp).toContain('Numa conversa privada, pergunta diretamente ao bot.');
+    expect(ptAskAssistantHelp).not.toContain('nome exato');
+    expect(ptAskAssistantHelp).not.toContain('Comunidade de Escalada:');
 
     const doas = OFFICIAL_PLUGINS.find((plugin) => plugin.manifest.pluginId === 'official.doas')!.manifest;
     expect(doas.help?.topics?.map((topic) => topic.topicId)).toEqual([
