@@ -3,7 +3,10 @@ import type { Logger } from 'pino';
 import { I18nService } from '../../../../src/platform/i18n';
 import { logger } from '../../../../src/platform/logging/logger';
 import type { PluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
-import type { PluginDataStore } from '../../../../src/platform/pluginRuntime/manager/pluginDataStore';
+import type {
+  PluginDataStore,
+  PluginDataStoreRecord
+} from '../../../../src/platform/pluginRuntime/manager/pluginDataStore';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type {
   PluginGroupCapabilities,
@@ -19,14 +22,28 @@ import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from '../../../support/transportTypes';
 
 export class MemoryPluginDataStore implements PluginDataStore {
-  private readonly records = new Map<string, unknown>();
+  private readonly records = new Map<string, PluginDataStoreRecord>();
+  private nextId = 1;
 
   async get<T = unknown>(key: string, scopeId?: string | undefined): Promise<T | undefined> {
-    return this.records.get(this.key(key, scopeId)) as T | undefined;
+    return this.records.get(this.key(key, scopeId))?.valueJson as T | undefined;
+  }
+
+  async list(): Promise<PluginDataStoreRecord[]> {
+    return [...this.records.values()]
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map((record) => ({ ...record }));
   }
 
   async set(key: string, value: unknown, scopeId?: string | undefined): Promise<void> {
-    this.records.set(this.key(key, scopeId), value);
+    const recordKey = this.key(key, scopeId);
+    const existing = this.records.get(recordKey);
+    this.records.set(recordKey, {
+      id: existing?.id ?? `memory-plugin-data-${this.nextId++}`,
+      scopeId: scopeId ?? null,
+      key,
+      valueJson: value
+    });
   }
 
   async delete(key: string, scopeId?: string | undefined): Promise<number> {
@@ -34,11 +51,11 @@ export class MemoryPluginDataStore implements PluginDataStore {
   }
 
   values(): unknown[] {
-    return [...this.records.values()];
+    return [...this.records.values()].map((record) => record.valueJson);
   }
 
   private key(key: string, scopeId?: string | undefined): string {
-    return `${scopeId ?? 'global'}:${key}`;
+    return JSON.stringify([scopeId ?? null, key]);
   }
 }
 

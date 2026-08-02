@@ -1,8 +1,16 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 
+export interface PluginDataStoreRecord {
+  id: string;
+  scopeId: string | null;
+  key: string;
+  valueJson: unknown;
+}
+
 export interface PluginDataStore {
   get<T = unknown>(key: string, scopeId?: string | undefined): Promise<T | undefined>;
+  list(): Promise<PluginDataStoreRecord[]>;
   set(key: string, value: unknown, scopeId?: string | undefined): Promise<void>;
   delete(key: string, scopeId?: string | undefined): Promise<number>;
 }
@@ -22,6 +30,19 @@ export class PrismaPluginDataStore implements PluginDataStore {
       }
     });
     return record?.valueJson as T | undefined;
+  }
+
+  async list(): Promise<PluginDataStoreRecord[]> {
+    return this.db.pluginDataRecord.findMany({
+      where: { pluginId: this.pluginId },
+      select: {
+        id: true,
+        scopeId: true,
+        key: true,
+        valueJson: true
+      },
+      orderBy: { id: 'asc' }
+    });
   }
 
   async set(key: string, value: unknown, scopeId?: string | undefined): Promise<void> {
