@@ -139,7 +139,9 @@ async function main(): Promise<void> {
       config,
       logger: logger.child({ pluginId }),
       audit: new PrismaAuditLogger(prisma),
-      dataStore: new PrismaPluginDataStore(pluginId, prisma),
+      dataStore: new PrismaPluginDataStore(pluginId, prisma, {
+        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
+      }),
       ephemeralStore: pluginEphemeralStores.create(pluginId),
       mediaStore: pluginMediaStore.forPlugin(pluginId),
       ...(databases ? { databases } : {}),
@@ -203,6 +205,9 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     queue,
     i18n,
+    dataStoreFactory: (pluginId) => new PrismaPluginDataStore(pluginId, prisma, {
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
+    }),
     ephemeralStoreFactory: pluginEphemeralStores.create,
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     databaseRegistryFactory: databaseRegistryFor,
@@ -234,6 +239,7 @@ async function main(): Promise<void> {
 
   await transport.start({
     onReady: async (botWid) => {
+      flowEngine.markTransportReady();
       await ownerManager.handleBotReady(botWid);
       await permissionManager.seedDefaults();
       await pluginManager.syncDefinitions();

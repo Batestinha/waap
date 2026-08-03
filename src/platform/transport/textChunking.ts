@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
+
 export const TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT = 3500;
+const TRANSPORT_IDEMPOTENCY_KEY_BYTE_LIMIT = 512;
 
 export function splitTransportText(
   text: string,
@@ -31,6 +34,22 @@ export function splitTransportText(
   }
 
   return chunks.length > 0 ? chunks : [''];
+}
+
+/** Derives a bounded, stable key for one independently retried part of a logical send. */
+export function transportIdempotencyKeyForPart(
+  baseKey: string | undefined,
+  part: string
+): string | undefined {
+  const normalized = baseKey?.trim();
+  if (!normalized) {
+    return undefined;
+  }
+  const candidate = `${normalized}:${part}`;
+  if (Buffer.byteLength(candidate, 'utf8') <= TRANSPORT_IDEMPOTENCY_KEY_BYTE_LIMIT) {
+    return candidate;
+  }
+  return `transport:${createHash('sha256').update(normalized).update('\0').update(part).digest('hex')}`;
 }
 
 function chooseChunkEnd(

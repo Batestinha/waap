@@ -9,6 +9,7 @@ export type OutboxPayload =
   | {
       kind: 'text';
       text: string;
+      idempotencyKey?: string | undefined;
       quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
@@ -105,6 +106,7 @@ export class OutboxService {
         const payload = readOutboxPayload(row);
         if (payload.kind === 'text') {
           await transport.sendText(row.chatId, payload.text, {
+            ...(payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : {}),
             ...(payload.quotePolicy ? { quotePolicy: payload.quotePolicy } : {}),
             ...(payload.quotedMessageId ? { quotedMessageId: payload.quotedMessageId } : {}),
             ...(payload.privateDeliveryFallback ? { privateDeliveryFallback: payload.privateDeliveryFallback } : {})

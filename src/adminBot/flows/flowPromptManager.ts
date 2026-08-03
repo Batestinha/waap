@@ -16,13 +16,14 @@ import { resolveActorAliases } from '../../platform/identity/messageActor';
 import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
 import type { TranslateFn } from '../../platform/i18n/types';
 import { requireCompletePollVotes } from '../../platform/transport/pollVoteReadback';
+import { transportIdempotencyKeyForPart } from '../../platform/transport/textChunking';
 import {
   resolveFlowPromptPresentation,
   type FlowPromptPresentationDecision
 } from './flowPromptPresentation';
 import { promptSubjectBelongsToRuntime } from './runtimeBoundPrompt';
 
-const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
+export const FLOW_PROMPT_MAX_OPTIONS_PER_POLL = 12;
 const CONTINUATION_POLL_TITLE = '⬇️';
 export const FLOW_PROMPT_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
 const FLOW_PROMPT_MESSAGE_KIND_POLL = 'poll';
@@ -232,7 +233,12 @@ export class FlowPromptManager {
         }
       }
       if (useTextEntries && normalized.visibleOptions.length > 0) {
+        const entriesDeliveryKey = transportIdempotencyKeyForPart(
+          normalized.questionSendOptions?.idempotencyKey,
+          'entries'
+        );
         const sent = await transport.sendText(recipientWid, renderNumberedEntries(normalized.visibleOptions), {
+          ...(entriesDeliveryKey ? { idempotencyKey: entriesDeliveryKey } : {}),
           ...(normalized.privateDeliveryFallback ? { privateDeliveryFallback: normalized.privateDeliveryFallback } : {})
         });
         privateDeliveryFallback ??= sent.privateDeliveryFallback;
@@ -250,11 +256,18 @@ export class FlowPromptManager {
         continue;
       }
       for (const [index, options] of optionChunks.entries()) {
+        const pollDeliveryKey = transportIdempotencyKeyForPart(
+          normalized.questionSendOptions?.idempotencyKey,
+          `poll:${index}`
+        );
         const sent = await transport.sendPoll(
           recipientWid,
           index === 0 && !promptRequiresText ? normalized.question : CONTINUATION_POLL_TITLE,
           options.map(renderPollOption),
-          { allowMultipleAnswers: normalized.selectionRule === PollSelectionRule.MULTIPLE }
+          {
+            ...(pollDeliveryKey ? { idempotencyKey: pollDeliveryKey } : {}),
+            allowMultipleAnswers: normalized.selectionRule === PollSelectionRule.MULTIPLE
+          }
         );
         if (!sent.messageId) {
           continue;
@@ -409,7 +422,7 @@ export class FlowPromptManager {
     const result = await this.db.flowPrompt.updateMany({
       where: {
         flowSessionId,
-        status: FlowPromptStatus.OPEN
+        status: { in: [FlowPromptStatus.OPEN, FlowPromptStatus.LOCKED] }
       },
       data: { status: FlowPromptStatus.CANCELLED }
     });
@@ -987,11 +1000,11 @@ function normalizeSelectionConstraints(input: {
 }
 
 function normalizeMaxOptionsPerPoll(value: number | undefined, optionCount: number): number {
-  const requested = value ?? DEFAULT_MAX_OPTIONS_PER_POLL;
+  const requested = value ?? FLOW_PROMPT_MAX_OPTIONS_PER_POLL;
   if (!Number.isSafeInteger(requested) || requested < 1) {
     throw new Error('FlowPrompt maxOptionsPerPoll must be a positive integer.');
   }
-  return Math.max(1, Math.min(requested, DEFAULT_MAX_OPTIONS_PER_POLL, Math.max(optionCount, 1)));
+  return Math.max(1, Math.min(requested, FLOW_PROMPT_MAX_OPTIONS_PER_POLL, Math.max(optionCount, 1)));
 }
 
 function resolveSelectedOptions(flowPrompt: FlowPrompt, vote: PollVoteUpdate): FlowPromptOption[] {

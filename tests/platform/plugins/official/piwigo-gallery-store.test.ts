@@ -14,9 +14,12 @@ import {
 import {
   GalleryStorageInvariantError,
   appendBatchFile,
+  beginAlbumAnnouncementFileDelivery,
+  beginBatchFileUpload,
   claimAlbumAnnouncement,
   claimBatchFinalization,
   completeAlbumAnnouncement,
+  completeAlbumAnnouncementFileDelivery,
   completeBatchFinalization,
   consumeRegistrationOtp,
   createBatch,
@@ -29,6 +32,9 @@ import {
   getRegistrationOtp,
   importLegacyPiwigoGalleryRecords,
   markBatchFileUploaded,
+  recordBatchFileUploadFailure,
+  renewBatchFinalizationClaim,
+  renewAlbumAnnouncementClaim,
   requestBatchFinalization,
   saveAlbumAnnouncement,
   saveDraft,
@@ -150,11 +156,21 @@ describe('official.piwigo-gallery SQLite store', () => {
     })).toMatchObject({ kind: 'already_claimed', batch: { finalizationClaimId: 'worker-a' } });
 
     for (const [messageId, imageId] of [['message-1', 101], ['message-2', 102]] as const) {
+      const attemptId = `attempt-${messageId}`;
+      expect(beginBatchFileUpload(db, {
+        scopeId: 'scope-1',
+        batchId: 'batch-1',
+        messageId,
+        claimId: 'worker-a',
+        attemptId,
+        startedAt: '2026-08-02T12:41:30.000Z'
+      })).toMatchObject({ kind: 'uploading', file: { status: 'uploading', uploadAttemptId: attemptId } });
       expect(markBatchFileUploaded(db, {
         scopeId: 'scope-1',
         batchId: 'batch-1',
         messageId,
         claimId: 'worker-a',
+        attemptId,
         imageId,
         albumLabel: 'Target album',
         uploadedAt: '2026-08-02T12:42:00.000Z'
@@ -169,6 +185,43 @@ describe('official.piwigo-gallery SQLite store', () => {
       completedAt: '2026-08-02T12:43:00.000Z'
     })).toMatchObject({ kind: 'completed', batch: { status: 'completed', deadlineGeneration: 4 } });
     expect(getActiveBatchForActorWids(db, 'scope-1', 'target@g.us', ['actor@c.us'])).toBeUndefined();
+  });
+
+  it('renews finalization claims with compare-and-swap semantics', async () => {
+    const { db } = await isolatedStore();
+    createBatch(db, uploadBatch());
+    expect(claimBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      deadlineGeneration: 1,
+      claimId: 'worker-a',
+      claimedAt: '2026-08-02T12:00:00.000Z',
+      claimExpiresAt: '2026-08-02T12:05:00.000Z',
+      forced: true
+    })).toMatchObject({ kind: 'claimed' });
+    expect(renewBatchFinalizationClaim(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      claimId: 'worker-a',
+      renewedAt: '2026-08-02T12:04:00.000Z',
+      claimExpiresAt: '2026-08-02T12:10:00.000Z'
+    })).toMatchObject({ kind: 'renewed', batch: { finalizationClaimExpiresAt: '2026-08-02T12:10:00.000Z' } });
+    expect(claimBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      deadlineGeneration: 1,
+      claimId: 'worker-b',
+      claimedAt: '2026-08-02T12:06:00.000Z',
+      claimExpiresAt: '2026-08-02T12:11:00.000Z',
+      forced: true
+    })).toMatchObject({ kind: 'already_claimed', batch: { finalizationClaimId: 'worker-a' } });
+    expect(renewBatchFinalizationClaim(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      claimId: 'worker-b',
+      renewedAt: '2026-08-02T12:06:00.000Z',
+      claimExpiresAt: '2026-08-02T12:11:00.000Z'
+    })).toMatchObject({ kind: 'claim_lost' });
   });
 
   it('increments the generation for manual finalization and makes the prior job harmless', async () => {
@@ -231,7 +284,25 @@ describe('official.piwigo-gallery SQLite store', () => {
       now: '2026-08-02T12:02:00.000Z',
       maxAttempts: 2
     })).toMatchObject({ kind: 'verified', request: { wid: 'actor@c.us', displayName: 'Actor' } });
-    expect(getRegistrationOtp(db, 'otp-1')).toBeUndefined();
+    expect(getRegistrationOtp(db, 'otp-1')).toMatchObject({ status: 'consumed' });
+    expect(consumeRegistrationOtp(db, {
+      requestId: 'otp-1',
+      candidateHash: 'correct-hash',
+      now: '2026-08-02T12:03:00.000Z',
+      maxAttempts: 2
+    })).toEqual({ kind: 'consumed' });
+    expect(saveRegistrationOtp(db, {
+      requestId: 'otp-1',
+      wid: 'other@c.us',
+      otpHash: 'replacement-hash',
+      expiresAt: '2026-08-02T12:20:00.000Z',
+      attempts: 0,
+      createdAt: '2026-08-02T12:10:00.000Z'
+    })).toBe(false);
+    expect(getRegistrationOtp(db, 'otp-1')).toMatchObject({
+      status: 'consumed',
+      wid: 'actor@c.us'
+    });
   });
 
   it('claims an announcement once and records its terminal delivery atomically', async () => {
@@ -269,6 +340,147 @@ describe('official.piwigo-gallery SQLite store', () => {
       status: 'announced',
       completedAt: '2026-08-02T13:02:00.000Z'
     })).toMatchObject({ status: 'announced', announcedAt: '2026-08-02T13:02:00.000Z', version: 3 });
+  });
+
+  it('rejects announcement files without an immutable Piwigo image ID', async () => {
+    const { db } = await isolatedStore();
+    expect(() => saveAlbumAnnouncement(db, {
+      id: 'announcement-unstable',
+      dedupeKey: 'event:unstable',
+      scopeId: 'scope-1',
+      albumName: 'Album',
+      siteLabel: 'gallery.example',
+      userDisplayName: 'Actor',
+      files: [{ fileId: 'file-1', filename: 'photo.jpg', mimeType: 'image/jpeg' }],
+      observedAt: '2026-08-02T12:00:00.000Z',
+      announceAt: '2026-08-02T13:00:00.000Z',
+      status: 'pending'
+    })).toThrow('positive immutable Piwigo image ID');
+  });
+
+  it('renews announcement leases and persists each media delivery transition', async () => {
+    const { db } = await isolatedStore();
+    saveAlbumAnnouncement(db, {
+      id: 'announcement-progress',
+      dedupeKey: 'event:progress',
+      scopeId: 'scope-1',
+      albumName: 'Album',
+      siteLabel: 'gallery.example',
+      userDisplayName: 'Actor',
+      files: [{ imageId: 1, filename: 'photo.jpg', mimeType: 'image/jpeg' }],
+      observedAt: '2026-08-02T12:00:00.000Z',
+      announceAt: '2026-08-02T13:00:00.000Z',
+      status: 'pending'
+    });
+    expect(claimAlbumAnnouncement(db, {
+      scopeId: 'scope-1',
+      announcementId: 'announcement-progress',
+      claimId: 'announcer-a',
+      claimedAt: '2026-08-02T13:00:00.000Z',
+      claimExpiresAt: '2026-08-02T13:05:00.000Z'
+    })).toMatchObject({ kind: 'claimed' });
+    expect(renewAlbumAnnouncementClaim(db, {
+      scopeId: 'scope-1',
+      announcementId: 'announcement-progress',
+      claimId: 'announcer-a',
+      claimExpiresAt: '2026-08-02T13:10:00.000Z'
+    })).toMatchObject({ kind: 'renewed', announcement: { claimExpiresAt: '2026-08-02T13:10:00.000Z' } });
+    expect(beginAlbumAnnouncementFileDelivery(db, {
+      scopeId: 'scope-1',
+      announcementId: 'announcement-progress',
+      claimId: 'announcer-a',
+      position: 0,
+      startedAt: '2026-08-02T13:01:00.000Z'
+    })).toMatchObject({
+      kind: 'dispatching',
+      file: { position: 0, deliveryStatus: 'dispatching', deliveryClaimId: 'announcer-a' }
+    });
+    expect(completeAlbumAnnouncementFileDelivery(db, {
+      scopeId: 'scope-1',
+      announcementId: 'announcement-progress',
+      claimId: 'announcer-a',
+      position: 0,
+      deliveredAt: '2026-08-02T13:02:00.000Z'
+    })).toMatchObject({
+      kind: 'delivered',
+      file: { position: 0, deliveryStatus: 'delivered', deliveredAt: '2026-08-02T13:02:00.000Z' }
+    });
+    expect(renewAlbumAnnouncementClaim(db, {
+      scopeId: 'scope-1',
+      announcementId: 'announcement-progress',
+      claimId: 'announcer-b',
+      claimExpiresAt: '2026-08-02T13:20:00.000Z'
+    })).toMatchObject({ kind: 'claim_lost' });
+  });
+
+  it('persists bounded upload retry state without replacing the remote attempt ID', async () => {
+    const { db } = await isolatedStore();
+    createBatch(db, { ...uploadBatch(), files: [stagedFile('message-1', 'media-1')] });
+    expect(claimBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      deadlineGeneration: 1,
+      claimId: 'worker-a',
+      claimedAt: '2026-08-02T13:00:00.000Z',
+      claimExpiresAt: '2026-08-02T14:00:00.000Z',
+      forced: true
+    })).toMatchObject({ kind: 'claimed' });
+    const attemptId = 'upload-attempt-0001';
+    expect(beginBatchFileUpload(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      messageId: 'message-1',
+      claimId: 'worker-a',
+      attemptId,
+      startedAt: '2026-08-02T13:00:01.000Z'
+    })).toMatchObject({ kind: 'uploading', file: { uploadAttemptId: attemptId } });
+    expect(recordBatchFileUploadFailure(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      messageId: 'message-1',
+      claimId: 'worker-a',
+      attemptId,
+      failedAt: '2026-08-02T13:00:02.000Z',
+      error: 'timeout',
+      retryAt: '2026-08-02T13:00:32.000Z'
+    })).toMatchObject({
+      kind: 'recorded',
+      batch: { status: 'finalizing' },
+      file: {
+        uploadAttemptId: attemptId,
+        uploadRetryCount: 1,
+        uploadNextRetryAt: '2026-08-02T13:00:32.000Z',
+        uploadLastError: 'timeout'
+      }
+    });
+    expect(getBatch(db, 'scope-1', 'batch-1')).not.toHaveProperty('finalizationClaimId');
+    expect(claimBatchFinalization(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      deadlineGeneration: 1,
+      claimId: 'worker-b',
+      claimedAt: '2026-08-02T13:00:32.000Z',
+      claimExpiresAt: '2026-08-02T14:00:32.000Z',
+      forced: true
+    })).toMatchObject({ kind: 'claimed' });
+    expect(recordBatchFileUploadFailure(db, {
+      scopeId: 'scope-1',
+      batchId: 'batch-1',
+      messageId: 'message-1',
+      claimId: 'worker-b',
+      attemptId,
+      failedAt: '2026-08-02T13:00:33.000Z',
+      error: 'timeout again'
+    })).toMatchObject({
+      kind: 'recorded',
+      batch: { finalizationClaimId: 'worker-b' },
+      file: {
+        uploadAttemptId: attemptId,
+        uploadRetryCount: 2,
+        uploadLastError: 'timeout again'
+      }
+    });
+    expect(getBatch(db, 'scope-1', 'batch-1')?.files[0]).not.toHaveProperty('uploadNextRetryAt');
   });
 
   it('idempotently imports live legacy records without overwriting newer SQLite state', async () => {

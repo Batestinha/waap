@@ -29,6 +29,7 @@ export interface FlowStep {
   options?: FlowOption[] | undefined;
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
+  maxSelectionsForState?: ((state: FlowState) => number | undefined) | undefined;
   nextStepId?: string | undefined;
   nextStepIdByValue?: Record<string, string> | undefined;
   privateOnly?: boolean | undefined;
@@ -62,6 +63,28 @@ export interface FlowState {
   currentStepId: string;
   history: string[];
   data: Record<string, unknown>;
+  /**
+   * Durable delivery state for the prompt belonging to `currentStepId`.
+   *
+   * `deliveryKey` is stable across recovery attempts and is threaded into
+   * FlowEngine-owned sends (with derived keys for multi-part prompts).
+   */
+  promptDelivery?: FlowStepPromptDelivery | undefined;
+}
+
+export type FlowStepPromptDeliveryStatus =
+  | 'preparing'
+  | 'preparation-failed'
+  | 'pending'
+  | 'dispatching'
+  | 'delivered';
+
+export interface FlowStepPromptDelivery {
+  deliveryKey: string;
+  stepId: string;
+  status: FlowStepPromptDeliveryStatus;
+  attemptId?: string | undefined;
+  updatedAt: string;
 }
 
 export type FlowInputResolution =

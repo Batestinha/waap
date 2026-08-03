@@ -1,49 +1,58 @@
-import { describe, expect, it, vi } from 'vitest';
-import { PiwigoRuntimeActions } from '../src/runtime/accountRuntime/piwigoRuntimeActions';
-import { MockTransportAdapter } from './support/transportTypes';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { logger } from '../src/platform/logging/logger';
+import {
+  createPluginDatabaseRegistry,
+  migratePluginDatabases,
+  type PluginDatabaseRegistry
+} from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
+import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { PluginExternalActionRegistry } from '../src/platform/pluginRuntime/runtime/pluginExternalActionRegistry';
+import type { PluginExternalActionRegistrationContext } from '../src/platform/pluginRuntime/types';
+import {
+  createPiwigoGalleryExternalActions,
+  type PiwigoGalleryRateLimitPolicy
+} from '../src/plugins/official/piwigo-gallery/externalActions';
+import {
+  PIWIGO_GALLERY_EXTERNAL_ACTIONS,
+  PIWIGO_GALLERY_PLUGIN_ID,
+  piwigoGalleryDatabases,
+  piwigoGalleryManifest
+} from '../src/plugins/official/piwigo-gallery/manifest';
+import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
+import {
+  galleryDatabase,
+  getAlbumAnnouncementByDedupeKey,
+  getLinkRequestForWid,
+  getRegistrationOtp,
+  saveAlbumAnnouncement
+} from '../src/plugins/official/piwigo-gallery/store';
+import { MockTransportAdapter } from './support/transportTypes';
 
-describe('Piwigo runtime actions', () => {
-  it('sends Piwigo auth codes to WhatsApp', async () => {
-    const transport = new MockTransportAdapter();
-    const actions = new PiwigoRuntimeActions({
-      transport,
-      dataStore: new MemoryPluginDataStore(),
-      db: piwigoRuntimeDb(['scope-1'])
-    });
+const roots: string[] = [];
+const databaseRegistries: PluginDatabaseRegistry[] = [];
 
-    await expect(actions.execute('piwigo.authCode.send', {
-      whatsappJid: '351910000000@C.US',
-      purpose: 'trusted_device',
-      code: '123456',
-      username: 'Ana',
-      expiresInMinutes: 10,
-      scopeId: 'scope-1',
-      ip: '203.0.113.9',
-      location: 'Portugal',
-      deviceName: 'Portatil'
-    })).resolves.toEqual({
-      sent: true,
-      whatsappJid: '351910000000@c.us',
-      purpose: 'trusted_device'
-    });
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const registry of databaseRegistries.splice(0)) registry.closeAll();
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
 
-    expect(actions.handles('piwigo.authCode.send')).toBe(true);
-    expect(transport.sentMessages).toHaveLength(1);
-    expect(transport.sentMessages[0]).toMatchObject({
-      chatId: '351910000000@c.us',
-      kind: 'text'
-    });
-    const payload = transport.sentMessages[0]?.payload as { text: string };
-    expect(payload.text).toContain('Piwigo code: 123456');
-    expect(payload.text).toContain('trust this device');
-    expect(payload.text).toContain('Account: Ana');
-    expect(payload.text).toContain('Device: Portatil');
-    expect(payload.text).toContain('Request: 203.0.113.9 / Portugal');
+describe('Piwigo plugin external actions', () => {
+  it('registers exactly the six declared Piwigo callbacks', async () => {
+    const harness = await createHarness();
+    expect(harness.registrations.map((registration) => registration.actionId).sort()).toEqual(
+      Object.values(PIWIGO_GALLERY_EXTERNAL_ACTIONS).sort()
+    );
+    expect(piwigoGalleryManifest.externalActions?.map((action) => action.actionId).sort()).toEqual(
+      Object.values(PIWIGO_GALLERY_EXTERNAL_ACTIONS).sort()
+    );
   });
 
-  it('uses the scoped Piwigo translator for auth codes', async () => {
-    const transport = new MockTransportAdapter();
+  it('sends scoped, localized Piwigo auth codes through the registered action', async () => {
     const translatorForIdentity = vi.fn(async (_wid: string, scopeId?: string | undefined) => (
       key: string,
       params: Record<string, unknown> = {}
@@ -54,312 +63,593 @@ describe('Piwigo runtime actions', () => {
       if (key === 'official.piwigo-gallery.authCode.ignore') return 'Ignora';
       return key;
     });
-    const actions = new PiwigoRuntimeActions({
-      transport,
-      dataStore: new MemoryPluginDataStore(),
-      db: piwigoRuntimeDb(['scope-pt']),
-      i18n: { translatorForIdentity }
-    });
+    const harness = await createHarness({ translatorForIdentity });
 
-    await actions.execute('piwigo.authCode.send', {
-      whatsappJid: '351910000000@c.us',
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.authCodeSend, {
+      whatsappJid: '351910000000@C.US',
       purpose: 'login_otp',
       code: '123456',
+      username: 'Ana',
       expiresInMinutes: 7,
-      scopeId: 'scope-pt'
+      scopeId: 'scope-1'
+    })).resolves.toEqual({
+      sent: true,
+      whatsappJid: '351910000000@c.us',
+      purpose: 'login_otp'
     });
 
-    expect(translatorForIdentity).toHaveBeenCalledWith('351910000000@c.us', 'scope-pt');
-    const payload = transport.sentMessages[0]?.payload as { text: string };
+    expect(translatorForIdentity).toHaveBeenCalledWith('351910000000@c.us', 'scope-1');
+    const payload = harness.transport.sentMessages[0]?.payload as {
+      text: string;
+      options?: { idempotencyKey?: string | undefined } | undefined;
+    };
     expect(payload.text).toContain('Codigo 123456');
-    expect(payload.text).toContain('Entrar scope-pt');
+    expect(payload.text).toContain('Entrar scope-1');
     expect(payload.text).toContain('Expira 7');
+    expect(payload.options?.idempotencyKey).toMatch(/^piwigo-gallery:auth-code:[a-f0-9]{64}$/);
   });
 
-  it('rejects malformed Piwigo auth codes before sending', async () => {
-    const transport = new MockTransportAdapter();
-    const actions = new PiwigoRuntimeActions({
-      transport,
-      dataStore: new MemoryPluginDataStore(),
-      db: piwigoRuntimeDb(['scope-1'])
-    });
+  it('validates auth-code payloads and scope enablement before sending', async () => {
+    const harness = await createHarness({ enabledScopes: ['scope-current'] });
 
-    await expect(actions.execute('piwigo.authCode.send', {
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.authCodeSend, {
       whatsappJid: '351910000000@c.us',
       purpose: 'login_otp',
       code: 'abc123',
-      scopeId: 'scope-1'
-    })).rejects.toThrow();
-
-    expect(transport.sentMessages).toHaveLength(0);
-  });
-
-  it('rejects Piwigo auth codes from stale scopes before sending', async () => {
-    const transport = new MockTransportAdapter();
-    const actions = new PiwigoRuntimeActions({
-      transport,
-      dataStore: new MemoryPluginDataStore(),
-      db: piwigoRuntimeDb(['scope-current'])
-    });
-
-    await expect(actions.execute('piwigo.authCode.send', {
+      scopeId: 'scope-current'
+    })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.authCodeSend, {
       whatsappJid: '351910000000@c.us',
       purpose: 'login_otp',
       code: '123456',
       scopeId: 'scope-stale'
-    })).rejects.toThrow('Unknown Piwigo scope: scope-stale');
-
-    expect(transport.sentMessages).toHaveLength(0);
+    })).rejects.toMatchObject({ statusCode: 403 });
+    expect(harness.transport.sentMessages).toHaveLength(0);
   });
 
-  it('stores and schedules Piwigo new-album announcements from the internal callback', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-07-07T10:00:00.000Z'));
-    try {
-      const store = new MemoryPluginDataStore();
-      const queue = { add: vi.fn(async () => undefined) };
-      const actions = new PiwigoRuntimeActions({
-        transport: new MockTransportAdapter(),
-        dataStore: store,
-        db: piwigoRuntimeDb(['scope-1']),
-        queue: queue as never,
-        configForScope: async () => ({
-          enabled: true,
-          newAlbumAnnouncementsEnabled: true,
-          announcementGroupWid: 'announcements@g.us',
-          newAlbumAnnouncementDelayMinutes: 120
-        }),
-        groupBelongsToScope: async () => true
-      });
-
-      const payload = {
-        eventId: 'upload-1',
-        scopeId: 'scope-1',
-        albumId: 42,
-        albumName: 'Praia',
-        siteLabel: 'topomare.de',
-        userDisplayName: 'Diogo',
-        observedAt: '2026-07-07T09:30:00.000Z',
-        files: [{
-          imageId: 100,
-          filename: 'photo.jpg',
-          mimeType: 'image/jpeg'
-        }]
-      };
-
-      const result = await actions.execute('piwigo.albumUploadObserved', payload);
-      const duplicate = await actions.execute('piwigo.albumUploadObserved', payload);
-
-      expect(result).toMatchObject({
-        accepted: true,
-        duplicate: false,
-        announceAt: '2026-07-07T11:30:00.000Z'
-      });
-      expect(duplicate).toMatchObject({
-        accepted: true,
-        duplicate: true,
-        announceAt: '2026-07-07T11:30:00.000Z'
-      });
-      expect(queue.add).toHaveBeenCalledTimes(1);
-      expect(queue.add).toHaveBeenCalledWith(
-        'plugin.job',
-        expect.objectContaining({
-          type: 'plugin.job',
-          payload: expect.objectContaining({
-            pluginId: 'official.piwigo-gallery',
-            jobName: 'piwigo-gallery.announce-new-album',
-            scopeId: 'scope-1',
-            groupWid: 'announcements@g.us',
-            payload: expect.objectContaining({ announcementId: expect.any(String) })
-          })
-        }),
-        expect.objectContaining({ delay: 90 * 60 * 1000 })
-      );
-      expect(store.values()).toEqual(expect.arrayContaining([
-        expect.objectContaining({
-          status: 'pending',
-          albumName: 'Praia',
-          announceAt: '2026-07-07T11:30:00.000Z'
-        })
-      ]));
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('defaults Piwigo new-album announcements to the scoped community announcement group', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-07-07T10:00:00.000Z'));
-    vi.stubEnv('RUNTIME_BINDING_ID', 'docker-local');
-    try {
-      const queue = { add: vi.fn(async () => undefined) };
-      const db = {
-        scope: {
-          findFirst: vi.fn(async ({ where }: { where: { id: string } }) =>
-            where.id === 'scope-1' ? { id: 'scope-1' } : null)
-        },
-        groupRegistry: {
-          findFirst: vi.fn(async (input: { where: Record<string, unknown> }) => {
-            if ('communityPolicy' in input.where) {
-              return { chatId: 'community@g.us' };
-            }
-            return { chatId: 'announcements@g.us' };
-          })
-        }
-      };
-      const actions = new PiwigoRuntimeActions({
-        transport: new MockTransportAdapter(),
-        dataStore: new MemoryPluginDataStore(),
-        db: db as never,
-        queue: queue as never,
-        configForScope: async () => ({
-          enabled: true,
-          newAlbumAnnouncementsEnabled: true,
-          announcementGroupWid: '',
-          newAlbumAnnouncementDelayMinutes: 120
-        }),
-        groupBelongsToScope: async (_scopeId, groupWid) => groupWid === 'announcements@g.us'
-      });
-
-      await expect(actions.execute('piwigo.albumUploadObserved', {
-        eventId: 'upload-1',
-        scopeId: 'scope-1',
-        albumName: 'Praia',
-        siteLabel: 'topomare.de',
-        userDisplayName: 'Diogo',
-        observedAt: '2026-07-07T09:30:00.000Z',
-        files: [{
-          imageId: 100,
-          filename: 'photo.jpg',
-          mimeType: 'image/jpeg'
-        }]
-      })).resolves.toMatchObject({
-        accepted: true,
-        duplicate: false
-      });
-
-      expect(queue.add).toHaveBeenCalledWith(
-        'plugin.job',
-        expect.objectContaining({
-          payload: expect.objectContaining({
-            groupWid: 'announcements@g.us'
-          })
-        }),
-        expect.any(Object)
-      );
-    } finally {
-      vi.useRealTimers();
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it('ignores Piwigo new-album callbacks when announcements are disabled for the scope', async () => {
-    const queue = { add: vi.fn(async () => undefined) };
-    const actions = new PiwigoRuntimeActions({
-      transport: new MockTransportAdapter(),
-      dataStore: new MemoryPluginDataStore(),
-      db: piwigoRuntimeDb(['scope-1']),
-      queue: queue as never,
-      configForScope: async () => ({
-        enabled: true,
-        newAlbumAnnouncementsEnabled: false,
-        announcementGroupWid: 'announcements@g.us'
-      })
+  it('does not recount an idempotent auth-code retry and rate limits fresh codes', async () => {
+    const harness = await createHarness({
+      authCodeRateLimits: { windowSeconds: 600, perWid: 1, perAccount: 10, perIp: 10 }
     });
-
-    await expect(actions.execute('piwigo.albumUploadObserved', {
-      eventId: 'upload-1',
+    const first = {
+      whatsappJid: '351910000000@c.us',
+      purpose: 'login_otp' as const,
+      code: '123456',
       scopeId: 'scope-1',
-      albumName: 'Praia',
-      siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo',
-      files: [{
-        imageId: 100,
-        filename: 'photo.jpg',
-        mimeType: 'image/jpeg'
-      }]
-    })).resolves.toMatchObject({
-      accepted: false,
-      duplicate: false,
-      reason: expect.stringContaining('disabled')
-    });
+      ip: '203.0.113.30'
+    };
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.authCodeSend, first);
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.authCodeSend,
+      first
+    )).resolves.toMatchObject({ sent: true });
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.authCodeSend,
+      { ...first, code: '654321' }
+    )).rejects.toMatchObject({ statusCode: 429 });
 
-    expect(queue.add).not.toHaveBeenCalled();
+    const payloads = harness.transport.sentMessages.map((message) => message.payload as {
+      text: string;
+      options?: { idempotencyKey?: string | undefined } | undefined;
+    });
+    expect(payloads).toHaveLength(2);
+    expect(payloads[1]?.text).toBe(payloads[0]?.text);
+    expect(payloads[1]?.options?.idempotencyKey).toBe(payloads[0]?.options?.idempotencyKey);
   });
 
-  it('rejects Piwigo new-album callbacks when the announcement group is outside the scope', async () => {
-    const queue = { add: vi.fn(async () => undefined) };
-    const actions = new PiwigoRuntimeActions({
-      transport: new MockTransportAdapter(),
-      dataStore: new MemoryPluginDataStore(),
-      db: piwigoRuntimeDb(['scope-1']),
-      queue: queue as never,
-      configForScope: async () => ({
+  it('persists, verifies, and consumes registration OTPs in the gallery SQLite database', async () => {
+    const harness = await createHarness();
+    const requestId = 'registration-request-0001';
+    const started = await harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      { requestId, phone: '351910000000', displayName: 'Diogo', requestIp: '203.0.113.10' }
+    ) as { requestId: string; expiresInMinutes: number };
+    expect(started.requestId).toBe(requestId);
+    expect(started.expiresInMinutes).toBe(10);
+    expect(getRegistrationOtp(harness.database, started.requestId)).toMatchObject({
+      wid: '351910000000@c.us',
+      displayName: 'Diogo',
+      attempts: 0
+    });
+    const text = (harness.transport.sentMessages[0]?.payload as { text: string }).text;
+    const otp = text.match(/Piwigo code: (\d{6})/)?.[1];
+    expect(otp).toMatch(/^\d{6}$/);
+    expect(harness.transport.sentMessages[0]?.payload).toMatchObject({
+      options: { idempotencyKey: `piwigo-gallery:registration-otp:${started.requestId}` }
+    });
+
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpVerify,
+      { requestId: started.requestId, otp }
+    )).resolves.toEqual({ whatsappJid: '351910000000@c.us', displayName: 'Diogo' });
+    expect(getRegistrationOtp(harness.database, started.requestId)).toMatchObject({ status: 'consumed' });
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpVerify,
+      { requestId: started.requestId, otp }
+    )).rejects.toMatchObject({ statusCode: 409 });
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      { requestId, phone: '351910000000', displayName: 'Diogo' }
+    )).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('reuses the exact registration OTP and provider key after an ambiguous send failure', async () => {
+    const sendText = vi.fn()
+      .mockRejectedValueOnce(new Error('transport response lost'))
+      .mockResolvedValue(undefined);
+    const harness = await createHarness({ messaging: { sendText } });
+    const input = {
+      requestId: 'registration-request-ambiguous-0001',
+      phone: '351910000000',
+      displayName: 'Diogo',
+      requestIp: '203.0.113.11'
+    };
+
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      input
+    )).rejects.toThrow('transport response lost');
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      input
+    )).resolves.toEqual({ requestId: input.requestId, expiresInMinutes: 10 });
+
+    expect(sendText).toHaveBeenCalledTimes(2);
+    expect(sendText.mock.calls[1]?.[1]).toBe(sendText.mock.calls[0]?.[1]);
+    expect(sendText.mock.calls[0]?.[2]).toEqual({
+      idempotencyKey: `piwigo-gallery:registration-otp:${input.requestId}`
+    });
+    expect(sendText.mock.calls[1]?.[2]).toEqual(sendText.mock.calls[0]?.[2]);
+    expect(getRegistrationOtp(harness.database, input.requestId)).toMatchObject({ status: 'active' });
+  });
+
+  it('rejects conflicting and locked registration request replays', async () => {
+    const harness = await createHarness({
+      contacts: [
+        { wid: '351910000000@c.us', displayName: 'Diogo' },
+        { wid: '351920000000@c.us', displayName: 'Ana' }
+      ]
+    });
+    const input = {
+      requestId: 'registration-request-conflict-0001',
+      phone: '351910000000',
+      displayName: 'Diogo'
+    };
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart, input);
+
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      { ...input, displayName: 'Someone Else' }
+    )).rejects.toMatchObject({ statusCode: 409 });
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      { ...input, phone: '351920000000' }
+    )).rejects.toMatchObject({ statusCode: 409 });
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await expect(harness.actions.execute(
+        PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpVerify,
+        { requestId: input.requestId, otp: '000000' }
+      )).rejects.toMatchObject({ statusCode: 401 });
+    }
+    expect(getRegistrationOtp(harness.database, input.requestId)).toMatchObject({ status: 'locked' });
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      input
+    )).rejects.toMatchObject({ statusCode: 423 });
+  });
+
+  it('requires a bounded caller registration requestId', async () => {
+    const harness = await createHarness();
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      { phone: '351910000000', displayName: 'Diogo' }
+    )).rejects.toMatchObject({ statusCode: 400 });
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      { requestId: 'short', phone: '351910000000', displayName: 'Diogo' }
+    )).rejects.toMatchObject({ statusCode: 400 });
+    expect(harness.transport.sentMessages).toHaveLength(0);
+  });
+
+  it('collapses concurrent registration starts onto one OTP identity', async () => {
+    const harness = await createHarness();
+    const input = {
+      requestId: 'registration-request-concurrent-0001',
+      phone: '351910000000',
+      displayName: 'Diogo',
+      requestIp: '203.0.113.12'
+    };
+    await expect(Promise.all([
+      harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart, input),
+      harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart, input)
+    ])).resolves.toEqual([
+      { requestId: input.requestId, expiresInMinutes: 10 },
+      { requestId: input.requestId, expiresInMinutes: 10 }
+    ]);
+    const messages = harness.transport.sentMessages.map((message) => message.payload as {
+      text: string;
+      options?: { idempotencyKey?: string | undefined } | undefined;
+    });
+    expect(messages).toHaveLength(2);
+    expect(messages[1]?.text).toBe(messages[0]?.text);
+    expect(messages[1]?.options?.idempotencyKey).toBe(messages[0]?.options?.idempotencyKey);
+  });
+
+  it.each([
+    {
+      name: 'WhatsApp identity',
+      policy: { perWid: 1, perAccount: 10, perIp: 10 },
+      first: { phone: '351910000000', requestIp: '203.0.113.20' },
+      second: { phone: '351910000000', requestIp: '203.0.113.21' }
+    },
+    {
+      name: 'account',
+      policy: { perWid: 10, perAccount: 1, perIp: 10 },
+      first: { phone: '351910000000', requestIp: '203.0.113.22' },
+      second: { phone: '351920000000', requestIp: '203.0.113.23' }
+    },
+    {
+      name: 'hashed IP',
+      policy: { perWid: 10, perAccount: 10, perIp: 1 },
+      first: { phone: '351910000000', requestIp: '203.0.113.24' },
+      second: { phone: '351920000000', requestIp: '203.0.113.24' }
+    }
+  ])('rate limits registration starts per $name without recounting an idempotent retry', async ({ policy, first, second }) => {
+    const harness = await createHarness({
+      registrationOtpRateLimits: { windowSeconds: 600, ...policy },
+      contacts: [
+        { wid: '351910000000@c.us', displayName: 'Diogo' },
+        { wid: '351920000000@c.us', displayName: 'Ana' }
+      ]
+    });
+    const firstInput = {
+      requestId: 'registration-rate-request-0001',
+      displayName: 'First',
+      ...first
+    };
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart, firstInput);
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      firstInput
+    )).resolves.toMatchObject({ requestId: firstInput.requestId });
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart,
+      { requestId: 'registration-rate-request-0002', displayName: 'Second', ...second }
+    )).rejects.toMatchObject({ statusCode: 429 });
+  });
+
+  it('stores account-level link requests in SQLite and reports exact physical scope choices', async () => {
+    const harness = await createHarness({
+      eligibleScopes: [
+        eligibleScope('scope-1', 'group-a@g.us', 'Topo & Maré', 'community-a@g.us'),
+        eligibleScope('scope-2', 'group-b@g.us', 'Cordas', 'community-b@g.us')
+      ]
+    });
+
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappLinkRequestStart, {
+      requestId: 'request-1',
+      requestToken: 'link-token',
+      phone: '351910000000',
+      username: 'Diogo',
+      siteLabel: 'topomare.de',
+      expiresInMinutes: 15
+    })).resolves.toMatchObject({
+      requestId: 'request-1',
+      whatsappJid: '351910000000@c.us',
+      expiresInMinutes: 15,
+      eligibleScopeCount: 2
+    });
+    expect(getLinkRequestForWid(harness.database, '351910000000@c.us')).toMatchObject({
+      requestToken: 'LINK-TOKEN',
+      linkChoiceCount: 2,
+      scopeOptions: [
+        { scopeId: 'scope-1', label: 'Topo & Maré' },
+        { scopeId: 'scope-2', label: 'Cordas' }
+      ]
+    });
+    const text = (harness.transport.sentMessages[0]?.payload as { text: string }).text;
+    expect(text).toContain('topomare.de');
+    expect(text).toContain('choose the group associated with this link');
+    expect(harness.transport.sentMessages[0]?.payload).toMatchObject({
+      options: { idempotencyKey: 'piwigo-gallery:link-request:request-1' }
+    });
+  });
+
+  it('keeps a prepared link request when message delivery has an ambiguous failure', async () => {
+    const sendText = vi.fn(async () => {
+      throw new Error('transport response lost');
+    });
+    const harness = await createHarness({ messaging: { sendText } });
+
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappLinkRequestStart, {
+      requestId: 'request-ambiguous',
+      requestToken: 'link-ambiguous',
+      phone: '351910000000',
+      username: 'Diogo'
+    })).rejects.toThrow('transport response lost');
+
+    expect(getLinkRequestForWid(harness.database, '351910000000@c.us')).toMatchObject({
+      requestId: 'request-ambiguous',
+      requestToken: 'LINK-AMBIGUOUS'
+    });
+    expect(sendText).toHaveBeenCalledWith(
+      '351910000000@c.us',
+      expect.any(String),
+      { idempotencyKey: 'piwigo-gallery:link-request:request-ambiguous' },
+      expect.any(AbortSignal)
+    );
+  });
+
+  it('resolves eligible scopes as an installation-gated account action', async () => {
+    const harness = await createHarness({
+      eligibleScopes: [eligibleScope('scope-1', 'group@g.us', 'Topo & Maré')]
+    });
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.eligibleScopesResolve, {
+      whatsappJid: '351910000000@c.us'
+    })).resolves.toEqual({
+      whatsappJid: '351910000000@c.us',
+      scopes: [{ scopeId: 'scope-1', label: 'Topo & Maré' }]
+    });
+    expect(harness.isEnabled).not.toHaveBeenCalled();
+  });
+
+  it('stores and schedules deduplicated new-album announcements in SQLite', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-07T10:00:00.000Z'));
+    const harness = await createHarness({
+      config: {
         enabled: true,
         newAlbumAnnouncementsEnabled: true,
-        announcementGroupWid: 'other@g.us'
-      }),
-      groupBelongsToScope: async () => false
+        announcementGroupWid: 'announcements@g.us',
+        newAlbumAnnouncementDelayMinutes: 120
+      }
     });
-
-    await expect(actions.execute('piwigo.albumUploadObserved', {
+    const payload = {
       eventId: 'upload-1',
+      scopeId: 'scope-1',
+      albumId: 42,
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo',
+      observedAt: '2026-07-07T09:30:00.000Z',
+      files: [{ imageId: 100, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+    };
+
+    const result = await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, payload);
+    const pending = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'upload-1:42')!;
+    saveAlbumAnnouncement(harness.database, {
+      ...pending,
+      downloadRetryCount: 2,
+      downloadNextRetryAt: '2026-07-07T12:00:00.000Z',
+      downloadLastError: 'temporary gateway failure'
+    }, pending.version);
+    const duplicate = await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, payload);
+    expect(result).toMatchObject({ accepted: true, duplicate: false, announceAt: '2026-07-07T11:30:00.000Z' });
+    expect(duplicate).toMatchObject({ accepted: true, duplicate: true, announceAt: '2026-07-07T11:30:00.000Z' });
+    expect(harness.queue.add).toHaveBeenCalledTimes(2);
+    expect(harness.queue.add).toHaveBeenCalledWith(
+      'plugin.job',
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          pluginId: PIWIGO_GALLERY_PLUGIN_ID,
+          jobName: 'piwigo-gallery.announce-new-album',
+          scopeId: 'scope-1',
+          groupWid: 'announcements@g.us'
+        })
+      }),
+      expect.objectContaining({ delay: 90 * 60 * 1000 })
+    );
+    const queueCalls = harness.queue.add.mock.calls as unknown as Array<[
+      string,
+      unknown,
+      { delay?: number | undefined; jobId?: string | undefined }
+    ]>;
+    expect(queueCalls[1]?.[2]).toMatchObject({
+      delay: 120 * 60 * 1000,
+      jobId: expect.stringContaining('callback-recovery')
+    });
+    expect(queueCalls[1]?.[2].jobId).not.toBe(queueCalls[0]?.[2].jobId);
+    expect(getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'upload-1:42')).toMatchObject({
+      status: 'pending',
+      announcementGroupWid: 'announcements@g.us',
+      downloadRetryCount: 2,
+      downloadNextRetryAt: '2026-07-07T12:00:00.000Z',
+      albumName: 'Praia',
+      files: [{ imageId: 100 }]
+    });
+  });
+
+  it('requires immutable image IDs for durable album announcement callbacks', async () => {
+    const harness = await createHarness({
+      config: {
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'announcements@g.us'
+      }
+    });
+    const base = {
+      eventId: 'upload-token-only',
+      scopeId: 'scope-1',
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo'
+    };
+
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      {
+        ...base,
+        files: [{ downloadToken: 'one-time-token', filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+      }
+    )).rejects.toMatchObject({ statusCode: 400 });
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      {
+        ...base,
+        eventId: 'upload-file-only',
+        files: [{ fileId: 'mutable-file-ref', filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+      }
+    )).rejects.toMatchObject({ statusCode: 400 });
+    expect(harness.queue.add).not.toHaveBeenCalled();
+  });
+
+  it('uses the scoped community announcement group and rejects groups outside the scope', async () => {
+    const accepted = await createHarness({
+      config: {
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: '',
+        newAlbumAnnouncementDelayMinutes: 1
+      },
+      defaultAnnouncementGroupWid: 'community-announcements@g.us',
+      coveredGroupWids: ['community-announcements@g.us']
+    });
+    const payload = {
+      eventId: 'upload-default',
       scopeId: 'scope-1',
       albumName: 'Praia',
       siteLabel: 'topomare.de',
       userDisplayName: 'Diogo',
-      files: [{
-        imageId: 100,
-        filename: 'photo.jpg',
-        mimeType: 'image/jpeg'
-      }]
-    })).resolves.toMatchObject({
+      files: [{ imageId: 100, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+    };
+    await expect(accepted.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      payload
+    )).resolves.toMatchObject({ accepted: true, duplicate: false });
+
+    const rejected = await createHarness({
+      config: {
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'outside@g.us'
+      },
+      coveredGroupWids: ['inside@g.us']
+    });
+    await expect(rejected.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      { ...payload, eventId: 'upload-outside' }
+    )).resolves.toMatchObject({
       accepted: false,
       duplicate: false,
       reason: expect.stringContaining('scope')
     });
-
-    expect(queue.add).not.toHaveBeenCalled();
-  });
-
-  it('rejects Piwigo new-album callbacks from stale scopes before enqueueing', async () => {
-    const queue = { add: vi.fn(async () => undefined) };
-    const actions = new PiwigoRuntimeActions({
-      transport: new MockTransportAdapter(),
-      dataStore: new MemoryPluginDataStore(),
-      db: piwigoRuntimeDb(['scope-current']),
-      queue: queue as never,
-      configForScope: async () => ({
-        enabled: true,
-        newAlbumAnnouncementsEnabled: true,
-        announcementGroupWid: 'announcements@g.us'
-      }),
-      groupBelongsToScope: async () => true
-    });
-
-    await expect(actions.execute('piwigo.albumUploadObserved', {
-      eventId: 'upload-1',
-      scopeId: 'scope-stale',
-      albumName: 'Praia',
-      siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo',
-      files: [{
-        imageId: 100,
-        filename: 'photo.jpg',
-        mimeType: 'image/jpeg'
-      }]
-    })).rejects.toThrow('Unknown Piwigo scope: scope-stale');
-
-    expect(queue.add).not.toHaveBeenCalled();
+    expect(rejected.queue.add).not.toHaveBeenCalled();
   });
 });
 
-function piwigoRuntimeDb(scopeIds: string[]) {
-  const scopes = new Set(scopeIds);
+interface HarnessOptions {
+  enabledScopes?: string[] | undefined;
+  config?: Record<string, unknown> | undefined;
+  eligibleScopes?: ReturnType<typeof eligibleScope>[] | undefined;
+  coveredGroupWids?: string[] | undefined;
+  defaultAnnouncementGroupWid?: string | undefined;
+  translatorForIdentity?: ReturnType<typeof vi.fn> | undefined;
+  messaging?: PluginExternalActionRegistrationContext['platform']['messaging'] | undefined;
+  contacts?: Array<{ wid: string; displayName?: string | undefined }> | undefined;
+  registrationOtpRateLimits?: Partial<PiwigoGalleryRateLimitPolicy> | undefined;
+  authCodeRateLimits?: Partial<PiwigoGalleryRateLimitPolicy> | undefined;
+}
+
+async function createHarness(options: HarnessOptions = {}) {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), 'piwigo-external-actions-'));
+  roots.push(rootDir);
+  const databaseOptions = {
+    rootDir,
+    whatsAppAccountId: 'account-1',
+    pluginId: PIWIGO_GALLERY_PLUGIN_ID,
+    declarations: piwigoGalleryDatabases,
+    packageDir: path.resolve('src/plugins/official/piwigo-gallery')
+  };
+  await migratePluginDatabases(databaseOptions);
+  const databases = createPluginDatabaseRegistry(databaseOptions);
+  databaseRegistries.push(databases);
+  const transport = new MockTransportAdapter('bot@mock', [], options.contacts ?? [{
+    wid: '351910000000@c.us',
+    displayName: 'Diogo'
+  }]);
+  const queue = { add: vi.fn(async () => undefined) };
+  const translatorForIdentity = options.translatorForIdentity ?? vi.fn(async () => defaultTranslator);
+  const context = {
+    pluginId: PIWIGO_GALLERY_PLUGIN_ID,
+    manifest: piwigoGalleryManifest,
+    whatsAppAccountId: 'account-1',
+    runtimeBindingId: 'binding-1',
+    config: {
+      PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example',
+      PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+    },
+    logger,
+    audit: { record: vi.fn(async () => undefined) },
+    dataStore: new MemoryPluginDataStore(),
+    ephemeralStore: new MemoryPluginEphemeralStore(PIWIGO_GALLERY_PLUGIN_ID),
+    databases,
+    queue,
+    i18n: { translatorForIdentity },
+    configFor: vi.fn(async () => options.config ?? {
+      enabled: true,
+      newAlbumAnnouncementsEnabled: true,
+      announcementGroupWid: 'announcements@g.us',
+      newAlbumAnnouncementDelayMinutes: 120
+    }),
+    enabledFor: vi.fn(async () => true),
+    communityAnnouncementGroupWidForScope: vi.fn(async () => options.defaultAnnouncementGroupWid),
+    coveredGroupsForScope: vi.fn(async (scopeId: string) =>
+      (options.coveredGroupWids ?? ['announcements@g.us']).map((groupWid, index) => ({
+        scopeId,
+        groupId: `group-${index}`,
+        groupWid,
+        managementMode: 'MANAGE' as const
+      }))),
+    platform: { messaging: options.messaging ?? transport, contacts: transport }
+  } as unknown as PluginExternalActionRegistrationContext;
+  const listEligibleScopes = vi.fn(async () => options.eligibleScopes ?? [
+    eligibleScope('scope-1', 'group@g.us', 'Topo & Maré')
+  ]);
+  const registrations = createPiwigoGalleryExternalActions(context, {
+    listEligibleScopes: listEligibleScopes as never,
+    ...(options.registrationOtpRateLimits
+      ? { registrationOtpRateLimits: options.registrationOtpRateLimits }
+      : {}),
+    ...(options.authCodeRateLimits ? { authCodeRateLimits: options.authCodeRateLimits } : {})
+  });
+  const enabledScopes = new Set(options.enabledScopes ?? ['scope-1']);
+  const isEnabled = vi.fn(async (_pluginId: string, scopeId: string) => enabledScopes.has(scopeId));
+  const actions = new PluginExternalActionRegistry({
+    pluginManager: { isEnabled },
+    isPluginLoaded: (pluginId) => pluginId === PIWIGO_GALLERY_PLUGIN_ID,
+    audit: { record: vi.fn(async () => undefined) },
+    logger
+  });
+  actions.register({ manifest: piwigoGalleryManifest }, registrations);
   return {
-    scope: {
-      findFirst: vi.fn(async ({ where }: { where: { id: string } }) =>
-        scopes.has(where.id) ? { id: where.id } : null)
-    }
-  } as never;
+    actions,
+    registrations,
+    transport,
+    queue,
+    isEnabled,
+    database: galleryDatabase(databases)
+  };
+}
+
+function eligibleScope(
+  scopeId: string,
+  groupWid: string,
+  label: string,
+  linkChoiceKey = groupWid
+) {
+  return {
+    scopeId,
+    groupId: `${scopeId}-group`,
+    groupWid,
+    linkChoiceKey,
+    label,
+    config: {},
+    connection: { baseUrl: 'https://gallery.example', botSecret: 'secret' }
+  };
+}
+
+function defaultTranslator(key: string, params: Record<string, unknown> = {}): string {
+  const template = piwigoGalleryMessages[key] ?? key;
+  return template.replace(/\{([^}]+)\}/g, (_, name: string) => String(params[name] ?? ''));
 }

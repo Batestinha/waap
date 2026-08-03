@@ -364,7 +364,12 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 			ContextInfo: contextInfo,
 		}}
 	}
-	response, err := client.SendMessage(r.Context(), chat, message)
+	extra, err := idempotentSendRequestExtra(chat, request.IdempotencyKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	response, err := client.SendMessage(r.Context(), chat, message, extra)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -396,8 +401,21 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 	if request.AllowMultipleAnswers {
 		selectableOptions = 0
 	}
+	extra, err := idempotentSendRequestExtra(chat, request.IdempotencyKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	pollSecret, err := idempotentPollMessageSecret(chat, request.IdempotencyKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	message := client.BuildPollCreation(question, options, selectableOptions)
-	response, err := client.SendMessage(r.Context(), chat, message)
+	if len(pollSecret) > 0 {
+		message.MessageContextInfo.MessageSecret = pollSecret
+	}
+	response, err := client.SendMessage(r.Context(), chat, message, extra)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1945,6 +1963,36 @@ func (s *Server) outboundSendResponse(chat types.JID, response whatsmeow.SendRes
 		RemoteChatID: chat.String(),
 		AddressMode:  addressMode(chat),
 	}
+}
+
+func idempotentSendRequestExtra(chat types.JID, rawKey string) (whatsmeow.SendRequestExtra, error) {
+	key, err := normalizedIdempotencyKey(rawKey)
+	if err != nil || key == "" {
+		return whatsmeow.SendRequestExtra{}, err
+	}
+	digest := sha256.Sum256([]byte(chat.String() + "\x00" + key))
+	messageID := "3EB0" + strings.ToUpper(hex.EncodeToString(digest[:9]))
+	return whatsmeow.SendRequestExtra{ID: types.MessageID(messageID)}, nil
+}
+
+func idempotentPollMessageSecret(chat types.JID, rawKey string) ([]byte, error) {
+	key, err := normalizedIdempotencyKey(rawKey)
+	if err != nil || key == "" {
+		return nil, err
+	}
+	digest := sha256.Sum256([]byte("poll-secret\x00" + chat.String() + "\x00" + key))
+	return digest[:], nil
+}
+
+func normalizedIdempotencyKey(rawKey string) (string, error) {
+	key := strings.TrimSpace(rawKey)
+	if key == "" {
+		return "", nil
+	}
+	if len(key) > 512 {
+		return "", errors.New("idempotencyKey must not exceed 512 bytes")
+	}
+	return key, nil
 }
 
 type parsedSerializedMessageID struct {
@@ -4250,6 +4298,11 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
+	extra, err := idempotentSendRequestExtra(chat, request.IdempotencyKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	data, err := base64.StdEncoding.DecodeString(request.DataBase64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid media data: %v", err))
@@ -4265,7 +4318,7 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	response, err := client.SendMessage(r.Context(), chat, message)
+	response, err := client.SendMessage(r.Context(), chat, message, extra)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -138,8 +138,6 @@ import { askAssistant, askAssistantHelp } from '../../plugins/official/nl-assist
 import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-assistant/execution';
 import { explainManagedAssistantAccess } from '../../plugins/official/nl-assistant/accessPolicy';
 import { selectPrivateAssistantManagedTarget } from './privateAssistantTargetSelection';
-import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
-import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
 import { cancelEventLifecycle } from '../../plugins/official/community-events/cancellation';
 import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
@@ -720,6 +718,9 @@ async function main(): Promise<void> {
         ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
       });
     },
+    dataStoreFactory: (pluginId) => new PrismaPluginDataStore(pluginId, prisma, {
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
+    }),
     ephemeralStoreFactory: pluginEphemeralStores.create,
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     databaseRegistryFactory: databaseRegistryFor,
@@ -869,8 +870,6 @@ async function main(): Promise<void> {
         }
         return officialEventsRecoverJobs();
       },
-      piwigoConfigForScope: async (scopeId) => (await pluginManager.resolveConfig(PIWIGO_GALLERY_PLUGIN_ID, scopeId)).config,
-      piwigoGroupBelongsToScope: (scopeId, groupWid) => groupBelongsToResolvedScope(pluginScopeResolver, scopeId, groupWid),
       runGroupDismantle,
       runCommunityDismantle,
       markWhatsappUnpaired: () => {
@@ -947,6 +946,7 @@ async function main(): Promise<void> {
     delete runtimeStatus.pairingCode;
     delete runtimeStatus.qrCode;
     delete runtimeStatus.lastError;
+    flowEngine.markTransportReady();
     const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid);
     const recoveredHelpPrompts = await helpNavigationPrompt.recoverPending().catch((error) => {
       logger.warn({ error: describeRuntimeError(error) }, 'Unable to recover pending help navigation prompts');
@@ -1857,7 +1857,9 @@ async function main(): Promise<void> {
     assistantTools: AssistantTool[]
   ): PluginCommandContext => {
     const pluginId = plugin.manifest.pluginId;
-    const dataStore = new PrismaPluginDataStore(pluginId, prisma);
+    const dataStore = new PrismaPluginDataStore(pluginId, prisma, {
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
+    });
     const databases = databaseRegistryFor(plugin);
     return {
       router,
@@ -1903,6 +1905,7 @@ async function main(): Promise<void> {
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
+      coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
@@ -1994,7 +1997,9 @@ async function main(): Promise<void> {
   };
   const pluginServiceRegistrationContextFor = (plugin: (typeof loadedPlugins)[number]): PluginServiceRegistrationContext => {
     const pluginId = plugin.manifest.pluginId;
-    const dataStore = new PrismaPluginDataStore(pluginId, prisma);
+    const dataStore = new PrismaPluginDataStore(pluginId, prisma, {
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
+    });
     const databases = databaseRegistryFor(plugin);
     return {
       pluginId,
@@ -2041,6 +2046,7 @@ async function main(): Promise<void> {
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
+      coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
@@ -2065,11 +2071,25 @@ async function main(): Promise<void> {
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       platform: {
-        transport: {
-          sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
-          getContactAliases: (wid) => transport.getContactAliases(wid),
-          getKnownContacts: () => transport.getKnownContacts(),
-          isKnownContact: (wid) => transport.isKnownContact(wid)
+        messaging: {
+          sendText: (chatId, text, options, signal) => {
+            signal?.throwIfAborted();
+            return transport.sendText(chatId, text, options);
+          }
+        },
+        contacts: {
+          getContactAliases: (wid, signal) => {
+            signal?.throwIfAborted();
+            return transport.getContactAliases(wid);
+          },
+          getKnownContacts: (signal) => {
+            signal?.throwIfAborted();
+            return transport.getKnownContacts();
+          },
+          isKnownContact: (wid, signal) => {
+            signal?.throwIfAborted();
+            return transport.isKnownContact(wid);
+          }
         },
         communityOperations: pluginCommunityOperations
       }
@@ -2827,8 +2847,6 @@ function createRuntimeAdminActions(input: {
   officialEventsTerminate: (body: unknown) => Promise<unknown>;
   officialEventsResumeProvisioning: (body: unknown) => Promise<unknown>;
   officialEventsRecoverJobs: () => Promise<unknown>;
-  piwigoConfigForScope: (scopeId: string) => Promise<Record<string, unknown>>;
-  piwigoGroupBelongsToScope: (scopeId: string, groupWid: string) => Promise<boolean>;
   runGroupDismantle(input: {
     chatId: string;
     scopeId?: string | undefined;
@@ -2841,19 +2859,8 @@ function createRuntimeAdminActions(input: {
   }): Promise<DismantleManagedGroupResult>;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
-  const piwigoRuntimeActions = new PiwigoRuntimeActions({
-    transport: input.transport,
-    queue: input.queue,
-    configForScope: input.piwigoConfigForScope,
-    groupBelongsToScope: input.piwigoGroupBelongsToScope,
-    config: input.config,
-    i18n: input.i18n
-  });
   return {
     async execute(actionId, body) {
-      if (piwigoRuntimeActions.handles(actionId)) {
-        return piwigoRuntimeActions.execute(actionId, body);
-      }
       switch (actionId) {
         case 'official.community-events.adopt':
           return input.officialEventsAdopt(body);
@@ -4296,24 +4303,6 @@ function summarizeChatArchiveReplay(results: ChatArchiveReplayResult[]) {
     failed,
     skippedReasons
   };
-}
-
-async function groupBelongsToResolvedScope(
-  pluginScopeResolver: PluginScopeResolver,
-  scopeId: string,
-  groupWid: string
-): Promise<boolean> {
-  const groupScopes = await pluginScopeResolver.resolveGroupScopes(groupWid);
-  for (const groupScope of groupScopes) {
-    if (groupScope.scopeId === scopeId) {
-      return true;
-    }
-    const effectiveScopeIds = await pluginScopeResolver.resolveEffectiveScopeIds(groupScope.scopeId).catch((): string[] => []);
-    if (effectiveScopeIds.includes(scopeId)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 async function scheduleCommunityMemberTagReconciliation(

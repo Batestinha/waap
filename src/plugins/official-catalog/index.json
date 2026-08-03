@@ -1272,7 +1272,7 @@
       ],
       "versions": [
         {
-          "version": "0.2.0",
+          "version": "0.3.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -1304,6 +1304,50 @@
             "piwigo-gallery.announce-new-album",
             "piwigo-gallery.media-dump-hint"
           ],
+          "externalActions": [
+            {
+              "actionId": "piwigo.whatsappLinkRequest.start",
+              "access": "mutation",
+              "scope": "account",
+              "description": "Start a Piwigo account-link request through a known WhatsApp contact.",
+              "timeoutMs": 30000
+            },
+            {
+              "actionId": "piwigo.whatsappRegistrationOtp.start",
+              "access": "mutation",
+              "scope": "account",
+              "description": "Send and persist a WhatsApp registration OTP.",
+              "timeoutMs": 30000
+            },
+            {
+              "actionId": "piwigo.whatsappRegistrationOtp.verify",
+              "access": "mutation",
+              "scope": "account",
+              "description": "Verify and consume a WhatsApp registration OTP.",
+              "timeoutMs": 30000
+            },
+            {
+              "actionId": "piwigo.authCode.send",
+              "access": "mutation",
+              "scope": "scope",
+              "description": "Deliver a scoped Piwigo authentication code through WhatsApp.",
+              "timeoutMs": 30000
+            },
+            {
+              "actionId": "piwigo.eligibleScopes.resolve",
+              "access": "read",
+              "scope": "account",
+              "description": "Resolve Piwigo-enabled scopes available to a WhatsApp identity.",
+              "timeoutMs": 30000
+            },
+            {
+              "actionId": "piwigo.albumUploadObserved",
+              "access": "mutation",
+              "scope": "scope",
+              "description": "Observe a scoped Piwigo album upload and schedule its WhatsApp announcement.",
+              "timeoutMs": 30000
+            }
+          ],
           "databases": [
             {
               "name": "gallery",
@@ -1312,7 +1356,7 @@
               "migrations": "migrations/gallery"
             }
           ],
-          "dataVersion": "2",
+          "dataVersion": "4",
           "cancellation": {
             "workflows": [
               {
@@ -1345,8 +1389,7 @@
                   "/upload"
                 ],
                 "cancellableStates": [
-                  "collecting",
-                  "uploading"
+                  "collecting"
                 ],
                 "terminalStates": [
                   "completed",

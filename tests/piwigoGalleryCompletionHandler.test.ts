@@ -1,0 +1,288 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FlowPromptLockHandler } from '../src/adminBot/flows/flowEngine';
+import {
+  createPluginDatabaseRegistry,
+  migratePluginDatabases,
+  type PluginDatabaseRegistry
+} from '../src/platform/pluginRuntime/runtime/pluginDatabase';
+import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
+import {
+  galleryConfirmPurpose,
+  PIWIGO_GALLERY_UPLOAD_FLOW_TYPE
+} from '../src/plugins/official/piwigo-gallery/flow';
+import {
+  PIWIGO_GALLERY_FINALIZE_JOB,
+  PIWIGO_GALLERY_PLUGIN_ID,
+  piwigoGalleryDatabases
+} from '../src/plugins/official/piwigo-gallery/manifest';
+import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
+import {
+  galleryDatabase,
+  getDraft,
+  saveDraft
+} from '../src/plugins/official/piwigo-gallery/store';
+import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
+import { MockTransportAdapter } from './support/transportTypes';
+
+describe('Piwigo gallery upload-flow completion handler', () => {
+  const roots: string[] = [];
+  const registries: PluginDatabaseRegistry[] = [];
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    for (const registry of registries.splice(0)) {
+      registry.closeAll();
+    }
+    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  });
+
+  it('keeps one exact-target batch across queue failure, repairs it on replay, and ignores an acknowledged lock', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-03T09:15:00.000Z'));
+
+    const exactGroupWid = '120363000000111@g.us';
+    const siblingGroupWid = '120363000000222@g.us';
+    const privateChatWid = '351928338869@c.us';
+    const flowSessionId = 'flow-diogo-gallery-1';
+    const scopeId = 'scope-topo-mar';
+    const databaseRegistry = await migratedRegistry();
+    const database = galleryDatabase(databaseRegistry);
+    const dataStore = new MemoryPluginDataStore();
+    const registerPromptHandler = vi.fn();
+    const enqueuePluginJob = vi.fn()
+      .mockRejectedValueOnce(new Error('queue temporarily unavailable'))
+      .mockResolvedValue(undefined);
+    const getGroupMetadataSnapshot = vi.fn(async (groupWid: string) => ({
+      chatId: groupWid,
+      displayName: groupWid === exactGroupWid ? 'Cordas — Topo do Mar' : 'Wrong sibling',
+      metadataKeys: ['subject'],
+      source: 'whatsmeow.GetGroupInfo' as const
+    }));
+    const translatorForIdentity = vi.fn(async () => translatePiwigoMessage);
+    let promptLocked = true;
+    const acknowledgePromptLock = vi.fn(async () => {
+      if (!promptLocked) {
+        return false;
+      }
+      promptLocked = false;
+      return true;
+    });
+    const flowEngine = {
+      register: vi.fn(),
+      registerPromptHandler,
+      getLockedPromptLock: vi.fn(async () => promptLocked ? {} : undefined),
+      acknowledgePromptLock,
+      getSessionSnapshot: vi.fn(async () => ({
+        id: flowSessionId,
+        flowType: PIWIGO_GALLERY_UPLOAD_FLOW_TYPE,
+        status: 'COMPLETED',
+        chatId: privateChatWid,
+        originChatId: exactGroupWid,
+        conversationChatId: privateChatWid,
+        identityId: 'identity-diogo',
+        scopeId,
+        state: {
+          currentStepId: 'confirmar',
+          history: ['onde', 'quando', 'com', 'confirmar'],
+          data: {
+            onde: 'Praia da Ursa',
+            quando: '02-08-2026',
+            com: [4, 8],
+            confirmar: ['yes']
+          }
+        },
+        expiresAt: new Date('2026-08-03T09:45:00.000Z')
+      }))
+    };
+
+    saveDraft(database, {
+      flowSessionId,
+      flowType: PIWIGO_GALLERY_UPLOAD_FLOW_TYPE,
+      scopeId,
+      groupId: 'managed-group-cordas',
+      groupWid: exactGroupWid,
+      chatId: exactGroupWid,
+      actorWid: '118000720031768@lid',
+      actorAliases: ['118000720031768@lid', privateChatWid],
+      actorIdentityId: 'identity-diogo',
+      piwigoLinkedWid: privateChatWid,
+      actorLabel: 'Diogo Batista',
+      acceptedExtensions: ['jpg', 'png'],
+      maxFileBytes: 12_000_000,
+      autoFinalizeMinutes: 30,
+      createdAt: '2026-08-03T09:14:00.000Z'
+    });
+
+    piwigoGalleryPlugin.registerCommands?.({
+      router: { register: vi.fn() } as never,
+      permissions: {} as never,
+      config: {} as never,
+      flowEngine: flowEngine as never,
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: {
+        getDefaultLocale: () => 'en',
+        translator: () => translatePiwigoMessage,
+        translatorForIdentity
+      } as never,
+      pluginId: PIWIGO_GALLERY_PLUGIN_ID,
+      manifest: piwigoGalleryPlugin.manifest,
+      dataStore,
+      databases: databaseRegistry,
+      ephemeralStore: new MemoryPluginEphemeralStore(PIWIGO_GALLERY_PLUGIN_ID),
+      configFor: vi.fn(async () => ({ enabled: true })),
+      enabledFor: vi.fn(async () => true),
+      setConfig: vi.fn(async () => undefined),
+      enqueuePluginJob,
+      getGroupMetadataSnapshot
+    });
+
+    const handler = registeredCompletionHandler(registerPromptHandler);
+    const transport = new MockTransportAdapter();
+    const completionLock = {
+      flowPromptId: 'prompt-confirm-1',
+      purpose: galleryConfirmPurpose(),
+      flowSessionId,
+      stepId: 'confirmar',
+      voterWid: privateChatWid,
+      selectedOptions: [{ id: 'yes', label: 'Yes', number: 1 }],
+      selectionRule: { minSelections: 1, maxSelections: 1 }
+    };
+
+    await expect(handler(completionLock as never, transport))
+      .rejects.toThrow('queue temporarily unavailable');
+
+    let batches = database.all<{
+      id: string;
+      status: string;
+      scope_id: string;
+      group_wid: string;
+      chat_id: string;
+      deadline_generation: number;
+    }>(
+      `SELECT id, status, scope_id, group_wid, chat_id, deadline_generation
+         FROM gallery_upload_batches`
+    );
+    expect(batches).toEqual([expect.objectContaining({
+      id: `gallery-flow-${flowSessionId}`,
+      status: 'collecting',
+      scope_id: scopeId,
+      group_wid: exactGroupWid,
+      chat_id: exactGroupWid,
+      deadline_generation: 1
+    })]);
+    expect(batches[0]?.group_wid).not.toBe(siblingGroupWid);
+    expect(getDraft(database, scopeId, flowSessionId)).toBeUndefined();
+    expect(enqueuePluginJob).toHaveBeenCalledOnce();
+    expect(acknowledgePromptLock).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toEqual([]);
+
+    // A new runtime discovers the still-locked prompt and replays the same
+    // deterministic flow-to-batch transition after the queue becomes healthy.
+    await expect(handler(completionLock as never, transport)).resolves.toBe(true);
+    batches = database.all<{
+      id: string;
+      status: string;
+      scope_id: string;
+      group_wid: string;
+      chat_id: string;
+      deadline_generation: number;
+    }>(
+      `SELECT id, status, scope_id, group_wid, chat_id, deadline_generation
+         FROM gallery_upload_batches`
+    );
+    expect(batches).toHaveLength(1);
+
+    const enqueued = enqueuePluginJob.mock.calls[1]?.[0] as {
+      jobName: string;
+      scopeId: string;
+      groupId: string;
+      groupWid: string;
+      runAt: Date;
+      payload: { batchId: string; deadlineGeneration: number };
+      dedupeKey: string;
+    } | undefined;
+    expect(enqueued).toMatchObject({
+      jobName: PIWIGO_GALLERY_FINALIZE_JOB,
+      scopeId,
+      groupId: 'managed-group-cordas',
+      groupWid: exactGroupWid,
+      runAt: new Date('2026-08-03T09:45:00.000Z'),
+      payload: {
+        batchId: batches[0]?.id,
+        deadlineGeneration: 1
+      },
+      dedupeKey: `${PIWIGO_GALLERY_FINALIZE_JOB}:${batches[0]?.id}:1`
+    });
+    expect(enqueuePluginJob).toHaveBeenCalledTimes(2);
+    expect(getGroupMetadataSnapshot).toHaveBeenCalledOnce();
+    expect(getGroupMetadataSnapshot).toHaveBeenCalledWith(exactGroupWid);
+    expect(translatorForIdentity).toHaveBeenCalledWith('identity-diogo', scopeId);
+    expect(transport.sentMessages).toEqual([
+      {
+        chatId: privateChatWid,
+        kind: 'text',
+        payload: {
+          text: 'Upload setup complete for Cordas — Topo do Mar.',
+          options: {
+            idempotencyKey: `piwigo-gallery:flow:${flowSessionId}:private-complete`
+          }
+        }
+      },
+      {
+        chatId: exactGroupWid,
+        kind: 'text',
+        payload: {
+          text: 'Ready for Cordas — Topo do Mar. Send photos/videos as WhatsApp documents, not normal media. Use /upload when finished, or I will upload automatically 30 minutes after the last accepted document. Current deadline: 2026-08-03T09:45:00.000Z.',
+          options: {
+            idempotencyKey: `piwigo-gallery:flow:${flowSessionId}:collecting-ready`
+          }
+        }
+      }
+    ]);
+    expect(acknowledgePromptLock).toHaveBeenCalledOnce();
+    expect(registerPromptHandler).toHaveBeenCalledWith(
+      galleryConfirmPurpose(),
+      expect.any(Function),
+      { recoverLocked: true }
+    );
+
+    await expect(handler(completionLock as never, transport)).resolves.toBe(false);
+
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM gallery_upload_batches'))
+      .toEqual({ count: 1 });
+    expect(enqueuePluginJob).toHaveBeenCalledTimes(2);
+    expect(getGroupMetadataSnapshot).toHaveBeenCalledOnce();
+    expect(transport.sentMessages).toHaveLength(2);
+  });
+
+  async function migratedRegistry(): Promise<PluginDatabaseRegistry> {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'piwigo-gallery-completion-'));
+    roots.push(rootDir);
+    const options = {
+      rootDir,
+      whatsAppAccountId: 'account-diogo',
+      pluginId: PIWIGO_GALLERY_PLUGIN_ID,
+      declarations: piwigoGalleryDatabases,
+      packageDir: path.resolve('src/plugins/official/piwigo-gallery')
+    };
+    await migratePluginDatabases(options);
+    const registry = createPluginDatabaseRegistry(options);
+    registries.push(registry);
+    return registry;
+  }
+});
+
+function registeredCompletionHandler(registerPromptHandler: ReturnType<typeof vi.fn>): FlowPromptLockHandler {
+  const registration = registerPromptHandler.mock.calls.find(([purpose]) => purpose === galleryConfirmPurpose());
+  expect(registration, `Expected a completion handler for ${galleryConfirmPurpose()}`).toBeDefined();
+  return registration?.[1] as FlowPromptLockHandler;
+}
+
+function translatePiwigoMessage(key: string, params: Record<string, unknown> = {}): string {
+  return (piwigoGalleryMessages[key] ?? key)
+    .replace(/\{([^}]+)\}/g, (_, name: string) => String(params[name] ?? ''));
+}

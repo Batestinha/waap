@@ -11,14 +11,27 @@ export interface PluginDataStoreRecord {
 export interface PluginDataStore {
   get<T = unknown>(key: string, scopeId?: string | undefined): Promise<T | undefined>;
   list(): Promise<PluginDataStoreRecord[]>;
+  /**
+   * Scope IDs owned by the WhatsApp account bound to this runtime store.
+   *
+   * Older and in-memory stores may omit this method. Consumers must treat an
+   * absent/undefined result as an intentionally unbound, backwards-compatible
+   * store rather than as an account with no scopes.
+   */
+  accountScopeIds?(): Promise<string[] | undefined>;
   set(key: string, value: unknown, scopeId?: string | undefined): Promise<void>;
   delete(key: string, scopeId?: string | undefined): Promise<number>;
+}
+
+export interface PrismaPluginDataStoreAccountBinding {
+  whatsAppAccountId: string;
 }
 
 export class PrismaPluginDataStore implements PluginDataStore {
   constructor(
     private readonly pluginId: string,
-    private readonly db: PrismaClient = prisma
+    private readonly db: PrismaClient = prisma,
+    private readonly accountBinding?: PrismaPluginDataStoreAccountBinding | undefined
   ) {}
 
   async get<T = unknown>(key: string, scopeId?: string | undefined): Promise<T | undefined> {
@@ -33,8 +46,17 @@ export class PrismaPluginDataStore implements PluginDataStore {
   }
 
   async list(): Promise<PluginDataStoreRecord[]> {
+    const accountScopeIds = await this.accountScopeIds();
     return this.db.pluginDataRecord.findMany({
-      where: { pluginId: this.pluginId },
+      where: accountScopeIds === undefined
+        ? { pluginId: this.pluginId }
+        : {
+            pluginId: this.pluginId,
+            OR: [
+              { scopeId: null },
+              ...(accountScopeIds.length > 0 ? [{ scopeId: { in: accountScopeIds } }] : [])
+            ]
+          },
       select: {
         id: true,
         scopeId: true,
@@ -43,6 +65,18 @@ export class PrismaPluginDataStore implements PluginDataStore {
       },
       orderBy: { id: 'asc' }
     });
+  }
+
+  async accountScopeIds(): Promise<string[] | undefined> {
+    if (!this.accountBinding) {
+      return undefined;
+    }
+    const scopes = await this.db.scope.findMany({
+      where: { whatsAppAccountId: this.accountBinding.whatsAppAccountId },
+      select: { id: true },
+      orderBy: { id: 'asc' }
+    });
+    return scopes.map((scope) => scope.id);
   }
 
   async set(key: string, value: unknown, scopeId?: string | undefined): Promise<void> {

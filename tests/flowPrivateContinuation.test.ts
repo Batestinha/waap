@@ -159,6 +159,172 @@ describe('FlowEngine private continuations', () => {
 
     expect(fixture.createdSession()).toBeUndefined();
   });
+
+  it('refuses a second active private continuation for the same runtime identity', async () => {
+    const fixture = createFixture();
+
+    await fixture.engine.startPrivateContinuation({
+      definition: privateDefinition,
+      originMessage: groupMessage('/send gallery'),
+      recipientWid: 'diogo@c.us'
+    });
+
+    await expect(fixture.engine.startPrivateContinuation({
+      definition: privateDefinition,
+      originMessage: { ...groupMessage('/send gallery'), chatId: 'other-origin@g.us' },
+      recipientWid: 'diogo@c.us'
+    })).rejects.toThrow('An active private flow already exists for this recipient.');
+
+    expect(fixture.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        runtimeBindingId: 'runtime-1',
+        status: FlowSessionStatus.ACTIVE,
+        conversationContext: 'PRIVATE',
+        OR: [
+          { chatId: { in: ['diogo@c.us', 'diogo@lid'] } },
+          { identityId: { in: ['diogo@c.us', 'diogo@lid'] } }
+        ]
+      }),
+      take: 1
+    }));
+    expect(fixture.transport.sentMessages).toHaveLength(1);
+    expect(fixture.createdSession()).toMatchObject({
+      status: FlowSessionStatus.ACTIVE,
+      originChatId: 'cordas@g.us'
+    });
+  });
+
+  it('serializes concurrent private continuation starts for one identity', async () => {
+    const fixture = createFixture();
+
+    const starts = await Promise.allSettled([
+      fixture.engine.startPrivateContinuation({
+        definition: privateDefinition,
+        originMessage: groupMessage('/send gallery'),
+        recipientWid: 'diogo@c.us'
+      }),
+      fixture.engine.startPrivateContinuation({
+        definition: privateDefinition,
+        originMessage: { ...groupMessage('/send gallery'), chatId: 'other-origin@g.us' },
+        recipientWid: 'diogo@c.us'
+      })
+    ]);
+
+    expect(starts.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(starts.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    expect(starts.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: expect.objectContaining({
+        message: 'A private flow continuation is already being started for this recipient.'
+      })
+    });
+    expect(fixture.transport.sentMessages).toHaveLength(1);
+  });
+
+  it('runs the durable session hook before sending the first private prompt', async () => {
+    let durableDraftCreated = false;
+    const transport = new class extends MockTransportAdapter {
+      override async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
+        expect(durableDraftCreated).toBe(true);
+        return super.sendText(chatId, text, options);
+      }
+    }();
+    const fixture = createFixture(transport);
+
+    await fixture.engine.startPrivateContinuation({
+      definition: privateDefinition,
+      originMessage: groupMessage('/send gallery'),
+      recipientWid: 'diogo@c.us',
+      onSessionCreated: async (session) => {
+        expect(session).toMatchObject({
+          id: 'flow-session-1',
+          status: FlowSessionStatus.ACTIVE,
+          originChatId: 'cordas@g.us',
+          conversationChatId: 'diogo@c.us'
+        });
+        durableDraftCreated = true;
+      }
+    });
+
+    expect(durableDraftCreated).toBe(true);
+    expect(transport.sentMessages).toHaveLength(1);
+  });
+
+  it('cancels the session without sending a prompt when the durable session hook fails', async () => {
+    const fixture = createFixture();
+
+    await expect(fixture.engine.startPrivateContinuation({
+      definition: privateDefinition,
+      originMessage: groupMessage('/send gallery'),
+      recipientWid: 'diogo@c.us',
+      onSessionCreated: async () => {
+        throw new Error('draft database unavailable');
+      }
+    })).rejects.toThrow('draft database unavailable');
+
+    expect(fixture.createdSession()).toMatchObject({ status: FlowSessionStatus.CANCELLED });
+    expect(fixture.transport.sentMessages).toEqual([]);
+  });
+
+  it('cancels partial prompts and rolls back caller-owned state when first delivery fails', async () => {
+    const transport = new class extends MockTransportAdapter {
+      override async sendText(): Promise<never> {
+        throw new Error('first prompt delivery failed');
+      }
+    }();
+    const fixture = createFixture(transport);
+    const rollback = vi.fn(async () => {
+      expect(fixture.createdSession()).toMatchObject({ status: FlowSessionStatus.CANCELLED });
+    });
+
+    await expect(fixture.engine.startPrivateContinuation({
+      definition: privateDefinition,
+      originMessage: groupMessage('/send gallery'),
+      recipientWid: 'diogo@c.us',
+      onSessionCreated: async () => undefined,
+      onSessionStartFailed: rollback
+    })).rejects.toThrow('first prompt delivery failed');
+
+    expect(rollback).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'flow-session-1',
+      status: FlowSessionStatus.CANCELLED
+    }), expect.objectContaining({ message: 'first prompt delivery failed' }));
+    expect(fixture.cancelPrompts).toHaveBeenCalledWith({
+      where: {
+        flowSessionId: 'flow-session-1',
+        status: { in: ['OPEN', 'LOCKED'] }
+      },
+      data: { status: 'CANCELLED' }
+    });
+    const cancelledUpdateIndex = fixture.update.mock.calls.findIndex((call) => (
+      call[0].data.status === FlowSessionStatus.CANCELLED
+    ));
+    expect(cancelledUpdateIndex).toBeGreaterThanOrEqual(0);
+    expect(fixture.update.mock.invocationCallOrder[cancelledUpdateIndex])
+      .toBeLessThan(rollback.mock.invocationCallOrder[0]!);
+    expect(fixture.createdSession()).toMatchObject({ status: FlowSessionStatus.CANCELLED });
+  });
+
+  it('keeps the session durably cancelled when caller-owned rollback crashes', async () => {
+    const transport = new class extends MockTransportAdapter {
+      override async sendText(): Promise<never> {
+        throw new Error('first prompt delivery failed');
+      }
+    }();
+    const fixture = createFixture(transport);
+
+    await expect(fixture.engine.startPrivateContinuation({
+      definition: privateDefinition,
+      originMessage: groupMessage('/send gallery'),
+      recipientWid: 'diogo@c.us',
+      onSessionCreated: async () => undefined,
+      onSessionStartFailed: async () => {
+        expect(fixture.createdSession()).toMatchObject({ status: FlowSessionStatus.CANCELLED });
+        throw new Error('draft rollback crashed');
+      }
+    })).rejects.toThrow('failed to start and could not be rolled back');
+
+    expect(fixture.createdSession()).toMatchObject({ status: FlowSessionStatus.CANCELLED });
+  });
 });
 
 class PrivateRefusalTransport extends MockTransportAdapter {
@@ -189,6 +355,7 @@ function createFixture(transport: MockTransportAdapter = new MockTransportAdapte
     Object.assign(session, data, { updatedAt: new Date() });
     return session;
   });
+  const cancelPrompts = vi.fn(async () => ({ count: 0 }));
   const db = {
     flowSession: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -211,6 +378,9 @@ function createFixture(transport: MockTransportAdapter = new MockTransportAdapte
     menuOption: {
       deleteMany: vi.fn(async () => ({ count: 0 })),
       createMany: vi.fn(async () => ({ count: 0 }))
+    },
+    flowPrompt: {
+      updateMany: cancelPrompts
     }
   };
   return {
@@ -218,6 +388,7 @@ function createFixture(transport: MockTransportAdapter = new MockTransportAdapte
     transport,
     findMany,
     update,
+    cancelPrompts,
     initialCreateData: () => createData,
     createdSession: () => session
   };

@@ -1,42 +1,77 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { I18nService } from '../src/platform/i18n';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import type { PluginAction } from '../src/platform/pluginRuntime/runtime/pluginActionTypes';
+import {
+  createPluginDatabaseRegistry,
+  migratePluginDatabases,
+  type PluginDatabase,
+  type PluginDatabaseRegistry
+} from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import type { PluginJobEvent, PluginMessageEvent } from '../src/platform/pluginRuntime/types';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
-import { formatWhatsappLinkRequestMessage } from '../src/runtime/accountRuntime/piwigoRuntimeActions';
+import { formatWhatsappLinkRequestMessage } from '../src/plugins/official/piwigo-gallery/externalActions';
 import { parsePiwigoGalleryConfig } from '../src/plugins/official/piwigo-gallery/config';
 import { linkChoiceCountForScopes, type ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
 import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
 import { createPiwigoGalleryHooks } from '../src/plugins/official/piwigo-gallery/hooks';
 import {
   PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
+  PIWIGO_GALLERY_PLUGIN_ID,
   PIWIGO_GALLERY_FINALIZE_JOB,
-  PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB
+  PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB,
+  piwigoGalleryDatabases
 } from '../src/plugins/official/piwigo-gallery/manifest';
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
 import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
 import {
   clearActiveBatch,
+  createBatch,
   deleteLinkRequest,
   digitsFromPhoneLike,
+  galleryDatabase,
   getActiveBatchForActorWids,
+  getAlbumAnnouncement,
+  getBatch,
+  getDraft,
   getLinkRequestForPhoneDigits,
   getLinkRequestForWid,
   getLinkRequestForWids,
   resolveGalleryConnection,
   saveAlbumAnnouncement,
-  saveBatch,
   saveLinkRequest,
-  setActiveBatch,
   type GalleryUploadBatch
 } from '../src/plugins/official/piwigo-gallery/store';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 
+let databaseRoot: string;
+let databases: PluginDatabaseRegistry;
+let galleryDb: PluginDatabase;
+
 describe('Piwigo gallery scoped contract', () => {
-  afterEach(() => {
+  beforeEach(async () => {
+    databaseRoot = await mkdtemp(path.join(os.tmpdir(), 'piwigo-gallery-contract-'));
+    const options = {
+      rootDir: databaseRoot,
+      whatsAppAccountId: 'account-1',
+      pluginId: PIWIGO_GALLERY_PLUGIN_ID,
+      declarations: piwigoGalleryDatabases,
+      packageDir: path.resolve('src/plugins/official/piwigo-gallery')
+    };
+    await migratePluginDatabases(options);
+    databases = createPluginDatabaseRegistry(options);
+    galleryDb = galleryDatabase(databases);
+  });
+
+  afterEach(async () => {
     vi.unstubAllGlobals();
+    databases.closeAll();
+    await rm(databaseRoot, { recursive: true, force: true });
   });
 
   it('does not fall back to a global gallery connection record', async () => {
@@ -117,6 +152,28 @@ describe('Piwigo gallery scoped contract', () => {
     expect(publishBody.get('ics_body')).toContain('BEGIN:VCALENDAR');
   });
 
+  it('rejects upload idempotency keys outside the strict server contract before sending', () => {
+    const client = new PiwigoGalleryClient({
+      piwigoBaseUrl: 'http://piwigo-gallery',
+      botSecret: 'secret'
+    });
+    const upload = (idempotencyKey: string) => client.uploadForJid({
+      idempotencyKey,
+      whatsappJid: '351928338869@c.us',
+      scopeId: 'scope-1',
+      onde: 'Sintra',
+      quando: '2026-08-03',
+      withUserIds: [4],
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from('photo')
+    });
+
+    expect(() => upload('too-short')).toThrow();
+    expect(() => upload(`invalid key ${'x'.repeat(16)}`)).toThrow();
+    expect(() => upload('x'.repeat(129))).toThrow();
+  });
+
   it('accepts successful Piwigo JSON envelopes even when Piwigo sends an HTTP 401 status', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
       stat: 'ok',
@@ -135,8 +192,7 @@ describe('Piwigo gallery scoped contract', () => {
   });
 
   it('indexes pending link requests by WhatsApp sender', async () => {
-    const store = new MemoryPluginDataStore();
-    await saveLinkRequest(store, {
+    saveLinkRequest(galleryDb, {
       requestId: 'request-1',
       requestToken: 'abc123',
       whatsappJid: '351910000000@c.us',
@@ -148,23 +204,22 @@ describe('Piwigo gallery scoped contract', () => {
       expiresAt: new Date('2026-07-06T12:10:00.000Z').toISOString()
     });
 
-    await expect(getLinkRequestForWid(store, '351910000000@c.us')).resolves.toMatchObject({
+    expect(getLinkRequestForWid(galleryDb, '351910000000@c.us')).toMatchObject({
       requestToken: 'abc123',
       siteLabel: 'topomare.de'
     });
-    await expect(getLinkRequestForWids(store, ['118000000000000@lid'])).resolves.toMatchObject({
+    expect(getLinkRequestForWids(galleryDb, ['118000000000000@lid'])).toMatchObject({
       requestToken: 'abc123',
       whatsappJid: '351910000000@c.us'
     });
 
-    await deleteLinkRequest(store, 'abc123');
-    await expect(getLinkRequestForWid(store, '351910000000@c.us')).resolves.toBeUndefined();
-    await expect(getLinkRequestForWid(store, '118000000000000@lid')).resolves.toBeUndefined();
+    deleteLinkRequest(galleryDb, 'abc123');
+    expect(getLinkRequestForWid(galleryDb, '351910000000@c.us')).toBeUndefined();
+    expect(getLinkRequestForWid(galleryDb, '118000000000000@lid')).toBeUndefined();
   });
 
   it('indexes pending link requests by normalized phone without treating LIDs as phone numbers', async () => {
-    const store = new MemoryPluginDataStore();
-    await saveLinkRequest(store, {
+    saveLinkRequest(galleryDb, {
       requestId: 'request-1',
       requestToken: 'phone123',
       phone: '+351 910 000 000',
@@ -178,18 +233,18 @@ describe('Piwigo gallery scoped contract', () => {
     });
 
     expect(digitsFromPhoneLike('118000000000000@lid')).toBe('');
-    await expect(getLinkRequestForPhoneDigits(store, '351910000000')).resolves.toMatchObject({
+    expect(getLinkRequestForPhoneDigits(galleryDb, '351910000000')).toMatchObject({
       requestToken: 'phone123',
       whatsappJid: '118000000000000@lid'
     });
 
-    await deleteLinkRequest(store, 'phone123');
-    await expect(getLinkRequestForPhoneDigits(store, '+351 910 000 000')).resolves.toBeUndefined();
+    deleteLinkRequest(galleryDb, 'phone123');
+    expect(getLinkRequestForPhoneDigits(galleryDb, '+351 910 000 000')).toBeUndefined();
   });
 
   it('uses the pending request scope translator for tokenless accept replies', async () => {
     const store = new MemoryPluginDataStore();
-    await saveLinkRequest(store, {
+    saveLinkRequest(galleryDb, {
       requestId: 'request-1',
       requestToken: 'accept123',
       phone: '+351 910 000 000',
@@ -222,12 +277,17 @@ describe('Piwigo gallery scoped contract', () => {
         PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
         PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
       } as never,
-      flowEngine: {} as never,
+      flowEngine: { register: vi.fn(), registerPromptHandler: vi.fn() } as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
-      i18n: { translatorForIdentity } as never,
+      i18n: {
+        getDefaultLocale: () => 'en',
+        translator: () => translatePiwigoMessage,
+        translatorForIdentity
+      } as never,
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       dataStore: store,
+      databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       configFor: async () => ({ enabled: true }),
       enabledFor: async () => true,
@@ -261,12 +321,13 @@ describe('Piwigo gallery scoped contract', () => {
       router,
       permissions: {} as never,
       config: {} as never,
-      flowEngine: {} as never,
+      flowEngine: { register: vi.fn(), registerPromptHandler: vi.fn() } as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
       i18n: piwigoTestI18n(),
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       dataStore: new MemoryPluginDataStore(),
+      databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       configFor: async () => ({ enabled: true }),
       enabledFor: async () => true,
@@ -286,7 +347,7 @@ describe('Piwigo gallery scoped contract', () => {
         mode: 'infer_group_or_community',
         explicitTargetName: 'chat',
         explicitArgPosition: 0,
-        collapseCommunities: true
+        collapseCommunities: false
       }
     });
     expect(upload?.metadata).toMatchObject({
@@ -298,7 +359,12 @@ describe('Piwigo gallery scoped contract', () => {
 
   it('starts uploads with the Piwigo-linked WhatsApp alias when the sender is a LID', async () => {
     const store = new MemoryPluginDataStore();
-    const startFlow = vi.fn(async () => ({ flowSessionId: 'flow-1' }));
+    const startFlow = vi.fn(async (input: {
+      onSessionCreated?: ((session: { id: string }) => void | Promise<void>) | undefined;
+    }) => {
+      await input.onSessionCreated?.({ id: 'flow-1' });
+      return { flowSessionId: 'flow-1' };
+    });
     const registerPromptHandler = vi.fn();
     const router = new CommandRouter(
       {
@@ -322,7 +388,8 @@ describe('Piwigo gallery scoped contract', () => {
         PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
       } as never,
       flowEngine: {
-        startFlow,
+        register: vi.fn(),
+        startPrivateContinuation: startFlow,
         registerPromptHandler
       } as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -330,6 +397,7 @@ describe('Piwigo gallery scoped contract', () => {
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       dataStore: store,
+      databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       configFor: async () => ({ enabled: true }),
       enabledFor: async () => true,
@@ -359,7 +427,7 @@ describe('Piwigo gallery scoped contract', () => {
     }, ['118000720031768@lid', '351928338869@c.us']);
 
     expect(result.response).toEqual({ kind: 'none' });
-    await expect(store.get('upload-draft:flow-1', 'scope-1')).resolves.toMatchObject({
+    expect(getDraft(galleryDb, 'scope-1', 'flow-1')).toMatchObject({
       chatId: 'group@g.us',
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -368,8 +436,14 @@ describe('Piwigo gallery scoped contract', () => {
       piwigoLinkedWid: '351928338869@c.us'
     });
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
-      conversationChatId: '118000720031768@lid',
-      conversationContext: 'private'
+      recipientWid: '118000720031768@lid',
+      scopeId: 'scope-1',
+      onSessionCreated: expect.any(Function),
+      onSessionStartFailed: expect.any(Function),
+      originMessage: expect.objectContaining({
+        chatId: '118000720031768@lid',
+        context: 'private'
+      })
     }));
     expect(startFlow).toHaveBeenCalledOnce();
     expect(registerPromptHandler).toHaveBeenCalledOnce();
@@ -377,7 +451,12 @@ describe('Piwigo gallery scoped contract', () => {
 
   it('starts group-invoked uploads in the actor private chat', async () => {
     const store = new MemoryPluginDataStore();
-    const startFlow = vi.fn(async () => ({ flowSessionId: 'flow-1' }));
+    const startFlow = vi.fn(async (input: {
+      onSessionCreated?: ((session: { id: string }) => void | Promise<void>) | undefined;
+    }) => {
+      await input.onSessionCreated?.({ id: 'flow-1' });
+      return { flowSessionId: 'flow-1' };
+    });
     const registerPromptHandler = vi.fn();
     const router = new CommandRouter(
       {
@@ -401,7 +480,8 @@ describe('Piwigo gallery scoped contract', () => {
         PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
       } as never,
       flowEngine: {
-        startFlow,
+        register: vi.fn(),
+        startPrivateContinuation: startFlow,
         registerPromptHandler
       } as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -409,11 +489,18 @@ describe('Piwigo gallery scoped contract', () => {
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       dataStore: store,
+      databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       configFor: async () => ({ enabled: true }),
       enabledFor: async () => true,
       setConfig: vi.fn(async () => undefined),
-      enqueuePluginJob: vi.fn(async () => undefined)
+      enqueuePluginJob: vi.fn(async () => undefined),
+      getGroupMetadataSnapshot: vi.fn(async (chatId: string) => ({
+        chatId,
+        displayName: 'Target group',
+        metadataKeys: ['subject'],
+        source: 'whatsmeow.GetGroupInfo' as const
+      }))
     });
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
@@ -439,9 +526,9 @@ describe('Piwigo gallery scoped contract', () => {
 
     expect(result.response).toMatchObject({
       kind: 'text',
-      text: piwigoGalleryMessages['official.piwigo-gallery.uploadStartedPrivate']
+      text: translatePiwigoMessage('official.piwigo-gallery.uploadStartedPrivate', { target: 'Target group' })
     });
-    await expect(store.get('upload-draft:flow-1', 'scope-1')).resolves.toMatchObject({
+    expect(getDraft(galleryDb, 'scope-1', 'flow-1')).toMatchObject({
       chatId: 'group@g.us',
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -450,14 +537,16 @@ describe('Piwigo gallery scoped contract', () => {
       piwigoLinkedWid: '351928338869@c.us'
     });
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
-      conversationChatId: '118000720031768@lid',
-      conversationContext: 'private',
+      recipientWid: '118000720031768@lid',
+      scopeId: 'scope-1',
+      onSessionCreated: expect.any(Function),
+      onSessionStartFailed: expect.any(Function),
       privateDeliveryFallback: {
         chatId: 'group@g.us',
         mentionedWids: ['351928338869@c.us'],
         quotedMessageId: 'msg-1'
       },
-      message: expect.objectContaining({
+      originMessage: expect.objectContaining({
         chatId: 'group@g.us',
         senderWid: '118000720031768@lid',
         authorWid: '118000720031768@lid'
@@ -493,7 +582,8 @@ describe('Piwigo gallery scoped contract', () => {
         PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
       } as never,
       flowEngine: {
-        startFlow,
+        register: vi.fn(),
+        startPrivateContinuation: startFlow,
         registerPromptHandler
       } as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -501,6 +591,7 @@ describe('Piwigo gallery scoped contract', () => {
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       dataStore: store,
+      databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       configFor: async () => ({
         enabled: true,
@@ -514,7 +605,7 @@ describe('Piwigo gallery scoped contract', () => {
     const fetchMock = vi.fn(async (url: string) => {
       const method = new URL(url).searchParams.get('method');
       if (method === 'wabp.piwigo.media.people') {
-        return piwigoFail('WhatsApp account is not linked for this Piwigo scope');
+        return piwigoFail('WhatsApp account is not linked for this Piwigo scope', 404);
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
     });
@@ -536,7 +627,7 @@ describe('Piwigo gallery scoped contract', () => {
       })
     });
     expect(startFlow).not.toHaveBeenCalled();
-    expect(registerPromptHandler).not.toHaveBeenCalled();
+    expect(registerPromptHandler).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
@@ -563,12 +654,13 @@ describe('Piwigo gallery scoped contract', () => {
         PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
         PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
       } as never,
-      flowEngine: {} as never,
+      flowEngine: { register: vi.fn(), registerPromptHandler: vi.fn() } as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
       i18n: piwigoTestI18n(),
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       dataStore: store,
+      databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       configFor: async () => ({ enabled: true }),
       enabledFor: async () => true,
@@ -618,11 +710,11 @@ describe('Piwigo gallery scoped contract', () => {
   });
 
   it('indexes active upload batches under actor aliases', async () => {
-    const store = new MemoryPluginDataStore();
     const batch: GalleryUploadBatch = {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
+      groupWid: 'group@g.us',
       chatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
@@ -640,14 +732,13 @@ describe('Piwigo gallery scoped contract', () => {
       autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
     };
 
-    await saveBatch(store, batch);
-    await setActiveBatch(store, batch);
+    createBatch(galleryDb, batch);
 
-    await expect(getActiveBatchForActorWids(store, 'scope-1', 'group@g.us', ['351928338869@c.us']))
-      .resolves.toMatchObject({ id: 'batch-1' });
-    await clearActiveBatch(store, batch);
-    await expect(getActiveBatchForActorWids(store, 'scope-1', 'group@g.us', ['351928338869@c.us']))
-      .resolves.toBeUndefined();
+    expect(getActiveBatchForActorWids(galleryDb, 'scope-1', 'group@g.us', ['351928338869@c.us']))
+      .toMatchObject({ id: 'batch-1', groupWid: 'group@g.us', deadlineGeneration: 1 });
+    clearActiveBatch(galleryDb, batch);
+    expect(getActiveBatchForActorWids(galleryDb, 'scope-1', 'group@g.us', ['351928338869@c.us']))
+      .toBeUndefined();
   });
 
   it('enqueues a delayed document hint when an album media dump is observed', async () => {
@@ -761,6 +852,7 @@ describe('Piwigo gallery scoped contract', () => {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
+      groupWid: 'group@g.us',
       chatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
@@ -777,8 +869,7 @@ describe('Piwigo gallery scoped contract', () => {
       updatedAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
       autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
     };
-    await saveBatch(store, batch);
-    await setActiveBatch(store, batch);
+    createBatch(galleryDb, batch);
     const stageMessage = vi.fn();
     const hooks = createPiwigoMessageHooks({
       dataStore: store,
@@ -801,10 +892,11 @@ describe('Piwigo gallery scoped contract', () => {
 
   it('uploads staged files with the matched Piwigo link JID', async () => {
     const store = new MemoryPluginDataStore();
-    await saveBatch(store, {
+    createBatch(galleryDb, {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
+      groupWid: 'group@g.us',
       chatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
@@ -829,10 +921,19 @@ describe('Piwigo gallery scoped contract', () => {
       autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
     });
     const uploadWids: string[] = [];
+    const uploadKeys: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
+      if (method === 'wabp.piwigo.status') {
+        return piwigoOk({
+          ok: true,
+          plugin: 'wabp-piwigo',
+          capabilities: { upload_idempotency: true }
+        });
+      }
       if (method === 'wabp.piwigo.media.uploadForJid') {
         uploadWids.push(requestBodyParam(init, 'whatsapp_jid') ?? '');
+        uploadKeys.push(requestBodyParam(init, 'idempotency_key') ?? '');
         return piwigoOk({
           image_id: 42,
           category_id: 7,
@@ -853,6 +954,7 @@ describe('Piwigo gallery scoped contract', () => {
       logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
       audit: { record: vi.fn(async () => undefined) },
       dataStore: store,
+      databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       mediaStore: {
         read: vi.fn(async () => ({
@@ -881,24 +983,27 @@ describe('Piwigo gallery scoped contract', () => {
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       scopeId: 'scope-1',
       jobName: PIWIGO_GALLERY_FINALIZE_JOB,
-      payload: { batchId: 'batch-1', forced: true },
+      payload: { batchId: 'batch-1', deadlineGeneration: 1, forced: true },
       runAt: new Date('2026-07-06T12:01:00.000Z'),
       receivedAt: new Date('2026-07-06T12:01:00.000Z')
     });
 
     expect(uploadWids).toEqual(['351928338869@c.us']);
+    expect(uploadKeys).toEqual([expect.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/)]);
+    expect(getBatch(galleryDb, 'scope-1', 'batch-1')?.files[0]?.uploadAttemptId).toBe(uploadKeys[0]);
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'message.sendText',
       text: expect.stringContaining('Gallery upload complete')
     }));
   });
 
-  it('keeps staged media when Piwigo upload finalization fails', async () => {
+  it('records definitive Piwigo rejections and durably cleans staged media after finalization fails', async () => {
     const store = new MemoryPluginDataStore();
-    await saveBatch(store, {
+    createBatch(galleryDb, {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
+      groupWid: 'group@g.us',
       chatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
@@ -923,7 +1028,22 @@ describe('Piwigo gallery scoped contract', () => {
       autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
     });
     const deleteMedia = vi.fn(async () => undefined);
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('not json', { status: 401 })));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const method = new URL(url).searchParams.get('method');
+      if (method === 'wabp.piwigo.status') {
+        return piwigoOk({
+          ok: true,
+          plugin: 'wabp-piwigo',
+          capabilities: { upload_idempotency: true }
+        });
+      }
+      if (method === 'wabp.piwigo.media.uploadForJid') {
+        return new Response(JSON.stringify({ stat: 'fail', err: 400, message: 'Rejected upload' }), {
+          status: 400
+        });
+      }
+      throw new Error(`Unexpected Piwigo method: ${method}`);
+    }));
     const hooks = createPiwigoGalleryHooks({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
@@ -934,6 +1054,7 @@ describe('Piwigo gallery scoped contract', () => {
       logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
       audit: { record: vi.fn(async () => undefined) },
       dataStore: store,
+      databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       mediaStore: {
         read: vi.fn(async () => ({
@@ -962,26 +1083,41 @@ describe('Piwigo gallery scoped contract', () => {
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       scopeId: 'scope-1',
       jobName: PIWIGO_GALLERY_FINALIZE_JOB,
-      payload: { batchId: 'batch-1', forced: true },
+      payload: { batchId: 'batch-1', deadlineGeneration: 1, forced: true },
       runAt: new Date('2026-07-06T12:01:00.000Z'),
       receivedAt: new Date('2026-07-06T12:01:00.000Z')
     });
-    const saved = await store.get<GalleryUploadBatch>('upload-batch:batch-1', 'scope-1');
+    const saved = getBatch(galleryDb, 'scope-1', 'batch-1');
 
     expect(saved).toMatchObject({
       status: 'failed',
-      files: [expect.objectContaining({ status: 'staged', mediaId: 'media-1' })]
+      files: [expect.objectContaining({
+        status: 'uploading',
+        mediaId: 'media-1',
+        uploadAttemptId: expect.any(String),
+        uploadStartedAt: expect.any(String),
+        cleanupCompletedAt: expect.any(String)
+      })]
     });
-    expect(deleteMedia).not.toHaveBeenCalled();
+    expect(deleteMedia).toHaveBeenCalledWith('media-1');
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'message.sendText',
-      text: expect.stringContaining('Piwigo returned non-JSON response')
+      text: translatePiwigoMessage('official.piwigo-gallery.failed', {
+        reason: translatePiwigoMessage('official.piwigo-gallery.error.requestRejected')
+      })
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'piwigo-gallery.finalize.failed',
+      metadataJson: expect.objectContaining({
+        reason: 'Rejected upload'
+      })
     }));
   });
 
   it('announces new Piwigo albums as an ordered WhatsApp media burst', async () => {
     const store = new MemoryPluginDataStore();
-    await saveAlbumAnnouncement(store, {
+    saveAlbumAnnouncement(galleryDb, {
       id: 'announcement-1',
       dedupeKey: 'upload-1:7',
       scopeId: 'scope-1',
@@ -1026,6 +1162,7 @@ describe('Piwigo gallery scoped contract', () => {
       logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
       audit: { record: vi.fn(async () => undefined) },
       dataStore: store,
+      databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
       i18n: piwigoTestI18n(),
@@ -1038,7 +1175,7 @@ describe('Piwigo gallery scoped contract', () => {
       enabledFor: vi.fn(async () => true)
     } as never);
 
-    const actions = await hooks.onPluginJob?.({
+    let actions = await hooks.onPluginJob?.({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       scopeId: 'scope-1',
       groupWid: 'announcements@g.us',
@@ -1047,16 +1184,44 @@ describe('Piwigo gallery scoped contract', () => {
       runAt: new Date('2026-07-06T14:00:00.000Z'),
       receivedAt: new Date('2026-07-06T14:00:00.000Z')
     });
-    const mediaActions = (actions ?? []).filter((action) => action.type === 'message.sendMedia');
-    const saved = await store.get('album-announcement:announcement-1', 'scope-1');
+    const mediaActions: Array<Extract<PluginAction, { type: 'message.sendMedia' }>> = [];
+    let initialRecovery: PluginAction | undefined;
+    while (actions?.some((action) => action.type === 'message.sendMedia')) {
+      initialRecovery ??= actions[0];
+      const media = actions.find((action) => action.type === 'message.sendMedia');
+      if (media?.type === 'message.sendMedia') mediaActions.push(media);
+      const completion = actions.find((action) =>
+        action.type === 'plugin.enqueueJob' &&
+        typeof action.payload === 'object' &&
+        action.payload !== null &&
+        'phase' in action.payload
+      );
+      expect(completion).toMatchObject({
+        type: 'plugin.enqueueJob',
+        abortBatchOnFailure: true,
+        payload: { announcementId: 'announcement-1', phase: 'file-delivered' }
+      });
+      actions = await hooks.onPluginJob?.({
+        pluginId: piwigoGalleryPlugin.manifest.pluginId,
+        scopeId: 'scope-1',
+        groupWid: 'announcements@g.us',
+        jobName: PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
+        payload: completion?.type === 'plugin.enqueueJob' ? completion.payload : undefined,
+        runAt: new Date(),
+        receivedAt: new Date()
+      });
+    }
+    const saved = getAlbumAnnouncement(galleryDb, 'scope-1', 'announcement-1');
 
     expect(downloadedImageIds).toEqual(['1', '2', '3', '4', '6']);
     expect(mediaActions).toHaveLength(5);
     expect(mediaActions[0]).toMatchObject({
       type: 'message.sendMedia',
       chatId: 'announcements@g.us',
-      caption: 'New album Praia added to topomare.de by Diogo Batista',
+      caption: 'New album Praia added to topomare.de by Diogo Batista.',
       waitUntilMsgSent: true,
+      abortBatchOnFailure: true,
+      idempotencyKey: 'album-announcement:scope-1:announcement-1:file:0',
       file: { filename: 'media-1.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('media-1') }
     });
     expect(mediaActions.slice(1).every((action) => !('caption' in action))).toBe(true);
@@ -1067,7 +1232,26 @@ describe('Piwigo gallery scoped contract', () => {
       'media-4.mp4',
       'media-6.jpg'
     ]);
-    expect(saved).toMatchObject({ status: 'announced', announcedAt: expect.any(String) });
+    expect(mediaActions.map((action) => action.idempotencyKey)).toEqual([
+      'album-announcement:scope-1:announcement-1:file:0',
+      'album-announcement:scope-1:announcement-1:file:1',
+      'album-announcement:scope-1:announcement-1:file:2',
+      'album-announcement:scope-1:announcement-1:file:3',
+      'album-announcement:scope-1:announcement-1:file:5'
+    ]);
+    expect(initialRecovery).toMatchObject({
+      type: 'plugin.enqueueJob',
+      abortBatchOnFailure: true,
+      payload: { announcementId: 'announcement-1', recoveryClaimId: expect.any(String) }
+    });
+    expect(saved).toMatchObject({
+      status: 'announced',
+      announcedAt: expect.any(String),
+      files: expect.arrayContaining([
+        expect.objectContaining({ position: 0, deliveryStatus: 'delivered' }),
+        expect.objectContaining({ position: 5, deliveryStatus: 'delivered' })
+      ])
+    });
   });
 
   it('preserves concurrent document appends for the same active batch', async () => {
@@ -1076,6 +1260,7 @@ describe('Piwigo gallery scoped contract', () => {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
+      groupWid: 'group@g.us',
       chatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
@@ -1092,8 +1277,7 @@ describe('Piwigo gallery scoped contract', () => {
       updatedAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
       autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
     };
-    await saveBatch(store, batch);
-    await setActiveBatch(store, batch);
+    createBatch(galleryDb, batch);
     const hooks = createPiwigoGalleryHooks({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
@@ -1101,6 +1285,7 @@ describe('Piwigo gallery scoped contract', () => {
       logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
       audit: { record: vi.fn(async () => undefined) },
       dataStore: store,
+      databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       mediaStore: {
         stageMessage: vi.fn(async (messageId: string) => {
@@ -1137,16 +1322,93 @@ describe('Piwigo gallery scoped contract', () => {
       hooks.onMessage?.(piwigoDocumentEvent('message-a')),
       hooks.onMessage?.(piwigoDocumentEvent('message-b'))
     ]);
-    const saved = await store.get<GalleryUploadBatch>('upload-batch:batch-1', 'scope-1');
+    const saved = getBatch(galleryDb, 'scope-1', 'batch-1');
+    const allActions = results.flatMap((actions) => actions ?? []);
 
     expect(saved?.files.map((file) => file.messageId).sort()).toEqual(['message-a', 'message-b']);
-    expect(results.flatMap((actions) => actions ?? [])
+    expect(saved).toMatchObject({
+      groupWid: 'group@g.us',
+      chatId: 'group@g.us',
+      deadlineGeneration: 3,
+      version: 3
+    });
+    expect(allActions
       .filter((action) => action.type === 'message.sendText')
       .map((action) => action.text))
       .toEqual(expect.arrayContaining([
         expect.stringContaining('Document added (1 total)'),
         expect.stringContaining('Document added (2 total)')
       ]));
+    expect(allActions
+      .filter((action) => action.type === 'plugin.enqueueJob')
+      .map((action) => ({ payload: action.payload, dedupeKey: action.dedupeKey })))
+      .toEqual(expect.arrayContaining([
+        {
+          payload: { batchId: 'batch-1', deadlineGeneration: 2 },
+          dedupeKey: `${PIWIGO_GALLERY_FINALIZE_JOB}:batch-1:2`
+        },
+        {
+          payload: { batchId: 'batch-1', deadlineGeneration: 3 },
+          dedupeKey: `${PIWIGO_GALLERY_FINALIZE_JOB}:batch-1:3`
+        }
+      ]));
+  });
+
+  it('removes newly staged media when SQLite rejects the durable file append', async () => {
+    createBatch(galleryDb, {
+      id: 'batch-append-failure',
+      status: 'collecting',
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      chatId: 'group@g.us',
+      actorWid: '118000720031768@lid',
+      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      actorLabel: 'Diogo Batista',
+      onde: 'Praia',
+      quando: '06-07-2026',
+      withUserIds: [4],
+      acceptedExtensions: ['jpg'],
+      maxFileBytes: 1000,
+      autoFinalizeMinutes: 30,
+      files: [],
+      createdAt: '2026-07-06T12:00:00.000Z',
+      updatedAt: '2026-07-06T12:00:00.000Z',
+      autoFinalizeAt: '2026-07-06T12:30:00.000Z'
+    });
+    galleryDb.exec(`
+      CREATE TRIGGER gallery_upload_batch_files_force_failure
+      BEFORE INSERT ON gallery_upload_batch_files
+      BEGIN
+        SELECT RAISE(ABORT, 'forced append failure');
+      END;
+    `);
+    const deleteMedia = vi.fn(async () => undefined);
+    const hooks = createPiwigoMessageHooks({
+      mediaStore: {
+        stageMessage: vi.fn(async () => ({
+          ok: true,
+          media: {
+            id: 'media-orphan-candidate',
+            pluginId: piwigoGalleryPlugin.manifest.pluginId,
+            messageId: 'message-append-failure',
+            filename: 'photo.jpg',
+            mimeType: 'image/jpeg',
+            extension: 'jpg',
+            sizeBytes: 10,
+            sha256: 'sha',
+            createdAt: '2026-07-06T12:01:00.000Z'
+          }
+        })),
+        read: vi.fn(),
+        delete: deleteMedia
+      }
+    });
+
+    await expect(hooks.onMessage?.(piwigoDocumentEvent('message-append-failure')))
+      .rejects.toThrow('forced append failure');
+    expect(deleteMedia).toHaveBeenCalledOnce();
+    expect(deleteMedia).toHaveBeenCalledWith('media-orphan-candidate');
+    expect(getBatch(galleryDb, 'scope-1', 'batch-append-failure')).toMatchObject({ files: [] });
   });
 
   it('counts child groups under one community as a single link choice', () => {
@@ -1321,6 +1583,7 @@ function createPiwigoMessageHooks(input: {
     logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
     audit: { record: vi.fn(async () => undefined) },
     dataStore: input.dataStore ?? new MemoryPluginDataStore(),
+    databases,
     ephemeralStore: input.ephemeralStore ?? new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
     ...(input.mediaStore ? { mediaStore: input.mediaStore } : {}),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -1341,11 +1604,14 @@ function piwigoFail(message: string, err = 403): Response {
 function piwigoTestI18n(
   translate: (key: string, params?: Record<string, unknown>) => string = translatePiwigoMessage
 ) {
+  const translator = () => (
+    key: string,
+    params: Record<string, unknown> = {}
+  ) => translate(key, params);
   return {
-    translatorForIdentity: vi.fn(async () => (
-      key: string,
-      params: Record<string, unknown> = {}
-    ) => translate(key, params))
+    getDefaultLocale: () => 'en',
+    translator,
+    translatorForIdentity: vi.fn(async () => translator())
   } as never;
 }
 

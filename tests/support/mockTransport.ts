@@ -1,5 +1,5 @@
 import { serializeWhatsAppMessageKey } from '../../src/platform/transport/messageIds';
-import { splitTransportText } from '../../src/platform/transport/textChunking';
+import { splitTransportText, transportIdempotencyKeyForPart } from '../../src/platform/transport/textChunking';
 import type {
   AddParticipantResult,
   AddParticipantsWithHistoryOptions,
@@ -111,8 +111,16 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
     let messageId: string | undefined;
-    for (const chunk of splitTransportText(text)) {
-      const chunkOptions = mockSendTextOptions(options);
+    const chunks = splitTransportText(text);
+    for (const [index, chunk] of chunks.entries()) {
+      const chunkKey = chunks.length > 1
+        ? transportIdempotencyKeyForPart(options?.idempotencyKey, `chunk:${index}`)
+        : options?.idempotencyKey;
+      const chunkOptions = mockSendTextOptions(
+        chunkKey && chunkKey !== options?.idempotencyKey
+          ? { ...options, idempotencyKey: chunkKey }
+          : options
+      );
       this.sent.push({
         chatId,
         kind: 'text',
@@ -607,6 +615,7 @@ function fitsCharacterLimit(value: string, maxCharacters: number | undefined): b
 
 function mockSendTextOptions(options: SendTextOptions | undefined): SendTextOptions | undefined {
   const chunkOptions: SendTextOptions = {
+    ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
     ...(options?.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
     ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
     ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
@@ -620,6 +629,7 @@ function mockSendTextOptions(options: SendTextOptions | undefined): SendTextOpti
 
 function cleanSendOptions(options: SendDocumentOptions | undefined): SendDocumentOptions | undefined {
   const clean: SendDocumentOptions = {
+    ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
     ...(options?.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
     ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
     ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),

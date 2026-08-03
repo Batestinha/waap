@@ -65,6 +65,7 @@ type ErrorResponse struct {
 type SendTextRequest struct {
 	ChatID          string   `json:"chatId"`
 	Text            string   `json:"text"`
+	IdempotencyKey  string   `json:"idempotencyKey,omitempty"`
 	QuotedMessageID string   `json:"quotedMessageId,omitempty"`
 	QuoteRequired   bool     `json:"quoteRequired,omitempty"`
 	MentionedWIDs   []string `json:"mentionedWids,omitempty"`
@@ -74,11 +75,13 @@ type SendPollRequest struct {
 	ChatID               string   `json:"chatId"`
 	Question             string   `json:"question"`
 	Options              []string `json:"options"`
+	IdempotencyKey       string   `json:"idempotencyKey,omitempty"`
 	AllowMultipleAnswers bool     `json:"allowMultipleAnswers,omitempty"`
 }
 
 type SendMediaRequest struct {
 	ChatID          string   `json:"chatId"`
+	IdempotencyKey  string   `json:"idempotencyKey,omitempty"`
 	Filename        string   `json:"filename"`
 	MimeType        string   `json:"mimeType"`
 	DataBase64      string   `json:"dataBase64"`

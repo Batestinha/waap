@@ -126,6 +126,7 @@ describe('operator console control catalog coverage', () => {
         ?.versions.find((version) => version.version === packageManifest.version);
       expect(registryVersion).toBeTruthy();
       expect(registryVersion?.backgroundJobs).toEqual(packageManifest.backgroundJobs);
+      expect(registryVersion?.externalActions).toEqual(packageManifest.externalActions);
       expect(packageManifest.operatorConsole.controls.map((control) => control.id).sort()).toEqual(
         OFFICIAL_CATALOG_PLUGIN_CONTROLS
           .filter((control) => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === plugin.manifest.pluginId)

@@ -135,6 +135,33 @@ describe('OutboxService', () => {
     });
   });
 
+  it('preserves the stable provider idempotency key for queued text retries', async () => {
+    const row = outboxRow({
+      status: OutboxStatus.RETRYING,
+      attempts: 1,
+      payloadJson: {
+        kind: 'text',
+        text: 'hello',
+        idempotencyKey: 'piwigo-gallery:announcement:announcement-1:file:0'
+      }
+    });
+    const db = {
+      outboxMessage: {
+        findMany: vi.fn(async () => [row]),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        update: vi.fn(async () => row)
+      }
+    };
+    const transport = transportMock();
+    const service = new OutboxService(db as never);
+
+    await expect(service.sendPending(transport)).resolves.toBe(1);
+
+    expect(transport.sendText).toHaveBeenCalledWith(row.chatId, 'hello', {
+      idempotencyKey: 'piwigo-gallery:announcement:announcement-1:file:0'
+    });
+  });
+
   it('passes private delivery fallback metadata for queued text payloads', async () => {
     const fallback = {
       chatId: 'group@g.us',

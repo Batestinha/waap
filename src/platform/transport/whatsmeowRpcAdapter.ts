@@ -72,7 +72,7 @@ import {
   TransportGroupNotFoundError,
   TransportProviderUnavailableError
 } from './transportErrors';
-import { splitTransportText } from './textChunking';
+import { splitTransportText, transportIdempotencyKeyForPart } from './textChunking';
 
 interface WhatsmeowRpcAdapterOptions {
   baseUrl?: string | undefined;
@@ -181,6 +181,7 @@ interface DownloadedMediaResponse {
 }
 
 interface RpcSendContext {
+  idempotencyKey?: string | undefined;
   quotedMessageId?: string | undefined;
   quoteRequired?: boolean | undefined;
   mentionedWids?: string[] | undefined;
@@ -349,11 +350,18 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
     let result: OutboundSendResult | undefined;
-    for (const chunk of splitTransportText(text)) {
+    const chunks = splitTransportText(text);
+    for (const [index, chunk] of chunks.entries()) {
+      const chunkKey = chunks.length > 1
+        ? transportIdempotencyKeyForPart(options?.idempotencyKey, `chunk:${index}`)
+        : options?.idempotencyKey;
+      const chunkOptions = chunkKey && chunkKey !== options?.idempotencyKey
+        ? { ...options, idempotencyKey: chunkKey }
+        : options;
       result = await this.sendWithPrivateDeliveryFallback({
         operation: 'sendText',
         requestedChatId: chatId,
-        options,
+        options: chunkOptions,
         send: (targetChatId, sendOptions) => this.sendTextOnce(targetChatId, chunk, sendOptions),
         fallbackSend: (fallback, sendOptions) => this.sendTextOnce(
           fallback.chatId,
@@ -377,6 +385,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       chatId,
       question,
       options: numberPollOptions(options),
+      ...(config?.idempotencyKey ? { idempotencyKey: config.idempotencyKey } : {}),
       allowMultipleAnswers: Boolean(config?.allowMultipleAnswers)
     });
   }
@@ -1540,6 +1549,7 @@ function rpcSendContext(options?: SendTextOptions | undefined): RpcSendContext {
   const policy = options?.quotePolicy ?? quotePolicyFromQuotedMessageId(options?.quotedMessageId);
   const quotedMessageId = quotedMessageIdFromQuotePolicy(policy);
   return {
+    ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
     ...(quotedMessageId ? { quotedMessageId } : {}),
     ...(policy?.mode === 'required' ? { quoteRequired: true } : {}),
     ...(options?.mentionedWids?.length ? { mentionedWids: uniqueStrings(options.mentionedWids) } : {})

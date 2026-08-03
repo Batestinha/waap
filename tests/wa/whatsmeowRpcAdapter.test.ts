@@ -12,6 +12,7 @@ import {
   type TransportMessageObservation
 } from '../support/transportTypes';
 import { WhatsmeowRpcAdapter, whatsmeowStoreDsn } from '../../src/platform/transport/whatsmeowRpcAdapter';
+import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../../src/platform/transport/textChunking';
 
 describe('WhatsmeowRpcAdapter', () => {
   it('defaults the daemon store DSN to a dedicated whatsmeow schema', () => {
@@ -97,6 +98,44 @@ describe('WhatsmeowRpcAdapter', () => {
       method: 'POST',
       body: JSON.stringify({ chatId: 'user@c.us', text: 'hello' })
     }));
+  });
+
+  it('uses a distinct stable provider key for every direct RPC text chunk', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'msg-1',
+      remoteChatId: 'user@c.us',
+      addressMode: 'direct'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const first = 'A'.repeat(TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT - 10);
+
+    await adapter.sendText('user@c.us', `${first}\n\nSecond chunk`, {
+      idempotencyKey: 'flow-step:session-1:step-1'
+    });
+
+    const sends = fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/v1/send/text'));
+    expect(sends).toEqual([
+      [
+        'http://127.0.0.1:32145/v1/send/text',
+        expect.objectContaining({
+          body: JSON.stringify({
+            chatId: 'user@c.us',
+            text: first,
+            idempotencyKey: 'flow-step:session-1:step-1:chunk:0'
+          })
+        })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/send/text',
+        expect.objectContaining({
+          body: JSON.stringify({
+            chatId: 'user@c.us',
+            text: 'Second chunk',
+            idempotencyKey: 'flow-step:session-1:step-1:chunk:1'
+          })
+        })
+      ]
+    ]);
   });
 
   it('marks normal RPCs unavailable after health reports an unpaired daemon', async () => {
@@ -293,6 +332,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
     await expect(adapter.sendText('group@g.us', 'hello', {
+      idempotencyKey: 'flow:session-1:step-2',
       quotePolicy: requiredQuotePolicy('false_group@g.us_quoted_member@lid'),
       mentionedWids: ['member@lid'],
       waitForServerAck: true
@@ -306,6 +346,7 @@ describe('WhatsmeowRpcAdapter', () => {
       body: JSON.stringify({
         chatId: 'group@g.us',
         text: 'hello',
+        idempotencyKey: 'flow:session-1:step-2',
         quotedMessageId: 'false_group@g.us_quoted_member@lid',
         quoteRequired: true,
         mentionedWids: ['member@lid']
@@ -322,6 +363,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
     await expect(adapter.sendPoll('group@g.us', 'Pick one', ['Alpha', '2) Beta'], {
+      idempotencyKey: 'flow-step:session-1:choice-1:poll:0',
       allowMultipleAnswers: true
     })).resolves.toMatchObject({ messageId: 'true_group@g.us_poll_bot@lid' });
 
@@ -331,6 +373,7 @@ describe('WhatsmeowRpcAdapter', () => {
         chatId: 'group@g.us',
         question: 'Pick one',
         options: ['1) Alpha', '2) Beta'],
+        idempotencyKey: 'flow-step:session-1:choice-1:poll:0',
         allowMultipleAnswers: true
       })
     }));

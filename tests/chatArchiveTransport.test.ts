@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createChatArchiveTransport } from '../src/platform/chatArchive';
+import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../src/platform/transport/textChunking';
 import type { OutboundSendResult, TransportAdapter } from '../src/platform/transport/transportTypes';
 
 describe('chat archive transport capture', () => {
@@ -92,6 +93,33 @@ describe('chat archive transport capture', () => {
       messageId: 'true_group@g.us_OUTBOUND_bot@c.us'
     });
     expect(base.sendText).toHaveBeenCalledOnce();
+  });
+
+  it('derives a distinct stable provider key for every archived text chunk', async () => {
+    const base = transportMock();
+    const transport = createChatArchiveTransport(base, {
+      archive: {
+        archiveMessageIfEligible: vi.fn(async () => ({
+          archived: true as const,
+          waMessageId: 'row-chunk',
+          chatId: 'group@g.us',
+          scopeIds: []
+        }))
+      } as never,
+      policy: async () => ({})
+    });
+    const first = 'A'.repeat(TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT - 10);
+
+    await transport.sendText('group@g.us', `${first}\n\nSecond chunk`, {
+      idempotencyKey: 'flow-step:session-1:step-1'
+    });
+
+    expect(base.sendText).toHaveBeenNthCalledWith(1, 'group@g.us', first, {
+      idempotencyKey: 'flow-step:session-1:step-1:chunk:0'
+    });
+    expect(base.sendText).toHaveBeenNthCalledWith(2, 'group@g.us', 'Second chunk', {
+      idempotencyKey: 'flow-step:session-1:step-1:chunk:1'
+    });
   });
 
   it('archives outbound polls with the canonical provider-neutral payload', async () => {

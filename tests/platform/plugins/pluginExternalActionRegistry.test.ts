@@ -93,6 +93,31 @@ describe('PluginExternalActionRegistry', () => {
       .rejects.toMatchObject({ statusCode: 404 });
   });
 
+  it('aborts the handler context when an external action times out', async () => {
+    let observedSignal: AbortSignal | undefined;
+    const registry = registryFor(new Set(['vendor.callback']), managerMock(false));
+    registry.register({ manifest: manifest({
+      externalActions: [{
+        actionId: 'vendor.callback.lookup',
+        access: 'read',
+        scope: 'account',
+        timeoutMs: 5
+      }]
+    }) }, [registration({
+      handler: async (_input, context) => {
+        observedSignal = context.signal;
+        await new Promise<void>((_resolve, reject) => {
+          context.signal.addEventListener('abort', () => reject(context.signal.reason), { once: true });
+        });
+        return { text: 'late' };
+      }
+    })]);
+
+    await expect(registry.execute('vendor.callback.lookup', { value: 'wait' }))
+      .rejects.toMatchObject({ statusCode: 504 });
+    expect(observedSignal?.aborted).toBe(true);
+  });
+
   it('requires registrations to match declarations and scope semantics', () => {
     const loaded = new Set(['vendor.callback']);
     expect(() => registryFor(loaded, managerMock(false)).register(

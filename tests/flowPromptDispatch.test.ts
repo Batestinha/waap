@@ -1,6 +1,7 @@
-import { PollSelectionRule } from '@prisma/client';
-import { describe, expect, it } from 'vitest';
+import { FlowPromptStatus, PollSelectionRule } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
 import { FlowEngine, type FlowPromptLock } from '../src/adminBot/flows/flowEngine';
+import type { FlowDefinition } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter } from './support/transportTypes';
 
 describe('FlowEngine prompt lock dispatch', () => {
@@ -42,6 +43,169 @@ describe('FlowEngine prompt lock dispatch', () => {
     const engine = new FlowEngine(new MockTransportAdapter());
 
     expect(() => engine.registerPromptHandler(' ', () => undefined)).toThrow('FlowPrompt lock handler purpose is required.');
+  });
+
+  it('rediscovers a persisted locked prompt after restart and retries until it is acknowledged', async () => {
+    const persistedPrompt = {
+      id: 'persisted-lock-1',
+      purpose: 'gallery.complete',
+      flowSessionId: null,
+      stepId: null,
+      subjectType: 'FlowSession',
+      subjectId: 'flow-session-1',
+      question: 'Confirm?',
+      optionsJson: [{ id: 'yes', label: 'Yes', number: 1 }],
+      eligibleVoterWidsJson: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE,
+      minSelections: 1,
+      maxSelections: 1,
+      status: FlowPromptStatus.LOCKED as FlowPromptStatus,
+      expiresAt: null,
+      lockedOptionIdsJson: ['yes'],
+      lockedOptionLabelsJson: ['Yes'],
+      lockedByWid: 'owner@c.us',
+      lockedAt: new Date('2026-08-03T09:00:00.000Z'),
+      createdAt: new Date('2026-08-03T08:59:00.000Z')
+    };
+    const db = {
+      flowPrompt: {
+        findMany: vi.fn(async ({ where }: { where: { purpose: string; status: FlowPromptStatus } }) => (
+          persistedPrompt.purpose === where.purpose && persistedPrompt.status === where.status
+            ? [persistedPrompt]
+            : []
+        )),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
+          persistedPrompt.id === where.id ? persistedPrompt : null
+        )),
+        updateMany: vi.fn(async ({ where, data }: {
+          where: { id: string; status: FlowPromptStatus };
+          data: { status: FlowPromptStatus };
+        }) => {
+          if (persistedPrompt.id !== where.id || persistedPrompt.status !== where.status) {
+            return { count: 0 };
+          }
+          persistedPrompt.status = data.status;
+          return { count: 1 };
+        })
+      }
+    };
+    const engineAfterRestart = new FlowEngine(
+      new MockTransportAdapter(),
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1'
+    );
+    const attempts = vi.fn();
+
+    engineAfterRestart.registerPromptHandler('gallery.complete', async (lock) => {
+      attempts();
+      if (attempts.mock.calls.length === 1) {
+        throw new Error('queue temporarily unavailable');
+      }
+      await engineAfterRestart.acknowledgePromptLock(lock.flowPromptId);
+      return true;
+    }, { recoverLocked: true, retryDelaysMs: [1] });
+    engineAfterRestart.markTransportReady();
+
+    await vi.waitFor(() => {
+      expect(attempts).toHaveBeenCalledTimes(2);
+      expect(persistedPrompt.status).toBe(FlowPromptStatus.CANCELLED);
+    });
+    await expect(engineAfterRestart.getLockedPromptLock(persistedPrompt.id)).resolves.toBeUndefined();
+  });
+
+  it('retries a live registered flow-step handler failure without a restart', async () => {
+    vi.useFakeTimers();
+    const persistedPrompt = {
+      id: 'registered-flow-lock-1',
+      purpose: 'flow.gallery-upload.confirm',
+      flowSessionId: null,
+      stepId: null,
+      subjectType: 'FlowSession',
+      subjectId: 'flow-session-1',
+      question: 'Confirm?',
+      optionsJson: [{ id: 'yes', label: 'Yes', number: 1 }],
+      eligibleVoterWidsJson: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE,
+      minSelections: 1,
+      maxSelections: 1,
+      status: FlowPromptStatus.CANCELLED as FlowPromptStatus,
+      expiresAt: null,
+      lockedOptionIdsJson: ['yes'],
+      lockedOptionLabelsJson: ['Yes'],
+      lockedByWid: 'owner@c.us',
+      lockedAt: new Date('2026-08-03T09:00:00.000Z'),
+      createdAt: new Date('2026-08-03T08:59:00.000Z')
+    };
+    const db = {
+      flowSession: {
+        findMany: vi.fn(async () => [])
+      },
+      flowPrompt: {
+        findMany: vi.fn(async ({ where }: { where: { purpose: string; status: FlowPromptStatus } }) => (
+          persistedPrompt.purpose === where.purpose && persistedPrompt.status === where.status
+            ? [persistedPrompt]
+            : []
+        )),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
+          persistedPrompt.id === where.id ? persistedPrompt : null
+        )),
+        updateMany: vi.fn(async ({ where, data }: {
+          where: { id: string; status: FlowPromptStatus };
+          data: { status: FlowPromptStatus };
+        }) => {
+          if (persistedPrompt.id !== where.id || persistedPrompt.status !== where.status) {
+            return { count: 0 };
+          }
+          persistedPrompt.status = data.status;
+          return { count: 1 };
+        })
+      }
+    };
+    const definition: FlowDefinition = {
+      flowType: 'gallery-upload',
+      t: (key) => key,
+      initialStepId: 'confirm',
+      context: 'private',
+      timeoutMinutes: 10,
+      steps: {
+        confirm: {
+          id: 'confirm',
+          kind: 'choice',
+          prompt: 'Confirm?',
+          options: [{ label: 'Yes', value: 'yes' }]
+        }
+      }
+    };
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1'
+    );
+    const attempts = vi.fn();
+    engine.register(definition);
+    engine.registerPromptHandler(persistedPrompt.purpose, async (lock) => {
+      attempts();
+      if (attempts.mock.calls.length === 1) {
+        throw new Error('queue temporarily unavailable');
+      }
+      await engine.acknowledgePromptLock(lock.flowPromptId);
+      return true;
+    }, { recoverLocked: true });
+    engine.markTransportReady();
+    await vi.advanceTimersByTimeAsync(0);
+    persistedPrompt.status = FlowPromptStatus.LOCKED;
+
+    await expect(engine.dispatchPromptLock(lockFor(persistedPrompt.purpose)))
+      .rejects.toThrow('queue temporarily unavailable');
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(attempts).toHaveBeenCalledTimes(2);
+    expect(persistedPrompt.status).toBe(FlowPromptStatus.CANCELLED);
+    vi.useRealTimers();
   });
 });
 

@@ -41,4 +41,30 @@ describe('MemoryPluginEphemeralStore', () => {
     await expect(store.setIfAbsent('lease', 'third', 1_000)).resolves.toBe(true);
     await expect(store.get('lease')).resolves.toBe('third');
   });
+
+  it('atomically admits an idempotent request across every rate-limit dimension', async () => {
+    const store = new MemoryPluginEphemeralStore('test.plugin');
+    const request = {
+      idempotencyKey: 'admission:request-1',
+      idempotencyTtlMilliseconds: 60_000,
+      windowSeconds: 60,
+      dimensions: [
+        { key: 'rate:wid:abc', limit: 1 },
+        { key: 'rate:account:xyz', limit: 1 }
+      ]
+    };
+
+    await expect(Promise.all(Array.from(
+      { length: 20 },
+      () => store.admitRateLimit(request)
+    ))).resolves.toEqual(Array.from({ length: 20 }, () => 'allowed'));
+    await expect(store.get('rate:wid:abc')).resolves.toBe(1);
+    await expect(store.get('rate:account:xyz')).resolves.toBe(1);
+
+    const rejected = { ...request, idempotencyKey: 'admission:request-2' };
+    await expect(store.admitRateLimit(rejected)).resolves.toBe('rejected');
+    await expect(store.admitRateLimit(rejected)).resolves.toBe('rejected');
+    await expect(store.get('rate:wid:abc')).resolves.toBe(2);
+    await expect(store.get('rate:account:xyz')).resolves.toBe(2);
+  });
 });

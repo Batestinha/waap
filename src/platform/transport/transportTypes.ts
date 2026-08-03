@@ -34,6 +34,8 @@ export interface OutboundSendResult {
 }
 
 export interface SendTextOptions {
+  /** Stable logical send key. Supporting transports reuse one provider message ID on retries. */
+  idempotencyKey?: string | undefined;
   quotePolicy?: QuotePolicy | undefined;
   quotedMessageId?: string | undefined;
   mentionedWids?: string[] | undefined;
@@ -180,6 +182,8 @@ export interface ChatHistorySyncSeedMessage {
 }
 
 export interface SendPollConfig {
+  /** Stable logical send key. Supporting transports reuse one provider message ID on retries. */
+  idempotencyKey?: string | undefined;
   allowMultipleAnswers?: boolean;
   messageSecret?: Uint8Array;
 }

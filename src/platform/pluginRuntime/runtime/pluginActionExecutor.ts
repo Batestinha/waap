@@ -149,7 +149,9 @@ export class PluginActionExecutor {
 
     const mode = input.managementMode ?? 'MANAGE';
     if (!this.allowedByMode(input, mode)) {
-      await this.audit(input, 'rejected', `Action ${input.action.type} is not allowed in ${mode} mode`);
+      const reason = `Action ${input.action.type} is not allowed in ${mode} mode`;
+      await this.audit(input, 'rejected', reason);
+      abortActionBatch(input.action, reason);
       return;
     }
 
@@ -157,7 +159,9 @@ export class PluginActionExecutor {
 
     if (isDangerousPluginActionType(quotedInput.action.type)) {
       if (!quotedInput.manifest.dangerousActions.includes(quotedInput.action.type)) {
-        await this.audit(quotedInput, 'rejected', `Dangerous action ${quotedInput.action.type} is not declared in plugin manifest`);
+        const reason = `Dangerous action ${quotedInput.action.type} is not declared in plugin manifest`;
+        await this.audit(quotedInput, 'rejected', reason);
+        abortActionBatch(quotedInput.action, reason);
         return;
       }
 
@@ -165,6 +169,7 @@ export class PluginActionExecutor {
       throwIfAborted(input.signal);
       if (!capabilityCheck.ok) {
         await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
+        abortActionBatch(quotedInput.action, capabilityCheck.reason);
         return;
       }
     }
@@ -175,6 +180,7 @@ export class PluginActionExecutor {
         throwIfAborted(input.signal);
         if (!capabilityCheck.ok) {
           await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
+          abortActionBatch(quotedInput.action, capabilityCheck.reason);
           return;
         }
       }
@@ -192,7 +198,13 @@ export class PluginActionExecutor {
       if (isAssistantCancellation(error)) {
         throw error;
       }
+      if (error instanceof PluginActionBatchAbortError) {
+        throw error;
+      }
       await this.audit(quotedInput, 'failed', error instanceof Error ? error.message : String(error));
+      if (abortsActionBatch(quotedInput.action)) {
+        throw error;
+      }
     }
   }
 
@@ -454,11 +466,14 @@ export class PluginActionExecutor {
             throw new Error('Outbox-backed message send requested without an outbox service.');
           }
           await outbox.enqueue({
-            dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+            dedupeKey: action.idempotencyKey
+              ? `plugin:${input.pluginId}:${input.scopeId}:${action.idempotencyKey}`
+              : `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
             chatId: action.chatId,
             payload: {
               kind: 'text',
               text: action.text,
+              ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
               ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
               ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
               ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
@@ -467,6 +482,7 @@ export class PluginActionExecutor {
           await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
           const result = await this.deps.transport.sendText(action.chatId, action.text, {
+            ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
             ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
             ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
             ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
@@ -512,6 +528,7 @@ export class PluginActionExecutor {
         return {};
       case 'message.sendDocument':
         await this.afterMessageSend(input, action, await this.deps.transport.sendDocument(action.chatId, action.file, {
+          ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
           ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
@@ -520,6 +537,7 @@ export class PluginActionExecutor {
         return {};
       case 'message.sendMedia':
         await this.afterMessageSend(input, action, await this.deps.transport.sendMedia(action.chatId, action.file, {
+          ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
           ...(action.caption ? { caption: action.caption } : {}),
           ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
@@ -745,6 +763,7 @@ export class PluginActionExecutor {
   ): Promise<TextAndDocumentSendResult> {
     const caption = action.text?.trim() ? action.text : undefined;
     const documentSent = await this.deps.transport.sendDocument(action.chatId, action.file, {
+      ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
       ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
       ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
       waitForServerAck: true,
@@ -1047,6 +1066,18 @@ export class PluginActionExecutor {
     };
   }
 }
+
+function abortsActionBatch(action: PluginAction): boolean {
+  return 'abortBatchOnFailure' in action && action.abortBatchOnFailure === true;
+}
+
+function abortActionBatch(action: PluginAction, reason: string): void {
+  if (abortsActionBatch(action)) {
+    throw new PluginActionBatchAbortError(reason);
+  }
+}
+
+class PluginActionBatchAbortError extends Error {}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

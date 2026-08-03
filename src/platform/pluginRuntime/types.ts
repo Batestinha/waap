@@ -16,9 +16,12 @@ import type {
   GroupCapabilities,
   GroupMetadataSnapshot,
   GroupParticipant,
+  KnownContact,
   NormalizedMessage,
+  OutboundSendResult,
   PollVoteReadback,
   PollVoteUpdate,
+  SendTextOptions,
   TransportAdapter
 } from '../transport/transportTypes';
 import type { PluginManifest } from './manifest';
@@ -242,17 +245,28 @@ export interface PluginServiceRegistrationContext {
   };
 }
 
-export type PluginExternalActionTransport = Pick<
-  TransportAdapter,
-  'sendText' | 'getContactAliases' | 'getKnownContacts' | 'isKnownContact'
->;
+export interface PluginExternalActionMessaging {
+  sendText(
+    chatId: string,
+    text: string,
+    options?: SendTextOptions | undefined,
+    signal?: AbortSignal | undefined
+  ): Promise<OutboundSendResult>;
+}
+
+export interface PluginExternalActionContacts {
+  getContactAliases(wid: string, signal?: AbortSignal | undefined): Promise<string[]>;
+  getKnownContacts(signal?: AbortSignal | undefined): Promise<KnownContact[]>;
+  isKnownContact(wid: string, signal?: AbortSignal | undefined): Promise<boolean>;
+}
 
 export interface PluginExternalActionRegistrationContext
   extends Omit<PluginServiceRegistrationContext, 'platform'> {
   whatsAppAccountId: string;
   runtimeBindingId: string;
   platform: {
-    transport: PluginExternalActionTransport;
+    messaging: PluginExternalActionMessaging;
+    contacts: PluginExternalActionContacts;
     communityOperations?: PluginCommunityOperations | undefined;
   };
 }

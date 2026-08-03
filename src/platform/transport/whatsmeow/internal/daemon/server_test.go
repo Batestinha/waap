@@ -848,6 +848,70 @@ func TestGroupParticipantMatchesBotAliasWithBareLID(t *testing.T) {
 	}
 }
 
+func TestIdempotentSendRequestExtraIsStableAndChatScoped(t *testing.T) {
+	firstChat, err := parseJID("120363000000111@g.us")
+	if err != nil {
+		t.Fatalf("parse first chat: %v", err)
+	}
+	secondChat, err := parseJID("120363000000222@g.us")
+	if err != nil {
+		t.Fatalf("parse second chat: %v", err)
+	}
+
+	first, err := idempotentSendRequestExtra(firstChat, "announcement:42:file:1")
+	if err != nil {
+		t.Fatalf("first idempotent send extra: %v", err)
+	}
+	repeated, err := idempotentSendRequestExtra(firstChat, " announcement:42:file:1 ")
+	if err != nil {
+		t.Fatalf("repeated idempotent send extra: %v", err)
+	}
+	otherChat, err := idempotentSendRequestExtra(secondChat, "announcement:42:file:1")
+	if err != nil {
+		t.Fatalf("other-chat idempotent send extra: %v", err)
+	}
+
+	if first.ID == "" || first.ID != repeated.ID {
+		t.Fatalf("stable message ID mismatch: first=%q repeated=%q", first.ID, repeated.ID)
+	}
+	if first.ID == otherChat.ID {
+		t.Fatalf("message ID must be chat-scoped: %q", first.ID)
+	}
+	if !strings.HasPrefix(string(first.ID), "3EB0") || len(first.ID) != 22 {
+		t.Fatalf("message ID has invalid web format: %q", first.ID)
+	}
+
+	withoutKey, err := idempotentSendRequestExtra(firstChat, " ")
+	if err != nil {
+		t.Fatalf("empty key: %v", err)
+	}
+	if withoutKey.ID != "" {
+		t.Fatalf("empty key unexpectedly forced message ID %q", withoutKey.ID)
+	}
+	if _, err := idempotentSendRequestExtra(firstChat, strings.Repeat("x", 513)); err == nil {
+		t.Fatal("oversized idempotency key unexpectedly accepted")
+	}
+
+	firstSecret, err := idempotentPollMessageSecret(firstChat, "announcement:42:file:1")
+	if err != nil {
+		t.Fatalf("first poll secret: %v", err)
+	}
+	repeatedSecret, err := idempotentPollMessageSecret(firstChat, " announcement:42:file:1 ")
+	if err != nil {
+		t.Fatalf("repeated poll secret: %v", err)
+	}
+	otherChatSecret, err := idempotentPollMessageSecret(secondChat, "announcement:42:file:1")
+	if err != nil {
+		t.Fatalf("other-chat poll secret: %v", err)
+	}
+	if len(firstSecret) != 32 || !reflect.DeepEqual(firstSecret, repeatedSecret) {
+		t.Fatalf("poll secret must be stable and 32 bytes: first=%x repeated=%x", firstSecret, repeatedSecret)
+	}
+	if reflect.DeepEqual(firstSecret, otherChatSecret) {
+		t.Fatal("poll secret must be chat-scoped")
+	}
+}
+
 func TestQuotedMessageIDRecognizesBareLIDBotAlias(t *testing.T) {
 	contextInfo := &waE2E.ContextInfo{
 		StanzaID:    proto.String("message-1"),

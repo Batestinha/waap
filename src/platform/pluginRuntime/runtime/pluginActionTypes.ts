@@ -13,10 +13,12 @@ export type PluginAction =
       type: 'message.sendText';
       chatId: string;
       text: string;
+      idempotencyKey?: string | undefined;
       quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
       privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
+      abortBatchOnFailure?: boolean | undefined;
     }
   | {
       type: 'message.sendPoll';
@@ -34,6 +36,7 @@ export type PluginAction =
       type: 'message.sendDocument';
       chatId: string;
       file: TransportFile;
+      idempotencyKey?: string | undefined;
       quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
@@ -43,18 +46,21 @@ export type PluginAction =
       type: 'message.sendMedia';
       chatId: string;
       file: TransportFile;
+      idempotencyKey?: string | undefined;
       caption?: string | undefined;
       quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       waitUntilMsgSent?: boolean | undefined;
       requiredRemoteChatId?: string | undefined;
       privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
+      abortBatchOnFailure?: boolean | undefined;
     }
   | {
       type: 'message.sendTextAndDocument';
       chatId: string;
       text?: string | undefined;
       file: TransportFile;
+      idempotencyKey?: string | undefined;
       quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
@@ -270,6 +276,7 @@ export type PluginAction =
       runAt: Date;
       payload: unknown;
       dedupeKey?: string | undefined;
+      abortBatchOnFailure?: boolean | undefined;
     }
   | {
       type: 'audit.record';

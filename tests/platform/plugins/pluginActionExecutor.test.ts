@@ -499,14 +499,21 @@ describe('PluginActionExecutor', () => {
     await executor.execute({
       ...baseInput([]),
       managementMode: 'MANAGE',
-      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'assistant answer' }
+      action: {
+        type: 'message.sendText',
+        chatId: 'group@g.us',
+        text: 'assistant answer',
+        idempotencyKey: 'album-announcement:announcement-1:file:0'
+      }
     });
 
     expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      dedupeKey: 'plugin:test.plugin:scope-1:album-announcement:announcement-1:file:0',
       chatId: 'group@g.us',
       payload: {
         kind: 'text',
-        text: 'assistant answer'
+        text: 'assistant answer',
+        idempotencyKey: 'album-announcement:announcement-1:file:0'
       }
     }));
     expect(queue.add).toHaveBeenCalledTimes(1);
@@ -1023,6 +1030,87 @@ describe('PluginActionExecutor', () => {
       metadataJson: { reason: 'transport failed' }
     }));
     expect(transport.sentMessages).toMatchObject([{ kind: 'text' }]);
+  });
+
+  it('stops a dependent action batch when a required media delivery fails', async () => {
+    class FailingMediaTransport extends MockTransportAdapter {
+      override async sendMedia(): Promise<never> {
+        throw new Error('media delivery failed');
+      }
+    }
+    const transport = new FailingMediaTransport();
+    const audit = auditMock();
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const executor = executorFor({ transport, audit, queue });
+
+    await expect(executor.executeMany({
+      ...baseInput([], ['complete']),
+      managementMode: 'MANAGE',
+      actions: [
+        {
+          type: 'message.sendMedia',
+          chatId: 'group@g.us',
+          file: { filename: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('photo') },
+          abortBatchOnFailure: true
+        },
+        {
+          type: 'plugin.enqueueJob',
+          pluginId: 'test.plugin',
+          jobName: 'complete',
+          runAt: new Date(),
+          payload: {},
+          abortBatchOnFailure: true
+        }
+      ]
+    })).rejects.toThrow('media delivery failed');
+
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'media delivery failed' }
+    }));
+  });
+
+  it('stops a dependent action batch when a required text delivery fails', async () => {
+    class FailingTextTransport extends MockTransportAdapter {
+      override async sendText(): Promise<never> {
+        throw new Error('text delivery failed');
+      }
+    }
+    const transport = new FailingTextTransport();
+    const audit = auditMock();
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const executor = executorFor({ transport, audit, queue, outbox });
+
+    await expect(executor.executeMany({
+      ...baseInput([], ['complete']),
+      managementMode: 'MANAGE',
+      actions: [
+        {
+          type: 'message.sendText',
+          chatId: 'group@g.us',
+          text: 'complete',
+          requiredRemoteChatId: 'group@g.us',
+          abortBatchOnFailure: true
+        },
+        {
+          type: 'plugin.enqueueJob',
+          pluginId: 'test.plugin',
+          jobName: 'complete',
+          runAt: new Date(),
+          payload: {},
+          abortBatchOnFailure: true
+        }
+      ]
+    })).rejects.toThrow('text delivery failed');
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'text delivery failed' }
+    }));
   });
 
   it('executes verified text and document sends as one audited action', async () => {

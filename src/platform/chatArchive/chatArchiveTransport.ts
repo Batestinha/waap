@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { logger } from '../logging/logger';
 import { formatPrivateDeliveryFallbackText } from '../transport/privateDeliveryFallback';
-import { splitTransportText } from '../transport/textChunking';
+import { splitTransportText, transportIdempotencyKeyForPart } from '../transport/textChunking';
 import {
   mentionsFromWids,
   parseNormalizedMessagePayload,
@@ -67,17 +67,24 @@ class ChatArchiveTransportCapture {
 
   async sendText(chatId: string, text: string, sendOptions?: SendTextOptions): Promise<OutboundSendResult> {
     let lastResult: OutboundSendResult = {};
-    for (const chunk of splitTransportText(text)) {
-      lastResult = await this.transport.sendText(chatId, chunk, sendOptions);
-      const delivery = outboundDelivery(lastResult, chatId, chunk, sendOptions?.mentionedWids);
+    const chunks = splitTransportText(text);
+    for (const [index, chunk] of chunks.entries()) {
+      const chunkKey = chunks.length > 1
+        ? transportIdempotencyKeyForPart(sendOptions?.idempotencyKey, `chunk:${index}`)
+        : sendOptions?.idempotencyKey;
+      const chunkOptions = chunkKey && chunkKey !== sendOptions?.idempotencyKey
+        ? { ...sendOptions, idempotencyKey: chunkKey }
+        : sendOptions;
+      lastResult = await this.transport.sendText(chatId, chunk, chunkOptions);
+      const delivery = outboundDelivery(lastResult, chatId, chunk, chunkOptions?.mentionedWids);
       await this.capture(lastResult, {
         chatId: delivery.chatId,
         type: 'chat',
         body: delivery.body,
         hasMedia: false,
         mentions: mentionsFromWids(delivery.mentionedWids, delivery.body),
-        ...(quotedMessageId(sendOptions)
-          ? { replyTo: { messageId: quotedMessageId(sendOptions) as string } }
+        ...(quotedMessageId(chunkOptions)
+          ? { replyTo: { messageId: quotedMessageId(chunkOptions) as string } }
           : {})
       });
     }

@@ -64,6 +64,39 @@ describe('PluginDataStore list', () => {
     });
   });
 
+  it('limits account-bound enumeration to global records and scopes owned by that WhatsApp account', async () => {
+    const findScopes = vi.fn(async () => [{ id: 'scope-owned-a' }, { id: 'scope-owned-b' }]);
+    const findMany = vi.fn(async () => []);
+    const store = new PrismaPluginDataStore('official.example-a', {
+      scope: { findMany: findScopes },
+      pluginDataRecord: { findMany }
+    } as never, { whatsAppAccountId: 'account-a' });
+
+    await expect(store.list()).resolves.toEqual([]);
+
+    expect(findScopes).toHaveBeenCalledWith({
+      where: { whatsAppAccountId: 'account-a' },
+      select: { id: true },
+      orderBy: { id: 'asc' }
+    });
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        pluginId: 'official.example-a',
+        OR: [
+          { scopeId: null },
+          { scopeId: { in: ['scope-owned-a', 'scope-owned-b'] } }
+        ]
+      },
+      select: {
+        id: true,
+        scopeId: true,
+        key: true,
+        valueJson: true
+      },
+      orderBy: { id: 'asc' }
+    });
+  });
+
   it('enumerates global and scoped memory records while preserving identity on update', async () => {
     const store = new MemoryPluginDataStore();
     await store.set('global-state', { version: 1 });
