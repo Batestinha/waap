@@ -40,7 +40,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
-  it('keeps one exact-target batch across queue failure, repairs it on replay, and ignores an acknowledged lock', async () => {
+  it('keeps private collection in the setup chat across queue failure and preserves group provenance', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-03T09:15:00.000Z'));
 
@@ -89,6 +89,18 @@ describe('Piwigo gallery upload-flow completion handler', () => {
           currentStepId: 'confirmar',
           history: ['onde', 'quando', 'com', 'confirmar'],
           data: {
+            gallery: {
+              copy: {
+                where: 'Where did you go?',
+                when: 'When was it?',
+                with: 'Who was there?',
+                confirm: 'Start collecting?',
+                yes: 'Yes',
+                no: 'No'
+              },
+              people: [{ id: 4, label: 'Diogo Batista' }],
+              targetLabel: 'Topo & Maré'
+            },
             onde: 'Praia da Ursa',
             quando: '02-08-2026',
             com: [4, 8],
@@ -106,6 +118,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       groupId: 'managed-group-cordas',
       groupWid: exactGroupWid,
       chatId: exactGroupWid,
+      collectionChatId: privateChatWid,
       actorWid: '118000720031768@lid',
       actorAliases: ['118000720031768@lid', privateChatWid],
       actorIdentityId: 'identity-diogo',
@@ -161,9 +174,10 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       scope_id: string;
       group_wid: string;
       chat_id: string;
+      collection_chat_id: string;
       deadline_generation: number;
     }>(
-      `SELECT id, status, scope_id, group_wid, chat_id, deadline_generation
+      `SELECT id, status, scope_id, group_wid, chat_id, collection_chat_id, deadline_generation
          FROM gallery_upload_batches`
     );
     expect(batches).toEqual([expect.objectContaining({
@@ -172,6 +186,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       scope_id: scopeId,
       group_wid: exactGroupWid,
       chat_id: exactGroupWid,
+      collection_chat_id: privateChatWid,
       deadline_generation: 1
     })]);
     expect(batches[0]?.group_wid).not.toBe(siblingGroupWid);
@@ -189,9 +204,10 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       scope_id: string;
       group_wid: string;
       chat_id: string;
+      collection_chat_id: string;
       deadline_generation: number;
     }>(
-      `SELECT id, status, scope_id, group_wid, chat_id, deadline_generation
+      `SELECT id, status, scope_id, group_wid, chat_id, collection_chat_id, deadline_generation
          FROM gallery_upload_batches`
     );
     expect(batches).toHaveLength(1);
@@ -218,25 +234,14 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       dedupeKey: `${PIWIGO_GALLERY_FINALIZE_JOB}:${batches[0]?.id}:1`
     });
     expect(enqueuePluginJob).toHaveBeenCalledTimes(2);
-    expect(getGroupMetadataSnapshot).toHaveBeenCalledOnce();
-    expect(getGroupMetadataSnapshot).toHaveBeenCalledWith(exactGroupWid);
+    expect(getGroupMetadataSnapshot).not.toHaveBeenCalled();
     expect(translatorForIdentity).toHaveBeenCalledWith('identity-diogo', scopeId);
     expect(transport.sentMessages).toEqual([
       {
         chatId: privateChatWid,
         kind: 'text',
         payload: {
-          text: 'Upload setup complete for Cordas — Topo do Mar.',
-          options: {
-            idempotencyKey: `piwigo-gallery:flow:${flowSessionId}:private-complete`
-          }
-        }
-      },
-      {
-        chatId: exactGroupWid,
-        kind: 'text',
-        payload: {
-          text: 'Ready for Cordas — Topo do Mar. Send photos/videos as WhatsApp documents, not normal media. Use /upload when finished, or I will upload automatically 30 minutes after the last accepted document. Current deadline: 2026-08-03T09:45:00.000Z.',
+          text: 'Upload collection is active here for Topo & Maré. Send photos/videos in this chat as WhatsApp documents, not normal media. Use /upload when finished, or I will upload automatically 30 minutes after the last accepted document. Current deadline: 2026-08-03T09:45:00.000Z.',
           options: {
             idempotencyKey: `piwigo-gallery:flow:${flowSessionId}:collecting-ready`
           }
@@ -255,8 +260,8 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM gallery_upload_batches'))
       .toEqual({ count: 1 });
     expect(enqueuePluginJob).toHaveBeenCalledTimes(2);
-    expect(getGroupMetadataSnapshot).toHaveBeenCalledOnce();
-    expect(transport.sentMessages).toHaveLength(2);
+    expect(getGroupMetadataSnapshot).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toHaveLength(1);
   });
 
   async function migratedRegistry(): Promise<PluginDatabaseRegistry> {

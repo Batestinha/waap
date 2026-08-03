@@ -1273,7 +1273,7 @@
       ],
       "versions": [
         {
-          "version": "0.3.0",
+          "version": "0.4.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -1291,6 +1291,7 @@
           ],
           "eventSubscriptions": [
             "message",
+            "private.message",
             "plugin.job"
           ],
           "requiredPermissions": [
@@ -1357,7 +1358,7 @@
               "migrations": "migrations/gallery"
             }
           ],
-          "dataVersion": "4",
+          "dataVersion": "5",
           "cancellation": {
             "workflows": [
               {

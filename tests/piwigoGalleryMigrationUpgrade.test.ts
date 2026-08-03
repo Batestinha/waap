@@ -12,7 +12,12 @@ import {
   PIWIGO_GALLERY_PLUGIN_ID,
   piwigoGalleryDatabases
 } from '../src/plugins/official/piwigo-gallery/manifest';
-import { getAlbumAnnouncement, getBatch } from '../src/plugins/official/piwigo-gallery/store';
+import {
+  getActiveBatchForActorWidsAcrossScopes,
+  getAlbumAnnouncement,
+  getBatch,
+  getDraft
+} from '../src/plugins/official/piwigo-gallery/store';
 
 describe('Piwigo gallery SQLite migration upgrade', () => {
   const roots: string[] = [];
@@ -70,6 +75,34 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
       'Album'
     );
     v1.run(
+      `INSERT INTO gallery_upload_drafts (
+        flow_session_id, flow_type, scope_id, group_id, group_wid, chat_id,
+        actor_wid, actor_aliases_json, actor_identity_id, piwigo_linked_wid,
+        actor_label, accepted_extensions_json, max_file_bytes,
+        auto_finalize_minutes, created_at, updated_at, version
+      ) VALUES (?, ?, ?, NULL, ?, ?, ?, '[]', NULL, NULL, ?, '["jpg"]',
+        1000000, 30, ?, ?, 1)`,
+      'flow-v1',
+      'official.piwigo-gallery.upload.v1',
+      'scope-1',
+      'target@g.us',
+      'target@g.us',
+      'actor@c.us',
+      'Actor',
+      '2026-08-03T10:00:00.000Z',
+      '2026-08-03T10:00:00.000Z'
+    );
+    v1.run(
+      `INSERT INTO gallery_active_batch_actors (
+        scope_id, chat_id, actor_wid, batch_id, created_at
+      ) VALUES (?, ?, ?, ?, ?)`,
+      'scope-1',
+      'target@g.us',
+      'actor@c.us',
+      'batch-v1',
+      '2026-08-03T10:00:00.000Z'
+    );
+    v1.run(
       `INSERT INTO gallery_upload_batch_files (
         batch_id, media_id, message_id, filename, mime_type, size_bytes, status,
         image_id, url, accepted_at, uploaded_at
@@ -122,8 +155,15 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
       'SELECT name FROM _plugin_database_migrations WHERE name = ?',
       '004_announcement_recovery.sql'
     )).toEqual({ name: '004_announcement_recovery.sql' });
+    expect(upgraded.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '005_collection_inbox.sql'
+    )).toEqual({ name: '005_collection_inbox.sql' });
     expect(getBatch(upgraded, 'scope-1', 'batch-v1')).toMatchObject({
       status: 'finalizing',
+      groupWid: 'target@g.us',
+      chatId: 'target@g.us',
+      collectionChatId: 'target@g.us',
       files: [
         expect.objectContaining({ messageId: 'message-staged', status: 'staged' }),
         expect.objectContaining({
@@ -135,6 +175,21 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
         })
       ]
     });
+    expect(getDraft(upgraded, 'scope-1', 'flow-v1')).toMatchObject({
+      groupWid: 'target@g.us',
+      chatId: 'target@g.us',
+      collectionChatId: 'target@g.us'
+    });
+    expect(getActiveBatchForActorWidsAcrossScopes(upgraded, 'target@g.us', ['actor@c.us']))
+      .toMatchObject({ id: 'batch-v1', scopeId: 'scope-1' });
+    expect(upgraded.all<{ name: string }>('PRAGMA table_info(gallery_active_batch_actors)'))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'collection_chat_id' })
+      ]));
+    expect(upgraded.all<{ name: string }>('PRAGMA table_info(gallery_active_batch_actors)'))
+      .not.toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'chat_id' })
+      ]));
     expect(getAlbumAnnouncement(upgraded, 'scope-1', 'announcement-v1')).toMatchObject({
       status: 'pending',
       downloadRetryCount: 0,

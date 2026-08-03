@@ -25,6 +25,7 @@ import {
   createBatch,
   galleryDatabase,
   getActiveBatchForActorWids,
+  getActiveBatchForActorWidsAcrossScopes,
   getAlbumAnnouncement,
   getBatch,
   getDraft,
@@ -62,7 +63,11 @@ describe('official.piwigo-gallery SQLite store', () => {
     expect(getLinkRequestForWid(second.db, 'actor@c.us')).toBeUndefined();
 
     const draft = uploadDraft();
-    expect(saveDraft(first.db, draft)).toMatchObject({ version: 1, groupWid: 'target@g.us' });
+    expect(saveDraft(first.db, draft)).toMatchObject({
+      version: 1,
+      groupWid: 'target@g.us',
+      collectionChatId: 'target@g.us'
+    });
     expect(() => saveDraft(first.db, {
       ...draft,
       groupWid: 'sibling@g.us',
@@ -72,6 +77,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     expect(getDraft(first.db, draft.scopeId, draft.flowSessionId)).toMatchObject({
       groupWid: 'target@g.us',
       chatId: 'target@g.us',
+      collectionChatId: 'target@g.us',
       version: 1
     });
   });
@@ -91,6 +97,48 @@ describe('official.piwigo-gallery SQLite store', () => {
     expect(() => createBatch(db, { ...uploadBatch(), id: 'batch-2' }))
       .toThrow(/already has active gallery upload/);
     expect(getBatch(db, 'scope-1', 'batch-2')).toBeUndefined();
+  });
+
+  it('routes an upload through its collection inbox while preserving exact group provenance', async () => {
+    const { db } = await isolatedStore();
+    const collectionChatId = 'actor@c.us';
+    const draft = { ...uploadDraft(), collectionChatId };
+    expect(saveDraft(db, draft)).toMatchObject({
+      groupWid: 'target@g.us',
+      chatId: 'target@g.us',
+      collectionChatId
+    });
+    expect(() => saveDraft(db, {
+      ...draft,
+      collectionChatId: 'other-inbox@c.us',
+      version: 1
+    })).toThrow(GalleryStorageInvariantError);
+
+    const stored = createBatch(db, { ...uploadBatch(), collectionChatId }, {
+      draftFlowSessionId: draft.flowSessionId
+    });
+    expect(stored).toMatchObject({
+      groupWid: 'target@g.us',
+      chatId: 'target@g.us',
+      collectionChatId
+    });
+    expect(getActiveBatchForActorWids(db, 'scope-1', collectionChatId, ['actor@lid']))
+      .toMatchObject({ id: 'batch-1' });
+    expect(getActiveBatchForActorWids(db, 'scope-1', 'target@g.us', ['actor@lid']))
+      .toBeUndefined();
+    expect(getActiveBatchForActorWidsAcrossScopes(db, collectionChatId, ['actor@lid']))
+      .toMatchObject({ id: 'batch-1', scopeId: 'scope-1' });
+
+    expect(() => createBatch(db, {
+      ...uploadBatch(),
+      id: 'batch-2',
+      scopeId: 'scope-2',
+      groupId: 'group-record-2',
+      groupWid: 'other-target@g.us',
+      chatId: 'other-target@g.us',
+      collectionChatId
+    })).toThrow(/already has active gallery upload batch-1/);
+    expect(getBatch(db, 'scope-2', 'batch-2')).toBeUndefined();
   });
 
   it('appends files without lost updates and rejects stale deadline jobs and competing workers', async () => {

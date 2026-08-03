@@ -4,7 +4,7 @@
   "name": "Piwigo Gallery",
   "description": "WhatsApp document upload workflow for managed Piwigo galleries.",
   "kind": "managed_group",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.piwigo-gallery",
@@ -84,6 +84,7 @@
   },
   "eventSubscriptions": [
     "message",
+    "private.message",
     "plugin.job"
   ],
   "requiredPermissions": [
@@ -150,7 +151,7 @@
       "migrations": "migrations/gallery"
     }
   ],
-  "dataVersion": "4",
+  "dataVersion": "5",
   "cancellation": {
     "workflows": [
       {
