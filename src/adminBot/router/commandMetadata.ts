@@ -114,6 +114,13 @@ export interface CommandMetadata {
   invocation?: InvocationMode | undefined;
   conversation?: ConversationMode | undefined;
   pluginId?: string | undefined;
+  /**
+   * Lets a trusted plugin handler resolve and authorize its effective scope for
+   * private invocations. The command guard still parses targets and enforces
+   * every non-scope authorization check. Group invocations always use the
+   * normal guard path.
+   */
+  privateScopeAuthorization?: 'handler' | undefined;
   permission?: string | undefined;
   requiredAccessPlane?: AccessPlane | undefined;
   requiredPrincipal?: CommandPrincipal | readonly CommandPrincipal[] | undefined;
@@ -153,6 +160,9 @@ const CORE_HELP_HIERARCHY: Readonly<Record<string, { featureId: string; topicId:
 };
 
 export function resolveCommandMetadata(metadata: CommandMetadata): ResolvedCommandMetadata {
+  if (metadata.privateScopeAuthorization === 'handler' && !metadata.pluginId?.trim()) {
+    throw new Error('Handler-owned private scope authorization requires a pluginId.');
+  }
   const profile = metadata.interaction ? INTERACTION_PROFILES[metadata.interaction] : undefined;
   const help = resolveCoreHelpHierarchy(metadata.help);
   return {

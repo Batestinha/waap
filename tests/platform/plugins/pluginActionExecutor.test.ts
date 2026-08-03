@@ -347,6 +347,7 @@ describe('PluginActionExecutor', () => {
       action: {
         type: 'message.sendDocument',
         chatId: '75570285142027@lid',
+        requiredRemoteChatId: '75570285142027@lid',
         file: {
           filename: 'archive.pdf',
           mimeType: 'application/pdf',
@@ -359,7 +360,11 @@ describe('PluginActionExecutor', () => {
       {
         chatId: '351962326736@c.us',
         kind: 'document',
-        payload: { filename: 'archive.pdf', mimeType: 'application/pdf' }
+        payload: {
+          filename: 'archive.pdf',
+          mimeType: 'application/pdf',
+          options: { requiredRemoteChatId: '351962326736@c.us' }
+        }
       }
     ]);
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
@@ -367,7 +372,8 @@ describe('PluginActionExecutor', () => {
       targetJson: expect.objectContaining({
         action: expect.objectContaining({
           type: 'message.sendDocument',
-          chatId: '351962326736@c.us'
+          chatId: '351962326736@c.us',
+          requiredRemoteChatId: '351962326736@c.us'
         }),
         recipientResolution: {
           originalChatId: '75570285142027@lid',

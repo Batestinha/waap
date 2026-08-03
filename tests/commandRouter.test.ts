@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { CommandGuard } from '../src/adminBot/router/commandGuard';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
@@ -69,6 +70,62 @@ describe('CommandRouter', () => {
       pluginId: 'example.plugin'
     }, async () => ({ handled: true, text: 'plugin' })))
       .toThrow('reserved core command namespace: cancel');
+  });
+
+  it('rejects handler-owned private scope authorization without a plugin ID', () => {
+    const router = new CommandRouter();
+
+    expect(() => router.register('gallery', 'send', {
+      plane: 'group_operation',
+      interaction: 'either_same_chat',
+      privateScopeAuthorization: 'handler',
+      mutation: 'durable'
+    }, async () => ({ handled: true })))
+      .toThrow('Handler-owned private scope authorization requires a pluginId.');
+  });
+
+  it('runs a trusted private plugin handler after preserving target parsing', async () => {
+    const guard = new CommandGuard({
+      scope: {
+        findFirst: vi.fn(async () => ({ id: 'scope-global' }))
+      }
+    } as never, 'test-bot', 'test-runtime');
+    const router = new CommandRouter(guard);
+    const handler = vi.fn(async (context) => ({
+      handled: true,
+      text: `${context.targets?.album?.id}:${context.remainingArgs?.join('|')}`
+    }));
+    router.register('gallery', 'send', {
+      plane: 'group_operation',
+      interaction: 'either_same_chat',
+      pluginId: 'example.gallery',
+      privateScopeAuthorization: 'handler',
+      permission: 'gallery.upload',
+      requiresManagedGroup: true,
+      requiresCurrentManagedGroupMembership: true,
+      targets: [{ kind: 'record', name: 'album', flag: 'album', required: true }],
+      mutation: 'durable'
+    }, handler);
+
+    await expect(route(router, '/gallery send --album summer-2026 photo-set')).resolves.toMatchObject({
+      handled: true,
+      scopeId: 'scope-global',
+      targets: {
+        album: { id: 'summer-2026', source: 'flag' }
+      },
+      remainingArgs: ['photo-set'],
+      response: { kind: 'text', text: 'summer-2026:photo-set' }
+    });
+    expect(handler).toHaveBeenCalledOnce();
+
+    await expect(route(router, '/gallery send')).resolves.toMatchObject({
+      handled: true,
+      response: {
+        kind: 'text',
+        text: expect.stringContaining('Missing required album target')
+      }
+    });
+    expect(handler).toHaveBeenCalledOnce();
   });
 
   it('turns handler exceptions into command responses', async () => {

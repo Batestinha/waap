@@ -349,6 +349,25 @@ export interface PluginMessageEvent extends PluginBaseEvent {
   botWids?: string[] | undefined;
 }
 
+/**
+ * Deliberately excludes message content and media metadata. Plugins that opt in
+ * to private-message delivery may use this envelope only to look up a durable
+ * route they already own.
+ */
+export interface PluginPrivateMessageRoutingEnvelope {
+  pluginId: string;
+  chatId: string;
+  actorWid: string;
+  actorAliases?: string[] | undefined;
+  receivedAt: Date;
+}
+
+export interface PluginPrivateMessageRoute {
+  scopeId: string;
+  groupWid: string;
+  groupId?: string | undefined;
+}
+
 export interface PluginParticipantChangeEvent extends PluginBaseEvent {
   eventId: string;
   chatId: string;
@@ -405,6 +424,9 @@ export interface PluginGroupDismantledEvent extends PluginBaseEvent {
 }
 
 export interface PluginRuntimeHooks {
+  resolvePrivateMessageRoute?(
+    envelope: PluginPrivateMessageRoutingEnvelope
+  ): Promise<PluginPrivateMessageRoute | void> | PluginPrivateMessageRoute | void;
   onMessage?(event: PluginMessageEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onParticipantChange?(
     event: PluginParticipantChangeEvent

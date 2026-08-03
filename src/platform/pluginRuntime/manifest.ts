@@ -20,6 +20,7 @@ export type PluginKind = 'managed_group';
 
 export const PLUGIN_EVENT_SUBSCRIPTIONS = [
   'message',
+  'private.message',
   'participant.change',
   'group.scope.covered',
   'poll.vote',

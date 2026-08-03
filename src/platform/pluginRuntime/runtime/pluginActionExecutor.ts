@@ -410,9 +410,17 @@ export class PluginActionExecutor {
     }
 
     const recipient = await this.deps.privateRecipientResolver.resolve(action.chatId);
+    const requiredRemoteChatId = 'requiredRemoteChatId' in action
+      && action.requiredRemoteChatId === action.chatId
+      ? recipient.chatId
+      : undefined;
     const resolvedAction = recipient.chatId === action.chatId
       ? action
-      : { ...action, chatId: recipient.chatId } as PluginAction;
+      : {
+          ...action,
+          chatId: recipient.chatId,
+          ...(requiredRemoteChatId ? { requiredRemoteChatId } : {})
+        } as PluginAction;
     const recipientResolution = recipient.chatId === action.chatId && recipient.aliases.length <= 1
       ? undefined
       : {

@@ -14,6 +14,13 @@ describe('plugin manifest v0.2 validation', () => {
     }))).not.toThrow();
   });
 
+  it('accepts explicit private-message subscriptions', () => {
+    expect(() => validatePluginManifest(manifest({
+      commands: [],
+      eventSubscriptions: ['private.message']
+    }))).not.toThrow();
+  });
+
   it('rejects plugins with neither commands nor event subscriptions', () => {
     expect(() => validatePluginManifest(manifest({ commands: [] })))
       .toThrow('must declare at least one command, event subscription, service, or external action');

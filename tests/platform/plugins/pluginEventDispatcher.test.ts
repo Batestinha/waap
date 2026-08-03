@@ -9,6 +9,183 @@ import type { BotPlugin } from '../../../src/platform/pluginRuntime/types';
 import type { NormalizedMessage } from '../../../src/platform/transport/transportTypes';
 
 describe('PluginEventDispatcher', () => {
+  it('reveals a private message only to the single opted-in plugin that owns its persisted route', async () => {
+    const receivedAt = new Date('2026-08-03T12:00:00.000Z');
+    const resolveOwnerRoute = vi.fn().mockResolvedValue({
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us'
+    });
+    const ownerMessage = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'private.seen' }]);
+    const resolveUnownedRoute = vi.fn().mockResolvedValue(undefined);
+    const unownedMessage = vi.fn();
+    const groupOnlyRoute = vi.fn();
+    const groupOnlyMessage = vi.fn();
+    const actionExecutor = actionExecutorMock();
+    const manager = managerMock({
+      enabled: {
+        'owner.plugin': true,
+        'unowned.plugin': true,
+        'group-only.plugin': true
+      }
+    });
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('owner.plugin', ['private.message'], {
+          resolvePrivateMessageRoute: resolveOwnerRoute,
+          onMessage: ownerMessage
+        }),
+        plugin('unowned.plugin', ['private.message'], {
+          resolvePrivateMessageRoute: resolveUnownedRoute,
+          onMessage: unownedMessage
+        }),
+        plugin('group-only.plugin', ['message'], {
+          resolvePrivateMessageRoute: groupOnlyRoute,
+          onMessage: groupOnlyMessage
+        })
+      ],
+      manager,
+      actionExecutor
+    });
+
+    await dispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      actorAliases: ['user@c.us', 'user@lid'],
+      isCommandLike: false,
+      receivedAt
+    });
+
+    expect(resolveOwnerRoute).toHaveBeenCalledWith({
+      pluginId: 'owner.plugin',
+      chatId: 'user@c.us',
+      actorWid: 'user@c.us',
+      actorAliases: ['user@c.us', 'user@lid'],
+      receivedAt
+    });
+    expect(resolveOwnerRoute.mock.calls[0]?.[0]).not.toHaveProperty('message');
+    expect(resolveOwnerRoute.mock.calls[0]?.[0]).not.toHaveProperty('body');
+    expect(resolveUnownedRoute).toHaveBeenCalledTimes(1);
+    expect(groupOnlyRoute).not.toHaveBeenCalled();
+    expect(ownerMessage).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'owner.plugin',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      message: expect.objectContaining({
+        context: 'private',
+        body: 'private secret'
+      })
+    }));
+    expect(unownedMessage).not.toHaveBeenCalled();
+    expect(groupOnlyMessage).not.toHaveBeenCalled();
+    expect(actionExecutor.executeMany).toHaveBeenCalledTimes(1);
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'owner.plugin',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      sourceMessage: expect.objectContaining({ body: 'private secret' }),
+      actions: [{ type: 'audit.record', action: 'private.seen' }]
+    }));
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
+      pluginIds: ['owner.plugin'],
+      scopeIds: ['scope-1']
+    });
+  });
+
+  it('ignores private messages when routing is absent, invalid, ambiguous, or disabled', async () => {
+    const noRouteMessage = vi.fn();
+    const wrongRouteMessage = vi.fn();
+    const disabledMessage = vi.fn();
+    const firstAmbiguousMessage = vi.fn();
+    const secondAmbiguousMessage = vi.fn();
+
+    const noRouteDispatcher = dispatcherFor({
+      plugins: [plugin('none.plugin', ['private.message'], {
+        resolvePrivateMessageRoute: vi.fn().mockResolvedValue(undefined),
+        onMessage: noRouteMessage
+      })],
+      manager: managerMock({ enabled: { 'none.plugin': true } }),
+      actionExecutor: actionExecutorMock()
+    });
+    await noRouteDispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false
+    });
+
+    const wrongRouteDispatcher = dispatcherFor({
+      plugins: [plugin('wrong.plugin', ['private.message'], {
+        resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+          scopeId: 'wrong-scope',
+          groupId: 'group-1',
+          groupWid: 'group@g.us'
+        }),
+        onMessage: wrongRouteMessage
+      })],
+      manager: managerMock({ enabled: { 'wrong.plugin': true } }),
+      actionExecutor: actionExecutorMock()
+    });
+    await wrongRouteDispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false
+    });
+
+    const disabledDispatcher = dispatcherFor({
+      plugins: [plugin('disabled.plugin', ['private.message'], {
+        resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'group@g.us'
+        }),
+        onMessage: disabledMessage
+      })],
+      manager: managerMock({ enabled: { 'disabled.plugin': false } }),
+      actionExecutor: actionExecutorMock()
+    });
+    await disabledDispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false
+    });
+
+    const ambiguousDispatcher = dispatcherFor({
+      plugins: [
+        plugin('first.plugin', ['private.message'], {
+          resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+            scopeId: 'scope-1',
+            groupId: 'group-1',
+            groupWid: 'group@g.us'
+          }),
+          onMessage: firstAmbiguousMessage
+        }),
+        plugin('second.plugin', ['private.message'], {
+          resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+            scopeId: 'scope-1',
+            groupId: 'group-1',
+            groupWid: 'group@g.us'
+          }),
+          onMessage: secondAmbiguousMessage
+        })
+      ],
+      manager: managerMock({ enabled: { 'first.plugin': true, 'second.plugin': true } }),
+      actionExecutor: actionExecutorMock()
+    });
+    await ambiguousDispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false
+    });
+
+    expect(noRouteMessage).not.toHaveBeenCalled();
+    expect(wrongRouteMessage).not.toHaveBeenCalled();
+    expect(disabledMessage).not.toHaveBeenCalled();
+    expect(firstAmbiguousMessage).not.toHaveBeenCalled();
+    expect(secondAmbiguousMessage).not.toHaveBeenCalled();
+  });
+
   it('calls onMessage only for subscribed and enabled plugins', async () => {
     const onMessage = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'seen' }]);
     const skipped = vi.fn();
@@ -470,5 +647,16 @@ function message(): NormalizedMessage {
     links: [],
     mentions: [],
     context: 'group'
+  };
+}
+
+function privateMessage(): NormalizedMessage {
+  return {
+    ...message(),
+    chatId: 'user@c.us',
+    type: 'document',
+    body: 'private secret',
+    hasMedia: true,
+    context: 'private'
   };
 }

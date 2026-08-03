@@ -2475,6 +2475,25 @@ async function main(): Promise<void> {
                 receivedAt: new Date()
               });
             }
+            if (actorMessage.context === 'private') {
+              const isQuoteReplyToBot = actorMessage.replyTo
+                ? await messageLedger.isKnownBotMessage({
+                    waMsgId: actorMessage.replyTo.messageId,
+                    chatId: actorMessage.chatId
+                  })
+                : false;
+              const botWids = currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined);
+              await pluginEventDispatcher.dispatchMessage({
+                message: actorMessage,
+                actorWid: actorMessage.senderWid,
+                actorAliases: knownActor.aliases,
+                isCommandLike: actorMessage.body.trim().startsWith('/'),
+                isQuoteReplyToBot,
+                ...(currentBotWid ? { botWid: currentBotWid } : {}),
+                ...(botWids ? { botWids } : {}),
+                receivedAt: new Date()
+              });
+            }
 
             await routeReplyOrCommand({
               message: actorMessage,

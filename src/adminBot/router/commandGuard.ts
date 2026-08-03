@@ -139,6 +139,8 @@ export class CommandGuard {
     let groupId = targetScope && targetScope.source !== 'current_scope' ? undefined : resolved.groupId;
     let groupWid = resolved.groupWid;
     let managementMode = resolved.managementMode;
+    const handlerAuthorizesPrivateScope = context.message.context === 'private'
+      && metadata.privateScopeAuthorization === 'handler';
 
     if (context.message.context === 'private' && metadata.pluginId && metadata.privateManagedTarget) {
       const privateTarget = await this.resolvePrivateManagedTarget(
@@ -180,7 +182,7 @@ export class CommandGuard {
     }
 
     const requiresManagedGroup = metadata.requiresManagedGroup ?? metadata.plane === 'group_operation';
-    if (requiresManagedGroup) {
+    if (requiresManagedGroup && !handlerAuthorizesPrivateScope) {
       if (!groupId || !scopeId) {
         return {
           allowed: false,
@@ -210,7 +212,7 @@ export class CommandGuard {
 
     const requiresCurrentManagedGroupMembership =
       metadata.requiresCurrentManagedGroupMembership ?? Boolean(metadata.pluginId && requiresManagedGroup);
-    if (requiresCurrentManagedGroupMembership) {
+    if (requiresCurrentManagedGroupMembership && !handlerAuthorizesPrivateScope) {
       const currentMember = await this.anyActorWid(context, (wid) =>
         this.access.hasCurrentManagedGroupMembership({
           wid,
@@ -239,7 +241,7 @@ export class CommandGuard {
       }
     }
 
-    if (metadata.pluginId && scopeId) {
+    if (metadata.pluginId && scopeId && !handlerAuthorizesPrivateScope) {
       if (!(await this.isPluginEnabled(metadata.pluginId, scopeId))) {
         return {
           allowed: false,
@@ -250,7 +252,7 @@ export class CommandGuard {
       }
     }
 
-    if (metadata.permission && scopeId) {
+    if (metadata.permission && scopeId && !handlerAuthorizesPrivateScope) {
       let firstReasons: string[] | undefined;
       let firstReasonMessages: GuardReasonMessage[] | undefined;
       let permissionAllowed = false;

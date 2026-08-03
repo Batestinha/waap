@@ -26,6 +26,7 @@ import type {
   PluginJobEvent,
   PluginMessageEvent,
   PluginParticipantChangeEvent,
+  PluginPrivateMessageRoute,
   PluginPollVotePluginEvent,
   PluginRuntimeHooks
 } from '../types';
@@ -50,7 +51,7 @@ import type {
 } from '../../nlAssistant';
 import type { DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
 
-type HookName = keyof PluginRuntimeHooks;
+type HookName = Exclude<keyof PluginRuntimeHooks, 'resolvePrivateMessageRoute'>;
 
 interface DispatchScope {
   scopeId: string;
@@ -249,7 +250,8 @@ export class PluginEventDispatcher {
   }
 
   async dispatchMessage(input: DispatchPluginMessageInput): Promise<void> {
-    if (input.message.context !== 'group') {
+    if (input.message.context === 'private') {
+      await this.dispatchPrivateMessage(input);
       return;
     }
     const scopes = await this.resolveGroupScopes(input.message.chatId);
@@ -257,6 +259,98 @@ export class PluginEventDispatcher {
       subscription: 'message',
       hookName: 'onMessage',
       scopes,
+      sourceMessage: input.message,
+      buildEvent: (plugin, scope): PluginMessageEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: scope.scopeId,
+        ...(scope.groupId ? { groupId: scope.groupId } : {}),
+        ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+        ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+        receivedAt: input.receivedAt ?? new Date(),
+        message: input.message,
+        actorWid: input.actorWid,
+        ...(input.actorAliases ? { actorAliases: input.actorAliases } : {}),
+        isCommandLike: input.isCommandLike,
+        ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
+        ...(input.botWid ? { botWid: input.botWid } : {}),
+        ...(input.botWids ? { botWids: input.botWids } : {})
+      })
+    });
+  }
+
+  private async dispatchPrivateMessage(input: DispatchPluginMessageInput): Promise<void> {
+    await this.initialize();
+    const routeCandidates = this.deps.plugins.filter((plugin) => {
+      const hooks = this.hooks.get(plugin.manifest.pluginId);
+      return (plugin.manifest.eventSubscriptions ?? []).includes('private.message')
+        && typeof hooks?.resolvePrivateMessageRoute === 'function'
+        && typeof hooks.onMessage === 'function';
+    });
+    if (routeCandidates.length === 0) {
+      return;
+    }
+
+    const routed: Array<{ pluginId: string; scope: DispatchScope }> = [];
+    for (const plugin of routeCandidates) {
+      const pluginId = plugin.manifest.pluginId;
+      const resolveRoute = this.hooks.get(pluginId)?.resolvePrivateMessageRoute;
+      if (!resolveRoute) {
+        continue;
+      }
+      try {
+        const route = await resolveRoute({
+          pluginId,
+          chatId: input.message.chatId,
+          actorWid: input.actorWid,
+          ...(input.actorAliases ? { actorAliases: [...input.actorAliases] } : {}),
+          receivedAt: input.receivedAt ?? new Date()
+        });
+        if (!route) {
+          continue;
+        }
+        const scope = await this.resolvePrivateMessageRoute(route);
+        if (!scope) {
+          this.deps.logger.warn({
+            pluginId,
+            scopeId: route.scopeId,
+            groupId: route.groupId,
+            groupWid: route.groupWid
+          }, 'Ignoring invalid private plugin message route');
+          continue;
+        }
+        routed.push({ pluginId, scope });
+      } catch (error) {
+        this.deps.logger.error({ error, pluginId, hook: 'resolvePrivateMessageRoute' }, 'Plugin hook failed');
+        await this.deps.audit.record({
+          action: 'plugin.hook.failed',
+          targetJson: {
+            pluginId,
+            hook: 'resolvePrivateMessageRoute',
+            subscription: 'private.message'
+          },
+          metadataJson: {
+            reason: error instanceof Error ? error.message : String(error)
+          }
+        });
+      }
+    }
+
+    if (routed.length !== 1) {
+      if (routed.length > 1) {
+        this.deps.logger.warn({
+          chatId: input.message.chatId,
+          pluginIds: routed.map((candidate) => candidate.pluginId)
+        }, 'Ignoring private plugin message with ambiguous persisted routes');
+      }
+      return;
+    }
+
+    const owner = routed[0]!;
+    await this.dispatchToPlugins({
+      subscription: 'private.message',
+      hookName: 'onMessage',
+      scopes: [owner.scope],
+      targetPluginId: owner.pluginId,
       sourceMessage: input.message,
       buildEvent: (plugin, scope): PluginMessageEvent => ({
         pluginId: plugin.manifest.pluginId,
@@ -492,6 +586,20 @@ export class PluginEventDispatcher {
       this.deps.logger.debug({ groupWid }, 'Skipping plugin group lifecycle event for unmanaged group');
     }
     return scopes.map(toDispatchScope);
+  }
+
+  private async resolvePrivateMessageRoute(route: PluginPrivateMessageRoute): Promise<DispatchScope | undefined> {
+    const scopeId = route.scopeId.trim();
+    const groupWid = route.groupWid.trim().toLowerCase();
+    const groupId = route.groupId?.trim();
+    if (!scopeId || !groupWid.endsWith('@g.us') || (route.groupId !== undefined && !groupId)) {
+      return undefined;
+    }
+    const scopes = await this.deps.scopeResolver.resolveGroupScopes(groupWid).catch(() => []);
+    const resolved = scopes.find((scope) =>
+      scope.scopeId === scopeId && (!groupId || scope.groupId === groupId)
+    );
+    return resolved ? toDispatchScope(resolved) : undefined;
   }
 
   private async resolveJobScopes(input: DispatchPluginJobInput): Promise<DispatchScope[]> {

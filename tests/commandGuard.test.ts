@@ -581,6 +581,111 @@ describe('CommandGuard private plugin managed target authorization', () => {
   });
 });
 
+describe('CommandGuard handler-owned private scope authorization', () => {
+  it('defers private managed-group, plugin, membership, and permission checks to the plugin handler', async () => {
+    const db = privateManagedDb({
+      accessRecords: [],
+      groups: [],
+      enabledScopes: []
+    });
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
+
+    await expect(guard.authorize(
+      privatePluginContext(['--album', 'summer-2026', 'remaining']),
+      handlerAuthorizedPrivatePluginMetadata({
+        targets: [{ kind: 'record', name: 'album', flag: 'album', required: true }]
+      })
+    )).resolves.toMatchObject({
+      allowed: true,
+      scopeId: 'scope-global',
+      targets: {
+        album: {
+          kind: 'record',
+          id: 'summer-2026',
+          source: 'flag'
+        }
+      },
+      remainingArgs: ['remaining']
+    });
+
+    expect(db.identityAccessRecord.findMany).not.toHaveBeenCalled();
+    expect(db.pluginInstance.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('keeps private target syntax validation before handing authorization to the plugin', async () => {
+    const guard = new CommandGuard(privateManagedDb({
+      accessRecords: [],
+      groups: [],
+      enabledScopes: []
+    }) as never, 'test-bot', 'test-bot');
+
+    await expect(guard.authorize(
+      privatePluginContext([]),
+      handlerAuthorizedPrivatePluginMetadata({
+        targets: [{ kind: 'record', name: 'album', flag: 'album', required: true }]
+      })
+    )).resolves.toMatchObject({
+      allowed: false,
+      reasonKey: 'core.guard.missingRequiredTargetWithFlag',
+      reasonParams: { targetName: 'album', flag: 'album' }
+    });
+  });
+
+  it('does not defer non-scope access-plane checks in private chat', async () => {
+    const guard = new CommandGuard(privateManagedDb({
+      accessRecords: [],
+      groups: [],
+      enabledScopes: []
+    }) as never, 'test-bot', 'test-bot');
+
+    await expect(guard.authorize(
+      privatePluginContext(),
+      handlerAuthorizedPrivatePluginMetadata({ requiredAccessPlane: 'bot_admin' })
+    )).resolves.toMatchObject({
+      allowed: false,
+      reasonKey: 'core.guard.commandPlaneUnauthorized'
+    });
+  });
+
+  it('uses the normal managed-group membership guard in group chat', async () => {
+    const guard = new CommandGuard(privateManagedDb({
+      accessRecords: [],
+      groups: [
+        managedGroup({ id: 'group-child', chatId: 'child@g.us', displayName: 'Child', scopeId: 'scope-1' })
+      ],
+      enabledScopes: ['scope-1']
+    }) as never, 'test-bot', 'test-bot');
+
+    await expect(guard.authorize(
+      groupContext(),
+      handlerAuthorizedPrivatePluginMetadata()
+    )).resolves.toMatchObject({
+      allowed: false,
+      reasonKey: 'core.guard.currentManagedGroupMembershipRequired'
+    });
+  });
+
+  it('uses the normal plugin-enabled guard in group chat', async () => {
+    const guard = new CommandGuard(privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({ id: 'access-child', groupId: 'group-child', scopeId: 'scope-1' })
+      ],
+      groups: [
+        managedGroup({ id: 'group-child', chatId: 'child@g.us', displayName: 'Child', scopeId: 'scope-1' })
+      ],
+      enabledScopes: []
+    }) as never, 'test-bot', 'test-bot');
+
+    await expect(guard.authorize(
+      groupContext(),
+      handlerAuthorizedPrivatePluginMetadata()
+    )).resolves.toMatchObject({
+      allowed: false,
+      reasonKey: 'core.guard.pluginDisabled'
+    });
+  });
+});
+
 function principalDb(input: {
   boundOwner: unknown | ((args: { where: { wid: { in: string[] } } }) => unknown);
   activeSubownerIdentity: unknown;
@@ -712,6 +817,22 @@ function privatePluginNamedTargetMetadata() {
       { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope' }
     ],
     mutation: 'durable'
+  });
+}
+
+function handlerAuthorizedPrivatePluginMetadata(
+  overrides: Partial<Parameters<typeof resolveCommandMetadata>[0]> = {}
+) {
+  return resolveCommandMetadata({
+    plane: 'group_operation',
+    interaction: 'either_same_chat',
+    pluginId: 'official.relay',
+    privateScopeAuthorization: 'handler',
+    permission: 'relay.send',
+    requiresManagedGroup: true,
+    requiresCurrentManagedGroupMembership: true,
+    mutation: 'durable',
+    ...overrides
   });
 }
 
