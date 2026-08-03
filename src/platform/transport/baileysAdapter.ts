@@ -77,6 +77,7 @@ const nativeImport = new Function('specifier', 'return import(specifier)') as <T
 const pollOptionNumberPattern = /^\s*(\d+)[).:-]\s+/;
 const BAILEYS_PAIRING_QR_WAIT_TIMEOUT_MS = 30_000;
 const BAILEYS_PAIRING_QUERY_TIMEOUT_MS = 30_000;
+const BAILEYS_READY_WAIT_TIMEOUT_MS = 20_000;
 const BAILEYS_VERSION_FETCH_TIMEOUT_MS = 5_000;
 const BAILEYS_RESTART_REQUIRED_RECONNECT_LIMIT = 2;
 const BAILEYS_BROWSER_NAME = 'Chrome';
@@ -85,6 +86,13 @@ let loadedBaileys: Promise<BaileysModule> | undefined;
 const loadedPasskeySigners = new Map<string, Promise<BaileysPasskeyAssertionSigner>>();
 
 interface PairingQrWaiter {
+  resolve(): void;
+  reject(error: Error): void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface ReadySocketWaiter {
+  socket: WASocket;
   resolve(): void;
   reject(error: Error): void;
   timer: ReturnType<typeof setTimeout>;
@@ -106,6 +114,7 @@ export class BaileysAdapter implements TransportAdapter {
   private restartRequiredReconnecting = false;
   private pairingQrReady = false;
   private readonly pairingQrWaiters = new Set<PairingQrWaiter>();
+  private readonly readySocketWaiters = new Set<ReadySocketWaiter>();
   private readonly contacts = new Map<string, KnownContact>();
   private readonly groups = new Map<string, GroupMetadata>();
   private readonly messages = new Map<string, WAMessage>();
@@ -182,6 +191,7 @@ export class BaileysAdapter implements TransportAdapter {
     this.pairingQrReady = false;
     this.passkeyPairingMessage = undefined;
     this.rejectPairingQrWaiters(new Error('Baileys connection closed before a login QR was received.'));
+    this.rejectReadySocketWaiters(new Error('Baileys connection closed before it became ready.'), socket);
     if (socket) {
       await socket.end(undefined);
     }
@@ -756,7 +766,10 @@ export class BaileysAdapter implements TransportAdapter {
 
   private async requireReadySocket(): Promise<WASocket> {
     const socket = this.requireSocket();
-    if (!this.ready) {
+    if (!this.ready && socket.authState.creds.registered === true) {
+      await this.waitForReadySocket(socket);
+    }
+    if (!this.ready || this.socket !== socket) {
       throw new TransportProviderUnavailableError('baileys', this.lastStatusMessage ?? 'Baileys feature provider is not linked yet.');
     }
     return socket;
@@ -780,6 +793,7 @@ export class BaileysAdapter implements TransportAdapter {
       this.restartRequiredReconnecting = false;
       this.currentWid = platformWid(this.socket?.user?.id ?? this.currentWid ?? '');
       this.lastStatusMessage = undefined;
+      this.resolveReadySocketWaiters(this.socket);
       if (this.currentWid) {
         const displayName = this.currentSocketDisplayName();
         if (displayName) {
@@ -796,6 +810,10 @@ export class BaileysAdapter implements TransportAdapter {
       this.connected = false;
       this.ready = false;
       this.lastStatusMessage = update.lastDisconnect?.error?.message ?? 'Baileys connection closed.';
+      this.rejectReadySocketWaiters(
+        new Error(`Baileys connection closed before it became ready: ${this.lastStatusMessage}`),
+        this.socket
+      );
       this.rejectPairingQrWaiters(new Error(`Baileys connection closed before a login QR was received: ${this.lastStatusMessage}`));
       if (this.shouldReconnectAfterRestartRequired(update.lastDisconnect?.error)) {
         const message = 'Baileys requested a post-pairing socket restart.';
@@ -867,6 +885,54 @@ export class BaileysAdapter implements TransportAdapter {
   private resolvePairingQrWaiters(): void {
     for (const waiter of [...this.pairingQrWaiters]) {
       waiter.resolve();
+    }
+  }
+
+  private waitForReadySocket(socket: WASocket): Promise<void> {
+    if (this.ready && this.socket === socket) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const waiter: ReadySocketWaiter = {
+        socket,
+        resolve: () => {
+          clearTimeout(waiter.timer);
+          this.readySocketWaiters.delete(waiter);
+          resolve();
+        },
+        reject: (error) => {
+          clearTimeout(waiter.timer);
+          this.readySocketWaiters.delete(waiter);
+          reject(error);
+        },
+        timer: setTimeout(() => {
+          this.readySocketWaiters.delete(waiter);
+          reject(new TransportProviderUnavailableError(
+            'baileys',
+            'Timed out waiting for the registered Baileys feature provider to become ready.'
+          ));
+        }, BAILEYS_READY_WAIT_TIMEOUT_MS)
+      };
+      this.readySocketWaiters.add(waiter);
+    });
+  }
+
+  private resolveReadySocketWaiters(socket: WASocket | undefined): void {
+    if (!socket) {
+      return;
+    }
+    for (const waiter of [...this.readySocketWaiters]) {
+      if (waiter.socket === socket) {
+        waiter.resolve();
+      }
+    }
+  }
+
+  private rejectReadySocketWaiters(error: Error, socket: WASocket | undefined): void {
+    for (const waiter of [...this.readySocketWaiters]) {
+      if (!socket || waiter.socket === socket) {
+        waiter.reject(error);
+      }
     }
   }
 

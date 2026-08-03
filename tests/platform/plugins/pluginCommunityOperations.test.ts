@@ -105,8 +105,6 @@ describe('PluginCommunityOperations', () => {
     expect(groups.syncGroupCommunityMetadata).not.toHaveBeenCalled();
     expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
     expect(calls).toEqual([
-      'parent-group-create:community@g.us:false',
-      'parent-member-add:community@g.us:true',
       'create',
       'attach',
       'link',
@@ -117,7 +115,9 @@ describe('PluginCommunityOperations', () => {
       'messages:child@g.us:false',
       'member-add:child@g.us:false',
       'approval:child@g.us:false',
-      'participants'
+      'participants',
+      'parent-group-create:community@g.us:false',
+      'parent-member-add:community@g.us:true'
     ]);
   });
 
@@ -204,8 +204,6 @@ describe('PluginCommunityOperations', () => {
       isAnnounce: true
     });
     expect(calls).toEqual([
-      'parent-group-create:community@g.us:true',
-      'parent-member-add:community@g.us:false',
       'create',
       'link',
       'register',
@@ -213,7 +211,9 @@ describe('PluginCommunityOperations', () => {
       'info:child@g.us:false',
       'messages:child@g.us:true',
       'member-add:child@g.us:true',
-      'approval:child@g.us:true'
+      'approval:child@g.us:true',
+      'parent-group-create:community@g.us:true',
+      'parent-member-add:community@g.us:false'
     ]);
   });
 
@@ -290,13 +290,13 @@ describe('PluginCommunityOperations', () => {
       isAnnounce: false
     });
     expect(calls).toEqual([
-      'parent-group-create-failed',
-      'parent-member-add-failed',
       'create',
       'attach',
       'link',
       'register',
-      'member-add:child@g.us:false'
+      'member-add:child@g.us:false',
+      'parent-group-create-failed',
+      'parent-member-add-failed'
     ]);
   });
 
@@ -379,13 +379,13 @@ describe('PluginCommunityOperations', () => {
     });
     expect(calls).toEqual([
       'capability-failed',
-      'parent-group-create-failed',
-      'parent-member-add-failed',
       'create',
       'attach',
       'link',
       'register',
-      'member-add:child@g.us:false'
+      'member-add:child@g.us:false',
+      'parent-group-create-failed',
+      'parent-member-add-failed'
     ]);
   });
 
@@ -480,8 +480,6 @@ describe('PluginCommunityOperations', () => {
       transport
     });
     expect(calls).toEqual([
-      'parent-group-create:community@g.us:false',
-      'parent-member-add:community@g.us:true',
       'create-standalone',
       'attach',
       'link',
@@ -491,7 +489,9 @@ describe('PluginCommunityOperations', () => {
       'messages:child@g.us:false',
       'member-add:child@g.us:false',
       'approval:child@g.us:false',
-      'participants'
+      'participants',
+      'parent-group-create:community@g.us:false',
+      'parent-member-add:community@g.us:true'
     ]);
   });
 

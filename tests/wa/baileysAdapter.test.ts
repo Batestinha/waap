@@ -25,6 +25,37 @@ describe('BaileysAdapter', () => {
     expect(socket.communityUnlinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
   });
 
+  it('waits for a registered lazy socket to become ready before linking once', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'connecting' }]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    socket.communityLinkGroup = vi.fn(async () => undefined);
+
+    const linking = adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    await Promise.resolve();
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
+
+    socket.ev.emit('connection.update', { connection: 'open' });
+    await expect(linking).resolves.toBeUndefined();
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(socket.communityLinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+  });
+
   it('clears unregistered auth state before requesting a fresh pairing code', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({

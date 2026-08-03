@@ -617,7 +617,7 @@ describe('createTransportRouter', () => {
     expect(baileysFeatures.calls).toEqual(['start', 'createGroup:Event Crew:voter@lid']);
   });
 
-  it('reissues a Baileys community link when the first mutation resolves without changing state', async () => {
+  it('does not hot-reissue a Baileys community link when verification remains unchanged', async () => {
     vi.useFakeTimers();
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const primary = new RecordingTransport('primary@mock', {
@@ -665,9 +665,11 @@ describe('createTransportRouter', () => {
 
     try {
       await transport.start({});
-      const linked = transport.linkCommunityGroup('child@g.us', 'community@g.us');
+      const linked = expect(
+        transport.linkCommunityGroup('child@g.us', 'community@g.us')
+      ).rejects.toThrow('is not linked to');
       await vi.advanceTimersByTimeAsync(4_000);
-      await expect(linked).resolves.toBeUndefined();
+      await linked;
     } finally {
       await transport.stop();
       vi.useRealTimers();
@@ -676,13 +678,12 @@ describe('createTransportRouter', () => {
     expect(primary.calls).toEqual([
       'start',
       'linkCommunityGroup:child@g.us:community@g.us',
-      'linkCommunityGroup:child@g.us:community@g.us',
       'stop'
     ]);
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('reissues a Baileys community unlink when the first mutation resolves without changing state', async () => {
+  it('does not hot-reissue a Baileys community unlink when verification remains unchanged', async () => {
     vi.useFakeTimers();
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     stableReader.observeLink('child@g.us', 'community@g.us');
@@ -733,9 +734,11 @@ describe('createTransportRouter', () => {
 
     try {
       await transport.start({});
-      const unlinked = transport.unlinkCommunityGroup('child@g.us', 'community@g.us');
+      const unlinked = expect(
+        transport.unlinkCommunityGroup('child@g.us', 'community@g.us')
+      ).rejects.toThrow('is still linked to');
       await vi.advanceTimersByTimeAsync(4_000);
-      await expect(unlinked).resolves.toBeUndefined();
+      await unlinked;
     } finally {
       await transport.stop();
       vi.useRealTimers();
@@ -743,7 +746,6 @@ describe('createTransportRouter', () => {
 
     expect(primary.calls).toEqual([
       'start',
-      'unlinkCommunityGroup:child@g.us:community@g.us',
       'unlinkCommunityGroup:child@g.us:community@g.us',
       'stop'
     ]);
@@ -796,7 +798,7 @@ describe('createTransportRouter', () => {
     expect(stableReader.calls).toContain('start');
   });
 
-  it('fails closed after bounded Baileys community link reissues remain unapplied', async () => {
+  it('fails closed after a single Baileys community link remains unapplied', async () => {
     vi.useFakeTimers();
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const primary = new RecordingTransport('primary@mock', {
@@ -845,7 +847,7 @@ describe('createTransportRouter', () => {
       const linked = expect(
         transport.linkCommunityGroup('child@g.us', 'community@g.us')
       ).rejects.toThrow('is not linked to');
-      await vi.advanceTimersByTimeAsync(8_000);
+      await vi.advanceTimersByTimeAsync(4_000);
       await linked;
     } finally {
       await transport.stop();
@@ -855,10 +857,55 @@ describe('createTransportRouter', () => {
     expect(primary.calls).toEqual([
       'start',
       'linkCommunityGroup:child@g.us:community@g.us',
-      'linkCommunityGroup:child@g.us:community@g.us',
       'stop'
     ]);
     expect(webFeatures.calls).toEqual([]);
+  });
+
+  it('does not hot-reissue a Baileys community link after an explicit rate limit', async () => {
+    vi.useFakeTimers();
+    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
+    const rateLimit = Object.assign(new Error('rate-overlimit'), { data: 429 });
+    const baileysOwner = new RecordingTransport('baileys@mock', {
+      linkCommunityGroupError: rateLimit
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stableReader,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysOwner,
+        capabilities: transportCapabilitySet(['start', 'stop', 'linkCommunityGroup']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    try {
+      await transport.start({});
+      const linked = expect(
+        transport.linkCommunityGroup('child@g.us', 'community@g.us')
+      ).rejects.toBe(rateLimit);
+      await vi.advanceTimersByTimeAsync(4_000);
+      await linked;
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
+
+    expect(baileysOwner.calls).toEqual([
+      'start',
+      'linkCommunityGroup:child@g.us:community@g.us',
+      'stop'
+    ]);
   });
 
   it('accepts an ambiguous Baileys link error when owner readback confirms the mutation', async () => {

@@ -38,8 +38,6 @@ import { logger } from '../logging/logger';
 import { acknowledgedPairingCodeValue } from './pairingCode';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
 
-const COMMUNITY_LINK_MUTATION_MAX_ATTEMPTS = 2;
-
 export type TransportProviderEventMode = 'full' | 'silent';
 
 export interface TransportProviderBinding {
@@ -501,34 +499,26 @@ class TransportRouterCore {
     }
     const childGroupJid = String(args[0] ?? '');
     const parentCommunityJid = String(args[1] ?? '');
-    let lastOperationError: unknown;
-    for (let attempt = 1; attempt <= COMMUNITY_LINK_MUTATION_MAX_ATTEMPTS; attempt += 1) {
-      try {
-        await this.invokeProviderMethod<void>(
-          provider,
-          this.providers.indexOf(provider),
-          methodName,
-          args.slice(0, 2)
-        );
-      } catch (error) {
-        lastOperationError = error;
-        logger.warn(
-          { error, providerId: provider.id, childGroupJid, parentCommunityJid, attempt },
-          'WhatsApp community link owner returned an error; verifying the resulting state'
-        );
-      }
-      if (await this.verifyCommunityLinkState(childGroupJid, parentCommunityJid, shouldBeLinked)) {
-        return;
-      }
-      if (attempt < COMMUNITY_LINK_MUTATION_MAX_ATTEMPTS) {
-        logger.warn(
-          { providerId: provider.id, childGroupJid, parentCommunityJid, attempt },
-          'WhatsApp community link state remained unchanged; reissuing the owner mutation'
-        );
-      }
+    let operationError: unknown;
+    try {
+      await this.invokeProviderMethod<void>(
+        provider,
+        this.providers.indexOf(provider),
+        methodName,
+        args.slice(0, 2)
+      );
+    } catch (error) {
+      operationError = error;
+      logger.warn(
+        { error, providerId: provider.id, childGroupJid, parentCommunityJid },
+        'WhatsApp community link owner returned an error; verifying the resulting state'
+      );
     }
-    if (lastOperationError) {
-      throw lastOperationError;
+    if (await this.verifyCommunityLinkState(childGroupJid, parentCommunityJid, shouldBeLinked)) {
+      return;
+    }
+    if (operationError) {
+      throw operationError;
     }
     throw new Error(communityLinkVerificationMessage(childGroupJid, parentCommunityJid, shouldBeLinked));
   }

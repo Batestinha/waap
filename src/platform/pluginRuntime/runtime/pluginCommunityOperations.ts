@@ -165,6 +165,7 @@ export function createPluginCommunityOperations(
   deps: PluginCommunityOperationsDeps
 ): PluginCommunityOperations {
   const runtimeBindingId = deps.runtimeBindingId ?? deps.config.RUNTIME_BINDING_ID;
+  const reconcileParentCommunityPolicy = parentCommunityPolicyReconciler(deps.transport);
   const communityGroupWidForScope = async (scopeId: string): Promise<string | undefined> => {
     const group = await deps.db.groupRegistry.findFirst({
       where: {
@@ -269,19 +270,6 @@ export function createPluginCommunityOperations(
       const messagesAdminsOnly = policy.sendMessagesPermission === 'admins_only';
       const memberAddAdminsOnly = policy.memberAddPermission === 'admins_only';
 
-      await bestEffortParentCommunityPolicyMutation(() =>
-        deps.transport.setCommunityGroupCreateEveryoneAllowed(
-          input.parentCommunityWid,
-          policy.parentGroupCreatePermission === 'everyone'
-        )
-      );
-      await bestEffortParentCommunityPolicyMutation(() =>
-        deps.transport.setCommunityMemberAddEveryoneAllowed(
-          input.parentCommunityWid,
-          policy.parentMemberAddPermission === 'everyone'
-        )
-      );
-
       const participantTargets = await groupCreateParticipantTargets(deps.transport, input.participantWids);
       if (participantTargets.length === 0) {
         throw new Error('At least one subgroup participant is required.');
@@ -310,7 +298,11 @@ export function createPluginCommunityOperations(
         creationPolicy: policy,
         ...(input.description ? { description: input.description } : {}),
         linkMode: 'new',
-        attendeeMode: 'allow_invited'
+        attendeeMode: 'allow_invited',
+        reconcileParentCommunityPolicy: () => reconcileParentCommunityPolicy(
+          input.parentCommunityWid,
+          policy
+        )
       });
     },
 
@@ -335,7 +327,11 @@ export function createPluginCommunityOperations(
         creationPolicy: input.creationPolicy,
         ...(input.description ? { description: input.description } : {}),
         linkMode: 'resume',
-        attendeeMode: 'allow_invited'
+        attendeeMode: 'allow_invited',
+        reconcileParentCommunityPolicy: () => reconcileParentCommunityPolicy(
+          input.parentCommunityWid,
+          input.creationPolicy
+        )
       });
     },
 
@@ -404,6 +400,7 @@ interface ManagedCommunitySubgroupProvisioningRunInput {
   creationPolicy: ManagedCommunitySubgroupCreationPolicy;
   linkMode: 'new' | 'resume';
   attendeeMode: 'require_present' | 'allow_invited';
+  reconcileParentCommunityPolicy: () => Promise<void>;
 }
 
 async function provisionManagedCommunitySubgroup(
@@ -538,6 +535,7 @@ async function provisionManagedCommunitySubgroup(
   );
 
   const participantCount = await deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined);
+  await input.reconcileParentCommunityPolicy();
   return {
     created,
     ...(participantCount !== undefined ? { participantCount } : {})
@@ -884,12 +882,61 @@ function persistedInvitationOutcome(
   return undefined;
 }
 
-async function bestEffortParentCommunityPolicyMutation(mutation: () => Promise<void>): Promise<void> {
+async function bestEffortParentCommunityPolicyMutation(mutation: () => Promise<void>): Promise<boolean> {
   try {
     await mutation();
+    return true;
   } catch {
     // Parent community permission updates are policy sync, not a precondition for creating the event group.
+    return false;
   }
+}
+
+function parentCommunityPolicyReconciler(
+  transport: Pick<
+    TransportAdapter,
+    'setCommunityGroupCreateEveryoneAllowed' | 'setCommunityMemberAddEveryoneAllowed'
+  >
+): (parentCommunityWid: string, policy: ManagedCommunitySubgroupCreationPolicy) => Promise<void> {
+  const reconciled = new Set<string>();
+  const pending = new Map<string, Promise<void>>();
+  return async (parentCommunityWid, policy) => {
+    const key = [
+      parentCommunityWid,
+      policy.parentGroupCreatePermission,
+      policy.parentMemberAddPermission
+    ].join('|');
+    if (reconciled.has(key)) {
+      return;
+    }
+    const existing = pending.get(key);
+    if (existing) {
+      return existing;
+    }
+    const task = (async () => {
+      const groupCreateApplied = await bestEffortParentCommunityPolicyMutation(() =>
+        transport.setCommunityGroupCreateEveryoneAllowed(
+          parentCommunityWid,
+          policy.parentGroupCreatePermission === 'everyone'
+        )
+      );
+      const memberAddApplied = await bestEffortParentCommunityPolicyMutation(() =>
+        transport.setCommunityMemberAddEveryoneAllowed(
+          parentCommunityWid,
+          policy.parentMemberAddPermission === 'everyone'
+        )
+      );
+      if (groupCreateApplied && memberAddApplied) {
+        reconciled.add(key);
+      }
+    })();
+    pending.set(key, task);
+    try {
+      await task;
+    } finally {
+      pending.delete(key);
+    }
+  };
 }
 
 async function parentCommunityBotIsAdminForCreate(
