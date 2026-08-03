@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -19,7 +19,7 @@ import {
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 
-describe('official.community-events migration 010', () => {
+describe('official.community-events event-record migrations', () => {
   const roots: string[] = [];
 
   afterEach(async () => {
@@ -86,6 +86,96 @@ describe('official.community-events migration 010', () => {
     expect(migratedDb.get(
       'SELECT name FROM _plugin_database_migrations WHERE name = ?',
       '010_canonical_event_status.sql'
+    )).toBeDefined();
+    migratedRegistry.closeAll();
+  });
+
+  it('adds and backfills the provisioning recovery cursor on a pre-014 database', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-cursor-migration-'));
+    const preCursorPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-cursor-'));
+    roots.push(rootDir, preCursorPackageDir);
+    const sourceMigrationDir = path.resolve(
+      'src/plugins/official/community-events/migrations/events'
+    );
+    const preCursorMigrationDir = path.join(preCursorPackageDir, 'migrations', 'events');
+    await mkdir(preCursorMigrationDir, { recursive: true });
+    const preCursorMigrations = (await readdir(sourceMigrationDir))
+      .filter((name) => name.endsWith('.sql') && name < '014_');
+    await Promise.all(preCursorMigrations.map((name) => copyFile(
+      path.join(sourceMigrationDir, name),
+      path.join(preCursorMigrationDir, name)
+    )));
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'profile-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: preCursorPackageDir
+    });
+    const preCursorRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const preCursorDb = eventsDatabase(preCursorRegistry);
+    preCursorDb.run(
+      `INSERT INTO event_records (
+        id, scope_id, profile_id, profile_label, origin,
+        event_status, group_lifecycle_status, calendar_status,
+        actor_wid, actor_label, poll_wa_msg_id, response_classes_json,
+        answers_json, starts_at, timezone, close_at, cleanup_at, group_title,
+        calendar_duration_minutes, subgroup_chat_id, subgroup_title,
+        created_at, updated_at, error
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      'failed-with-exact-group',
+      'scope-1',
+      'climbing',
+      'Climbing',
+      'created',
+      'failed',
+      'none',
+      'hidden',
+      'creator@c.us',
+      'Creator',
+      'poll-failed',
+      '[]',
+      '{}',
+      '2026-08-04T08:00:00.000Z',
+      'Europe/Lisbon',
+      '2026-08-03T23:00:00.000Z',
+      '2026-08-05T08:00:00.000Z',
+      'Bloco em Baía do Mexilhoeiro',
+      180,
+      '120363428626050741@g.us',
+      'Bloco em Baía do Mexilhoeiro',
+      '2026-08-03T22:59:00.000Z',
+      '2026-08-03T23:00:25.570Z',
+      'rate-overlimit'
+    );
+    preCursorRegistry.closeAll();
+
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const migratedDb = eventsDatabase(migratedRegistry);
+    expect(getEvent(migratedDb, 'failed-with-exact-group')).toMatchObject({
+      eventStatus: 'failed',
+      groupLifecycleStatus: 'none',
+      subgroupChatId: '120363428626050741@g.us',
+      provisioningRecoveryGeneration: expect.stringMatching(/^migration-[a-f0-9]{32}$/),
+      provisioningRecoveryAttempt: 1,
+      provisioningRecoveryNextRunAt: '2026-08-03T23:00:25.570Z'
+    });
+    expect(migratedDb.all<{ name: string }>('PRAGMA table_info(event_records)'))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'provisioning_recovery_generation' }),
+        expect.objectContaining({ name: 'provisioning_recovery_attempt' }),
+        expect.objectContaining({ name: 'provisioning_recovery_next_run_at' })
+      ]));
+    expect(migratedDb.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '014_event_provisioning_recovery_cursor.sql'
     )).toBeDefined();
     migratedRegistry.closeAll();
   });
