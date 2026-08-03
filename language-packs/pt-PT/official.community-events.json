@@ -15,6 +15,7 @@
   "official.community-events.location.noResults": "Nao encontrei nenhum local correspondente a “{query}”. Responde com outro local, /cancel ou /stop.",
   "official.community-events.location.missing": "Falta o local do evento. Comeca de novo e indica um local.",
   "official.community-events.location.failed": "Nao consegui determinar o local do evento. Tenta novamente daqui a pouco.",
+  "official.community-events.location.promptFailed": "Encontrei locais possiveis, mas nao consegui enviar a lista de selecao. Reinicia o pedido daqui a pouco.",
   "official.community-events.location.invalid": "A selecao do local do evento ja nao e valida. Comeca de novo.",
   "official.community-events.location.wrongRequester": "O local do evento nao foi confirmado por quem iniciou o pedido.",
   "official.community-events.pollPublished": "Sondagem do evento publicada.",

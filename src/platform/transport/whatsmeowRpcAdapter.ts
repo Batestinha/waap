@@ -381,13 +381,15 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
-    return this.request<OutboundSendResult>('POST', '/v1/send/poll', {
-      chatId,
-      question,
-      options: numberPollOptions(options),
-      ...(config?.idempotencyKey ? { idempotencyKey: config.idempotencyKey } : {}),
-      allowMultipleAnswers: Boolean(config?.allowMultipleAnswers)
-    });
+    return this.sendWithPrivateAddressing('sendPoll', chatId, undefined, (targetChatId) =>
+      this.request<OutboundSendResult>('POST', '/v1/send/poll', {
+        chatId: targetChatId,
+        question,
+        options: numberPollOptions(options),
+        ...(config?.idempotencyKey ? { idempotencyKey: config.idempotencyKey } : {}),
+        allowMultipleAnswers: Boolean(config?.allowMultipleAnswers)
+      })
+    );
   }
 
   async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
@@ -984,7 +986,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
 
     const resolvedAliases = await this.getContactAliases(requestedChatId).catch(() => [requestedChatId]);
-    const aliases = Array.isArray(resolvedAliases) ? resolvedAliases : [requestedChatId];
+    const aliases = uniqueStrings([
+      nonDevicePrivateWid(requestedChatId),
+      ...(Array.isArray(resolvedAliases) ? resolvedAliases : [requestedChatId]).map(nonDevicePrivateWid)
+    ]);
     const phoneWid = aliases.find(isPhoneWid);
     const lidWid = aliases.find(isLidWid);
     const candidates: PrivateOutboundCandidate[] = [];
@@ -1669,6 +1674,10 @@ function isPhoneWid(wid: string): boolean {
 
 function isLidWid(wid: string): boolean {
   return wid.endsWith('@lid');
+}
+
+function nonDevicePrivateWid(wid: string): string {
+  return wid.trim().replace(/^([^:@]+):\d+@(lid|c\.us)$/i, '$1@$2');
 }
 
 function errorMessage(error: unknown): string {

@@ -379,6 +379,57 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('resolves device-qualified private poll recipients before daemon dispatch', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes('/v1/contact-aliases?')) {
+        return jsonResponse([
+          '118000720031768:12@lid',
+          '118000720031768@lid',
+          '351928338869@c.us'
+        ]);
+      }
+      if (url.endsWith('/v1/send/poll')) {
+        return jsonResponse({
+          messageId: 'true_351928338869@c.us_poll_bot@lid',
+          remoteChatId: '351928338869@c.us',
+          addressMode: 'pn'
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendPoll(
+      '118000720031768:12@lid',
+      'Choose a location',
+      ['Merlin, Budapest', 'Merlin, Ontario']
+    )).resolves.toMatchObject({
+      messageId: 'true_351928338869@c.us_poll_bot@lid',
+      remoteChatId: '351928338869@c.us',
+      addressMode: 'pn',
+      deliveryChatId: '351928338869@c.us',
+      attempts: [expect.objectContaining({
+        addressMode: 'pn',
+        chatId: '351928338869@c.us'
+      })]
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      expect.stringContaining('/v1/contact-aliases?wid=118000720031768%3A12%40lid'),
+      expect.objectContaining({ method: 'GET' })
+    );
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/poll', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: '351928338869@c.us',
+        question: 'Choose a location',
+        options: ['1) Merlin, Budapest', '2) Merlin, Ontario'],
+        allowMultipleAnswers: false
+      })
+    }));
+  });
+
   it('validates poll content without Web private probes', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

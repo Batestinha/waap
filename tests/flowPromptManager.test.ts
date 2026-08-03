@@ -131,13 +131,88 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
-      selectionRule: PollSelectionRule.SINGLE
+      selectionRule: PollSelectionRule.SINGLE,
+      t: (key) => key
     }, new DroppingTransport())).rejects.toThrow('Flow prompt dispatch did not produce a WhatsApp message id.');
 
     expect(fixture.flowPrompts[0]).toMatchObject({
       status: FlowPromptStatus.CANCELLED
     });
     expect(fixture.messages).toEqual([]);
+    expect(promptTranslatorIds(fixture.manager)).toEqual([]);
+    expect(fixture.auditRecords).toEqual([]);
+  });
+
+  it('cancels the prompt and clears its translator when transport dispatch throws', async () => {
+    const fixture = createFlowPromptFixture();
+    class ThrowingTransport extends MockTransportAdapter {
+      override async sendPoll(..._args: Parameters<MockTransportAdapter['sendPoll']>): Promise<never> {
+        throw new Error('transport dispatch failed');
+      }
+    }
+
+    await expect(fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE,
+      t: (key) => key
+    }, new ThrowingTransport())).rejects.toThrow('transport dispatch failed');
+
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.CANCELLED
+    });
+    expect(fixture.messages).toEqual([]);
+    expect(promptTranslatorIds(fixture.manager)).toEqual([]);
+    expect(fixture.auditRecords).toEqual([]);
+  });
+
+  it('cancels the prompt and clears its translator when message persistence throws', async () => {
+    const fixture = createFlowPromptFixture();
+    fixture.db.flowPromptMessage.create = vi.fn().mockRejectedValue(new Error('message persistence failed'));
+
+    await expect(fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE,
+      t: (key) => key
+    }, new MockTransportAdapter())).rejects.toThrow('message persistence failed');
+
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.CANCELLED
+    });
+    expect(fixture.messages).toEqual([]);
+    expect(promptTranslatorIds(fixture.manager)).toEqual([]);
+    expect(fixture.auditRecords).toEqual([]);
+  });
+
+  it('cancels the prompt and clears its translator when reconciliation scheduling throws', async () => {
+    const queue = {
+      add: vi.fn().mockRejectedValue(new Error('reconciliation scheduling failed'))
+    };
+    const fixture = createFlowPromptFixture(queue);
+
+    await expect(fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE,
+      t: (key) => key
+    }, new MockTransportAdapter())).rejects.toThrow('reconciliation scheduling failed');
+
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.CANCELLED
+    });
+    expect(fixture.messages).toHaveLength(1);
+    expect(promptTranslatorIds(fixture.manager)).toEqual([]);
+    expect(fixture.auditRecords).toEqual([]);
   });
 
   it('treats quoted numeric replies as decision selections', async () => {
@@ -1334,6 +1409,12 @@ function numberedOptions(count: number) {
     id: `o${index + 1}`,
     label: `Option ${index + 1}`
   }));
+}
+
+function promptTranslatorIds(manager: FlowPromptManager): string[] {
+  return [...(manager as unknown as {
+    promptTranslators: Map<string, unknown>;
+  }).promptTranslators.keys()];
 }
 
 function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, optionNumber: number): PollVoteEvent {

@@ -1420,6 +1420,207 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('disambiguates a changed /title location before mutating the exact event', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-title-location-db-'));
+    try {
+      const ephemeralStore = new JsonRoundTripPluginEphemeralStore(EVENTS_PLUGIN_ID);
+      const harness = await createCreationHarness(
+        rootDir,
+        parseEventsConfig({ enabled: true }),
+        ephemeralStore
+      );
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          groupLifecycleStatus: 'poll_closed',
+          pollWaMsgId: 'poll-title-location',
+          subgroupChatId: 'event-group@g.us',
+          groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          subgroupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          closedAt: '2026-07-11T00:30:00.000Z',
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
+        const before = getEvent(db, eventId);
+
+        const { activeTransport, promptInput } = await startTitleUpdateToLocationPrompt(harness, {
+          subgroupChatId: 'event-group@g.us',
+          place: 'Cascais',
+          localDate: '2026-08-04',
+          localTime: '15:30',
+          style: 'Bouldering'
+        });
+
+        expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: GEOCODER_SERVICE_ID,
+          method: GEOCODER_GEOCODE_METHOD,
+          scopeId: 'scope-1',
+          actorWid: 'creator@lid',
+          groupId: 'group-1',
+          groupWid: 'group@g.us',
+          input: expect.objectContaining({ query: 'Cascais' })
+        }));
+        expect(promptInput).toMatchObject({
+          purpose: 'official.community-events.location.select',
+          subjectType: 'CommunityEventLocation',
+          subjectId: expect.any(String),
+          question: 'Is “Cascais” in one of these places?\nReply with another location if none match.',
+          options: [{ id: '0', label: 'Cascais, Lisbon, Portugal' }],
+          freeTextOption: {
+            id: 'location-query',
+            label: eventsManifest.defaultMessages['official.community-events.location.freeText']
+          },
+          recipientWids: ['creator@lid'],
+          eligibleVoterWids: ['creator@lid', 'creator@c.us'],
+          presentation: 'text'
+        });
+        expect(promptInput.privateDeliveryFallback).toEqual({
+          chatId: 'event-group@g.us',
+          mentionedWids: ['creator@c.us'],
+          quotedMessageId: 'msg-1'
+        });
+        expect(await ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`)).toMatchObject({
+          kind: 'update',
+          eventId,
+          responseChatId: 'creator@lid',
+          place: 'Cascais',
+          query: 'Cascais',
+          candidates: [{ label: 'Cascais, Lisbon, Portugal' }]
+        });
+        expect(await ephemeralStore.get('event-location-selection-active:creator@lid')).toBe(promptInput.subjectId);
+        expect(await ephemeralStore.get('event-location-selection-active:creator@c.us')).toBe(promptInput.subjectId);
+        expect(getEvent(db, eventId)).toEqual(before);
+        expect(activeTransport.sentMessages).not.toContainEqual(expect.objectContaining({ kind: 'setGroupSubject' }));
+
+        await completeLocationSelection(harness.flowEngine, activeTransport, [{
+          id: '0',
+          label: 'Cascais, Lisbon, Portugal',
+          number: 1
+        }], {
+          place: 'Cascais',
+          optionLabels: ['Cascais, Lisbon, Portugal']
+        });
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          id: eventId,
+          subgroupChatId: 'event-group@g.us',
+          groupTitle: 'Bouldering in Cascais: Tuesday, 04-08-26',
+          subgroupTitle: 'Bouldering in Cascais: Tuesday, 04-08-26',
+          answers: expect.objectContaining({ place: 'Cascais' }),
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Cascais',
+            resolvedLabel: 'Cascais, Lisbon, Portugal',
+            latitude: 38.6968,
+            longitude: -9.4215,
+            timezone: 'Europe/Lisbon',
+            query: 'Cascais',
+            provider: 'nominatim',
+            providerRef: '67890'
+          }
+        });
+        expect(activeTransport.sentMessages).toContainEqual({
+          chatId: 'event-group@g.us',
+          kind: 'setGroupSubject',
+          payload: { subject: 'Bouldering in Cascais: Tuesday, 04-08-26' }
+        });
+        expect(await ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`)).toBeUndefined();
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a changed /title location open for free-text retry after zero geocoder results', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-title-location-empty-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          groupLifecycleStatus: 'poll_closed',
+          pollWaMsgId: 'poll-title-location-empty',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
+        const before = getEvent(db, eventId);
+
+        const { activeTransport, promptInput } = await startTitleUpdateToLocationPrompt(harness, {
+          subgroupChatId: 'event-group@g.us',
+          place: 'Nowhere',
+          localDate: '2026-08-04',
+          localTime: '15:30',
+          style: 'Bouldering'
+        });
+
+        expect(promptInput).toMatchObject({
+          purpose: 'official.community-events.location.select',
+          subjectType: 'CommunityEventLocation',
+          subjectId: expect.any(String),
+          question: 'I could not find a place matching “Nowhere”. Reply with another location, /cancel, or /stop.',
+          options: [],
+          freeTextOption: {
+            id: 'location-query',
+            label: eventsManifest.defaultMessages['official.community-events.location.freeText']
+          },
+          recipientWids: ['creator@lid'],
+          eligibleVoterWids: ['creator@lid', 'creator@c.us'],
+          presentation: 'text'
+        });
+        expect(promptInput.privateDeliveryFallback).toEqual({
+          chatId: 'event-group@g.us',
+          mentionedWids: ['creator@c.us'],
+          quotedMessageId: 'msg-1'
+        });
+        expect(await harness.ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`)).toMatchObject({
+          kind: 'update',
+          eventId,
+          responseChatId: 'creator@lid',
+          place: 'Nowhere',
+          query: 'Nowhere',
+          candidates: []
+        });
+        expect(getEvent(db, eventId)).toEqual(before);
+        expect(activeTransport.sentMessages).not.toContainEqual(expect.objectContaining({ kind: 'setGroupSubject' }));
+        expect(activeTransport.sentMessages.some((entry) =>
+          sentTextIncludes(entry, 'I could not find a place matching “Nowhere”.')
+        )).toBe(false);
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('renames an event in the past after confirmation and queues canonical completion cleanup', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
@@ -2003,7 +2204,13 @@ async function createCreationHarness(
       freeTextOption: {
         id: 'location-query',
         label: eventsManifest.defaultMessages['official.community-events.location.freeText']
-      }
+      },
+      presentation: 'text'
+    });
+    expect(promptInput.privateDeliveryFallback).toEqual({
+      chatId: 'group@g.us',
+      mentionedWids: ['creator@c.us'],
+      quotedMessageId: 'msg-1'
     });
     return { promptInput };
   };
@@ -2158,6 +2365,86 @@ async function completeCancelFlow(harness: Awaited<ReturnType<typeof createCance
   });
   const handler = flowCompletionHandler(harness.flowEngine, definition.flowType);
   await expect(handler({ flowSessionId: 'flow-session-1' }, harness.activeTransport)).resolves.toBe(true);
+}
+
+async function startTitleUpdateToLocationPrompt(
+  harness: Awaited<ReturnType<typeof createCreationHarness>>,
+  input: {
+    subgroupChatId: string;
+    place: string;
+    localDate: string;
+    localTime: string;
+    style: string;
+  }
+) {
+  const body = `/title ${input.style} in ${input.place}`;
+  const message = normalizedMessage({
+    body,
+    chatId: input.subgroupChatId,
+    senderWid: 'creator@lid',
+    authorWid: 'creator@lid',
+    senderDisplayName: 'Alice',
+    context: 'group'
+  });
+  const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
+  if (!command) {
+    throw new Error('Expected /title to parse as a command.');
+  }
+  const i18n = i18nForEvents();
+  const started = await handleEventGroupTitleChangeIntent(harness.pluginContext as never, {
+    sourcePluginId: 'official.community-subgroups',
+    requestedTitle: command.rawArgs,
+    commandContext: {
+      message,
+      command,
+      transport: new MockTransportAdapter(),
+      actor: {
+        wid: 'creator@lid',
+        aliases: ['creator@lid', 'creator@c.us'],
+        fromMe: false
+      },
+      scopeId: 'scope-1',
+      groupId: 'event-group-id',
+      groupWid: input.subgroupChatId,
+      managementMode: 'MANAGE',
+      locale: 'en',
+      t: i18n.translator('en')
+    }
+  });
+  expect(started).toMatchObject({
+    handled: true,
+    text: eventsManifest.defaultMessages['official.community-events.update.startedPrivate']
+  });
+
+  const startInput = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];
+  const definition = startInput.definition;
+  let state: any = {
+    currentStepId: definition.initialStepId,
+    history: [],
+    data: startInput.initialData
+  };
+  for (const answer of [input.place, input.localDate, input.localTime, input.style]) {
+    const resolution = resolveFlowStepInput(definition, state, answer);
+    expect(resolution.status).toBe('continue');
+    state = resolution.state;
+  }
+  const confirmation = resolveFlowStepInput(definition, state, '1');
+  expect(confirmation.status).toBe('complete');
+
+  harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+    id: 'flow-session-1',
+    flowType: definition.flowType,
+    scopeId: 'scope-1',
+    chatId: 'creator@lid',
+    state: confirmation.state
+  });
+  const handler = flowCompletionHandler(harness.flowEngine, definition.flowType);
+  const activeTransport = new MockTransportAdapter();
+  await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
+
+  const promptInput = harness.flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+  expect(promptInput).toBeDefined();
+  return { activeTransport, promptInput };
 }
 
 function flowCompletionHandler(flowEngine: {
