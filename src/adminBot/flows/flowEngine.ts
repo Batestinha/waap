@@ -18,7 +18,6 @@ import type { TranslateFn } from '../../platform/i18n';
 import { actorIdentityWids, type MessageActor } from '../../platform/identity/messageActor';
 import { parseNumberedChoices } from './choiceParser';
 import {
-  FLOW_PROMPT_MAX_OPTIONS_PER_POLL,
   FlowPromptManager,
   type FlowPromptLock,
   type FlowPromptObservationResult,
@@ -1271,7 +1270,10 @@ export class FlowEngine {
       data: { status: FlowSessionStatus.EXPIRED }
     });
     await this.db.flowPrompt.updateMany({
-      where: { flowSessionId: session.id, status: FlowPromptStatus.OPEN },
+      where: {
+        flowSessionId: session.id,
+        status: { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN] }
+      },
       data: { status: FlowPromptStatus.EXPIRED }
     });
     const sent = await this.transport.sendText(
@@ -1349,21 +1351,7 @@ export class FlowEngine {
         return { status: 'skipped' };
       }
 
-      if (recovering && step.kind === 'choice') {
-        const persisted = await this.persistedChoicePromptDelivery(session.id, step);
-        if (persisted.complete) {
-          if (persisted.deliveryChatId && persisted.deliveryChatId !== session.chatId) {
-            await this.applyRecoveredDeliveryChatId(session.id, persisted.deliveryChatId);
-          }
-          await this.markStepPromptDelivered(session.id, dispatchingState);
-          return { status: 'already-delivered' };
-        }
-        if (persisted.incompletePromptId) {
-          await this.discardIncompleteChoicePrompt(persisted.incompletePromptId);
-        }
-      }
-
-      const privateDeliveryFallback = await this.sendStep(
+      const sent = await this.sendStep(
         session,
         definition,
         step,
@@ -1376,8 +1364,10 @@ export class FlowEngine {
       // text or poll delivery keys.
       await this.markStepPromptDelivered(session.id, dispatchingState).catch(() => false);
       return {
-        status: 'delivered',
-        ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
+        status: recovering && step.kind === 'choice' && !sent.deliveryCompletedNow
+          ? 'already-delivered'
+          : 'delivered',
+        ...(sent.privateDeliveryFallback ? { privateDeliveryFallback: sent.privateDeliveryFallback } : {})
       };
     } catch (error) {
       // The dispatching state and delivery key are durable. Attach a live
@@ -1425,78 +1415,13 @@ export class FlowEngine {
     );
   }
 
-  private async persistedChoicePromptDelivery(
-    flowSessionId: string,
-    step: FlowStep
-  ): Promise<PersistedChoicePromptDelivery> {
-    const delegate = this.db.flowPrompt as unknown as {
-      findFirst?: ((input: unknown) => Promise<{
-        id: string;
-        messages?: Array<{ chatId?: string | undefined; messageKind?: string | undefined }> | undefined;
-      } | null>) | undefined;
-    };
-    if (typeof delegate.findFirst !== 'function') {
-      return { complete: false };
-    }
-    const prompt = await delegate.findFirst({
-      where: {
-        flowSessionId,
-        stepId: step.id,
-        status: FlowPromptStatus.OPEN
-      },
-      include: { messages: true },
-      orderBy: { createdAt: 'desc' }
-    });
-    if (!prompt) {
-      return { complete: false };
-    }
-    const messages = prompt.messages ?? [];
-    const pollMessages = messages.filter((message) => message.messageKind === 'poll');
-    const textMessages = messages.filter((message) => message.messageKind === 'text');
-    const expectedPollMessages = Math.max(
-      1,
-      Math.ceil((step.options?.length ?? 0) / FLOW_PROMPT_MAX_OPTIONS_PER_POLL)
-    );
-    const completePollDelivery = pollMessages.length >= expectedPollMessages;
-    const complete = completePollDelivery || textMessages.length >= 2;
-    return {
-      complete,
-      ...(complete
-        ? { deliveryChatId: (pollMessages[0] ?? textMessages[0])?.chatId }
-        : { incompletePromptId: prompt.id })
-    };
-  }
-
-  private async discardIncompleteChoicePrompt(flowPromptId: string): Promise<void> {
-    const discarded = await this.db.flowPrompt.deleteMany({
-      where: { id: flowPromptId, status: FlowPromptStatus.OPEN },
-    });
-    if (discarded.count !== 1) {
-      throw new Error(`Incomplete flow prompt ${flowPromptId} could not be discarded for recovery.`);
-    }
-  }
-
-  private async applyRecoveredDeliveryChatId(sessionId: string, chatId: string): Promise<void> {
-    if (!chatId.endsWith('@g.us')) {
-      return;
-    }
-    await this.db.flowSession.update({
-      where: { id: sessionId },
-      data: {
-        chatId,
-        conversationChatId: chatId,
-        conversationContext: ChatContext.GROUP
-      }
-    });
-  }
-
   private async sendStep(
     session: { id: string; chatId: string; identityId: string; expiresAt: Date },
     definition: FlowDefinition,
     step: FlowStep,
     state: FlowState,
     transport: TransportAdapter = this.transport
-  ): Promise<PrivateDeliveryFallbackResult | undefined> {
+  ): Promise<StepSendResult> {
     step = flowStepForState(step, state);
     const prompt = step.promptForState?.(state) ?? step.prompt;
     const mentionedWids = step.mentionedWidsForState?.(state) ?? [];
@@ -1525,7 +1450,6 @@ export class FlowEngine {
           label: option.label
         })),
         recipientWids: [session.chatId],
-        ...(privateDeliveryFallback ? { presentation: 'text' as const } : {}),
         ...(questionSendOptions ? { questionSendOptions } : {}),
         ...(mentionedWids.length ? { mentionedWids } : {}),
         ...(privateDeliveryFallback ? { privateDeliveryFallback } : {}),
@@ -1536,7 +1460,11 @@ export class FlowEngine {
         expiresAt: session.expiresAt,
         t: definition.t
       }, transport);
-      return this.applyPrivateDeliveryFallbackResult(session.id, promptResult);
+      const fallback = await this.applyPrivateDeliveryFallbackResult(session.id, promptResult);
+      return {
+        deliveryCompletedNow: promptResult.deliveryCompletedNow,
+        ...(fallback ? { privateDeliveryFallback: fallback } : {})
+      };
     }
 
     const sent = await transport.sendText(
@@ -1544,7 +1472,11 @@ export class FlowEngine {
       renderStepPrompt({ ...step, prompt }, definition.t),
       flowSendTextOptions(state, mentionedWids, deliveryKey)
     );
-    return this.applyPrivateDeliveryFallbackResult(session.id, sent);
+    const fallback = await this.applyPrivateDeliveryFallbackResult(session.id, sent);
+    return {
+      deliveryCompletedNow: true,
+      ...(fallback ? { privateDeliveryFallback: fallback } : {})
+    };
   }
 
   private async applyPrivateDeliveryFallbackResult(
@@ -1648,10 +1580,9 @@ type StepPromptDeliveryResult = {
   privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
 };
 
-interface PersistedChoicePromptDelivery {
-  complete: boolean;
-  deliveryChatId?: string | undefined;
-  incompletePromptId?: string | undefined;
+interface StepSendResult {
+  deliveryCompletedNow: boolean;
+  privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
 }
 
 function emptyFlowStepPromptRecoveryResult(): FlowStepPromptRecoveryResult {

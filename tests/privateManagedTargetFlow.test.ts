@@ -404,6 +404,8 @@ function message(body = '/event'): NormalizedMessage {
 function flowDatabaseStub() {
   let promptSequence = 0;
   let promptMessageSequence = 0;
+  const prompts: Array<Record<string, any>> = [];
+  const promptMessages: Array<Record<string, any>> = [];
   return {
     flowSession: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
@@ -418,17 +420,86 @@ function flowDatabaseStub() {
       createMany: vi.fn(async () => ({ count: 0 }))
     },
     flowPrompt: {
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
-        id: `flow-prompt-${++promptSequence}`,
-        status: 'OPEN',
-        ...data
-      }))
+      findUnique: vi.fn(async ({ where, include }: {
+        where: { id?: string; deliveryKey?: string };
+        include?: { messages?: boolean };
+      }) => {
+        const row = prompts.find((candidate) => (
+          (where.id !== undefined && candidate.id === where.id)
+          || (where.deliveryKey !== undefined && candidate.deliveryKey === where.deliveryKey)
+        ));
+        return row
+          ? {
+              ...row,
+              ...(include?.messages
+                ? { messages: promptMessages.filter((message) => message.flowPromptId === row.id) }
+                : {})
+            }
+          : null;
+      }),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        const row = {
+          id: `flow-prompt-${++promptSequence}`,
+          status: 'PENDING_DELIVERY',
+          createdAt: new Date('2026-07-27T15:00:00.000Z'),
+          updatedAt: new Date('2026-07-27T15:00:00.000Z'),
+          expiresAt: null,
+          deliveryCompletedAt: null,
+          deliveryFailedAt: null,
+          deliveryLastError: null,
+          deliveryLastOutcome: null,
+          ...data
+        };
+        prompts.push(row);
+        return { ...row, messages: [] };
+      }),
+      update: vi.fn(async ({ where, data }: {
+        where: { id: string };
+        data: Record<string, unknown>;
+      }) => {
+        const row = prompts.find((candidate) => candidate.id === where.id);
+        if (!row) {
+          throw new Error(`Unknown flow prompt ${where.id}`);
+        }
+        Object.assign(row, data, { updatedAt: new Date() });
+        return row;
+      }),
+      updateMany: vi.fn(async ({ where, data }: {
+        where: Record<string, any>;
+        data: Record<string, unknown>;
+      }) => {
+        const rows = prompts.filter((candidate) => (
+          candidate.id === where.id
+          && (where.status === undefined || candidate.status === where.status)
+          && (where.deliveryRoute === undefined || candidate.deliveryRoute === where.deliveryRoute)
+          && (where.deliveryCompletedAt === undefined || candidate.deliveryCompletedAt === where.deliveryCompletedAt)
+        ));
+        rows.forEach((row) => Object.assign(row, data, { updatedAt: new Date() }));
+        return { count: rows.length };
+      })
     },
     flowPromptMessage: {
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
-        id: `flow-prompt-message-${++promptMessageSequence}`,
-        ...data
-      }))
+      findUnique: vi.fn(async ({ where }: {
+        where: { pollWaMsgId?: string; deliveryPartKey?: string };
+      }) => promptMessages.find((candidate) => (
+        (where.pollWaMsgId !== undefined && candidate.pollWaMsgId === where.pollWaMsgId)
+        || (where.deliveryPartKey !== undefined && candidate.deliveryPartKey === where.deliveryPartKey)
+      )) ?? null),
+      findMany: vi.fn(async ({ where }: {
+        where: { flowPromptId: string; deliveryPartKey?: { in: string[] } };
+      }) => promptMessages.filter((candidate) => (
+        candidate.flowPromptId === where.flowPromptId
+        && (!where.deliveryPartKey || where.deliveryPartKey.in.includes(candidate.deliveryPartKey))
+      ))),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        const row = {
+          id: `flow-prompt-message-${++promptMessageSequence}`,
+          createdAt: new Date('2026-07-27T15:00:00.000Z'),
+          ...data
+        };
+        promptMessages.push(row);
+        return row;
+      })
     }
   };
 }

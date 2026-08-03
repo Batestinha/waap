@@ -291,7 +291,7 @@ describe('FlowEngine private continuations', () => {
     expect(fixture.cancelPrompts).toHaveBeenCalledWith({
       where: {
         flowSessionId: 'flow-session-1',
-        status: { in: ['OPEN', 'LOCKED'] }
+        status: { in: ['PENDING_DELIVERY', 'OPEN', 'LOCKED'] }
       },
       data: { status: 'CANCELLED' }
     });

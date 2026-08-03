@@ -434,7 +434,10 @@ describe('flow step resolution', () => {
 
     expect(updates).toContainEqual({ status: FlowSessionStatus.EXPIRED });
     expect(expirePrompts).toHaveBeenCalledWith({
-      where: { flowSessionId: 'flow-session-1', status: 'OPEN' },
+      where: {
+        flowSessionId: 'flow-session-1',
+        status: { in: ['PENDING_DELIVERY', 'OPEN'] }
+      },
       data: { status: 'EXPIRED' }
     });
     expect(transport.sentMessages).toContainEqual(expect.objectContaining({
@@ -697,20 +700,61 @@ function createChoiceFlowEngineFixture() {
       createMany: async () => ({ count: 0 })
     },
     flowPrompt: {
+      findUnique: async ({ where, include }: {
+        where: { id?: string; deliveryKey?: string };
+        include?: { messages?: boolean };
+      }) => {
+        const row = flowPrompts.find((candidate) => (
+          (where.id !== undefined && candidate.id === where.id)
+          || (where.deliveryKey !== undefined && candidate.deliveryKey === where.deliveryKey)
+        ));
+        if (!row) {
+          return null;
+        }
+        return {
+          ...row,
+          ...(include?.messages
+            ? { messages: flowPromptMessages.filter((message) => message.flowPromptId === row.id) }
+            : {})
+        };
+      },
       create: async ({ data }: { data: any }) => {
         const row = {
           id: `flow-prompt-${flowPrompts.length + 1}`,
-          status: 'OPEN',
+          status: 'PENDING_DELIVERY',
           createdAt: new Date('2026-07-27T12:00:00.000Z'),
+          updatedAt: new Date('2026-07-27T12:00:00.000Z'),
           expiresAt: null,
           lockedByWid: null,
           lockedAt: null,
           lockedOptionIdsJson: null,
           lockedOptionLabelsJson: null,
+          deliveryCompletedAt: null,
+          deliveryFailedAt: null,
+          deliveryLastError: null,
+          deliveryLastOutcome: null,
           ...data
         };
         flowPrompts.push(row);
+        return { ...row, messages: [] };
+      },
+      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+        const row = flowPrompts.find((candidate) => candidate.id === where.id);
+        if (!row) {
+          throw new Error(`Unknown flow prompt ${where.id}`);
+        }
+        Object.assign(row, data, { updatedAt: new Date() });
         return row;
+      },
+      updateMany: async ({ where, data }: { where: any; data: any }) => {
+        const rows = flowPrompts.filter((candidate) => (
+          candidate.id === where.id
+          && (where.status === undefined || candidate.status === where.status)
+          && (where.deliveryRoute === undefined || candidate.deliveryRoute === where.deliveryRoute)
+          && (where.deliveryCompletedAt === undefined || candidate.deliveryCompletedAt === where.deliveryCompletedAt)
+        ));
+        rows.forEach((row) => Object.assign(row, data, { updatedAt: new Date() }));
+        return { count: rows.length };
       }
     },
     flowPromptMessage: {
@@ -723,8 +767,20 @@ function createChoiceFlowEngineFixture() {
         flowPromptMessages.push(row);
         return row;
       },
-      findUnique: async ({ where, include }: { where: { pollWaMsgId: string }; include?: { flowPrompt?: boolean } }) => {
-        const row = flowPromptMessages.find((candidate) => candidate.pollWaMsgId === where.pollWaMsgId);
+      findMany: async ({ where }: { where: { flowPromptId: string; deliveryPartKey?: { in: string[] } } }) => (
+        flowPromptMessages.filter((candidate) => (
+          candidate.flowPromptId === where.flowPromptId
+          && (!where.deliveryPartKey || where.deliveryPartKey.in.includes(candidate.deliveryPartKey))
+        ))
+      ),
+      findUnique: async ({ where, include }: {
+        where: { pollWaMsgId?: string; deliveryPartKey?: string };
+        include?: { flowPrompt?: boolean };
+      }) => {
+        const row = flowPromptMessages.find((candidate) => (
+          (where.pollWaMsgId !== undefined && candidate.pollWaMsgId === where.pollWaMsgId)
+          || (where.deliveryPartKey !== undefined && candidate.deliveryPartKey === where.deliveryPartKey)
+        ));
         if (!row) {
           return null;
         }

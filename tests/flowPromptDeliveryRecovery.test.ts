@@ -6,7 +6,6 @@ import { parseRuntimeBoundPromptSubjectType, runtimeBoundPromptSubjectType } fro
 import type {
   NormalizedMessage,
   OutboundSendResult,
-  SendPollConfig,
   SendTextOptions
 } from '../src/platform/transport/transportTypes';
 import { MockTransportAdapter } from './support/mockTransport';
@@ -236,7 +235,7 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     }));
   });
 
-  it('acknowledges an already-recorded choice prompt instead of delivering it twice', async () => {
+  it('acknowledges a completed durable choice prompt through its persisted delivery key', async () => {
     const choiceDefinition: FlowDefinition = {
       ...definition,
       initialStepId: 'choice',
@@ -260,10 +259,7 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
         attemptId: 'attempt-before-crash',
         updatedAt: '2026-08-03T00:00:00.000Z'
       }
-    }), {
-      id: 'flow-prompt-1',
-      messages: [{ chatId: 'owner@c.us', messageKind: 'poll' }]
-    });
+    }));
     const transport = new IdempotencyCapturingTransport();
     const engineAfterRestart = new FlowEngine(
       transport,
@@ -272,6 +268,12 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       undefined,
       'runtime-1'
     );
+    const promptChoice = vi.spyOn(engineAfterRestart, 'promptChoice').mockResolvedValue({
+      flowPromptId: 'flow-prompt-1',
+      messageIds: ['message-1'],
+      hasPollMessages: true,
+      deliveryCompletedNow: false
+    });
 
     engineAfterRestart.register(choiceDefinition);
     engineAfterRestart.markTransportReady();
@@ -281,40 +283,76 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
         promptDelivery: { deliveryKey: 'flow-step:choice-key', status: 'delivered' }
       });
     });
+    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
+      questionSendOptions: { idempotencyKey: 'flow-step:choice-key' }
+    }), transport);
     expect(transport.sentMessages).toEqual([]);
   });
 
-  it('discards partial choice mappings before replaying the same stable WhatsApp message ids', async () => {
-    const fixture = partialChoiceRecoveryFixture();
-    const transport = new StablePromptIdTransport();
+  it('resumes an incomplete durable choice prompt without a count-or-delete recovery path', async () => {
+    const deliveryKey = 'flow-step:partial-choice';
+    const options = Array.from({ length: 13 }, (_, index) => ({
+      label: `Option ${index + 1}`,
+      value: `option-${index + 1}`
+    }));
+    const choiceDefinition: FlowDefinition = {
+      ...definition,
+      initialStepId: 'choice',
+      steps: {
+        choice: {
+          id: 'choice',
+          kind: 'choice',
+          prompt: 'Choose',
+          options
+        }
+      }
+    };
+    const fixture = flowDbFixture(flowSession({
+      currentStepId: 'choice',
+      history: [],
+      data: {},
+      promptDelivery: {
+        deliveryKey,
+        stepId: 'choice',
+        status: 'dispatching',
+        attemptId: 'attempt-before-crash',
+        updatedAt: '2026-08-03T09:59:00.000Z'
+      }
+    }));
+    const transport = new IdempotencyCapturingTransport();
     const engine = new FlowEngine(
       transport,
       fixture.db as never,
-      { record: vi.fn(async () => undefined) },
+      undefined,
       undefined,
       'runtime-1'
     );
+    const promptChoice = vi.spyOn(engine, 'promptChoice').mockResolvedValue({
+      flowPromptId: 'partial-prompt',
+      messageIds: [`${deliveryKey}:poll:0`, `${deliveryKey}:poll:1`],
+      hasPollMessages: true,
+      deliveryCompletedNow: true
+    });
 
-    engine.register(fixture.definition);
+    engine.register(choiceDefinition);
     engine.markTransportReady();
 
     await vi.waitFor(() => {
-      expect(fixture.session.stateJson).toMatchObject({
-        promptDelivery: { status: 'delivered', deliveryKey: fixture.deliveryKey }
+      expect(fixture.row?.stateJson).toMatchObject({
+        promptDelivery: { status: 'delivered', deliveryKey }
       });
-      expect(fixture.discardedPromptIds).toEqual(['partial-prompt']);
-      expect(fixture.messageIds).toEqual([
-        `${fixture.deliveryKey}:poll:0`,
-        `${fixture.deliveryKey}:poll:1`
-      ]);
     });
-    expect(transport.pollDeliveryKeys).toEqual([
-      `${fixture.deliveryKey}:poll:0`,
-      `${fixture.deliveryKey}:poll:1`
-    ]);
+    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
+      questionSendOptions: { idempotencyKey: deliveryKey },
+      options: expect.arrayContaining([
+        { id: 'option-1', label: 'Option 1' },
+        { id: 'option-13', label: 'Option 13' }
+      ])
+    }), transport);
+    expect('deleteMany' in fixture.db.flowPrompt).toBe(false);
   });
 
-  it('uses restart-safe text presentation for a private choice that can fall back to its origin group', async () => {
+  it('does not force text presentation for a private choice with an origin-group fallback', async () => {
     const choiceDefinition: FlowDefinition = {
       ...definition,
       initialStepId: 'choice',
@@ -333,7 +371,8 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     const promptChoice = vi.spyOn(engine, 'promptChoice').mockResolvedValue({
       flowPromptId: 'flow-prompt-1',
       messageIds: ['message-1'],
-      hasPollMessages: false
+      hasPollMessages: true,
+      deliveryCompletedNow: true
     });
 
     await engine.startPrivateContinuation({
@@ -354,7 +393,6 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
 
     const persistedDeliveryKey = (fixture.row?.stateJson as FlowState | undefined)?.promptDelivery?.deliveryKey;
     expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
-      presentation: 'text',
       privateDeliveryFallback: {
         chatId: 'origin@g.us',
         mentionedWids: ['owner@c.us'],
@@ -362,6 +400,7 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       },
       questionSendOptions: { idempotencyKey: persistedDeliveryKey }
     }), transport);
+    expect(promptChoice.mock.calls[0]?.[0].presentation).toBeUndefined();
     const subject = parseRuntimeBoundPromptSubjectType(
       promptChoice.mock.calls[0]?.[0].subjectType
     );
@@ -449,24 +488,8 @@ class IdempotencyCapturingTransport extends MockTransportAdapter {
   }
 }
 
-class StablePromptIdTransport extends MockTransportAdapter {
-  readonly pollDeliveryKeys: Array<string | undefined> = [];
-
-  override async sendPoll(
-    chatId: string,
-    question: string,
-    options: string[],
-    config?: SendPollConfig
-  ): Promise<OutboundSendResult> {
-    this.pollDeliveryKeys.push(config?.idempotencyKey);
-    await super.sendPoll(chatId, question, options, config);
-    return config?.idempotencyKey ? { messageId: config.idempotencyKey } : {};
-  }
-}
-
 function flowDbFixture(
-  initialRow?: ReturnType<typeof flowSession>,
-  existingPrompt?: { id: string; messages: Array<{ chatId: string; messageKind: string }> }
+  initialRow?: ReturnType<typeof flowSession>
 ) {
   let row = initialRow;
   const db = {
@@ -523,7 +546,6 @@ function flowDbFixture(
       createMany: vi.fn(async () => ({ count: 0 }))
     },
     flowPrompt: {
-      findFirst: vi.fn(async () => existingPrompt ?? null),
       updateMany: vi.fn(async () => ({ count: 1 }))
     }
   };
@@ -642,120 +664,6 @@ function lockedChoiceFixture() {
     }
   };
   return { db, definition: lockedDefinition, prompt, session };
-}
-
-function partialChoiceRecoveryFixture() {
-  const deliveryKey = 'flow-step:partial-choice';
-  const options = Array.from({ length: 13 }, (_, index) => ({
-    label: `Option ${index + 1}`,
-    value: `option-${index + 1}`
-  }));
-  const choiceDefinition: FlowDefinition = {
-    ...definition,
-    initialStepId: 'choice',
-    steps: {
-      choice: {
-        id: 'choice',
-        kind: 'choice',
-        prompt: 'Choose',
-        options
-      }
-    }
-  };
-  const session = flowSession({
-    currentStepId: 'choice',
-    history: [],
-    data: {},
-    promptDelivery: {
-      deliveryKey,
-      stepId: 'choice',
-      status: 'dispatching',
-      attemptId: 'attempt-before-crash',
-      updatedAt: '2026-08-03T09:59:00.000Z'
-    }
-  });
-  const firstMessageId = `${deliveryKey}:poll:0`;
-  const messageIds = [firstMessageId];
-  let partialPrompt: {
-    id: string;
-    status: FlowPromptStatus;
-    messages: Array<{ chatId: string; messageKind: string }>;
-  } | undefined = {
-    id: 'partial-prompt',
-    status: FlowPromptStatus.OPEN,
-    messages: [{ chatId: 'owner@c.us', messageKind: 'poll' }]
-  };
-  const discardedPromptIds: string[] = [];
-  let promptSequence = 1;
-  const db = {
-    flowSession: {
-      findMany: vi.fn(async () => [session]),
-      update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
-        Object.assign(session, data, { updatedAt: new Date() });
-        return session;
-      }),
-      updateMany: vi.fn(async ({ where, data }: {
-        where: { id: string; status: FlowSessionStatus; stateJson?: { equals?: unknown } };
-        data: Record<string, unknown>;
-      }) => {
-        if (
-          where.id !== session.id
-          || where.status !== session.status
-          || (where.stateJson?.equals !== undefined
-            && JSON.stringify(where.stateJson.equals) !== JSON.stringify(session.stateJson))
-        ) {
-          return { count: 0 };
-        }
-        Object.assign(session, data, { updatedAt: new Date() });
-        return { count: 1 };
-      })
-    },
-    menuOption: {
-      deleteMany: vi.fn(async () => ({ count: 0 })),
-      createMany: vi.fn(async () => ({ count: 0 }))
-    },
-    flowPrompt: {
-      findFirst: vi.fn(async () => partialPrompt ?? null),
-      deleteMany: vi.fn(async ({ where }: { where: { id: string; status: FlowPromptStatus } }) => {
-        if (!partialPrompt || partialPrompt.id !== where.id || partialPrompt.status !== where.status) {
-          return { count: 0 };
-        }
-        discardedPromptIds.push(partialPrompt.id);
-        partialPrompt = undefined;
-        messageIds.splice(0, messageIds.length);
-        return { count: 1 };
-      }),
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
-        id: `replayed-prompt-${promptSequence++}`,
-        status: FlowPromptStatus.OPEN,
-        createdAt: new Date(),
-        expiresAt: null,
-        lockedByWid: null,
-        lockedAt: null,
-        lockedOptionIdsJson: null,
-        lockedOptionLabelsJson: null,
-        ...data
-      })),
-      findMany: vi.fn(async () => [])
-    },
-    flowPromptMessage: {
-      create: vi.fn(async ({ data }: { data: { pollWaMsgId: string } }) => {
-        if (messageIds.includes(data.pollWaMsgId)) {
-          throw new Error(`duplicate flow prompt message id: ${data.pollWaMsgId}`);
-        }
-        messageIds.push(data.pollWaMsgId);
-        return { id: `mapping-${messageIds.length}`, createdAt: new Date(), ...data };
-      })
-    }
-  };
-  return {
-    db,
-    definition: choiceDefinition,
-    deliveryKey,
-    discardedPromptIds,
-    messageIds,
-    session
-  };
 }
 
 function privateMessage(body: string): NormalizedMessage {

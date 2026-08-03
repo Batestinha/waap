@@ -70,6 +70,7 @@ enum PollSelectionRule {
 }
 
 enum FlowPromptStatus {
+  PENDING_DELIVERY
   OPEN
   LOCKED
   CANCELLED
@@ -1274,12 +1275,19 @@ model FlowPrompt {
   selectionRule          PollSelectionRule   @default(SINGLE)
   minSelections          Int                 @default(1)
   maxSelections          Int?
-  status                 FlowPromptStatus    @default(OPEN)
+  status                 FlowPromptStatus    @default(PENDING_DELIVERY)
   expiresAt              DateTime?
   lockedOptionIdsJson    Json?
   lockedOptionLabelsJson Json?
   lockedByWid            String?
   lockedAt               DateTime?
+  deliveryKey            String?             @unique
+  deliveryPlanJson       Json?
+  deliveryRoute          String?
+  deliveryLastOutcome    String?
+  deliveryLastError      String?
+  deliveryFailedAt       DateTime?
+  deliveryCompletedAt    DateTime?
   createdAt              DateTime            @default(now())
   flowSession            FlowSession?        @relation(fields: [flowSessionId], references: [id], onDelete: Cascade)
   messages               FlowPromptMessage[]
@@ -1291,14 +1299,15 @@ model FlowPrompt {
 }
 
 model FlowPromptMessage {
-  id           String           @id @default(cuid())
-  flowPromptId String
-  chatId       String
-  pollWaMsgId  String           @unique
-  messageKind  String           @default("poll")
-  createdAt    DateTime         @default(now())
-  flowPrompt   FlowPrompt       @relation(fields: [flowPromptId], references: [id], onDelete: Cascade)
-  votes        FlowPromptVote[]
+  id              String           @id @default(cuid())
+  flowPromptId    String
+  chatId          String
+  pollWaMsgId     String           @unique
+  messageKind     String           @default("poll")
+  deliveryPartKey String?          @unique
+  createdAt       DateTime         @default(now())
+  flowPrompt      FlowPrompt       @relation(fields: [flowPromptId], references: [id], onDelete: Cascade)
+  votes           FlowPromptVote[]
 
   @@index([flowPromptId])
   @@index([chatId])

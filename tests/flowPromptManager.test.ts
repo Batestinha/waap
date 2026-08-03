@@ -4,14 +4,16 @@ import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditL
 import { FlowPromptManager } from '../src/adminBot/flows/flowPromptManager';
 import { runtimeBoundPromptSubjectType } from '../src/adminBot/flows/runtimeBoundPrompt';
 import {
+  WHATSAPP_POLL_MAX_OPTION_CODEPOINTS,
+  WHATSAPP_POLL_MAX_TITLE_CODEPOINTS
+} from '../src/platform/transport/pollContract';
+import { TransportDeliveryError } from '../src/platform/transport/transportErrors';
+import {
   MockTransportAdapter,
   type PollVoteReadback,
   type PollVoteEvent,
   type PollVoteUpdate
 } from './support/transportTypes';
-
-const TEST_POLL_TITLE_CHARACTER_LIMIT = 16;
-const TEST_POLL_OPTION_CHARACTER_LIMIT = 12;
 
 describe('FlowPromptManager', () => {
   it('numbers entries and splits continuation polls with the down-arrow title when a prompt exceeds the per-poll option limit', async () => {
@@ -116,7 +118,7 @@ describe('FlowPromptManager', () => {
     expect(queue.add).not.toHaveBeenCalled();
   });
 
-  it('cancels the prompt and fails when dispatch returns no message ids', async () => {
+  it('keeps a prompt pending when dispatch has no durable message receipt', async () => {
     const fixture = createFlowPromptFixture();
     class DroppingTransport extends MockTransportAdapter {
       override async sendPoll(...args: Parameters<MockTransportAdapter['sendPoll']>) {
@@ -133,17 +135,18 @@ describe('FlowPromptManager', () => {
       recipientWids: ['owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       t: (key) => key
-    }, new DroppingTransport())).rejects.toThrow('Flow prompt dispatch did not produce a WhatsApp message id.');
+    }, new DroppingTransport())).rejects.toThrow(/did not return a WhatsApp message id/);
 
     expect(fixture.flowPrompts[0]).toMatchObject({
-      status: FlowPromptStatus.CANCELLED
+      status: FlowPromptStatus.PENDING_DELIVERY,
+      deliveryRoute: 'primary',
+      deliveryLastOutcome: 'unknown'
     });
     expect(fixture.messages).toEqual([]);
-    expect(promptTranslatorIds(fixture.manager)).toEqual([]);
     expect(fixture.auditRecords).toEqual([]);
   });
 
-  it('cancels the prompt and clears its translator when transport dispatch throws', async () => {
+  it('keeps an ambiguously failed transport delivery pending on its primary route', async () => {
     const fixture = createFlowPromptFixture();
     class ThrowingTransport extends MockTransportAdapter {
       override async sendPoll(..._args: Parameters<MockTransportAdapter['sendPoll']>): Promise<never> {
@@ -162,14 +165,16 @@ describe('FlowPromptManager', () => {
     }, new ThrowingTransport())).rejects.toThrow('transport dispatch failed');
 
     expect(fixture.flowPrompts[0]).toMatchObject({
-      status: FlowPromptStatus.CANCELLED
+      status: FlowPromptStatus.PENDING_DELIVERY,
+      deliveryRoute: 'primary',
+      deliveryLastOutcome: 'unknown',
+      deliveryLastError: 'transport dispatch failed'
     });
     expect(fixture.messages).toEqual([]);
-    expect(promptTranslatorIds(fixture.manager)).toEqual([]);
     expect(fixture.auditRecords).toEqual([]);
   });
 
-  it('cancels the prompt and clears its translator when message persistence throws', async () => {
+  it('keeps an accepted-but-unpersisted delivery pending for idempotent recovery', async () => {
     const fixture = createFlowPromptFixture();
     fixture.db.flowPromptMessage.create = vi.fn().mockRejectedValue(new Error('message persistence failed'));
 
@@ -184,20 +189,22 @@ describe('FlowPromptManager', () => {
     }, new MockTransportAdapter())).rejects.toThrow('message persistence failed');
 
     expect(fixture.flowPrompts[0]).toMatchObject({
-      status: FlowPromptStatus.CANCELLED
+      status: FlowPromptStatus.PENDING_DELIVERY,
+      deliveryRoute: 'primary',
+      deliveryLastOutcome: 'unknown',
+      deliveryLastError: 'message persistence failed'
     });
     expect(fixture.messages).toEqual([]);
-    expect(promptTranslatorIds(fixture.manager)).toEqual([]);
     expect(fixture.auditRecords).toEqual([]);
   });
 
-  it('cancels the prompt and clears its translator when reconciliation scheduling throws', async () => {
+  it('keeps a completed prompt open when post-delivery reconciliation scheduling fails', async () => {
     const queue = {
       add: vi.fn().mockRejectedValue(new Error('reconciliation scheduling failed'))
     };
     const fixture = createFlowPromptFixture(queue);
 
-    await expect(fixture.manager.prompt({
+    const prompt = await fixture.manager.prompt({
       purpose: 'test.decision',
       subjectId: 'subject-1',
       question: 'Choose one',
@@ -205,13 +212,18 @@ describe('FlowPromptManager', () => {
       recipientWids: ['owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       t: (key) => key
-    }, new MockTransportAdapter())).rejects.toThrow('reconciliation scheduling failed');
+    }, new MockTransportAdapter());
 
+    expect(prompt).toMatchObject({
+      deliveryCompletedNow: true,
+      hasPollMessages: true
+    });
     expect(fixture.flowPrompts[0]).toMatchObject({
-      status: FlowPromptStatus.CANCELLED
+      status: FlowPromptStatus.OPEN,
+      deliveryRoute: 'primary',
+      deliveryLastOutcome: 'accepted'
     });
     expect(fixture.messages).toHaveLength(1);
-    expect(promptTranslatorIds(fixture.manager)).toEqual([]);
     expect(fixture.auditRecords).toEqual([]);
   });
 
@@ -467,10 +479,8 @@ describe('FlowPromptManager', () => {
 
   it('sends long prompts as text and uses the down-arrow title for the first poll title', async () => {
     const fixture = createFlowPromptFixture();
-    const transport = new MockTransportAdapter('bot@mock', [], [], {
-      titleMaxCharacters: TEST_POLL_TITLE_CHARACTER_LIMIT
-    });
-    const longQuestion = 'Q'.repeat(TEST_POLL_TITLE_CHARACTER_LIMIT + 1);
+    const transport = new MockTransportAdapter();
+    const longQuestion = 'Q'.repeat(WHATSAPP_POLL_MAX_TITLE_CODEPOINTS + 1);
 
     const prompt = await fixture.manager.prompt({
       purpose: 'test.decision',
@@ -511,10 +521,8 @@ describe('FlowPromptManager', () => {
 
   it('sends long entries as a numbered text message that can receive quoted replies', async () => {
     const fixture = createFlowPromptFixture();
-    const transport = new MockTransportAdapter('bot@mock', [], [], {
-      optionMaxCharacters: TEST_POLL_OPTION_CHARACTER_LIMIT
-    });
-    const longLabel = 'A'.repeat(TEST_POLL_OPTION_CHARACTER_LIMIT + 1);
+    const transport = new MockTransportAdapter();
+    const longLabel = 'A'.repeat(WHATSAPP_POLL_MAX_OPTION_CODEPOINTS + 1);
 
     const prompt = await fixture.manager.prompt({
       purpose: 'test.decision',
@@ -746,10 +754,8 @@ describe('FlowPromptManager', () => {
 
   it('accepts quoted replies to a separately sent question message', async () => {
     const fixture = createFlowPromptFixture();
-    const transport = new MockTransportAdapter('bot@mock', [], [], {
-      optionMaxCharacters: TEST_POLL_OPTION_CHARACTER_LIMIT
-    });
-    const longLabel = 'A'.repeat(TEST_POLL_OPTION_CHARACTER_LIMIT + 1);
+    const transport = new MockTransportAdapter();
+    const longLabel = 'A'.repeat(WHATSAPP_POLL_MAX_OPTION_CODEPOINTS + 1);
 
     await fixture.manager.prompt({
       purpose: 'test.decision',
@@ -881,12 +887,13 @@ describe('FlowPromptManager', () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
-    await fixture.manager.prompt({
+    const prompt = await fixture.manager.prompt({
       purpose: 'test.decision',
       subjectId: 'subject-1',
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      questionSendOptions: { idempotencyKey: 'prompt-with-fallback' },
       privateDeliveryFallback: {
         chatId: 'group@g.us',
         mentionedWids: ['owner@c.us']
@@ -894,16 +901,31 @@ describe('FlowPromptManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
+    expect(prompt).toMatchObject({
+      messageIds: [mockMessageId('owner@c.us', 'mock-poll-1')],
+      hasPollMessages: true,
+      deliveryCompletedNow: true
+    });
+    expect(prompt.privateDeliveryFallback).toBeUndefined();
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
         kind: 'poll',
         payload: {
           question: 'Choose one',
-          options: ['1) Option 1', '2) Option 2']
+          options: ['1) Option 1', '2) Option 2'],
+          config: {
+            idempotencyKey: expect.any(String),
+            requiredRemoteChatId: 'owner@c.us'
+          }
         }
       }
     ]);
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.OPEN,
+      deliveryRoute: 'primary',
+      deliveryLastOutcome: 'accepted'
+    });
     expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
       presentationDecisions: [{
         recipientWid: 'owner@c.us',
@@ -911,6 +933,218 @@ describe('FlowPromptManager', () => {
         reason: 'private_preferred'
       }]
     });
+  });
+
+  it('switches to the group fallback only for a definitely-unsent private-address failure with zero primary receipts', async () => {
+    const fixture = createFlowPromptFixture();
+    class UnaddressablePrivateTransport extends MockTransportAdapter {
+      override async sendPoll(..._args: Parameters<MockTransportAdapter['sendPoll']>): Promise<never> {
+        throw new TransportDeliveryError(
+          'private address is unavailable',
+          'not_sent',
+          'private_address_unavailable'
+        );
+      }
+    }
+    const transport = new UnaddressablePrivateTransport();
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      questionSendOptions: { idempotencyKey: 'definite-private-failure' },
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['owner@c.us']
+      },
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    expect(prompt).toMatchObject({
+      messageIds: [mockMessageId('group@g.us', 'mock-text-1')],
+      hasPollMessages: false,
+      deliveryCompletedNow: true,
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['owner@c.us'],
+        reason: 'private address is unavailable'
+      }
+    });
+    expect(transport.sentMessages).toMatchObject([{
+      chatId: 'group@g.us',
+      kind: 'text',
+      payload: {
+        text: '@owner Choose one\n1) Option 1\n2) Option 2',
+        options: {
+          mentionedWids: ['owner@c.us'],
+          requiredRemoteChatId: 'group@g.us',
+          waitForServerAck: true
+        }
+      }
+    }]);
+    expect(fixture.messages).toMatchObject([{
+      flowPromptId: prompt.flowPromptId,
+      chatId: 'group@g.us',
+      messageKind: 'text',
+      deliveryPartKey: 'definite-private-failure|fallback|0|combined'
+    }]);
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.OPEN,
+      deliveryRoute: 'fallback',
+      deliveryLastOutcome: 'accepted'
+    });
+  });
+
+  it('never switches to a group fallback when private delivery outcome is unknown', async () => {
+    const fixture = createFlowPromptFixture();
+    class AmbiguousPrivateTransport extends MockTransportAdapter {
+      override async sendPoll(..._args: Parameters<MockTransportAdapter['sendPoll']>): Promise<never> {
+        throw new TransportDeliveryError(
+          'delivery outcome is ambiguous',
+          'unknown',
+          'delivery_unknown'
+        );
+      }
+    }
+    const transport = new AmbiguousPrivateTransport();
+
+    await expect(fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      questionSendOptions: { idempotencyKey: 'ambiguous-private-failure' },
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['owner@c.us']
+      },
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport)).rejects.toThrow('delivery outcome is ambiguous');
+
+    expect(transport.sentMessages).toEqual([]);
+    expect(fixture.messages).toEqual([]);
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.PENDING_DELIVERY,
+      deliveryRoute: 'primary',
+      deliveryLastOutcome: 'unknown',
+      deliveryLastError: 'delivery outcome is ambiguous'
+    });
+  });
+
+  it('resumes only missing primary parts with the immutable plan after a partial multipart failure', async () => {
+    const fixture = createFlowPromptFixture();
+    class FailSecondPrimaryPartOnceTransport extends MockTransportAdapter {
+      private attempt = 0;
+
+      override async sendPoll(...args: Parameters<MockTransportAdapter['sendPoll']>) {
+        this.attempt += 1;
+        if (this.attempt === 2) {
+          throw new TransportDeliveryError(
+            'private address failed after one receipt',
+            'not_sent',
+            'private_address_unavailable'
+          );
+        }
+        return super.sendPoll(...args);
+      }
+    }
+    const transport = new FailSecondPrimaryPartOnceTransport();
+    const input = {
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose options',
+      options: numberedOptions(12),
+      recipientWids: ['owner@c.us'],
+      questionSendOptions: { idempotencyKey: 'partial-primary-delivery' },
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['owner@c.us']
+      },
+      selectionRule: PollSelectionRule.MULTIPLE,
+      minSelections: 2,
+      maxSelections: 3,
+      maxOptionsPerPoll: 5
+    };
+
+    await expect(fixture.manager.prompt(input, transport))
+      .rejects.toThrow('private address failed after one receipt');
+
+    const persistedPlan = structuredClone(fixture.flowPrompts[0]?.deliveryPlanJson);
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.PENDING_DELIVERY,
+      deliveryRoute: 'primary',
+      deliveryLastOutcome: 'not_sent'
+    });
+    expect(fixture.messages).toMatchObject([{
+      deliveryPartKey: 'partial-primary-delivery|primary|0|poll:0',
+      pollWaMsgId: mockMessageId('owner@c.us', 'mock-poll-1')
+    }]);
+
+    const recovered = await fixture.manager.prompt(input, transport);
+
+    expect(recovered).toMatchObject({
+      messageIds: [
+        mockMessageId('owner@c.us', 'mock-poll-1'),
+        mockMessageId('owner@c.us', 'mock-poll-2'),
+        mockMessageId('owner@c.us', 'mock-poll-3')
+      ],
+      hasPollMessages: true,
+      deliveryCompletedNow: true
+    });
+    expect(recovered.privateDeliveryFallback).toBeUndefined();
+    expect(fixture.flowPrompts).toHaveLength(1);
+    expect(fixture.flowPrompts[0]?.deliveryPlanJson).toEqual(persistedPlan);
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.OPEN,
+      deliveryRoute: 'primary',
+      deliveryLastOutcome: 'accepted'
+    });
+    expect(fixture.messages.map((message) => message.deliveryPartKey)).toEqual([
+      'partial-primary-delivery|primary|0|poll:0',
+      'partial-primary-delivery|primary|0|poll:1',
+      'partial-primary-delivery|primary|0|poll:2'
+    ]);
+    expect(transport.sentMessages).toHaveLength(3);
+    expect(transport.sentMessages.every((message) => message.chatId === 'owner@c.us')).toBe(true);
+    expect(transport.sentMessages.map((message: any) => message.payload.config.idempotencyKey)).toEqual([
+      expect.any(String),
+      expect.any(String),
+      expect.any(String)
+    ]);
+  });
+
+  it('reuses a completed prompt plan and receipts without sending again', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+    const input = {
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      questionSendOptions: { idempotencyKey: 'completed-delivery' },
+      selectionRule: PollSelectionRule.SINGLE
+    };
+
+    const initial = await fixture.manager.prompt(input, transport);
+    const persistedPlan = structuredClone(fixture.flowPrompts[0]?.deliveryPlanJson);
+    const recovered = await fixture.manager.prompt(input, transport);
+
+    expect(initial.deliveryCompletedNow).toBe(true);
+    expect(recovered).toMatchObject({
+      flowPromptId: initial.flowPromptId,
+      messageIds: initial.messageIds,
+      hasPollMessages: true,
+      deliveryCompletedNow: false
+    });
+    expect(fixture.flowPrompts).toHaveLength(1);
+    expect(fixture.messages).toHaveLength(1);
+    expect(fixture.flowPrompts[0]?.deliveryPlanJson).toEqual(persistedPlan);
+    expect(transport.sentMessages).toHaveLength(1);
+    expect(fixture.auditRecords).toHaveLength(1);
   });
 
   it('maps from-me private replies to the current bot WID for self-addressed flow prompts', async () => {
@@ -1008,7 +1242,7 @@ describe('FlowPromptManager', () => {
 
   it('maps poll vote contact aliases before flow-prompt eligibility checks', async () => {
     const fixture = createFlowPromptFixture();
-    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {
+    const transport = new MockTransportAdapter('bot@mock', [], [], {
       'owner-device@lid': ['owner@c.us']
     });
 
@@ -1217,6 +1451,13 @@ function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
           lockedAt: null,
           lockedOptionIdsJson: null,
           lockedOptionLabelsJson: null,
+          deliveryKey: null,
+          deliveryPlanJson: null,
+          deliveryRoute: null,
+          deliveryLastOutcome: null,
+          deliveryLastError: null,
+          deliveryFailedAt: null,
+          deliveryCompletedAt: null,
           ...args.data
         };
         flowPromptSequence += 1;
@@ -1231,7 +1472,13 @@ function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
               ? where.status.in.includes(row.status)
               : row.status === where.status
           );
-          return (!where.id || row.id === where.id) && statusMatches;
+          const routeMatches = !where.deliveryRoute || row.deliveryRoute === where.deliveryRoute;
+          const completedMatches = where.deliveryCompletedAt !== null || row.deliveryCompletedAt === null;
+          const relationMatches = !where.messages?.none || !messages.some((message) => (
+            message.flowPromptId === row.id &&
+            (!where.messages.none.deliveryPartKey?.in || where.messages.none.deliveryPartKey.in.includes(message.deliveryPartKey))
+          ));
+          return (!where.id || row.id === where.id) && statusMatches && routeMatches && completedMatches && relationMatches;
         });
         for (const row of rows) {
           Object.assign(row, args.data);
@@ -1239,11 +1486,22 @@ function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
         return { count: rows.length };
       },
       findUnique: async (args: any) => {
-        const row = flowPrompts.find((poll) => poll.id === args.where.id);
+        const row = flowPrompts.find((poll) => (
+          (args.where.id && poll.id === args.where.id) ||
+          (args.where.deliveryKey && poll.deliveryKey === args.where.deliveryKey)
+        ));
         if (!row) {
           return null;
         }
         return withFlowPromptIncludes(row, args.include);
+      },
+      update: async (args: any) => {
+        const row = flowPrompts.find((poll) => poll.id === args.where.id);
+        if (!row) {
+          throw new Error(`missing flow prompt: ${args.where.id}`);
+        }
+        Object.assign(row, args.data);
+        return row;
       },
       findFirst: async (args: any) => {
         const row = flowPrompts.find((poll) => {
@@ -1277,6 +1535,9 @@ function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
     },
     flowPromptMessage: {
       create: async (args: any) => {
+        if (args.data.deliveryPartKey && messages.some((message) => message.deliveryPartKey === args.data.deliveryPartKey)) {
+          throw new Error(`duplicate delivery part: ${args.data.deliveryPartKey}`);
+        }
         const row = {
           id: `flow-prompt-message-${messageSequence}`,
           messageKind: 'poll',
@@ -1288,7 +1549,11 @@ function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
         return row;
       },
       findUnique: async (args: any) => {
-        const row = messages.find((message) => message.pollWaMsgId === args.where.pollWaMsgId || message.id === args.where.id);
+        const row = messages.find((message) => (
+          message.pollWaMsgId === args.where.pollWaMsgId ||
+          message.id === args.where.id ||
+          (args.where.deliveryPartKey && message.deliveryPartKey === args.where.deliveryPartKey)
+        ));
         if (!row) {
           return null;
         }
@@ -1312,6 +1577,7 @@ function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
             ));
             return (
               (!where.flowPromptId || message.flowPromptId === where.flowPromptId) &&
+              (!where.deliveryPartKey?.in || where.deliveryPartKey.in.includes(message.deliveryPartKey)) &&
               chatIdMatches &&
               (!where.messageKind || message.messageKind === where.messageKind) &&
               (!where.flowPrompt?.status || flowPrompt?.status === where.flowPrompt.status) &&
@@ -1409,12 +1675,6 @@ function numberedOptions(count: number) {
     id: `o${index + 1}`,
     label: `Option ${index + 1}`
   }));
-}
-
-function promptTranslatorIds(manager: FlowPromptManager): string[] {
-  return [...(manager as unknown as {
-    promptTranslators: Map<string, unknown>;
-  }).promptTranslators.keys()];
 }
 
 function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, optionNumber: number): PollVoteEvent {
