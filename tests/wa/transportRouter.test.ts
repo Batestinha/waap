@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { transportCapabilitySet } from '../../src/platform/transport/capabilities';
 import { acceptedPairingCode } from '../../src/platform/transport/pairingCode';
-import { createTransportRouter, TransportCapabilityError } from '../../src/platform/transport/router';
+import {
+  createTransportRouter as createPlatformTransportRouter,
+  TransportCapabilityError,
+  type TransportProviderBinding,
+  type TransportRouterOptions
+} from '../../src/platform/transport/router';
 import { TransportPairingCodeNotAcknowledgedError, TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
 import {
   MockTransportAdapter,
@@ -15,7 +20,76 @@ import {
   type TransportStatusSnapshot
 } from '../support/transportTypes';
 
+const testIdentityAddresses = {
+  resolveDeliveryAddress: async (wid: string) => wid,
+  resolveMentionAddress: async (wid: string) => wid
+};
+
+function createTransportRouter(
+  providers: readonly TransportProviderBinding[],
+  options: TransportRouterOptions = {}
+) {
+  return createPlatformTransportRouter(providers, {
+    identityAddresses: testIdentityAddresses,
+    ...options
+  });
+}
+
 describe('createTransportRouter', () => {
+  it('fails closed before identity-sensitive calls when the authoritative service is absent', async () => {
+    const provider = new MockTransportAdapter();
+    const transport = createPlatformTransportRouter([{
+      id: 'whatsmeow',
+      adapter: provider,
+      capabilities: transportCapabilitySet(['sendText'])
+    }], { mode: 'hybrid' });
+
+    await expect(transport.sendText('user@c.us', 'private'))
+      .rejects.toThrow('Transport method sendText requires IdentityAddressService.');
+    expect(provider.sentMessages).toEqual([]);
+  });
+
+  it('maps private targets, pins, and mentions only through the authoritative service', async () => {
+    const provider = new MockTransportAdapter();
+    const resolveDeliveryAddress = vi.fn(async () => '75570285142027@lid');
+    const resolveMentionAddress = vi.fn(async () => '351962326736@s.whatsapp.net');
+    const transport = createPlatformTransportRouter([{
+      id: 'whatsmeow',
+      adapter: provider,
+      capabilities: transportCapabilitySet(['sendText'])
+    }], {
+      mode: 'hybrid',
+      identityAddresses: { resolveDeliveryAddress, resolveMentionAddress }
+    });
+
+    await transport.sendText('351962326736@c.us', 'private', {
+      requiredRemoteChatId: '351962326736@c.us',
+      mentionedWids: ['351962326736@c.us'],
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['351962326736@c.us']
+      }
+    });
+
+    expect(provider.sentMessages).toEqual([{
+      chatId: '75570285142027@lid',
+      kind: 'text',
+      payload: {
+        text: 'private',
+        options: {
+          requiredRemoteChatId: '75570285142027@lid',
+          mentionedWids: ['351962326736@s.whatsapp.net'],
+          privateDeliveryFallback: {
+            chatId: 'group@g.us',
+            mentionedWids: ['351962326736@s.whatsapp.net']
+          }
+        }
+      }
+    }]);
+    expect(resolveDeliveryAddress).toHaveBeenCalledTimes(2);
+    expect(resolveMentionAddress).toHaveBeenCalledTimes(2);
+  });
+
   it('starts cleanup for every provider before waiting for a slow provider to stop', async () => {
     let releaseFeatureStop!: () => void;
     const featureStopGate = new Promise<void>((resolve) => {

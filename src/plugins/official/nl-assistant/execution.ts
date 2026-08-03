@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { PollSelectionRule } from '@prisma/client';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
-import type { MessageActor } from '../../../platform/identity/messageActor';
+import { requireIdentityAddress, type MessageActor } from '../../../platform/identity/messageActor';
+import type { IdentityAddressResolution } from '../../../platform/identity/identityAddressService';
 import type {
   AssistantConfig,
   AssistantChatSurface,
@@ -73,6 +74,7 @@ export interface PendingAssistantToolExecution {
   message: NormalizedMessage;
   actorWid: string;
   actorAliases: string[];
+  actorIdentityAddress: IdentityAddressResolution;
   scopeId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -466,6 +468,7 @@ function pendingToolExecution(input: AssistantToolExecutionInput): PendingAssist
     message: input.message,
     actorWid: input.actor.wid,
     actorAliases: input.actor.aliases.length > 0 ? input.actor.aliases : [input.actor.wid],
+    actorIdentityAddress: requireIdentityAddress(input.actor),
     scopeId: input.scopeId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
     ...(input.groupWid ? { groupWid: input.groupWid } : {}),

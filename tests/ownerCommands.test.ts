@@ -7,6 +7,7 @@ import {
   registerOwnerCommands
 } from '../src/adminBot/commands/ownerCommands';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { identityAddressResolution } from './identityAddressTestDouble';
 import { formatUserLabel } from '../src/platform/identity/userLabel';
 import { I18nService } from '../src/platform/i18n';
 
@@ -71,7 +72,13 @@ describe('owner manager commands', () => {
     await router.route({
       message: messageFor('owner@c.us'),
       command,
-      transport
+      transport,
+      actor: {
+        wid: 'owner@c.us',
+        aliases: ['owner@c.us'],
+        identityAddress: identityAddressResolution('owner@c.us'),
+        fromMe: false
+      }
     });
 
     expect(flowEngine.lockPromptBySubject).toHaveBeenCalledWith({

@@ -12,7 +12,7 @@ import type { CommandResponse } from './responseDispatcher';
 import type { UserFacingText } from '../../platform/identity/userLabel';
 import { messageWithActor, resolveMessageActor, type MessageActor } from '../../platform/identity/messageActor';
 import type { AuditLogger } from '../../platform/audit/auditLog';
-import { IdentityResolver } from '../../platform/identity/identityResolver';
+import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { I18nService, type TranslateFn } from '../../platform/i18n';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { ResolvedCommandTargets } from './commandTargets';
@@ -79,13 +79,12 @@ interface CommandRegistration {
 export class CommandRouter {
   private readonly handlers = new Map<string, CommandRegistration>();
   private registrationSequence = 0;
-  private readonly identityResolver = new IdentityResolver();
-
   constructor(
     private readonly guard: CommandGuard = new CommandGuard(),
     private readonly audit?: AuditLogger | undefined,
     private readonly resolveAuditActor = false,
-    private readonly i18n: I18nService = new I18nService()
+    private readonly i18n: I18nService = new I18nService(),
+    private readonly identityAddresses: IdentityAddressService = new IdentityAddressService()
   ) {}
 
   register(namespace: string, subcommand: string | '*', handler: CommandHandler): void;
@@ -132,8 +131,12 @@ export class CommandRouter {
       .sort((left, right) => left.registrationOrder - right.registrationOrder);
   }
 
+  resolveActor(message: NormalizedMessage, transport: TransportAdapter): Promise<MessageActor> {
+    return resolveMessageActor(message, this.identityAddresses, transport);
+  }
+
   async route(context: CommandRouteInput): Promise<RoutedCommandResult> {
-    const actor = context.actor ?? await resolveMessageActor(context.message, context.transport);
+    const actor = context.actor ?? await this.resolveActor(context.message, context.transport);
     throwIfAborted(context.signal);
     const resolvedLocale = await this.i18n.resolveLocale({
       message: context.message,
@@ -304,7 +307,7 @@ export class CommandRouter {
 
   private async findAuditActor(wid: string): Promise<{ id: string } | null> {
     try {
-      return await this.identityResolver.findByWid(wid);
+      return await this.identityAddresses.findByWid(wid);
     } catch (error) {
       logger.debug({ error, wid }, 'Unable to resolve audit actor identity');
       return null;

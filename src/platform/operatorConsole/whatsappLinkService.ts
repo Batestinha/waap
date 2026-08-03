@@ -9,15 +9,17 @@ import type { OperatorConsoleConfig } from './types';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { ensureLocalAuthPathWritable, runtimeUserChildEnvironment, runtimeUserChildOptions } from './localAuthPermissions';
 import {
-  accountIdentityMatchesWid,
   cleanWhatsAppAccountDisplayName,
   ensureWhatsAppAccountForPhone,
   ensureWhatsAppAccountForWid,
   formattedPhoneNumber,
-  normalizePhoneNumber,
-  normalizedPlatformWid,
-  phoneNumberFromWid
+  normalizePhoneNumber
 } from '../whatsapp/accountService';
+import {
+  configuredAccountMatchesAddress,
+  identityPhoneNumber,
+  normalizedIdentityAddress
+} from '../identity/identityAddressService';
 import type {
   TransportProviderRuntimeId,
   TransportProviderStatus,
@@ -497,7 +499,7 @@ export class OperatorConsoleWhatsAppLinkService {
     if (featureProvider && !account) {
       throw new Error('Secondary provider linking requires a WhatsApp account. Link a primary provider first.');
     }
-    const accountPhoneNumber = account?.phoneNumber ?? phoneNumberFromWid(account?.wid ?? session.wid);
+    const accountPhoneNumber = account?.phoneNumber ?? identityPhoneNumber(account?.wid ?? session.wid);
     if (input.resetAuth && featureProvider) {
       throw new Error('Fresh auth replacement is available only when relinking the primary provider.');
     }
@@ -741,7 +743,7 @@ export class OperatorConsoleWhatsAppLinkService {
               }
             }
           });
-          const normalizedBotWid = normalizedPlatformWid(message.botWid) ?? message.botWid;
+          const normalizedBotWid = normalizedIdentityAddress(message.botWid) ?? message.botWid;
           const providerId = message.providerId ?? managed.providerId ?? managed.primaryProviderId;
           const accountId = session?.account?.id ?? session?.whatsAppAccountId ?? managed.whatsAppAccountId;
           const account = session?.account ?? (accountId
@@ -751,7 +753,7 @@ export class OperatorConsoleWhatsAppLinkService {
             })
             : null);
           if (account) {
-            const match = accountIdentityMatchesWid(account, normalizedBotWid);
+            const match = configuredAccountMatchesAddress(account, normalizedBotWid);
             if (!match.ok) {
               await this.rejectMismatchedReady(managed, account, match.expected, match.actual);
               return;
@@ -1144,7 +1146,7 @@ export class OperatorConsoleWhatsAppLinkService {
         whatsAppAccountId: session.whatsAppAccountId,
         providerId,
         primaryProviderId,
-        linkedWid: normalizedPlatformWid(session.wid) ?? session.wid,
+        linkedWid: normalizedIdentityAddress(session.wid) ?? session.wid,
         lastReadyAt: session.readyAt ?? new Date()
       });
       return true;
@@ -1598,7 +1600,7 @@ function sessionProviderViews(
       canRequestPairingCode: true,
       canUnlink: baileysVerified || baileysSavedCredentials,
       authPath: baileysAuthPath,
-      ...(baileysVerified && baileysLink?.linkedWid ? { userWid: normalizedPlatformWid(baileysLink.linkedWid) ?? baileysLink.linkedWid } : {}),
+      ...(baileysVerified && baileysLink?.linkedWid ? { userWid: normalizedIdentityAddress(baileysLink.linkedWid) ?? baileysLink.linkedWid } : {}),
       message: providerStoredLinkMessage(
         'baileys',
         baileysLink,
@@ -1618,7 +1620,7 @@ function sessionProviderViews(
       canRequestPairingCode: true,
       canUnlink: webVerified || webSavedCredentials,
       authPath: path.join(webAuthPath, `session-${session.id}`),
-      ...(webVerified && webLink?.linkedWid ? { userWid: normalizedPlatformWid(webLink.linkedWid) ?? webLink.linkedWid } : {}),
+      ...(webVerified && webLink?.linkedWid ? { userWid: normalizedIdentityAddress(webLink.linkedWid) ?? webLink.linkedWid } : {}),
       message: providerStoredLinkMessage(
         'web',
         webLink,
@@ -1838,8 +1840,8 @@ function providerLinkIsVerified(
   if (!runtimeProvider.userWid || !sessionWid) {
     return true;
   }
-  const runtimeWid = normalizedPlatformWid(runtimeProvider.userWid) ?? runtimeProvider.userWid.trim();
-  const expectedWid = normalizedPlatformWid(sessionWid) ?? sessionWid.trim();
+  const runtimeWid = normalizedIdentityAddress(runtimeProvider.userWid) ?? runtimeProvider.userWid.trim();
+  const expectedWid = normalizedIdentityAddress(sessionWid) ?? sessionWid.trim();
   return runtimeWid === expectedWid;
 }
 
@@ -1850,8 +1852,8 @@ function storedProviderLinkMatchesSession(link: SessionProviderLinkRow | undefin
   if (!sessionWid) {
     return true;
   }
-  const linkedWid = normalizedPlatformWid(link.linkedWid) ?? link.linkedWid.trim();
-  const expectedWid = normalizedPlatformWid(sessionWid) ?? sessionWid.trim();
+  const linkedWid = normalizedIdentityAddress(link.linkedWid) ?? link.linkedWid.trim();
+  const expectedWid = normalizedIdentityAddress(sessionWid) ?? sessionWid.trim();
   return linkedWid === expectedWid;
 }
 

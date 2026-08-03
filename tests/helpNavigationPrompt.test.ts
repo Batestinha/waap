@@ -6,6 +6,7 @@ import {
 } from '../src/adminBot/router/helpNavigationPrompt';
 import type { FlowEngine, FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 describe('HelpNavigationPrompt', () => {
   it('persists scoped navigation and resumes the selected deterministic help query through a reloaded handler', async () => {
@@ -510,6 +511,11 @@ function actor() {
   return {
     wid: 'owner@c.us',
     aliases: ['owner@c.us', 'owner@lid'],
+    identityAddress: identityAddressResolution(
+      'owner@c.us',
+      ['owner@c.us', 'owner@lid'],
+      'owner@c.us'
+    ),
     fromMe: false
   };
 }

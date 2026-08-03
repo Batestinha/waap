@@ -1,22 +1,38 @@
 import type { ChatContext, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
+import { z } from 'zod';
+import {
+  identityAddressResolutionSchema,
+  type IdentityAddressRef,
+  type IdentityAddressResolution
+} from './identityAddressService';
 
 export interface MessageActor {
   wid: string;
   aliases: string[];
+  identityAddress?: IdentityAddressResolution | undefined;
   fromMe: boolean;
 }
 
-export type ActorIdentityRef = string | readonly string[] | MessageActor | undefined | null;
+export const messageActorSchema = z.object({
+  wid: z.string().min(1),
+  aliases: z.array(z.string().min(1)).min(1),
+  identityAddress: identityAddressResolutionSchema,
+  fromMe: z.boolean()
+});
+
+export type ActorIdentityRef = IdentityAddressRef;
 
 export async function resolveMessageActor(
   message: NormalizedMessage,
-  transport: TransportAdapter
+  identityAddresses: IdentityActorAddressService,
+  transport?: Pick<TransportAdapter, 'getCurrentBotWid'> | undefined
 ): Promise<MessageActor> {
   return resolveActorAliases({
     wid: message.senderWid,
     chatId: message.chatId,
     context: message.context,
     fromMe: message.fromMe,
+    identityAddresses,
     transport
   });
 }
@@ -26,45 +42,41 @@ export async function resolveActorAliases(input: {
   chatId?: string | undefined;
   context?: ChatContext | undefined;
   fromMe?: boolean | undefined;
-  transport?: TransportAdapter | undefined;
+  identityAddresses: IdentityActorAddressService;
+  transport?: Pick<TransportAdapter, 'getCurrentBotWid'> | undefined;
 }): Promise<MessageActor> {
-  const aliases = [input.wid];
+  const senderAddress = await input.identityAddresses.resolve(input.wid);
+  const aliases = [...senderAddress.aliases];
   let botWid: string | undefined;
-  if (input.transport) {
-    try {
-      aliases.push(...await input.transport.getContactAliases(input.wid));
-    } catch {
-      // Keep local aliases when the transport cannot resolve LID/phone mappings.
-    }
-  }
-
   if (input.fromMe && input.transport) {
     try {
       botWid = await input.transport.getCurrentBotWid();
-      aliases.push(botWid);
-      aliases.push(...await input.transport.getContactAliases(botWid));
+      aliases.push(...await input.identityAddresses.aliasesFor(botWid));
     } catch {
-      // Keep the raw sender when the transport cannot expose the current account.
+      // Keep the resolved sender when the transport cannot expose the current account.
     }
   }
 
   if (input.fromMe && input.context === 'private' && input.chatId) {
-    aliases.push(input.chatId);
-    if (input.transport) {
-      try {
-        aliases.push(...await input.transport.getContactAliases(input.chatId));
-      } catch {
-        // Keep the chat id itself when alias resolution is unavailable.
-      }
-    }
+    aliases.push(...await input.identityAddresses.aliasesFor(input.chatId));
   }
 
   const uniqueAliases = unique(aliases.filter((wid) => wid.length > 0));
+  const selectedWid = selectPrimaryWid(input, botWid) ?? senderAddress.canonicalWid;
+  const identityAddress = selectedWid === input.wid
+    ? senderAddress
+    : await input.identityAddresses.resolve(selectedWid);
   return {
-    wid: selectPrimaryWid(input, botWid) ?? uniqueAliases[0] ?? '',
-    aliases: uniqueAliases,
+    wid: identityAddress.canonicalWid,
+    aliases: unique([...uniqueAliases, ...identityAddress.aliases]),
+    identityAddress,
     fromMe: Boolean(input.fromMe)
   };
+}
+
+export interface IdentityActorAddressService {
+  resolve(wid: string): Promise<IdentityAddressResolution>;
+  aliasesFor(ref: ActorIdentityRef): Promise<string[]>;
 }
 
 export function messageWithActor(message: NormalizedMessage, actor: MessageActor): NormalizedMessage {
@@ -89,6 +101,13 @@ export function actorIdentityWids(ref: ActorIdentityRef): string[] {
 
 export function actorMatchesWid(actor: MessageActor, wid: string | null | undefined): boolean {
   return Boolean(wid && actor.aliases.includes(wid));
+}
+
+export function requireIdentityAddress(actor: MessageActor): IdentityAddressResolution {
+  if (!actor.identityAddress) {
+    throw new Error(`Authoritative identity address is unavailable for actor ${actor.wid}.`);
+  }
+  return actor.identityAddress;
 }
 
 function selectPrimaryWid(

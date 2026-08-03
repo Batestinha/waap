@@ -1512,7 +1512,7 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
-  it('retries standalone group creation with phone aliases when WhatsApp rejects lid participants', async () => {
+  it('does not rederive standalone group participants after WhatsApp rejects the authoritative address', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.contactLidAndPhone.set('user@lid', { lid: 'user@lid', pn: '351123456789@c.us' });
     fake.client.createGroupResults = [
@@ -1527,20 +1527,13 @@ describe('WhatsappWebJsAdapter', () => {
 
     await adapter.start({});
 
-    await expect(adapter.createGroup('Launch Crew', ['user@lid'])).resolves.toMatchObject({
-      chatId: 'created-group@g.us',
-      title: 'Launch Crew'
-    });
+    await expect(adapter.createGroup('Launch Crew', ['user@lid']))
+      .rejects.toThrow('WhatsApp createGroup failed');
 
     expect(fake.client.createGroupCalls).toEqual([
       {
         title: 'Launch Crew',
         participants: ['user@lid'],
-        options: {}
-      },
-      {
-        title: 'Launch Crew',
-        participants: ['351123456789@c.us'],
         options: {}
       }
     ]);
@@ -1635,7 +1628,7 @@ describe('WhatsappWebJsAdapter', () => {
       lid: '75570285142027@lid'
     });
     fake.client.privatePageSendErrors.set(
-      '351962326736@c.us',
+      '75570285142027@lid',
       new Error('Browser connection closed after dispatch')
     );
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -1650,27 +1643,24 @@ describe('WhatsappWebJsAdapter', () => {
       certainty: 'unknown',
       code: 'delivery_unknown',
       message: expect.stringContaining(
-        'sendText failed for 75570285142027@lid; attempts: pn:351962326736@c.us error=Browser connection closed after dispatch'
+        'sendText failed for 75570285142027@lid; attempts: lid:75570285142027@lid error=Browser connection closed after dispatch'
       )
     });
     expect(fake.client.sentMessages).toHaveLength(1);
     expect(fake.client.sentMessages[0]).toMatchObject({
-      chatId: '351962326736@c.us',
+      chatId: '75570285142027@lid',
       privatePage: true
     });
   });
 
-  it('tries PN mode before LID fallback for private sends', async () => {
+  it('does not retry another identity address after the authoritative LID is rejected', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.contactLidAndPhone.set('75570285142027@lid', {
       pn: '351962326736@c.us',
       lid: '75570285142027@lid'
     });
-    fake.client.sendMessageIds = [
-      'true_351962326736@c.us_3EB0PN',
-      'true_75570285142027@lid_3EB0LID'
-    ];
-    fake.client.sendMessageAcks = [-1, 1];
+    fake.client.sendMessageIds = ['true_75570285142027@lid_3EB0LID'];
+    fake.client.sendMessageAcks = [-1];
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
@@ -1680,32 +1670,11 @@ describe('WhatsappWebJsAdapter', () => {
       buffer: Buffer.from('%PDF')
     }, {
       waitForServerAck: true
-    })).resolves.toMatchObject({
-      messageId: 'true_75570285142027@lid_3EB0LID',
-      remoteChatId: '75570285142027@lid',
-      ack: 1,
-      addressMode: 'lid',
-      deliveryChatId: '75570285142027@lid',
-      attempts: [
-        {
-          addressMode: 'pn',
-          chatId: '351962326736@c.us',
-          messageId: 'true_351962326736@c.us_3EB0PN',
-          remoteChatId: '351962326736@c.us',
-          ack: -1,
-          error: 'WhatsApp reported an error ACK for true_351962326736@c.us_3EB0PN.'
-        },
-        {
-          addressMode: 'lid',
-          chatId: '75570285142027@lid',
-          messageId: 'true_75570285142027@lid_3EB0LID',
-          remoteChatId: '75570285142027@lid',
-          ack: 1
-        }
-      ]
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'private_address_unavailable'
     });
     expect(fake.client.sentMessages).toMatchObject([
-      { chatId: '351962326736@c.us', privatePage: true },
       { chatId: '75570285142027@lid', privatePage: true }
     ]);
   });

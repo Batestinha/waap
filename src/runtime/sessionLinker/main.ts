@@ -5,6 +5,7 @@ import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCo
 import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode, TransportReadyInfo } from '../../platform/transport/transportTypes';
 import { linkerTargetIsReady, startSessionLinkerTransport } from './targetProvider';
 import { stopSessionLinkerTransport } from './transportShutdown';
+import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 
 type ParentMessage = {
   type: 'requestPairingCode';
@@ -78,12 +79,15 @@ async function main(): Promise<void> {
     WA_PAIRING_CODE_INTERVAL_MS: process.env.WA_PAIRING_CODE_INTERVAL_MS || '180000'
   });
   pairingCodeIntervalMs = config.WA_PAIRING_CODE_INTERVAL_MS;
+  const identityAddresses = new IdentityAddressService(undefined, config.WA_PRIMARY_TRANSPORT_PROVIDER);
   transport = createRuntimeTransport(config, {
+    identityAddresses,
     providerEventModes: {
       ...(mode === 'link' && targetProviderId === 'baileys' ? { baileys: 'full' as const } : {}),
       ...(mode === 'link' && targetProviderId === 'web' ? { web: 'full' as const } : {})
     }
   });
+  identityAddresses.bindSource(transport);
   transportStart = startSessionLinkerTransport({
     transport,
     mode,

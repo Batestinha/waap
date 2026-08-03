@@ -4,6 +4,7 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import type { AuditRecordInput } from '../src/platform/audit/auditLog';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 describe('CommandRouter', () => {
   it('rejects duplicate namespace/subcommand registrations', () => {
@@ -143,7 +144,8 @@ describe('CommandRouter', () => {
     await expect(router.route({
       message: message('/boom'),
       command,
-      transport: new MockTransportAdapter()
+      transport: new MockTransportAdapter(),
+      actor: testActor()
     })).resolves.toMatchObject({
       handled: true,
       response: {
@@ -360,7 +362,8 @@ describe('CommandRouter', () => {
     await router.route({
       message: message('/audit me'),
       command,
-      transport: new MockTransportAdapter()
+      transport: new MockTransportAdapter(),
+      actor: testActor()
     });
 
     expect(records).toEqual([
@@ -420,8 +423,18 @@ async function route(router: CommandRouter, body: string) {
   return router.route({
     message: message(body),
     command,
-    transport: new MockTransportAdapter()
+    transport: new MockTransportAdapter(),
+    actor: testActor()
   });
+}
+
+function testActor(wid = 'user@c.us') {
+  return {
+    wid,
+    aliases: [wid],
+    identityAddress: identityAddressResolution(wid),
+    fromMe: false
+  };
 }
 
 function message(body: string): NormalizedMessage {

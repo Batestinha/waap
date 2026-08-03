@@ -139,13 +139,6 @@ export class MockTransportAdapter implements TransportAdapter {
     return { messageId: mockOutboundMessageId(targetChatId, `mock-poll-${this.sent.length}`, this.botWid) };
   }
 
-  async resolveOutboundChatId(chatId: string): Promise<string> {
-    const aliases = await this.getContactAliases(chatId);
-    return aliases.find((wid) => wid.endsWith('@c.us'))
-      ?? aliases.find((wid) => wid.endsWith('@lid'))
-      ?? chatId.trim();
-  }
-
   async getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
     const generatedAt = new Date().toISOString();
     return {

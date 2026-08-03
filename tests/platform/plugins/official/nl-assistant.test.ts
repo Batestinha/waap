@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 import type { GroupCapabilities, NormalizedMessage } from '../../../support/transportTypes';
 import type { MessageActor } from '../../../../src/platform/identity/messageActor';
+import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import { I18nService } from '../../../../src/platform/i18n';
 import { BUNDLED_PLUGINS } from '../../../../src/platform/pluginRuntime/registry';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
@@ -2522,7 +2523,12 @@ function assistantHarness(input: {
         message,
         command,
         transport,
-        actor: { wid: actorWid, aliases: [actorWid], fromMe: false },
+        actor: {
+          wid: actorWid,
+          aliases: [actorWid],
+          identityAddress: identityAddressResolution(actorWid),
+          fromMe: false
+        },
         ...(options.signal ? { signal: options.signal } : {})
       });
     },
@@ -2544,7 +2550,12 @@ function assistantHarness(input: {
       const resolvedConfig = parseAssistantConfig(await (input.configFor ?? (async () => config))('scope-1', actorWid));
       const result = await askAssistant({
         message,
-        actor: { wid: actorWid, aliases: [actorWid], fromMe: false },
+        actor: {
+          wid: actorWid,
+          aliases: [actorWid],
+          identityAddress: identityAddressResolution(actorWid),
+          fromMe: false
+        },
         scopeId: 'scope-1',
         ...(plane === 'managed_group' ? { groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE' as const } : {}),
         plane,
@@ -2650,6 +2661,12 @@ function messageEvent(overrides: {
 	      mentions: overrides.mentionedWids.map((wid) => ({ wid, token: `@${wid.split('@')[0]}` }))
 	    }),
     actorWid: 'admin@c.us',
+    actor: {
+      wid: 'admin@c.us',
+      aliases: ['admin@c.us'],
+      identityAddress: identityAddressResolution('admin@c.us'),
+      fromMe: false
+    },
     isCommandLike: false,
     ...(overrides.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: overrides.isQuoteReplyToBot } : {}),
     botWid: overrides.botWid ?? 'bot@mock',

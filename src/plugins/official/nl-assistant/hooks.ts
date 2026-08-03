@@ -59,11 +59,7 @@ export function createAssistantHooks(
       if (question.length > config.maxQuestionLength) {
         const locale = await context.i18n.resolveLocale({
           message: event.message,
-          actor: {
-            wid: event.actorWid,
-            aliases: event.actorAliases ?? [event.actorWid],
-            fromMe: event.message.fromMe
-          },
+          actor: event.actor,
           scopeId: event.scopeId
         });
         const t = context.i18n.translator(locale.locale, locale.languagePackScopes);
@@ -78,13 +74,9 @@ export function createAssistantHooks(
       }
 
       const helpSnapshot = isAssistantHelpQuery(question) && context.assistantHelpSnapshotFor
-        ? await context.assistantHelpSnapshotFor({
+          ? await context.assistantHelpSnapshotFor({
             message: event.message,
-            actor: {
-              wid: event.actorWid,
-              aliases: event.actorAliases?.length ? event.actorAliases : [event.actorWid],
-              fromMe: event.message.fromMe
-            },
+            actor: event.actor,
             scopeId: event.scopeId,
             ...(event.groupId ? { groupId: event.groupId } : {}),
             ...(event.groupWid ? { groupWid: event.groupWid } : {}),
@@ -94,11 +86,7 @@ export function createAssistantHooks(
 
       const result = await askAssistant({
         message: event.message,
-        actor: {
-          wid: event.actorWid,
-          aliases: event.actorAliases?.length ? event.actorAliases : [event.actorWid],
-          fromMe: event.message.fromMe
-        },
+        actor: event.actor,
         plane: 'managed_group',
         scopeId: event.scopeId,
         ...(event.groupId ? { groupId: event.groupId } : {}),

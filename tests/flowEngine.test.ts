@@ -3,6 +3,7 @@ import { FlowSessionStatus } from '@prisma/client';
 import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { IdentityAddressTestDouble, identityAddressResolution } from './identityAddressTestDouble';
 
 const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.cancelled') return 'Flow cancelled.';
@@ -511,7 +512,18 @@ describe('flow step resolution', () => {
         update: async () => ({ ...session, expiresAt: new Date(Date.now() + 20 * 60_000) })
       }
     };
-    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble([
+        { wid: 'owner@lid', aliases: ['owner@lid', 'owner@c.us'], deliveryChatId: 'owner@lid' }
+      ])
+    );
     engine.register(definition);
     const aliasMessage = message('Sintra', {
       chatId: 'owner@lid',
@@ -519,10 +531,20 @@ describe('flow step resolution', () => {
     });
 
     await expect(engine.hasActiveFlow(aliasMessage, {
-      actor: { wid: 'owner@lid', aliases: ['owner@lid', 'owner@c.us'], fromMe: false }
+      actor: {
+        wid: 'owner@lid',
+        aliases: ['owner@lid', 'owner@c.us'],
+        identityAddress: identityAddressResolution('owner@lid', ['owner@lid', 'owner@c.us'], 'owner@lid'),
+        fromMe: false
+      }
     })).resolves.toBe(true);
     await engine.handleFlowInput(aliasMessage, 'Sintra', {
-      actor: { wid: 'owner@lid', aliases: ['owner@lid', 'owner@c.us'], fromMe: false }
+      actor: {
+        wid: 'owner@lid',
+        aliases: ['owner@lid', 'owner@c.us'],
+        identityAddress: identityAddressResolution('owner@lid', ['owner@lid', 'owner@c.us'], 'owner@lid'),
+        fromMe: false
+      }
     });
 
     expect(JSON.stringify(whereClause)).toContain('owner@c.us');
@@ -798,7 +820,16 @@ function createChoiceFlowEngineFixture() {
   };
   return {
     transport,
-    engine: new FlowEngine(transport, db, audit, undefined, 'runtime-1')
+    engine: new FlowEngine(
+      transport,
+      db,
+      audit,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    )
   };
 }
 

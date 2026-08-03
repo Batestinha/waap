@@ -1901,11 +1901,12 @@ describe('official.community-events', () => {
               { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: true },
               { wid: '351100000001@c.us', isAdmin: false, isSuperAdmin: false }
             ]),
-            resolvePrivateRecipient: vi.fn().mockResolvedValue({
+            resolveIdentityAddress: vi.fn().mockResolvedValue({
               originalWid: 'voter@lid',
-              chatId: '351100000001@c.us',
-              deliveryChatIds: ['351100000001@c.us', 'voter@lid'],
+              deliveryChatId: 'voter@lid',
               canonicalWid: '351100000001@c.us',
+              mentionWid: '351100000001@c.us',
+              addressBookWid: '351100000001@c.us',
               aliases: ['voter@lid', '351100000001@c.us'],
               dedupeKey: 'identity:voter'
             }),
@@ -2164,11 +2165,12 @@ describe('official.community-events', () => {
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
             getGroupParticipants: vi.fn().mockResolvedValue([]),
-            resolvePrivateRecipient: vi.fn().mockResolvedValue({
+            resolveIdentityAddress: vi.fn().mockResolvedValue({
               originalWid: 'bob@lid',
-              chatId: '351100000002@c.us',
-              deliveryChatIds: ['351100000002@c.us', 'bob@lid'],
+              deliveryChatId: 'bob@lid',
               canonicalWid: '351100000002@c.us',
+              mentionWid: '351100000002@c.us',
+              addressBookWid: '351100000002@c.us',
               aliases: ['bob@lid', '351100000002@c.us'],
               dedupeKey: 'identity:bob'
             })

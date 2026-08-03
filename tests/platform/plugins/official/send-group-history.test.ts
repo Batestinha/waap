@@ -117,10 +117,7 @@ describe('official.send-group-history', () => {
           mimeType: 'application/pdf',
           buffer: Buffer.from('%PDF-archive')
         },
-        privateDeliveryFallback: {
-          chatId: 'group@g.us',
-          mentionedWids: ['new@c.us']
-        },
+        requiredRemoteChatId: 'new@c.us',
         successAudit: expect.objectContaining({
           action: 'send-group-history.sent',
           metadataJson: expect.objectContaining({ messageCount: 12 })
@@ -477,14 +474,17 @@ describe('official.send-group-history', () => {
     expect(exportChatArchive).toHaveBeenCalledTimes(1);
   });
 
-  it('uses resolved private recipient aliases for delivery, export, audit, and dedupe', async () => {
+  it('uses the authoritative private address for delivery, export, audit, and dedupe', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument());
     const ephemeralStore = new MemoryPluginEphemeralStore(sendGroupHistoryManifest.pluginId);
-    const resolvePrivateRecipient = vi.fn(async (wid: string) => ({
+    const resolveIdentityAddress = vi.fn(async (wid: string) => ({
       originalWid: wid,
-      chatId: '351962326736@c.us',
-      deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
+      deliveryChatId: '75570285142027@lid',
       canonicalWid: '351962326736@c.us',
+      mentionWid: '351962326736@c.us',
+      addressBookWid: '351962326736@c.us',
+      phoneWids: ['351962326736@c.us'],
+      lidWids: ['75570285142027@lid'],
       aliases: ['351962326736@c.us', '75570285142027@lid'],
       dedupeKey: 'identity:ivo-id',
       identityId: 'ivo-id'
@@ -495,7 +495,7 @@ describe('official.send-group-history', () => {
       config: { enabled: true, introText: 'Catch up here.' },
       ephemeralStore,
       exportChatArchive,
-      resolvePrivateRecipient
+      resolveIdentityAddress
     }));
 
     const first = await hookActions(hooks.onParticipantChange?.(participantEvent({
@@ -515,19 +515,15 @@ describe('official.send-group-history', () => {
     expect(first).toEqual([
       expect.objectContaining({
         type: 'message.sendTextAndDocument',
-        chatId: '351962326736@c.us',
+        chatId: '75570285142027@lid',
+        requiredRemoteChatId: '75570285142027@lid',
         text: 'Catch up here.',
-        privateDeliveryFallback: {
-          chatId: 'group@g.us',
-          mentionedWids: ['351962326736@c.us']
-        },
         successAudit: expect.objectContaining({
           action: 'send-group-history.sent',
           targetJson: expect.objectContaining({
             userWid: '351962326736@c.us',
             eventUserWid: '75570285142027@lid',
-            deliveryChatId: '351962326736@c.us',
-            deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
+            deliveryChatId: '75570285142027@lid',
             aliases: ['351962326736@c.us', '75570285142027@lid']
           })
         })

@@ -565,6 +565,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
+    if (config?.requiredRemoteChatId && config.requiredRemoteChatId !== chatId) {
+      throw new TransportDeliveryError(
+        `Pinned outbound address ${config.requiredRemoteChatId} does not match requested address ${chatId}.`,
+        'not_sent',
+        'private_address_unavailable'
+      );
+    }
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const wwebjs = require('whatsapp-web.js') as { Poll?: new (...args: any[]) => unknown };
     const content = preparePollContent(question, options);
@@ -573,14 +580,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           allowMultipleAnswers: config?.allowMultipleAnswers
         })
       : `${content.question}\n\n${content.options.join('\n')}`;
-    const targetChatId = config?.requiredRemoteChatId ?? chatId;
-    const sent = await this.requireClient().sendMessage(targetChatId, pollContent);
-    return outboundSendResultFromMessage(sent);
-  }
-
-  async resolveOutboundChatId(chatId: string): Promise<string> {
-    const [candidate] = await this.privateOutboundCandidates(chatId);
-    return candidate?.chatId ?? chatId.trim();
+    const sent = await this.requireClient().sendMessage(chatId, pollContent);
+    return this.verifiedOutboundSendResult('sendPoll', chatId, sent, config);
   }
 
   async getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
@@ -986,7 +987,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     };
     const attemptCreateGroup = async (
       attemptedParticipantWids: string[],
-      attempt: 'requested' | 'phone-alias'
+      attempt: 'authoritative'
     ): Promise<CreatedGroup> => {
       const attemptContext = {
         ...rawErrorContext,
@@ -1037,35 +1038,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         participants: normalizeCreateGroupParticipants(result?.participants)
       };
     };
-    try {
-      return await attemptCreateGroup(resolvedParticipantWids, 'requested');
-    } catch (error) {
-      if (isWhatsAppCreateGroupTemporaryBlock(error)) {
-        throw error;
-      }
-      if (options.parentGroupId) {
-        throw error;
-      }
-      const phoneAliasParticipantWids = await this.phoneAliasParticipantWids(resolvedParticipantWids);
-      if (sameStringArray(phoneAliasParticipantWids, resolvedParticipantWids)) {
-        throw error;
-      }
-      try {
-        return await attemptCreateGroup(phoneAliasParticipantWids, 'phone-alias');
-      } catch (aliasError) {
-        if (isWhatsAppCreateGroupTemporaryBlock(aliasError)) {
-          throw aliasError;
-        }
-        throw new Error(`WhatsApp createGroup failed after phone-alias retry: ${errorMessage(aliasError)}`);
-      }
-    }
-  }
-
-  private async phoneAliasParticipantWids(participantWids: string[]): Promise<string[]> {
-    const aliasSets = await Promise.all(participantWids.map(async (wid) => this.getContactAliases(wid).catch(() => [wid])));
-    return unique(aliasSets.map((aliases, index) =>
-      aliases.find((alias) => alias.endsWith('@c.us')) ?? participantWids[index]
-    ));
+    return attemptCreateGroup(resolvedParticipantWids, 'authoritative');
   }
 
   async createCommunity(title: string, options: CreateCommunityOptions = {}): Promise<CreatedCommunity> {
@@ -1555,48 +1528,46 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     sendOptions: Record<string, unknown>,
     verifyOptions?: SendTextOptions | undefined
   ): Promise<OutboundSendResult> {
-    const candidates = await this.privateOutboundCandidates(requestedChatId, verifyOptions);
+    if (verifyOptions?.requiredRemoteChatId && verifyOptions.requiredRemoteChatId !== requestedChatId) {
+      throw new TransportDeliveryError(
+        `Pinned outbound address ${verifyOptions.requiredRemoteChatId} does not match requested address ${requestedChatId}.`,
+        'not_sent',
+        'private_address_unavailable'
+      );
+    }
+    const candidate: PrivateOutboundCandidate = {
+      addressMode: addressModeForWid(requestedChatId),
+      chatId: requestedChatId,
+      usePrivatePageSend: isPrivateWid(requestedChatId)
+    };
     const attempts: OutboundSendAttempt[] = [];
     let lastError: unknown;
-
-    for (const candidate of candidates) {
-      let sent: any;
-      const sentResultForAttempt = (): Partial<OutboundSendAttempt> => outboundAttemptFieldsFromResult(outboundSendResultFromMessage(sent));
-      try {
-        sent = await this.sendMessageForCandidate(candidate, content, sendOptions, verifyOptions);
-        const result = await this.verifiedOutboundSendResult(operation, candidate.chatId, sent, verifyOptions);
-        const attempt: OutboundSendAttempt = {
-          ...outboundAttemptFieldsFromResult(result),
-          addressMode: candidate.addressMode,
-          chatId: candidate.chatId
-        };
-        attempts.push(attempt);
-        return this.withPrivateSendMetadata(result, candidate, attempts, requestedChatId);
-      } catch (error) {
-        if (isTransportProviderUnavailableError(error)) {
-          throw error;
-        }
-        const classifiedError = classifyWebDeliveryError(error);
-        lastError = classifiedError;
-        this.recordRawError(`${operation}.attempt`, classifiedError, {
-          operation,
-          requestedChatId,
-          addressMode: candidate.addressMode,
-          chatId: candidate.chatId,
-          ...sentResultForAttempt()
-        });
-        attempts.push({
-          addressMode: candidate.addressMode,
-          chatId: candidate.chatId,
-          ...sentResultForAttempt(),
-          error: errorMessage(classifiedError)
-        });
-        if (!isDefinitelyNotSentTransportError(classifiedError)) {
-          throw webDeliveryFailure(
-            privateDeliveryFailureMessage(operation, requestedChatId, attempts, classifiedError),
-            classifiedError
-          );
-        }
+    let sent: any;
+    const sentResultForAttempt = (): Partial<OutboundSendAttempt> => outboundAttemptFieldsFromResult(outboundSendResultFromMessage(sent));
+    try {
+      sent = await this.sendMessageForCandidate(candidate, content, sendOptions, verifyOptions);
+      const result = await this.verifiedOutboundSendResult(operation, candidate.chatId, sent, verifyOptions);
+      attempts.push({ ...outboundAttemptFieldsFromResult(result), addressMode: candidate.addressMode, chatId: candidate.chatId });
+      return this.withPrivateSendMetadata(result, candidate, attempts, requestedChatId);
+    } catch (error) {
+      if (isTransportProviderUnavailableError(error)) throw error;
+      const classifiedError = classifyWebDeliveryError(error);
+      lastError = classifiedError;
+      this.recordRawError(`${operation}.attempt`, classifiedError, {
+        operation,
+        requestedChatId,
+        addressMode: candidate.addressMode,
+        chatId: candidate.chatId,
+        ...sentResultForAttempt()
+      });
+      attempts.push({
+        addressMode: candidate.addressMode,
+        chatId: candidate.chatId,
+        ...sentResultForAttempt(),
+        error: errorMessage(classifiedError)
+      });
+      if (!isDefinitelyNotSentTransportError(classifiedError)) {
+        throw webDeliveryFailure(privateDeliveryFailureMessage(operation, requestedChatId, attempts, classifiedError), classifiedError);
       }
     }
 
@@ -1608,55 +1579,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new TransportDeliveryError(message, lastError.certainty, lastError.code, { cause: lastError });
     }
     throw new TransportDeliveryError(message, 'unknown', 'delivery_unknown', { cause: lastError });
-  }
-
-  private async privateOutboundCandidates(
-    requestedChatId: string,
-    options?: SendTextOptions | undefined
-  ): Promise<PrivateOutboundCandidate[]> {
-    if (!isPrivateWid(requestedChatId)) {
-      return [{ addressMode: 'direct', chatId: requestedChatId, usePrivatePageSend: false }];
-    }
-
-    const aliases = await this.getContactAliases(requestedChatId);
-    const phoneWid = aliases.find(isPhoneWid);
-    const lidWid = aliases.find(isLidWid);
-    const candidates: PrivateOutboundCandidate[] = [];
-
-    if (phoneWid) {
-      candidates.push({ addressMode: 'pn', chatId: phoneWid, usePrivatePageSend: true });
-    }
-    if (lidWid) {
-      candidates.push({ addressMode: 'lid', chatId: lidWid, usePrivatePageSend: true });
-    }
-    for (const alias of aliases) {
-      if (!isPrivateWid(alias) || alias === phoneWid || alias === lidWid) {
-        continue;
-      }
-      candidates.push({ addressMode: 'direct', chatId: alias, usePrivatePageSend: true });
-    }
-    if (candidates.length === 0) {
-      candidates.push({
-        addressMode: addressModeForWid(requestedChatId),
-        chatId: requestedChatId,
-        usePrivatePageSend: true
-      });
-    }
-
-    const ordered = uniqueCandidates(candidates);
-    const requiredRemoteChatId = options?.requiredRemoteChatId;
-    if (!requiredRemoteChatId) {
-      return ordered;
-    }
-    const matching = ordered.filter((candidate) => candidate.chatId === requiredRemoteChatId);
-    if (matching.length > 0) {
-      return matching;
-    }
-    return [{
-      addressMode: addressModeForWid(requiredRemoteChatId),
-      chatId: requiredRemoteChatId,
-      usePrivatePageSend: isPrivateWid(requiredRemoteChatId)
-    }];
   }
 
   private async sendMessageForCandidate(
@@ -2104,15 +2026,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   private async verifyParticipantsPresent(chatId: string, participantWids: string[]): Promise<void> {
-    const expectedAliases = await Promise.all(participantWids.map(async (participantWid) =>
-      new Set(await this.getContactAliases(participantWid).catch(() => [participantWid]))
-    ));
+    const expected = new Set(participantWids);
     for (let attempt = 0; attempt < 8; attempt += 1) {
       if (attempt > 0) {
         await sleep(500);
       }
       const current = new Set((await this.getGroupParticipants(chatId)).map((participant) => participant.wid));
-      if (expectedAliases.every((aliases) => [...aliases].some((participantWid) => current.has(participantWid)))) {
+      if ([...expected].every((participantWid) => current.has(participantWid))) {
         return;
       }
     }
@@ -2786,10 +2706,6 @@ function unique(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }
 
-function sameStringArray(left: string[], right: string[]): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index]);
-}
-
 function isPrivateGroupCreateUnavailable(error: unknown): boolean {
   const message = errorMessage(error);
   return message.includes('WhatsApp page runtime is unavailable') ||
@@ -2853,19 +2769,6 @@ function privatePageSendOptions(
 
 function compactRecord(input: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
-}
-
-function uniqueCandidates(candidates: PrivateOutboundCandidate[]): PrivateOutboundCandidate[] {
-  const seen = new Set<string>();
-  const uniqueCandidates: PrivateOutboundCandidate[] = [];
-  for (const candidate of candidates) {
-    if (!candidate.chatId || seen.has(candidate.chatId)) {
-      continue;
-    }
-    seen.add(candidate.chatId);
-    uniqueCandidates.push(candidate);
-  }
-  return uniqueCandidates;
 }
 
 function privateDeliveryFailureMessage(

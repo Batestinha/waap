@@ -1,4 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
+import {
+  identityPhoneNumber,
+  normalizedIdentityAddress
+} from '../identity/identityAddressService';
 
 type WhatsAppAccountModel = PrismaClient['whatsAppAccount'];
 type WhatsAppSessionModel = PrismaClient['whatsAppSession'];
@@ -30,7 +34,7 @@ export async function ensureWhatsAppAccountForWid(
   if (!accounts?.upsert) {
     return null;
   }
-  const phoneNumber = phoneNumberFromWid(cleanWid);
+  const phoneNumber = identityPhoneNumber(cleanWid);
   const cleanDisplayName = cleanWhatsAppAccountDisplayName(displayName, phoneNumber, cleanWid);
   if (!accounts.findFirst || !accounts.update || !accounts.create) {
     return accounts.upsert({
@@ -141,49 +145,6 @@ export function normalizePhoneNumber(rawPhoneNumber: unknown): string | null {
 
 export function formattedPhoneNumber(phoneNumber: string | null | undefined): string | null {
   return phoneNumber ? `+${phoneNumber}` : null;
-}
-
-export function phoneNumberFromWid(wid: string | null | undefined): string | null {
-  const trimmed = wid?.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const phone = /^(\d+)(?::\d+)?@(?:c\.us|s\.whatsapp\.net)$/i.exec(trimmed);
-  return phone?.[1] ?? null;
-}
-
-export function platformWidFromPhoneNumber(rawPhoneNumber: unknown): string | null {
-  const phoneNumber = normalizePhoneNumber(rawPhoneNumber);
-  return phoneNumber ? `${phoneNumber}@c.us` : null;
-}
-
-export function normalizedPlatformWid(wid: string | null | undefined): string | null {
-  const trimmed = wid?.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const phoneNumber = phoneNumberFromWid(trimmed);
-  return phoneNumber ? `${phoneNumber}@c.us` : trimmed;
-}
-
-export function accountIdentityMatchesWid(
-  account: Pick<WhatsAppAccountIdentity, 'wid' | 'phoneNumber'>,
-  actualWid: string
-): { ok: true; normalizedWid: string; phoneNumber: string | null } | { ok: false; expected: string; actual: string } {
-  const normalizedWid = normalizedPlatformWid(actualWid) ?? actualWid.trim();
-  const actualPhone = phoneNumberFromWid(normalizedWid);
-  if (account.wid) {
-    const expected = normalizedPlatformWid(account.wid) ?? account.wid;
-    if (expected !== normalizedWid) {
-      return { ok: false, expected, actual: normalizedWid };
-    }
-  }
-  if (account.phoneNumber) {
-    if (!actualPhone || actualPhone !== account.phoneNumber) {
-      return { ok: false, expected: platformWidFromPhoneNumber(account.phoneNumber) ?? account.phoneNumber, actual: normalizedWid };
-    }
-  }
-  return { ok: true, normalizedWid, phoneNumber: actualPhone };
 }
 
 export async function attachWhatsAppSessionToAccount(

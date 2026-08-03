@@ -34,7 +34,7 @@ import {
   type ParsedHelpQuery
 } from './helpQuery';
 import { helpNavigationPage, renderHelpSelection } from './helpRenderer';
-import { actorIdentityWids } from '../../platform/identity/messageActor';
+import { actorIdentityWids, type MessageActor } from '../../platform/identity/messageActor';
 import { accessPlaneAvailable, requiredPrincipalAvailable } from './helpAvailability';
 import {
   privateManagedTargetSelection,
@@ -331,11 +331,7 @@ export class HelpCommand {
       try {
         await this.options.presentNavigation({
           message: localizedContext.message,
-          actor: localizedContext.actor ?? {
-            wid: localizedContext.message.senderWid,
-            aliases: [localizedContext.message.senderWid],
-            fromMe: localizedContext.message.fromMe
-          },
+          actor: requiredHelpActor(localizedContext.actor),
           page,
           t: localizedContext.t,
           ...(visibility.privateManagedTargetId
@@ -671,6 +667,13 @@ export class HelpCommand {
       accessPlanes
     });
   }
+}
+
+function requiredHelpActor(actor: MessageActor | undefined): MessageActor {
+  if (!actor) {
+    throw new Error('Authoritative identity address is required for help navigation.');
+  }
+  return actor;
 }
 
 export async function resolveHelpPrincipals(input: {

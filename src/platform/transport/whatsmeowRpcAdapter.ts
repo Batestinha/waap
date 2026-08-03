@@ -76,6 +76,7 @@ import {
   TransportProviderUnavailableError
 } from './transportErrors';
 import { splitTransportText, transportIdempotencyKeyForPart } from './textChunking';
+import { normalizedIdentityAddress } from '../identity/identityAddressService';
 
 interface WhatsmeowRpcAdapterOptions {
   baseUrl?: string | undefined;
@@ -397,11 +398,6 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         allowMultipleAnswers: Boolean(config?.allowMultipleAnswers)
       }, 30000, true)
     );
-  }
-
-  async resolveOutboundChatId(chatId: string): Promise<string> {
-    const [candidate] = await this.privateOutboundCandidates(chatId);
-    return candidate?.chatId ?? nonDevicePrivateWid(chatId);
   }
 
   getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
@@ -952,44 +948,33 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     options: SendTextOptions | undefined,
     send: (targetChatId: string, options: SendTextOptions | undefined) => Promise<OutboundSendResult>
   ): Promise<OutboundSendResult> {
-    const candidates = await this.privateOutboundCandidates(requestedChatId, options);
+    if (options?.requiredRemoteChatId && options.requiredRemoteChatId !== requestedChatId) {
+      throw new TransportDeliveryError(
+        `Pinned outbound address ${options.requiredRemoteChatId} does not match requested address ${requestedChatId}.`,
+        'not_sent',
+        'private_address_unavailable'
+      );
+    }
+    const candidate: PrivateOutboundCandidate = {
+      addressMode: addressModeForWid(requestedChatId),
+      chatId: requestedChatId
+    };
     const attempts: OutboundSendAttempt[] = [];
     let lastError: unknown;
-
-    for (const candidate of candidates) {
-      let result: OutboundSendResult | undefined;
-      try {
-        result = await send(candidate.chatId, options);
-        const verified = verifyOutboundSendResult(operation, candidate.chatId, result, options);
-        attempts.push({
-          ...outboundAttemptFieldsFromResult(verified),
-          addressMode: candidate.addressMode,
-          chatId: candidate.chatId
-        });
-        return withPrivateSendMetadata(verified, candidate, attempts, requestedChatId);
-      } catch (error) {
-        if (isTransportProviderUnavailableError(error)) {
-          throw error;
-        }
-        lastError = error;
-        attempts.push({
-          addressMode: candidate.addressMode,
-          chatId: candidate.chatId,
-          ...outboundAttemptFieldsFromResult(result),
-          error: errorMessage(error)
-        });
-        if (error instanceof TransportDeliveryError && error.code === 'poll_content_invalid') {
-          throw error;
-        }
-        if (!isDefinitelyNotSentTransportError(error)) {
-          if (error instanceof TransportDeliveryError) {
-            throw error;
-          }
-          throw deliveryUnknownError(
-            privateDeliveryFailureMessage(operation, requestedChatId, attempts, error),
-            error
-          );
-        }
+    let result: OutboundSendResult | undefined;
+    try {
+      result = await send(candidate.chatId, options);
+      const verified = verifyOutboundSendResult(operation, candidate.chatId, result, options);
+      attempts.push({ ...outboundAttemptFieldsFromResult(verified), ...candidate });
+      return withPrivateSendMetadata(verified, candidate, attempts, requestedChatId);
+    } catch (error) {
+      if (isTransportProviderUnavailableError(error)) throw error;
+      lastError = error;
+      attempts.push({ ...candidate, ...outboundAttemptFieldsFromResult(result), error: errorMessage(error) });
+      if (error instanceof TransportDeliveryError && error.code === 'poll_content_invalid') throw error;
+      if (!isDefinitelyNotSentTransportError(error)) {
+        if (error instanceof TransportDeliveryError) throw error;
+        throw deliveryUnknownError(privateDeliveryFailureMessage(operation, requestedChatId, attempts, error), error);
       }
     }
 
@@ -1001,50 +986,6 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       throw lastError;
     }
     throw new TransportDeliveryError(message, 'not_sent', 'http_client_rejected', { cause: lastError });
-  }
-
-  private async privateOutboundCandidates(
-    requestedChatId: string,
-    options?: SendTextOptions | undefined
-  ): Promise<PrivateOutboundCandidate[]> {
-    if (!isPrivateWid(requestedChatId)) {
-      return [{ addressMode: 'direct', chatId: requestedChatId }];
-    }
-
-    const resolvedAliases = await this.getContactAliases(requestedChatId).catch(() => [requestedChatId]);
-    const aliases = uniqueStrings([
-      nonDevicePrivateWid(requestedChatId),
-      ...(Array.isArray(resolvedAliases) ? resolvedAliases : [requestedChatId]).map(nonDevicePrivateWid)
-    ]);
-    const phoneWid = aliases.find(isPhoneWid);
-    const lidWid = aliases.find(isLidWid);
-    const candidates: PrivateOutboundCandidate[] = [];
-    if (phoneWid) {
-      candidates.push({ addressMode: 'pn', chatId: phoneWid });
-    }
-    if (lidWid) {
-      candidates.push({ addressMode: 'lid', chatId: lidWid });
-    }
-    for (const alias of aliases) {
-      if (!isPrivateWid(alias) || alias === phoneWid || alias === lidWid) {
-        continue;
-      }
-      candidates.push({ addressMode: 'direct', chatId: alias });
-    }
-    if (candidates.length === 0) {
-      candidates.push({ addressMode: addressModeForWid(requestedChatId), chatId: requestedChatId });
-    }
-
-    const ordered = uniqueCandidates(candidates);
-    const requiredRemoteChatId = options?.requiredRemoteChatId;
-    if (!requiredRemoteChatId) {
-      return ordered;
-    }
-    const matching = ordered.filter((candidate) => candidate.chatId === requiredRemoteChatId);
-    if (matching.length > 0) {
-      return matching;
-    }
-    return [{ addressMode: addressModeForWid(requiredRemoteChatId), chatId: requiredRemoteChatId }];
   }
 
   private async ensureDaemon(): Promise<void> {
@@ -1383,11 +1324,7 @@ function platformBotWidFromUserJid(value: string | undefined): string | undefine
   if (!trimmed) {
     return undefined;
   }
-  const phoneJid = /^(\d+)(?::\d+)?@s\.whatsapp\.net$/i.exec(trimmed);
-  if (phoneJid?.[1]) {
-    return phoneJid[1] + '@c.us';
-  }
-  return trimmed;
+  return normalizedIdentityAddress(trimmed) ?? trimmed;
 }
 
 async function readJsonResponse(response: Response): Promise<unknown> {
@@ -1711,19 +1648,6 @@ function privateDeliveryFailureMessage(
   return `${operation} failed for ${requestedChatId}; attempts: ${details}`;
 }
 
-function uniqueCandidates(candidates: PrivateOutboundCandidate[]): PrivateOutboundCandidate[] {
-  const seen = new Set<string>();
-  const unique: PrivateOutboundCandidate[] = [];
-  for (const candidate of candidates) {
-    if (!candidate.chatId || seen.has(candidate.chatId)) {
-      continue;
-    }
-    seen.add(candidate.chatId);
-    unique.push(candidate);
-  }
-  return unique;
-}
-
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
@@ -1743,15 +1667,11 @@ function isPrivateWid(wid: string): boolean {
 }
 
 function isPhoneWid(wid: string): boolean {
-  return wid.endsWith('@c.us');
+  return wid.endsWith('@s.whatsapp.net');
 }
 
 function isLidWid(wid: string): boolean {
   return wid.endsWith('@lid');
-}
-
-function nonDevicePrivateWid(wid: string): string {
-  return wid.trim().replace(/^([^:@]+):\d+@(lid|c\.us)$/i, '$1@$2');
 }
 
 function errorMessage(error: unknown): string {

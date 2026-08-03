@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { replayTargetChatIds, replayTargetChats, uniqueRuntimeChatIds, uniqueRuntimeChatTargets } from '../src/runtime/accountRuntime/chatArchiveReplayTargets';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('chat archive replay targets', () => {
   it('uses explicit chat selections without live discovery', async () => {
@@ -15,12 +16,33 @@ describe('chat archive replay targets', () => {
     await expect(replayTargetChatIds(
       groups as never,
       transport as never,
+      identityAddresses(),
       'allKnownNonEmptyChats',
       ' selected@g.us ',
       ['selected@g.us', 'alice@s.whatsapp.net']
     )).resolves.toEqual(['selected@g.us', 'alice@s.whatsapp.net']);
     expect(groups.discover).not.toHaveBeenCalled();
     expect(transport.getKnownChats).not.toHaveBeenCalled();
+    expect(transport.getKnownContacts).not.toHaveBeenCalled();
+  });
+
+  it('routes explicit private replay selections through the authoritative address service', async () => {
+    const groups = { discover: vi.fn(), listGroups: vi.fn() };
+    const transport = { getKnownChats: vi.fn(), getKnownContacts: vi.fn() };
+    const addresses = new IdentityAddressTestDouble([{
+      wid: '351962326736@c.us',
+      aliases: ['351962326736@c.us', '75570285142027@lid'],
+      deliveryChatId: '75570285142027@lid'
+    }]);
+
+    await expect(replayTargetChatIds(
+      groups as never,
+      transport as never,
+      addresses,
+      'knownPrivateChats',
+      '351962326736@c.us'
+    )).resolves.toEqual(['75570285142027@lid']);
+    expect(groups.discover).not.toHaveBeenCalled();
     expect(transport.getKnownContacts).not.toHaveBeenCalled();
   });
 
@@ -48,6 +70,7 @@ describe('chat archive replay targets', () => {
     await expect(replayTargetChatIds(
       groups as never,
       transport as never,
+      identityAddresses(),
       'allKnownNonEmptyChats'
     )).resolves.toEqual([
       'group-a@g.us',
@@ -79,6 +102,7 @@ describe('chat archive replay targets', () => {
     await expect(replayTargetChats(
       groups as never,
       transport as never,
+      identityAddresses(),
       'allKnownNonEmptyChats'
     )).resolves.toEqual([
       { chatId: 'group-a@g.us', displayName: 'Group A' },
@@ -107,14 +131,13 @@ describe('chat archive replay targets', () => {
     await expect(replayTargetChatIds(
       groups as never,
       transport as never,
+      identityAddresses(),
       'allKnownNonEmptyChats'
     )).resolves.toEqual([
       'group-a@g.us',
       'group-b@g.us',
       'alice@s.whatsapp.net',
-      'alice@c.us',
-      'bob@s.whatsapp.net',
-      'bob@c.us'
+      'bob@s.whatsapp.net'
     ]);
   });
 
@@ -137,10 +160,10 @@ describe('chat archive replay targets', () => {
     await expect(replayTargetChats(
       groups as never,
       transport as never,
+      identityAddresses(),
       'knownPrivateChats'
     )).resolves.toEqual([
-      { chatId: 'alice@s.whatsapp.net', displayName: 'Alice' },
-      { chatId: 'alice@c.us', displayName: 'Alice' }
+      { chatId: 'alice@s.whatsapp.net', displayName: 'Alice' }
     ]);
     expect(groups.discover).not.toHaveBeenCalled();
     expect(groups.listGroups).not.toHaveBeenCalled();
@@ -163,6 +186,7 @@ describe('chat archive replay targets', () => {
     await expect(replayTargetChatIds(
       groups as never,
       transport as never,
+      identityAddresses(),
       'allKnownNonEmptyChats'
     )).resolves.toEqual(['group-a@g.us']);
   });
@@ -180,7 +204,8 @@ describe('chat archive replay targets', () => {
       getKnownContacts: vi.fn(async () => [{ wid: 'alice@s.whatsapp.net' }])
     };
 
-    await expect(replayTargetChatIds(groups as never, transport as never, 'policy')).resolves.toEqual(['enrolled@g.us']);
+    await expect(replayTargetChatIds(groups as never, transport as never, identityAddresses(), 'policy'))
+      .resolves.toEqual(['enrolled@g.us']);
     expect(groups.listGroups).toHaveBeenCalledWith('ENROLLED');
     expect(groups.discover).not.toHaveBeenCalled();
     expect(transport.getKnownChats).not.toHaveBeenCalled();
@@ -193,7 +218,7 @@ describe('chat archive replay targets', () => {
       listGroups: vi.fn(async () => ({ ok: false, filter: 'ENROLLED' }))
     };
 
-    await expect(replayTargetChatIds(groups as never, {} as never))
+    await expect(replayTargetChatIds(groups as never, {} as never, identityAddresses()))
       .rejects.toMatchObject({
         statusCode: 400,
         message: 'Unable to list enrolled archive groups for filter "ENROLLED".'
@@ -216,3 +241,7 @@ describe('chat archive replay targets', () => {
     ]);
   });
 });
+
+function identityAddresses(): IdentityAddressTestDouble {
+  return new IdentityAddressTestDouble();
+}

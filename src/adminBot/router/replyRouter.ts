@@ -7,7 +7,7 @@ import type { NormalizedMessage, TransportAdapter } from '../../platform/transpo
 import type { FlowPromptLock } from '../flows/flowEngine';
 import type { OutboxService } from '../../platform/outbox/outboxService';
 import type { BotJobQueue } from '../../platform/jobs/queue';
-import { messageWithActor, resolveMessageActor } from '../../platform/identity/messageActor';
+import { messageWithActor } from '../../platform/identity/messageActor';
 import type { PluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { TranslateFn } from '../../platform/i18n';
@@ -67,7 +67,7 @@ export async function routeReplyOrCommand(input: {
   }) => Promise<boolean>) | undefined;
   privateManagedTargetFlow?: Pick<PrivateManagedTargetFlow, 'start'> | undefined;
 }): Promise<void> {
-  const actor = input.actor ?? await resolveMessageActor(input.message, input.transport);
+  const actor = input.actor ?? await input.commandRouter.resolveActor(input.message, input.transport);
   const message = messageWithActor(input.message, actor);
   let flowReplyTranslator: Promise<TranslateFn | undefined> | undefined;
   const resolveFlowReplyTranslator = () => {

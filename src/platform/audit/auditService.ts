@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import { IdentityResolver } from '../identity/identityResolver';
+import { IdentityAddressService } from '../identity/identityAddressService';
 
 const auditInclude = Prisma.validator<Prisma.AuditLogInclude>()({
   actor: {
@@ -51,10 +51,10 @@ export interface AuditQueryFilters {
 }
 
 export class AuditService {
-  private readonly identities: IdentityResolver;
+  private readonly identities: IdentityAddressService;
 
   constructor(private readonly db: PrismaClient = prisma) {
-    this.identities = new IdentityResolver(db);
+    this.identities = new IdentityAddressService(db);
   }
 
   async listRecentAuditEvents(input: {

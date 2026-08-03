@@ -238,6 +238,7 @@ async function toolContextFromPending(
     actor: {
       wid: pending.actorWid,
       aliases: pending.actorAliases,
+      identityAddress: pending.actorIdentityAddress,
       fromMe: false
     },
     scopeId: pending.scopeId
@@ -277,6 +278,7 @@ async function toolContextFromPending(
     actor: {
       wid: pending.actorWid,
       aliases: pending.actorAliases,
+      identityAddress: pending.actorIdentityAddress,
       fromMe: false
     },
     scopeId: pending.scopeId,

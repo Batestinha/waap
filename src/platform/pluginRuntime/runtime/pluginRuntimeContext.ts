@@ -10,7 +10,7 @@ import type { AppConfig } from '../../config/runtimeConfig';
 import type { PluginServiceCaller } from '../pluginServices';
 import type { DismantleManagedGroupStep } from '../../governance/groups/groupLifecycle';
 import type { MessageActor } from '../../identity/messageActor';
-import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
+import type { IdentityAddressResolution } from '../../identity/identityAddressService';
 import type { I18nService } from '../../i18n';
 import type { BotJobQueue } from '../../jobs/queue';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
@@ -122,7 +122,7 @@ export interface PluginRuntimeContext {
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
-  resolvePrivateRecipient?(wid: string): Promise<PrivateRecipientResolution>;
+  resolveIdentityAddress?(wid: string): Promise<IdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;

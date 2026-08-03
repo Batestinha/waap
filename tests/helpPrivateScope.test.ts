@@ -6,6 +6,7 @@ import { HelpNavigationPrompt, HELP_NAVIGATION_PROMPT_PURPOSE } from '../src/adm
 import type { FlowEngine, FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import { PrivateManagedTargetResolver } from '../src/adminBot/router/privateManagedTargetResolver';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 describe('private scoped help target selection', () => {
   it('keeps deterministic core help available with zero managed targets', async () => {
@@ -339,7 +340,16 @@ function helpFixture(
 function context(args: string[], privateManagedTargetId?: string): CommandContext {
   return {
     message: message(),
-    actor: { wid: 'person@c.us', aliases: ['person@lid', 'person@c.us'], fromMe: false },
+    actor: {
+      wid: 'person@c.us',
+      aliases: ['person@lid', 'person@c.us'],
+      identityAddress: identityAddressResolution(
+        'person@c.us',
+        ['person@lid', 'person@c.us'],
+        'person@c.us'
+      ),
+      fromMe: false
+    },
     command: {
       namespace: 'help',
       args,

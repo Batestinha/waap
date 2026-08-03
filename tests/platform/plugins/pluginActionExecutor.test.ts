@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { identityAddressResolution } from '../../identityAddressTestDouble';
 import { z } from 'zod';
 import { EnrollmentStatus, ManagementMode } from '@prisma/client';
 import { AssistantCancelledError } from '../../../src/platform/nlAssistant/cancellation';
@@ -325,21 +326,24 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
-  it('canonicalizes private message recipients before transport sends and audit', async () => {
+  it('uses the authoritative private delivery address for transport sends and audit', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
-    const privateRecipientResolver = {
+    const identityAddresses = {
       resolve: vi.fn(async () => ({
         originalWid: '75570285142027@lid',
-        chatId: '351962326736@c.us',
-        deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
+        deliveryChatId: '75570285142027@lid',
         canonicalWid: '351962326736@c.us',
+        mentionWid: '351962326736@c.us',
+        addressBookWid: '351962326736@c.us',
+        phoneWids: ['351962326736@c.us'],
+        lidWids: ['75570285142027@lid'],
         aliases: ['351962326736@c.us', '75570285142027@lid'],
         dedupeKey: 'identity:ivo-id',
         identityId: 'ivo-id'
       }))
     };
-    const executor = executorFor({ transport, audit, privateRecipientResolver });
+    const executor = executorFor({ transport, audit, identityAddresses });
 
     await executor.execute({
       ...baseInput([]),
@@ -358,12 +362,12 @@ describe('PluginActionExecutor', () => {
 
     expect(transport.sentMessages).toEqual([
       {
-        chatId: '351962326736@c.us',
+        chatId: '75570285142027@lid',
         kind: 'document',
         payload: {
           filename: 'archive.pdf',
           mimeType: 'application/pdf',
-          options: { requiredRemoteChatId: '351962326736@c.us' }
+          options: { requiredRemoteChatId: '75570285142027@lid' }
         }
       }
     ]);
@@ -372,13 +376,12 @@ describe('PluginActionExecutor', () => {
       targetJson: expect.objectContaining({
         action: expect.objectContaining({
           type: 'message.sendDocument',
-          chatId: '351962326736@c.us',
-          requiredRemoteChatId: '351962326736@c.us'
+          chatId: '75570285142027@lid',
+          requiredRemoteChatId: '75570285142027@lid'
         }),
         recipientResolution: {
           originalChatId: '75570285142027@lid',
-          resolvedChatId: '351962326736@c.us',
-          deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
+          resolvedChatId: '75570285142027@lid',
           canonicalWid: '351962326736@c.us',
           aliases: ['351962326736@c.us', '75570285142027@lid'],
           identityId: 'ivo-id'
@@ -1169,8 +1172,8 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
-  it('records transport-owned private fallback metadata without retrying aliases in the plugin layer', async () => {
-    class FallbackTransport extends MockTransportAdapter {
+  it('sends once to the authoritative address and records transport delivery metadata', async () => {
+    class DeliveryMetadataTransport extends MockTransportAdapter {
       override async sendDocument(...args: Parameters<MockTransportAdapter['sendDocument']>): ReturnType<MockTransportAdapter['sendDocument']> {
         await super.sendDocument(...args);
         return Promise.resolve({
@@ -1180,14 +1183,6 @@ describe('PluginActionExecutor', () => {
           addressMode: 'lid',
           deliveryChatId: '75570285142027@lid',
           attempts: [
-            {
-              addressMode: 'pn',
-              chatId: '351962326736@c.us',
-              messageId: 'true_351962326736@c.us_document',
-              remoteChatId: '351962326736@c.us',
-              ack: -1,
-              error: 'WhatsApp reported an error ACK for true_351962326736@c.us_document.'
-            },
             {
               addressMode: 'lid',
               chatId: '75570285142027@lid',
@@ -1199,20 +1194,23 @@ describe('PluginActionExecutor', () => {
         });
       }
     }
-    const transport = new FallbackTransport();
+    const transport = new DeliveryMetadataTransport();
     const audit = auditMock();
-    const privateRecipientResolver = {
+    const identityAddresses = {
       resolve: vi.fn(async () => ({
         originalWid: '351962326736@c.us',
-        chatId: '351962326736@c.us',
-        deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
+        deliveryChatId: '75570285142027@lid',
         canonicalWid: '351962326736@c.us',
+        mentionWid: '351962326736@c.us',
+        addressBookWid: '351962326736@c.us',
+        phoneWids: ['351962326736@c.us'],
+        lidWids: ['75570285142027@lid'],
         aliases: ['351962326736@c.us', '75570285142027@lid'],
         dedupeKey: 'identity:ivo-id',
         identityId: 'ivo-id'
       }))
     };
-    const executor = executorFor({ transport, audit, privateRecipientResolver });
+    const executor = executorFor({ transport, audit, identityAddresses });
 
     await executor.execute({
       ...baseInput([]),
@@ -1239,7 +1237,7 @@ describe('PluginActionExecutor', () => {
     expect(transport.sentMessages).toMatchObject([
       {
         kind: 'document',
-        chatId: '351962326736@c.us',
+        chatId: '75570285142027@lid',
         payload: {
           options: {
             caption: 'Catch up here.',
@@ -1254,24 +1252,19 @@ describe('PluginActionExecutor', () => {
         deliveryChatId: '75570285142027@lid',
         documentAddressMode: 'lid',
         documentDeliveryChatId: '75570285142027@lid',
-        documentAttempts: expect.arrayContaining([
-          expect.objectContaining({
-            addressMode: 'pn',
-            chatId: '351962326736@c.us',
-            ack: -1
-          }),
+        documentAttempts: [
           expect.objectContaining({
             addressMode: 'lid',
             chatId: '75570285142027@lid',
             ack: 1
           })
-        ]),
+        ],
         documentAck: 1
       })
     }));
   });
 
-  it('collapses private text and document failures into one group fallback with multiple mentions', async () => {
+  it('never turns arbitrary private delivery failures into public group sends', async () => {
     class PrivateRefusingTransport extends MockTransportAdapter {
       override async sendDocument(...args: Parameters<MockTransportAdapter['sendDocument']>): ReturnType<MockTransportAdapter['sendDocument']> {
         const [chatId] = args;
@@ -1334,48 +1327,15 @@ describe('PluginActionExecutor', () => {
       ]
     });
 
-    expect(transport.sentMessages).toEqual([
-      {
-        chatId: 'group@g.us',
-        kind: 'document',
-        payload: {
-          filename: 'history.pdf',
-          mimeType: 'application/pdf',
-          options: {
-            mentionedWids: ['351962326736@c.us', '351938368502@c.us'],
-            waitForServerAck: true,
-            caption: '@351962326736 @351938368502 Catch up here.'
-          }
-        }
-      }
-    ]);
+    expect(transport.sentMessages).toEqual([]);
     const successRecords = audit.record.mock.calls
       .map(([record]) => record)
       .filter((record) => record.action === 'send-group-history.sent');
-    expect(successRecords).toHaveLength(2);
-    expect(successRecords).toEqual([
-      expect.objectContaining({
-        metadataJson: expect.objectContaining({
-          recipient: 'ivo',
-          deliveryMode: 'group-fallback',
-          privateDeliveryFailed: true,
-          fallbackChatId: 'group@g.us',
-          fallbackMentionedWids: ['351962326736@c.us', '351938368502@c.us']
-        })
-      }),
-      expect.objectContaining({
-        metadataJson: expect.objectContaining({
-          recipient: 'cosmin',
-          deliveryMode: 'group-fallback',
-          privateDeliveryFailed: true,
-          fallbackChatId: 'group@g.us',
-          fallbackMentionedWids: ['351962326736@c.us', '351938368502@c.us']
-        })
-      })
-    ]);
-    expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({
-      action: 'send-group-history.failed'
-    }));
+    expect(successRecords).toHaveLength(0);
+    expect(audit.record.mock.calls
+      .map(([record]) => record)
+      .filter((record) => record.action === 'send-group-history.failed')).toHaveLength(2);
+    expect(transport.sentMessages.some((message) => message.chatId.endsWith('@g.us'))).toBe(false);
   });
 
   it('records composite send failure audit and blocks success audit when delivery fails', async () => {
@@ -1495,7 +1455,7 @@ function executorFor(input: {
   audit: ReturnType<typeof auditMock>;
   queue?: { add: ReturnType<typeof vi.fn> } | undefined;
   outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
-  privateRecipientResolver?: ConstructorParameters<typeof PluginActionExecutor>[0]['privateRecipientResolver'] | undefined;
+  identityAddresses?: ConstructorParameters<typeof PluginActionExecutor>[0]['identityAddresses'] | undefined;
   afterGroupDismantle?: ReturnType<typeof vi.fn> | undefined;
   afterMessageSend?: ConstructorParameters<typeof PluginActionExecutor>[0]['afterMessageSend'] | undefined;
   dismantleManagedGroup?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleManagedGroup'] | undefined;
@@ -1507,7 +1467,9 @@ function executorFor(input: {
     audit: input.audit,
     queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,
     ...(input.outbox ? { outbox: input.outbox as never } : {}),
-    ...(input.privateRecipientResolver ? { privateRecipientResolver: input.privateRecipientResolver } : {}),
+    identityAddresses: input.identityAddresses ?? {
+      resolve: vi.fn(async (wid: string) => identityAddressResolution(wid))
+    },
     groups: input.groups ?? groupsMock(),
     ...(input.dismantleManagedGroup ? { dismantleManagedGroup: input.dismantleManagedGroup } : {}),
     ...(input.dismantleCommunity ? { dismantleCommunity: input.dismantleCommunity } : {}),

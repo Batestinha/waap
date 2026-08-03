@@ -434,10 +434,5 @@ function stableIdentityReference(
   wid: string | null | undefined,
   identity: ChatArchiveAuthorIdentity | undefined
 ): string | undefined {
-  const phone = identity?.wids[0] ?? (wid?.endsWith('@c.us') ? wid : undefined);
-  if (phone) {
-    return phone;
-  }
-  const nonLid = identity?.aliases.find((alias) => !alias.endsWith('@lid'));
-  return nonLid ?? wid ?? undefined;
+  return identity?.referenceWid ?? wid ?? undefined;
 }

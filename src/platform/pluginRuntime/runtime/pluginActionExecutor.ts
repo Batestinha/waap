@@ -15,7 +15,8 @@ import {
 } from '../../transport/transportTypes';
 import { dismantleCommunity, dismantleManagedGroup, type DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
-import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
+import type { IdentityAddressResolution } from '../../identity/identityAddressService';
+import { isPrivateAddressUnavailableTransportError } from '../../transport/transportErrors';
 import type { PluginManifest } from '../manifest';
 import type { PluginGroupDismantleSource } from '../types';
 import { isAssistantCancellation, throwIfAborted } from '../../nlAssistant/cancellation';
@@ -43,7 +44,7 @@ export interface PluginActionExecutorDeps {
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
   groups: Pick<GroupManager, 'registerLinkedCommunityChild'>;
-  privateRecipientResolver?: { resolve(wid: string): Promise<PrivateRecipientResolution> } | undefined;
+  identityAddresses: { resolve(wid: string): Promise<IdentityAddressResolution> };
   dismantleManagedGroup?: ((input: {
     scopeId: string;
     chatId: string;
@@ -80,14 +81,13 @@ export interface ExecutePluginActionInput {
 }
 
 type ActionAuditStatus = 'executed' | 'rejected' | 'failed';
-type ResolvedExecutePluginActionInput = ExecutePluginActionInput & {
+type IdentityAddressedExecutePluginActionInput = ExecutePluginActionInput & {
   recipientResolution?: PluginActionRecipientResolutionAudit | undefined;
 };
 
 interface PluginActionRecipientResolutionAudit {
   originalChatId: string;
   resolvedChatId: string;
-  deliveryChatIds: string[];
   canonicalWid: string;
   aliases: string[];
   identityId?: string | undefined;
@@ -99,7 +99,7 @@ interface TextAndDocumentSendResult {
 }
 
 interface PendingTextAndDocumentGroupFallback {
-  input: ResolvedExecutePluginActionInput;
+  input: IdentityAddressedExecutePluginActionInput;
   action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>;
   privateFailureReason: string;
 }
@@ -186,7 +186,7 @@ export class PluginActionExecutor {
       }
 
       throwIfAborted(input.signal);
-      const resolvedInput = await this.withResolvedPrivateRecipient(quotedInput);
+      const resolvedInput = await this.withAuthoritativeIdentityAddress(quotedInput);
       throwIfAborted(input.signal);
       const result = await this.executeKnownAction(resolvedInput, fallbackBatch);
       if (result.deferredGroupFallback) {
@@ -400,33 +400,34 @@ export class PluginActionExecutor {
       actionType === 'community.dismantle';
   }
 
-  private async withResolvedPrivateRecipient(input: ExecutePluginActionInput): Promise<ResolvedExecutePluginActionInput> {
+  private async withAuthoritativeIdentityAddress(
+    input: ExecutePluginActionInput
+  ): Promise<IdentityAddressedExecutePluginActionInput> {
     const action = input.action;
-    if (!this.isPrivateMessageSendAction(action) || !this.deps.privateRecipientResolver) {
+    if (!this.isPrivateMessageSendAction(action)) {
       return input;
     }
     if (action.chatId.endsWith('@g.us')) {
       return input;
     }
 
-    const recipient = await this.deps.privateRecipientResolver.resolve(action.chatId);
+    const recipient = await this.deps.identityAddresses.resolve(action.chatId);
     const requiredRemoteChatId = 'requiredRemoteChatId' in action
       && action.requiredRemoteChatId === action.chatId
-      ? recipient.chatId
+      ? recipient.deliveryChatId
       : undefined;
-    const resolvedAction = recipient.chatId === action.chatId
+    const resolvedAction = recipient.deliveryChatId === action.chatId
       ? action
       : {
           ...action,
-          chatId: recipient.chatId,
+          chatId: recipient.deliveryChatId,
           ...(requiredRemoteChatId ? { requiredRemoteChatId } : {})
         } as PluginAction;
-    const recipientResolution = recipient.chatId === action.chatId && recipient.aliases.length <= 1
+    const recipientResolution = recipient.deliveryChatId === action.chatId && recipient.aliases.length <= 1
       ? undefined
       : {
           originalChatId: recipient.originalWid,
-          resolvedChatId: recipient.chatId,
-          deliveryChatIds: recipient.deliveryChatIds,
+          resolvedChatId: recipient.deliveryChatId,
           canonicalWid: recipient.canonicalWid,
           aliases: recipient.aliases,
           ...(recipient.identityId ? { identityId: recipient.identityId } : {})
@@ -462,7 +463,7 @@ export class PluginActionExecutor {
   }
 
   private async executeKnownAction(
-    input: ResolvedExecutePluginActionInput,
+    input: IdentityAddressedExecutePluginActionInput,
     fallbackBatch: PendingTextAndDocumentGroupFallback[]
   ): Promise<ExecuteKnownActionResult> {
     const action = input.action;
@@ -559,7 +560,7 @@ export class PluginActionExecutor {
           const sent = await this.sendTextAndDocument(action);
           await this.auditTextAndDocumentSuccess(input, action, sent);
         } catch (error) {
-          if (this.canUseTextAndDocumentGroupFallback(action)) {
+          if (this.canUseTextAndDocumentGroupFallback(action) && isPrivateAddressUnavailableTransportError(error)) {
             fallbackBatch.push({
               input,
               action,
@@ -888,7 +889,7 @@ export class PluginActionExecutor {
   }
 
   private async auditTextAndDocumentSuccess(
-    input: ResolvedExecutePluginActionInput,
+    input: IdentityAddressedExecutePluginActionInput,
     action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>,
     sent: TextAndDocumentSendResult,
     metadata: Record<string, unknown> = {}
@@ -975,7 +976,7 @@ export class PluginActionExecutor {
     ) && action.chatId.endsWith('@g.us');
   }
 
-  private isOutboxBackedMessageSend(input: ResolvedExecutePluginActionInput): boolean {
+  private isOutboxBackedMessageSend(input: IdentityAddressedExecutePluginActionInput): boolean {
     if (!this.deps.outbox) {
       return false;
     }
@@ -986,7 +987,7 @@ export class PluginActionExecutor {
     return action.type === 'message.sendPoll' || action.type === 'message.sendScheduledEvent';
   }
 
-  private requiresPostSendResult(input: ResolvedExecutePluginActionInput): boolean {
+  private requiresPostSendResult(input: IdentityAddressedExecutePluginActionInput): boolean {
     return Boolean(
       this.deps.afterMessageSend &&
       input.pluginId === ASSISTANT_PLUGIN_ID &&
@@ -995,7 +996,7 @@ export class PluginActionExecutor {
   }
 
   private async afterMessageSend(
-    input: ResolvedExecutePluginActionInput,
+    input: IdentityAddressedExecutePluginActionInput,
     action: MessageSendAction,
     result: OutboundSendResult
   ): Promise<void> {
@@ -1012,7 +1013,7 @@ export class PluginActionExecutor {
   }
 
   private async audit(
-    input: ResolvedExecutePluginActionInput,
+    input: IdentityAddressedExecutePluginActionInput,
     status: ActionAuditStatus,
     reason?: string | undefined
   ): Promise<void> {

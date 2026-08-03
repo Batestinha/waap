@@ -381,21 +381,14 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it('resolves device-qualified private poll recipients before daemon dispatch', async () => {
+  it('sends device-qualified private poll recipients exactly as supplied', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.includes('/v1/contact-aliases?')) {
-        return jsonResponse([
-          '118000720031768:12@lid',
-          '118000720031768@lid',
-          '351928338869@c.us'
-        ]);
-      }
       if (url.endsWith('/v1/send/poll')) {
         return jsonResponse({
-          messageId: 'true_351928338869@c.us_poll_bot@lid',
-          remoteChatId: '351928338869@c.us',
-          addressMode: 'pn'
+          messageId: 'true_118000720031768:12@lid_poll_bot@lid',
+          remoteChatId: '118000720031768:12@lid',
+          addressMode: 'lid'
         });
       }
       throw new Error(`Unexpected request: ${url}`);
@@ -407,24 +400,24 @@ describe('WhatsmeowRpcAdapter', () => {
       'Choose a location',
       ['Merlin, Budapest', 'Merlin, Ontario']
     )).resolves.toMatchObject({
-      messageId: 'true_351928338869@c.us_poll_bot@lid',
-      remoteChatId: '351928338869@c.us',
-      addressMode: 'pn',
-      deliveryChatId: '351928338869@c.us',
+      messageId: 'true_118000720031768:12@lid_poll_bot@lid',
+      remoteChatId: '118000720031768:12@lid',
+      addressMode: 'lid',
+      deliveryChatId: '118000720031768:12@lid',
       attempts: [expect.objectContaining({
-        addressMode: 'pn',
-        chatId: '351928338869@c.us'
+        addressMode: 'lid',
+        chatId: '118000720031768:12@lid'
       })]
     });
 
-    expect(fetchImpl).toHaveBeenCalledWith(
-      expect.stringContaining('/v1/contact-aliases?wid=118000720031768%3A12%40lid'),
-      expect.objectContaining({ method: 'GET' })
+    expect(fetchImpl).not.toHaveBeenCalledWith(
+      expect.stringContaining('/v1/contact-aliases?'),
+      expect.anything()
     );
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/poll', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
-        chatId: '351928338869@c.us',
+        chatId: '118000720031768:12@lid',
         question: 'Choose a location',
         options: ['1) Merlin, Budapest', '2) Merlin, Ontario'],
         allowMultipleAnswers: false
@@ -432,12 +425,9 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it('pins poll delivery to a resolved remote and verifies the daemon response', async () => {
+  it('pins poll delivery to the authoritative remote and verifies the daemon response', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.includes('/v1/contact-aliases?')) {
-        return jsonResponse(['351928338869@c.us', '118000720031768@lid']);
-      }
       if (url.endsWith('/v1/send/poll')) {
         return jsonResponse({
           messageId: 'true_118000720031768@lid_poll_bot@lid',
@@ -448,7 +438,7 @@ describe('WhatsmeowRpcAdapter', () => {
     });
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.sendPoll('351928338869@c.us', 'Choose', ['Yes', 'No'], {
+    await expect(adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No'], {
       requiredRemoteChatId: '118000720031768@lid'
     })).resolves.toMatchObject({
       remoteChatId: '118000720031768@lid',

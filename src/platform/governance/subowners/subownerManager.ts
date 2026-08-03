@@ -4,7 +4,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
-import { IdentityResolver } from '../../identity/identityResolver';
+import { IdentityAddressService } from '../../identity/identityAddressService';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 export interface RevokeSubownerResult {
@@ -14,7 +14,7 @@ export interface RevokeSubownerResult {
 
 export class SubownerManager {
   private readonly identities: IdentityRepository;
-  private readonly identityResolver: IdentityResolver;
+  private readonly identityAddresses: IdentityAddressService;
   private readonly access: IdentityAccessService;
 
   constructor(
@@ -24,12 +24,12 @@ export class SubownerManager {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.identities = new IdentityRepository(db);
-    this.identityResolver = new IdentityResolver(db);
+    this.identityAddresses = new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async isActiveSubowner(wid: string): Promise<boolean> {
-    const identityBase = await this.identityResolver.findByWid(wid);
+    const identityBase = await this.identityAddresses.findByWid(wid);
     const subowner = identityBase
       ? await this.db.subowner.findUnique({
           where: {
@@ -65,7 +65,7 @@ export class SubownerManager {
   async revokeSubowner(revokerWid: string, targetWid: string, confirmed: boolean): Promise<RevokeSubownerResult> {
     await this.assertSubowner(revokerWid);
     const revoker = await this.identities.ensureIdentity(revokerWid);
-    const targetBase = await this.identityResolver.findByWid(targetWid);
+    const targetBase = await this.identityAddresses.findByWid(targetWid);
     const targetSubowner = targetBase
       ? await this.db.subowner.findUnique({
           where: {
@@ -84,7 +84,7 @@ export class SubownerManager {
     const activeCount = await this.db.subowner.count({
       where: { whatsAppAccountId: this.whatsAppAccountId, status: 'ACTIVE' }
     });
-    const isSelf = await this.identityResolver.matches(revokerWid, targetWid);
+    const isSelf = await this.identityAddresses.matches(revokerWid, targetWid);
     if (isSelf && activeCount > 1) {
       return { ok: false, reason: 'A subowner cannot revoke themselves while other subowners exist.' };
     }

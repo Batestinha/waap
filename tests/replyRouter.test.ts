@@ -4,6 +4,7 @@ import type { FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import type { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { routeReplyOrCommand } from '../src/adminBot/router/replyRouter';
 import { MockTransportAdapter, type ChatContext, type NormalizedMessage } from './support/transportTypes';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 describe('routeReplyOrCommand flow prompt replies', () => {
   it('accepts unquoted flow prompt replies in private chats', async () => {
@@ -162,6 +163,12 @@ describe('routeReplyOrCommand flow prompt replies', () => {
   it('starts private managed target selection instead of dispatching a denial', async () => {
     const start = vi.fn().mockResolvedValue(undefined);
     const commandRouter = {
+      resolveActor: vi.fn(async (input: NormalizedMessage) => ({
+        wid: input.senderWid,
+        aliases: [input.senderWid],
+        identityAddress: identityAddressResolution(input.senderWid),
+        fromMe: input.fromMe
+      })),
       route: vi.fn().mockResolvedValue({
         handled: true,
         response: { kind: 'none' },
@@ -205,6 +212,12 @@ describe('routeReplyOrCommand flow prompt replies', () => {
 
 function commandRouterStub(): CommandRouter {
   return {
+    resolveActor: vi.fn(async (input: NormalizedMessage) => ({
+      wid: input.senderWid,
+      aliases: [input.senderWid],
+      identityAddress: identityAddressResolution(input.senderWid),
+      fromMe: input.fromMe
+    })),
     route: vi.fn().mockResolvedValue({
       handled: true,
       response: { kind: 'none' },

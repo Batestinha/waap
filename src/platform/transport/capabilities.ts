@@ -13,7 +13,6 @@ export const TRANSPORT_METHOD_NAMES = [
   'unpair',
   'sendText',
   'sendPoll',
-  'resolveOutboundChatId',
   'getPrivateProbeStatuses',
   'getPollVotes',
   'deleteArchiveShadows',

@@ -4,7 +4,11 @@ import { z } from 'zod';
 import type { FlowEngine, FlowPromptLock, FlowPromptPromptInput } from '../flows/flowEngine';
 import { FLOW_PROMPT_RECONCILE_DELAYS_MS } from '../flows/flowPromptManager';
 import { runtimeBoundPromptSubjectType } from '../flows/runtimeBoundPrompt';
-import type { MessageActor } from '../../platform/identity/messageActor';
+import {
+  messageActorSchema,
+  requireIdentityAddress,
+  type MessageActor
+} from '../../platform/identity/messageActor';
 import type { TranslateFn } from '../../platform/i18n';
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
 import type { ParsedCommand } from './commandParser';
@@ -20,11 +24,7 @@ const helpNavigationSubjectSchema = z.object({
   runtimeBindingId: z.string().min(1),
   chatId: z.string().min(1),
   context: z.enum(['private', 'group']),
-  actor: z.object({
-    wid: z.string().min(1),
-    aliases: z.array(z.string().min(1)).min(1),
-    fromMe: z.boolean()
-  }),
+  actor: messageActorSchema,
   privateManagedTargetId: z.string().min(1).optional(),
   commandFailedText: z.string().min(1)
 });
@@ -113,7 +113,7 @@ export class HelpNavigationPrompt {
         includeLocked: true
       });
     }
-    const recipientWid = input.actor.wid;
+    const recipientWid = requireIdentityAddress(input.actor).deliveryChatId;
     const promptInput: FlowPromptPromptInput = {
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: this.subjectType,
@@ -245,14 +245,14 @@ export class HelpNavigationPrompt {
         return false;
       }
       if (!query) {
-        await transport?.sendText(subject.actor.wid, subject.commandFailedText);
+        await transport?.sendText(subject.actor.identityAddress.deliveryChatId, subject.commandFailedText);
         await this.flowEngine.acknowledgePromptLock(lock.flowPromptId);
         this.clearLocalReconciliation(lock.flowPromptId);
         return true;
       }
       const command = parseCommand(`/help ${query}`);
       if (!command || command.namespace !== 'help') {
-        await transport?.sendText(subject.actor.wid, subject.commandFailedText);
+        await transport?.sendText(subject.actor.identityAddress.deliveryChatId, subject.commandFailedText);
         await this.flowEngine.acknowledgePromptLock(lock.flowPromptId);
         this.clearLocalReconciliation(lock.flowPromptId);
         return true;

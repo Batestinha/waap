@@ -15,6 +15,7 @@ import {
 } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import type { PluginJobEvent, PluginMessageEvent } from '../src/platform/pluginRuntime/types';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { identityAddressResolution } from './identityAddressTestDouble';
 import { formatWhatsappLinkRequestMessage } from '../src/plugins/official/piwigo-gallery/externalActions';
 import { parsePiwigoGalleryConfig } from '../src/plugins/official/piwigo-gallery/config';
 import { selectLinkedPrivateGalleryScope } from '../src/plugins/official/piwigo-gallery/commands';
@@ -1851,7 +1852,16 @@ async function routePiwigoCommand(
     message,
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: message.senderWid, aliases: actorAliases ?? [message.senderWid], fromMe: false }
+    actor: {
+      wid: message.senderWid,
+      aliases: actorAliases ?? [message.senderWid],
+      identityAddress: identityAddressResolution(
+        message.senderWid,
+        actorAliases ?? [message.senderWid],
+        message.senderWid
+      ),
+      fromMe: false
+    }
   });
 }
 
@@ -1864,6 +1874,15 @@ function piwigoDocumentEvent(messageId: string): PluginMessageEvent {
     receivedAt: new Date('2026-07-06T12:01:00.000Z'),
     actorWid: '118000720031768@lid',
     actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+    actor: {
+      wid: '351928338869@c.us',
+      aliases: ['118000720031768@lid', '351928338869@c.us'],
+      identityAddress: identityAddressResolution(
+        '118000720031768@lid',
+        ['118000720031768@lid', '351928338869@c.us']
+      ),
+      fromMe: false
+    },
     isCommandLike: false,
     message: {
       id: messageId,
@@ -1902,6 +1921,15 @@ function piwigoMediaEvent(
     receivedAt: new Date('2026-07-06T12:01:00.000Z'),
     actorWid: '118000720031768@lid',
     actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+    actor: {
+      wid: '351928338869@c.us',
+      aliases: ['118000720031768@lid', '351928338869@c.us'],
+      identityAddress: identityAddressResolution(
+        '118000720031768@lid',
+        ['118000720031768@lid', '351928338869@c.us']
+      ),
+      fromMe: false
+    },
     isCommandLike: false,
     message: {
       id: messageId,

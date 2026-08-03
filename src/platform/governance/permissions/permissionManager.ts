@@ -7,7 +7,7 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import { PolicyEngine } from '../authz/policyEngine';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { formatUserLabel } from '../../identity/userLabel';
-import { IdentityResolver } from '../../identity/identityResolver';
+import { IdentityAddressService } from '../../identity/identityAddressService';
 import { ensureWhatsAppAccount, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import type { TranslateFn } from '../../i18n';
 
@@ -115,7 +115,7 @@ const OWNER_CRITICAL_PERMISSION_ACTIONS = new Set([
 
 export class PermissionManager {
   private readonly identities: IdentityRepository;
-  private readonly identityResolver: IdentityResolver;
+  private readonly identityAddresses: IdentityAddressService;
   private readonly policy: PolicyEngine;
   private readonly access: IdentityAccessService;
 
@@ -126,7 +126,7 @@ export class PermissionManager {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.identities = new IdentityRepository(db);
-    this.identityResolver = new IdentityResolver(db);
+    this.identityAddresses = new IdentityAddressService(db);
     this.policy = new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
@@ -206,7 +206,7 @@ export class PermissionManager {
   }
 
   async clearOverride(input: PermissionOverrideClearInput): Promise<PermissionOverrideClearResult> {
-    const target = await this.identityResolver.findByWid(input.targetWid);
+    const target = await this.identityAddresses.findByWid(input.targetWid);
     if (!target) {
       return { ok: false, reason: 'principal-not-found', targetWid: input.targetWid };
     }
@@ -269,7 +269,7 @@ export class PermissionManager {
     };
 
     if (filter?.kind === 'identity') {
-      const identity = await this.identityResolver.findByWid(filter.value);
+      const identity = await this.identityAddresses.findByWid(filter.value);
       if (!identity) {
         return [];
       }
@@ -323,7 +323,7 @@ export class PermissionManager {
     };
 
     if (filter?.kind === 'identity') {
-      const identity = await this.identityResolver.findByWid(filter.value);
+      const identity = await this.identityAddresses.findByWid(filter.value);
       if (!identity) {
         return [];
       }
@@ -367,7 +367,7 @@ export class PermissionManager {
   }
 
   async effectivePermissions(targetWid: string, scopeId?: string | undefined): Promise<EffectivePermissionSummary> {
-    const identityBase = await this.identityResolver.findByWid(targetWid);
+    const identityBase = await this.identityAddresses.findByWid(targetWid);
     if (!identityBase) {
       return { kind: 'principal-not-found', targetWid };
     }
@@ -620,7 +620,7 @@ export class PermissionManager {
     const scopeId = input.scopeId ?? (await this.ensureGlobalScope(input.actorWid));
     const [actor, target, role] = await Promise.all([
       this.identities.ensureIdentity(input.actorWid),
-      this.identityResolver.findByWid(input.targetWid),
+      this.identityAddresses.findByWid(input.targetWid),
       this.db.role.findUnique({ where: { name: input.roleName } })
     ]);
     if (!target || !role) {

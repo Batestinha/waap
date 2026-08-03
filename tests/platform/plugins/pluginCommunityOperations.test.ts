@@ -1,10 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  createPluginCommunityOperations,
-  ManagedCommunitySubgroupProvisioningError
+  createPluginCommunityOperations as createPluginCommunityOperationsImpl,
+  ManagedCommunitySubgroupProvisioningError,
+  type PluginCommunityOperationsDeps
 } from '../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { TransportGroupNotFoundError } from '../../../src/platform/transport/transportErrors';
 import { defaultCommunitySubgroupCreationPolicy } from '../../../src/plugins/official/community-subgroups/creationPolicy';
+import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
+
+function createPluginCommunityOperations(
+  deps: Omit<PluginCommunityOperationsDeps, 'identityAddresses'> & Partial<Pick<PluginCommunityOperationsDeps, 'identityAddresses'>>
+) {
+  return createPluginCommunityOperationsImpl({
+    identityAddresses: new IdentityAddressTestDouble(),
+    ...deps
+  });
+}
 
 describe('PluginCommunityOperations', () => {
   it('creates managed community subgroups with enforced parent and child defaults', async () => {
@@ -651,18 +662,9 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual(['create-standalone', 'attach', 'link']);
   });
 
-  it('prefers phone aliases when creating attendee groups from LID voters', async () => {
+  it('uses service-selected authoritative addresses when creating attendee groups', async () => {
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
-      getContactAliases: vi.fn(async (wid: string) => {
-        if (wid === 'creator@lid') {
-          return ['creator@lid', '351100000001@c.us'];
-        }
-        if (wid === 'friend@lid') {
-          return ['friend@lid', '351100000002@c.us'];
-        }
-        return [wid];
-      }),
       setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
       setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
       setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
@@ -690,7 +692,19 @@ describe('PluginCommunityOperations', () => {
         syncCurrentGroupMembers: vi.fn(async () => undefined)
       } as never,
       transport: transport as never,
-      chatArchive: {} as never
+      chatArchive: {} as never,
+      identityAddresses: new IdentityAddressTestDouble([
+        {
+          wid: 'creator@lid',
+          aliases: ['creator@lid', '351100000001@c.us'],
+          deliveryChatId: '351100000001@c.us'
+        },
+        {
+          wid: 'friend@lid',
+          aliases: ['friend@lid', '351100000002@c.us'],
+          deliveryChatId: '351100000002@c.us'
+        }
+      ])
     });
 
     await expect(ops.createManagedCommunitySubgroup({
@@ -704,8 +718,6 @@ describe('PluginCommunityOperations', () => {
       created: { chatId: 'child@g.us', title: 'Launch Crew' }
     });
 
-    expect(transport.getContactAliases).toHaveBeenCalledWith('creator@lid');
-    expect(transport.getContactAliases).toHaveBeenCalledWith('friend@lid');
     expect(transport.createGroup).toHaveBeenCalledWith('Launch Crew', ['351100000001@c.us', '351100000002@c.us'], {
       messageTimer: 0,
       autoSendInviteV4: true,
@@ -802,7 +814,6 @@ describe('PluginCommunityOperations', () => {
     };
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
-      getContactAliases: vi.fn(async () => ['pending@lid', '351100000001@c.us']),
       setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
       setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
       setGroupAddMembersAdminsOnly: vi.fn(async () => {
@@ -850,7 +861,12 @@ describe('PluginCommunityOperations', () => {
       } as never,
       groups: groups as never,
       transport: transport as never,
-      chatArchive: {} as never
+      chatArchive: {} as never,
+      identityAddresses: new IdentityAddressTestDouble([{
+        wid: 'pending@lid',
+        aliases: ['pending@lid', '351100000001@c.us'],
+        deliveryChatId: '351100000001@c.us'
+      }])
     });
 
     await expect(ops.createManagedCommunitySubgroup({
@@ -986,12 +1002,6 @@ describe('PluginCommunityOperations', () => {
     const calls: string[] = [];
     const transport = {
       createGroup: vi.fn(),
-      getContactAliases: vi.fn(async (wid: string) => {
-        calls.push(`aliases:${wid}`);
-        return wid === 'present@lid'
-          ? ['present@lid', '351100000001@c.us']
-          : ['pending@lid', '351100000002@c.us'];
-      }),
       getGroupParticipants: vi.fn(async () => {
         calls.push('participants');
         return participants('351100000001@c.us');
@@ -1048,7 +1058,19 @@ describe('PluginCommunityOperations', () => {
       } as never,
       groups: groups as never,
       transport: transport as never,
-      chatArchive: {} as never
+      chatArchive: {} as never,
+      identityAddresses: new IdentityAddressTestDouble([
+        {
+          wid: 'present@lid',
+          aliases: ['present@lid', '351100000001@c.us'],
+          deliveryChatId: '351100000001@c.us'
+        },
+        {
+          wid: 'pending@lid',
+          aliases: ['pending@lid', '351100000002@c.us'],
+          deliveryChatId: '351100000002@c.us'
+        }
+      ])
     });
     const persistedInvite = {
       statusCode: 403,
@@ -1097,8 +1119,6 @@ describe('PluginCommunityOperations', () => {
     }));
     expect(calls).toEqual([
       'attach',
-      'aliases:pending@lid',
-      'aliases:present@lid',
       'participants',
       'metadata',
       'register',

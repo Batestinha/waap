@@ -4,6 +4,7 @@ import { FlowEngine } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition } from '../src/adminBot/flows/flowTypes';
 import type { NormalizedMessage, OutboundSendResult, SendTextOptions } from '../src/platform/transport/transportTypes';
 import { MockTransportAdapter } from './support/transportTypes';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 const privateDefinition: FlowDefinition = {
   flowType: 'test.private-continuation',
@@ -384,7 +385,18 @@ function createFixture(transport: MockTransportAdapter = new MockTransportAdapte
     }
   };
   return {
-    engine: new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1'),
+    engine: new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble([
+        { wid: 'diogo@c.us', aliases: ['diogo@c.us', 'diogo@lid'], deliveryChatId: 'diogo@c.us' }
+      ])
+    ),
     transport,
     findMany,
     update,

@@ -5,6 +5,7 @@ import { parseCommand } from '../src/adminBot/router/commandParser';
 import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 const TEST_MANIFEST: PluginManifest = {
   pluginId: 'test.plugin',
@@ -40,7 +41,8 @@ describe('plugin commands', () => {
     const result = await router.route({
       message: message('/plugin test test.plugin'),
       command: requiredCommand('/plugin test test.plugin'),
-      transport: new MockTransportAdapter()
+      transport: new MockTransportAdapter(),
+      actor: testActor()
     });
 
     expect(result.response).toEqual({
@@ -64,13 +66,23 @@ describe('plugin commands', () => {
     const result = await router.route({
       message: message('/plugin explain test.plugin'),
       command: requiredCommand('/plugin explain test.plugin'),
-      transport: new MockTransportAdapter()
+      transport: new MockTransportAdapter(),
+      actor: testActor()
     });
 
     expect(result.response).toEqual({ kind: 'text', text: 'explain output' });
     expect(plugins.explain).toHaveBeenCalledWith('test.plugin');
   });
 });
+
+function testActor() {
+  return {
+    wid: 'owner@c.us',
+    aliases: ['owner@c.us'],
+    identityAddress: identityAddressResolution('owner@c.us'),
+    fromMe: false
+  };
+}
 
 function requiredCommand(body: string) {
   const command = parseCommand(body);

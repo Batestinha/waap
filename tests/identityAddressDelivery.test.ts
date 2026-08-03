@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaClient, WaIdentity } from '@prisma/client';
-import { PrivateRecipientResolver } from '../src/platform/identity/privateRecipientResolver';
+import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
 
-describe('PrivateRecipientResolver', () => {
-  it('keeps a persisted phone JID canonical and prefers it for delivery', async () => {
+describe('IdentityAddressService delivery authority', () => {
+  it('keeps a persisted phone JID canonical and pins the known LID for whatsmeow delivery', async () => {
     const db = recipientDb({
       identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
       aliases: [
@@ -11,14 +11,13 @@ describe('PrivateRecipientResolver', () => {
         { identityId: 'ivo-id', wid: '75570285142027@lid', kind: 'lid', source: 'primary' }
       ]
     });
-    const resolver = new PrivateRecipientResolver(db);
+    const resolver = new IdentityAddressService(db);
 
     await expect(resolver.resolve('75570285142027@lid')).resolves.toMatchObject({
       originalWid: '75570285142027@lid',
-      chatId: '351962326736@c.us',
-      deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
+      deliveryChatId: '75570285142027@lid',
       canonicalWid: '351962326736@c.us',
-      aliases: ['75570285142027@lid', '351962326736@c.us'],
+      aliases: ['75570285142027@lid', '351962326736@c.us', '351962326736@s.whatsapp.net'],
       dedupeKey: 'identity:ivo-id',
       identityId: 'ivo-id'
     });
@@ -29,36 +28,66 @@ describe('PrivateRecipientResolver', () => {
     const transport = {
       getContactAliases: vi.fn(async () => ['75570285142027@lid', '351962326736@c.us'])
     };
-    const resolver = new PrivateRecipientResolver(db, transport);
+    const resolver = new IdentityAddressService(db);
+    resolver.bindSource(transport);
 
     const first = await resolver.resolve('75570285142027@lid');
     const second = await resolver.resolve('351962326736@c.us');
 
     expect(first).toMatchObject({
-      chatId: '351962326736@c.us',
-      deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
+      deliveryChatId: '75570285142027@lid',
       canonicalWid: '351962326736@c.us',
-      aliases: ['75570285142027@lid', '351962326736@c.us']
+      aliases: ['75570285142027@lid', '351962326736@c.us', '351962326736@s.whatsapp.net']
     });
     expect(second).toMatchObject({
-      chatId: '351962326736@c.us',
-      deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
+      deliveryChatId: '75570285142027@lid',
       canonicalWid: '351962326736@c.us',
-      aliases: ['351962326736@c.us', '75570285142027@lid']
+      aliases: ['351962326736@c.us', '351962326736@s.whatsapp.net', '75570285142027@lid']
     });
     expect(second.dedupeKey).toBe(first.dedupeKey);
   });
 
   it('falls back to the original private WID when no aliases are known', async () => {
-    const resolver = new PrivateRecipientResolver(recipientDb({ identities: [], aliases: [] }));
+    const resolver = new IdentityAddressService(recipientDb({ identities: [], aliases: [] }));
 
     await expect(resolver.resolve('unknown@lid')).resolves.toEqual({
       originalWid: 'unknown@lid',
-      chatId: 'unknown@lid',
-      deliveryChatIds: ['unknown@lid'],
+      deliveryChatId: 'unknown@lid',
       canonicalWid: 'unknown@lid',
+      mentionWid: 'unknown@lid',
+      addressBookWid: 'unknown@lid',
+      lidWid: 'unknown@lid',
+      phoneWids: [],
+      lidWids: ['unknown@lid'],
       aliases: ['unknown@lid'],
       dedupeKey: 'wid:unknown@lid'
+    });
+  });
+
+  it('projects phone-only addresses by provider while never overriding a known LID', async () => {
+    const phoneOnly = new IdentityAddressService(recipientDb({ identities: [], aliases: [] }));
+
+    await expect(phoneOnly.resolve('351962326736@c.us', 'web')).resolves.toMatchObject({
+      deliveryChatId: '351962326736@c.us',
+      mentionWid: '351962326736@c.us'
+    });
+    await expect(phoneOnly.resolve('351962326736@c.us', 'whatsmeow')).resolves.toMatchObject({
+      deliveryChatId: '351962326736@s.whatsapp.net',
+      mentionWid: '351962326736@s.whatsapp.net'
+    });
+
+    const withLid = new IdentityAddressService(recipientDb({
+      identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
+      aliases: [
+        { identityId: 'ivo-id', wid: '351962326736@c.us' },
+        { identityId: 'ivo-id', wid: '75570285142027@lid' }
+      ]
+    }));
+    await expect(withLid.resolve('351962326736@c.us', 'web')).resolves.toMatchObject({
+      deliveryChatId: '75570285142027@lid'
+    });
+    await expect(withLid.resolve('351962326736@c.us', 'baileys')).resolves.toMatchObject({
+      deliveryChatId: '75570285142027@lid'
     });
   });
 });

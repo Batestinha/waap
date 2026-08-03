@@ -4,7 +4,7 @@ import { FlowEngine, type FlowPromptLock } from '../flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../flows/flowTypes';
 import { parseCommand, type ParsedCommand } from './commandParser';
 import type { PrivateManagedTargetSelection } from './commandGuard';
-import type { MessageActor } from '../../platform/identity/messageActor';
+import { messageActorSchema, type MessageActor } from '../../platform/identity/messageActor';
 import type { TranslateFn } from '../../platform/i18n';
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
 
@@ -33,11 +33,7 @@ const pendingSelectionSchema = z.object({
     id: z.string().min(1),
     label: z.string().min(1)
   })).min(2),
-  actor: z.object({
-    wid: z.string().min(1),
-    aliases: z.array(z.string().min(1)).min(1),
-    fromMe: z.boolean()
-  }),
+  actor: messageActorSchema,
   message: z.object({
     id: z.string().min(1),
     chatId: z.string().min(1),

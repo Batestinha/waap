@@ -797,8 +797,6 @@ export interface TransportAdapter {
     options: string[],
     config?: SendPollConfig
   ): Promise<OutboundSendResult>;
-  /** Resolve the concrete WhatsApp remote that an outbound send will target. */
-  resolveOutboundChatId(chatId: string): Promise<string>;
   getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
   getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback>;
   deleteArchiveShadows?(input: ArchiveShadowDeleteInput): Promise<ArchiveShadowMutationResult>;

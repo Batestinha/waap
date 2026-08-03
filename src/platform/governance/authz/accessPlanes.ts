@@ -8,7 +8,7 @@ import {
 } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { IdentityRepository } from '../owners/identityRepository';
-import { IdentityResolver } from '../../identity/identityResolver';
+import { IdentityAddressService } from '../../identity/identityAddressService';
 import type { GroupParticipant } from '../../transport/transportTypes';
 import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveWhatsAppAccountId, resolveWhatsAppSessionId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
@@ -32,7 +32,7 @@ const MANAGED_GROUP_SOURCE_KINDS = [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, K
 
 export class IdentityAccessService {
   private readonly identities: IdentityRepository;
-  private readonly identityResolver: IdentityResolver;
+  private readonly identityAddresses: IdentityAddressService;
   private readonly scopeResolver: PluginScopeResolver;
 
   constructor(
@@ -42,7 +42,7 @@ export class IdentityAccessService {
     private readonly whatsAppSessionId: string = resolveWhatsAppSessionId()
   ) {
     this.identities = new IdentityRepository(db);
-    this.identityResolver = new IdentityResolver(db);
+    this.identityAddresses = new IdentityAddressService(db);
     this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
@@ -66,7 +66,7 @@ export class IdentityAccessService {
     groupId?: string | undefined;
   }): Promise<AccessPlane[]> {
     const planes = new Set<AccessPlane>();
-    const identityBase = await this.identityResolver.findByWid(input.wid);
+    const identityBase = await this.identityAddresses.findByWid(input.wid);
     const identity = identityBase
       ? await this.db.waIdentity.findUnique({
           where: { id: identityBase.id },
@@ -219,7 +219,7 @@ export class IdentityAccessService {
     groupId?: string | undefined;
     groupWid?: string | undefined;
   }): Promise<boolean> {
-    const identity = await this.identityResolver.findByWid(input.wid);
+    const identity = await this.identityAddresses.findByWid(input.wid);
     if (!identity) {
       return false;
     }
@@ -442,7 +442,7 @@ export class IdentityAccessService {
   }
 
   async deactivateBotAdmin(input: { wid: string; sourceKind: typeof KnownAccessSourceKind.SUBOWNER }): Promise<void> {
-    const identity = await this.identityResolver.findByWid(input.wid);
+    const identity = await this.identityAddresses.findByWid(input.wid);
     if (!identity) {
       return;
     }

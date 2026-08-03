@@ -10,7 +10,7 @@ import {
 import type { OutboxService } from '../../platform/outbox/outboxService';
 import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
 import { UserLabelService, type UserFacingText } from '../../platform/identity/userLabel';
-import type { MessageActor } from '../../platform/identity/messageActor';
+import { requireIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
 
 export type CommandResponse =
   | { kind: 'none' }
@@ -92,7 +92,10 @@ function resolveConversationChatId(message: NormalizedMessage, mode: Conversatio
   switch (mode) {
     case 'private_chat':
     case 'group_to_private':
-      return actor?.wid ?? message.senderWid;
+      if (!actor) {
+        throw new Error('Authoritative identity address is required for private command delivery.');
+      }
+      return requireIdentityAddress(actor).deliveryChatId;
     case 'group_ack_then_private':
     case 'same_chat':
     case 'silent':
@@ -149,18 +152,11 @@ function commandResponseQuotePolicy(
 }
 
 function preferredMentionWids(actor: MessageActor | undefined, message: NormalizedMessage): string[] {
-  const candidates = [
-    ...(actor?.aliases ?? []),
-    actor?.wid,
-    message.senderWid,
-    message.authorWid
-  ].map((wid) => wid?.trim() ?? '').filter((wid) => wid && !wid.endsWith('@g.us'));
-  const phone = candidates.find((wid) => wid.endsWith('@c.us'));
-  const lid = candidates.find((wid) => wid.endsWith('@lid'));
-  const fallback = phone ?? lid ?? candidates[0];
-  return fallback ? [fallback] : [];
+  void message;
+  const mentionWid = actor ? requireIdentityAddress(actor).mentionWid.trim() : undefined;
+  return mentionWid ? [mentionWid] : [];
 }
 
 function isPrivateWid(wid: string): boolean {
-  return wid.endsWith('@c.us') || wid.endsWith('@lid');
+  return wid.endsWith('@c.us') || wid.endsWith('@s.whatsapp.net') || wid.endsWith('@lid');
 }

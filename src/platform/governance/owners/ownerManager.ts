@@ -8,7 +8,7 @@ import { IdentityAccessService } from '../authz/accessPlanes';
 import type { TransportAdapter } from '../../transport/transportTypes';
 import { formatUserLabel } from '../../identity/userLabel';
 import { actorIdentityWids, type ActorIdentityRef } from '../../identity/messageActor';
-import { IdentityResolver } from '../../identity/identityResolver';
+import { IdentityAddressService } from '../../identity/identityAddressService';
 import { I18nService } from '../../i18n';
 import { ensureWhatsAppSession, ensureRuntimeBinding } from '../../tenancy/accountTenant';
 import { ensureWhatsAppAccountForWid } from '../../whatsapp/accountService';
@@ -46,7 +46,7 @@ export const OWNER_ONBOARDING_DECISION_PURPOSE = 'owner.onboarding';
 
 export class OwnerManager {
   private readonly identities: IdentityRepository;
-  private readonly identityResolver: IdentityResolver;
+  private readonly identityAddresses: IdentityAddressService;
   private readonly access: IdentityAccessService;
 
   constructor(
@@ -56,7 +56,7 @@ export class OwnerManager {
     private readonly i18n: I18nService = new I18nService()
   ) {
     this.identities = new IdentityRepository(db);
-    this.identityResolver = new IdentityResolver(db);
+    this.identityAddresses = new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   }
 
@@ -175,7 +175,7 @@ export class OwnerManager {
 
   async assertBoundOwner(actor: ActorIdentityRef): Promise<void> {
     const ownerWid = await this.getOwnerWid();
-    if (!ownerWid || !(await this.identityResolver.matches(actor, ownerWid))) {
+    if (!ownerWid || !(await this.identityAddresses.matches(actor, ownerWid))) {
       throw new Error('Only the bound owner account can run this owner-manager command.');
     }
   }
@@ -183,7 +183,7 @@ export class OwnerManager {
   async assertOwnerActor(actor: ActorIdentityRef): Promise<string> {
     const wids = actorIdentityWids(actor);
     const ownerWid = await this.getOwnerWid();
-    if (ownerWid && await this.identityResolver.matches(actor, ownerWid)) {
+    if (ownerWid && await this.identityAddresses.matches(actor, ownerWid)) {
       return ownerWid;
     }
 

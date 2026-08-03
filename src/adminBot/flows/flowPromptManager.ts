@@ -24,6 +24,7 @@ import {
 import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
 import { UserLabelService } from '../../platform/identity/userLabel';
 import { resolveActorAliases } from '../../platform/identity/messageActor';
+import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
 import type { TranslateFn } from '../../platform/i18n/types';
 import { requireCompletePollVotes } from '../../platform/transport/pollVoteReadback';
@@ -172,7 +173,8 @@ export class FlowPromptManager {
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly queue?: BotJobQueue | undefined,
     private readonly fallbackT: TranslateFn = defaultCoreT,
-    private readonly runtimeBindingId?: string | undefined
+    private readonly runtimeBindingId?: string | undefined,
+    private readonly identityAddresses: Pick<IdentityAddressService, 'resolve' | 'aliasesFor'> = new IdentityAddressService(db)
   ) {
     this.userLabels = new UserLabelService(db);
   }
@@ -185,7 +187,12 @@ export class FlowPromptManager {
       include: { messages: true }
     });
     if (!flowPrompt) {
-      const deliveryPlan = await buildFlowPromptDeliveryPlan(normalized, deliveryKey, transport);
+      const deliveryPlan = await buildFlowPromptDeliveryPlan(
+        normalized,
+        deliveryKey,
+        transport,
+        this.identityAddresses
+      );
       try {
         flowPrompt = await this.db.flowPrompt.create({
           data: {
@@ -468,6 +475,7 @@ export class FlowPromptManager {
       chatId: message.chatId,
       context,
       fromMe: vote.fromMe,
+      identityAddresses: this.identityAddresses,
       transport
     });
     return this.consumeSelectionForVoterAliases({
@@ -791,6 +799,7 @@ export class FlowPromptManager {
       chatId: input.chatId,
       context: 'private',
       fromMe: input.fromMe,
+      identityAddresses: this.identityAddresses,
       transport: input.transport
     });
     return unique([input.chatId, ...actor.aliases]);
@@ -804,6 +813,7 @@ export class FlowPromptManager {
     const actor = await resolveActorAliases({
       wid: input.voterWid,
       fromMe: input.fromMe,
+      identityAddresses: this.identityAddresses,
       transport: input.transport
     });
     return actor.aliases;
@@ -1333,7 +1343,8 @@ function lockFromPersistedPrompt(flowPrompt: FlowPrompt): FlowPromptLock | undef
 async function buildFlowPromptDeliveryPlan(
   input: NormalizedFlowPromptPromptInput,
   deliveryKey: string,
-  transport: TransportAdapter
+  transport: TransportAdapter,
+  identityAddresses: Pick<IdentityAddressService, 'resolve'>
 ): Promise<FlowPromptDeliveryPlan> {
   if (input.privateDeliveryFallback && input.recipientWids.length !== 1) {
     throw new Error('FlowPrompt private delivery fallback requires exactly one recipient.');
@@ -1347,7 +1358,7 @@ async function buildFlowPromptDeliveryPlan(
   const presentationDecisions: FlowPromptPresentationDecision[] = [];
 
   for (const [recipientIndex, recipientWid] of input.recipientWids.entries()) {
-    const targetChatId = await transport.resolveOutboundChatId(recipientWid);
+    const targetChatId = (await identityAddresses.resolve(recipientWid)).deliveryChatId;
     const requestedDecision: FlowPromptPresentationDecision = input.presentation === 'text'
       ? { recipientWid, mode: 'text', reason: 'requested_text' }
       : resolveFlowPromptPresentation({

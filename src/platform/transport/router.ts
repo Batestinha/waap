@@ -38,6 +38,32 @@ import { logger } from '../logging/logger';
 import { acknowledgedPairingCodeValue } from './pairingCode';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
 
+const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
+  'sendText',
+  'sendPoll',
+  'sendMedia',
+  'sendDocument',
+  'sendScheduledEvent',
+  'syncChatHistory',
+  'prepareChatHistoryForArchive',
+  'getChatMessages',
+  'downloadProfilePicture',
+  'isKnownContact',
+  'saveContactToAddressBook'
+]);
+const PRIVATE_ADDRESS_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
+  'addParticipant',
+  'removeParticipant',
+  'promoteParticipant',
+  'demoteParticipant',
+  'approveMembershipRequest',
+  'rejectMembershipRequest'
+]);
+const PRIVATE_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
+  'createGroup',
+  'addParticipantsWithHistory'
+]);
+
 export type TransportProviderEventMode = 'full' | 'silent';
 
 export interface TransportProviderBinding {
@@ -57,6 +83,10 @@ export interface TransportRouterOptions {
   primaryProviderId?: TransportProviderId | undefined;
   lazyProviderIdleTimeoutMs?: number | undefined;
   methodPolicy?: TransportProviderMethodPolicy | undefined;
+  identityAddresses?: {
+    resolveDeliveryAddress(wid: string, providerId: TransportProviderRuntimeId): Promise<string>;
+    resolveMentionAddress(wid: string, providerId: TransportProviderRuntimeId): Promise<string>;
+  } | undefined;
 }
 
 export class TransportCapabilityError extends Error {
@@ -103,6 +133,22 @@ function readyInfoForProvider(providerId: TransportProviderRuntimeId, info?: Tra
   };
 }
 
+function sendAddressOptionsIndex(methodName: TransportMethodName): number | undefined {
+  if (methodName === 'sendPoll') return 3;
+  if (methodName === 'sendText' || methodName === 'sendMedia' || methodName === 'sendDocument') return 2;
+  return undefined;
+}
+
+function transportMethodRequiresIdentityAddresses(methodName: TransportMethodName): boolean {
+  return PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS.has(methodName)
+    || PRIVATE_ADDRESS_SECOND_ARGUMENT_METHODS.has(methodName)
+    || PRIVATE_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS.has(methodName);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 class TransportRouterCore {
   private readonly providers: readonly TransportProviderBinding[];
   private readonly mode: TransportRuntimeMode;
@@ -110,6 +156,7 @@ class TransportRouterCore {
   private readonly lazyProviderIdleTimeoutMs: number;
   private readonly disabledProviderMethods: Map<TransportProviderId, Set<TransportMethodName>>;
   private readonly methodProviderPreferences: Map<TransportMethodName, Map<TransportProviderId, number>>;
+  private readonly identityAddresses: TransportRouterOptions['identityAddresses'];
   private startedProviders: TransportProviderBinding[] = [];
   private readonly startingProviders = new Map<TransportProviderBinding, Promise<void>>();
   private readonly stoppingProviders = new Map<TransportProviderBinding, Promise<void>>();
@@ -130,6 +177,7 @@ class TransportRouterCore {
     this.lazyProviderIdleTimeoutMs = Math.max(0, options.lazyProviderIdleTimeoutMs ?? 0);
     this.disabledProviderMethods = normalizeDisabledProviderMethods(options.methodPolicy);
     this.methodProviderPreferences = normalizeMethodProviderPreferences(options.methodPolicy);
+    this.identityAddresses = options.identityAddresses;
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -252,26 +300,6 @@ class TransportRouterCore {
       fallbackActive: false,
       components
     };
-  }
-
-  async resolveOutboundChatId(chatId: string): Promise<string> {
-    const providers = this.providersFor('sendPoll');
-    let unavailableError: unknown;
-    for (const provider of providers) {
-      const index = this.providers.indexOf(provider);
-      try {
-        return await this.invokeProviderMethod<string>(provider, index, 'resolveOutboundChatId', [chatId]);
-      } catch (error) {
-        if (!isTransportProviderUnavailableError(error)) {
-          throw error;
-        }
-        unavailableError = error;
-      }
-    }
-    if (unavailableError) {
-      throw unavailableError;
-    }
-    throw new TransportCapabilityError('sendPoll', this.providers.map((entry) => entry.id));
   }
 
   async requestProviderPairingCode(
@@ -987,12 +1015,81 @@ class TransportRouterCore {
       this.noteProviderInvocationStarted(provider);
     }
     try {
-      return await Reflect.apply(method, provider.adapter, args) as T;
+      const resolvedArgs = await this.resolveIdentityAddressArguments(provider, methodName, args);
+      return await Reflect.apply(method, provider.adapter, resolvedArgs) as T;
     } finally {
       if (lazy) {
         this.noteProviderInvocationFinished(provider);
       }
     }
+  }
+
+  private async resolveIdentityAddressArguments(
+    provider: TransportProviderBinding,
+    methodName: TransportMethodName,
+    args: readonly unknown[]
+  ): Promise<readonly unknown[]> {
+    if (!this.identityAddresses) {
+      if (transportMethodRequiresIdentityAddresses(methodName)) {
+        throw new Error(`Transport method ${methodName} requires IdentityAddressService.`);
+      }
+      return args;
+    }
+    const providerId = provider.id as TransportProviderRuntimeId;
+    let resolvedArgs = [...args];
+    if (PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS.has(methodName)) {
+      const wid = String(args[0] ?? '');
+      resolvedArgs[0] = await this.identityAddresses.resolveDeliveryAddress(wid, providerId);
+    }
+    if (PRIVATE_ADDRESS_SECOND_ARGUMENT_METHODS.has(methodName)) {
+      const wid = String(args[1] ?? '');
+      resolvedArgs[1] = await this.identityAddresses.resolveDeliveryAddress(wid, providerId);
+    }
+    if (PRIVATE_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS.has(methodName)) {
+      const wids = Array.isArray(args[1]) ? args[1].map(String) : [];
+      resolvedArgs[1] = await Promise.all(
+        wids.map((wid) => this.identityAddresses!.resolveDeliveryAddress(wid, providerId))
+      );
+    }
+    const sendOptionsIndex = sendAddressOptionsIndex(methodName);
+    if (sendOptionsIndex !== undefined && args[sendOptionsIndex]) {
+      resolvedArgs[sendOptionsIndex] = await this.resolveSendAddressOptions(
+        args[sendOptionsIndex],
+        providerId
+      );
+    }
+    return resolvedArgs;
+  }
+
+  private async resolveSendAddressOptions(
+    value: unknown,
+    providerId: TransportProviderRuntimeId
+  ): Promise<unknown> {
+    if (!this.identityAddresses || !isRecord(value)) return value;
+    const mentionedWids = Array.isArray(value.mentionedWids)
+      ? await Promise.all(value.mentionedWids.map((wid) =>
+          this.identityAddresses!.resolveMentionAddress(String(wid), providerId)))
+      : undefined;
+    const requiredRemoteChatId = typeof value.requiredRemoteChatId === 'string'
+      ? await this.identityAddresses.resolveDeliveryAddress(value.requiredRemoteChatId, providerId)
+      : undefined;
+    const privateDeliveryFallback = isRecord(value.privateDeliveryFallback)
+      ? {
+          ...value.privateDeliveryFallback,
+          ...(Array.isArray(value.privateDeliveryFallback.mentionedWids)
+            ? {
+                mentionedWids: await Promise.all(value.privateDeliveryFallback.mentionedWids.map((wid) =>
+                  this.identityAddresses!.resolveMentionAddress(String(wid), providerId)))
+              }
+            : {})
+        }
+      : undefined;
+    return {
+      ...value,
+      ...(mentionedWids ? { mentionedWids } : {}),
+      ...(requiredRemoteChatId ? { requiredRemoteChatId } : {}),
+      ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
+    };
   }
 
   private noteProviderInvocationStarted(provider: TransportProviderBinding): void {

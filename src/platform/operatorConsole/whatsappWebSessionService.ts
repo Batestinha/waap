@@ -10,7 +10,11 @@ import { PrismaAuditLogger } from '../audit/auditLog';
 import { BotSettingsService } from '../settings';
 import type { OperatorConsoleConfig } from './types';
 import { whatsappSessionLocalAuthPath } from './envFile';
-import { accountIdentityMatchesWid, normalizedPlatformWid } from '../whatsapp/accountService';
+import {
+  configuredAccountMatchesAddress,
+  identityAddressFromPhone,
+  normalizedIdentityAddress
+} from '../identity/identityAddressService';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
@@ -747,7 +751,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         identityStatus: 'unknown'
       };
     }
-    const match = accountIdentityMatchesWid(account, observedWid);
+    const match = configuredAccountMatchesAddress(account, observedWid);
     if (!match.ok) {
       return {
         expectedAccountWid: match.expected,
@@ -829,14 +833,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
           providerId: 'web',
           role: 'operator-console-browser',
           status: WhatsAppProviderLinkStatus.MISMATCHED,
-          linkedWid: observedWid ? normalizedPlatformWid(observedWid) ?? observedWid : null,
+          linkedWid: observedWid ? normalizedIdentityAddress(observedWid) ?? observedWid : null,
           lastError: message
         },
         update: {
           whatsAppSessionId,
           role: 'operator-console-browser',
           status: WhatsAppProviderLinkStatus.MISMATCHED,
-          linkedWid: observedWid ? normalizedPlatformWid(observedWid) ?? observedWid : null,
+          linkedWid: observedWid ? normalizedIdentityAddress(observedWid) ?? observedWid : null,
           lastError: message
         }
       }).catch(() => undefined) : Promise.resolve()
@@ -878,7 +882,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         if (typeof value !== 'object') return null;
         const record = value as Record<string, unknown>;
         if (typeof record._serialized === 'string') return record._serialized;
-        if (typeof record.user === 'string') return `${record.user}@c.us`;
+        if (typeof record.user === 'string') return identityAddressFromPhone(record.user);
         if (typeof record.id === 'string') return record.id;
         return null;
       }

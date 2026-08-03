@@ -61,6 +61,7 @@ import type {
   TransportStatusSnapshot
 } from './transportTypes';
 import { quotedMessageIdFromQuotePolicy } from './transportTypes';
+import { normalizedIdentityAddress } from '../identity/identityAddressService';
 
 type BaileysModule = typeof import('@whiskeysockets/baileys');
 type BaileysSocketConfig = Parameters<BaileysModule['makeWASocket']>[0];
@@ -268,7 +269,7 @@ export class BaileysAdapter implements TransportAdapter {
     for (const chunk of splitTransportText(text)) {
       result = await this.sendMessage(chatId, {
         text: chunk,
-        ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids.map(toBaileysJid) } : {})
+        ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids.map(requireBaileysJid) } : {})
       }, options);
     }
     return result;
@@ -284,10 +285,6 @@ export class BaileysAdapter implements TransportAdapter {
         ...(config?.messageSecret ? { messageSecret: config.messageSecret } : {})
       }
     });
-  }
-
-  async resolveOutboundChatId(chatId: string): Promise<string> {
-    return platformWid(toBaileysJid(chatId));
   }
 
   async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
@@ -368,7 +365,7 @@ export class BaileysAdapter implements TransportAdapter {
   async downloadProfilePicture(wid: string): Promise<DownloadedMedia | null> {
     const socket = await this.requireReadySocket();
     return downloadProfilePictureUrl(
-      await socket.profilePictureUrl(toBaileysJid(wid), 'preview').catch(() => undefined)
+      await socket.profilePictureUrl(requireBaileysJid(wid), 'preview').catch(() => undefined)
     );
   }
 
@@ -407,7 +404,7 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async getContactAliases(wid: string): Promise<string[]> {
-    const normalized = platformWid(wid);
+    const normalized = observedBaileysJid(wid);
     return normalized ? [normalized] : [];
   }
 
@@ -418,7 +415,7 @@ export class BaileysAdapter implements TransportAdapter {
 
   async getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
     const socket = await this.requireReadySocket();
-    const result = await socket.communityFetchLinkedGroups(toBaileysJid(parentCommunityJid));
+    const result = await socket.communityFetchLinkedGroups(requireBaileysJid(parentCommunityJid));
     return result.linkedGroups.map((group) => ({
       chatId: platformWid(group.id ?? ''),
       displayName: group.subject || group.id || '',
@@ -431,15 +428,12 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async isKnownContact(wid: string): Promise<boolean> {
-    const normalized = platformWid(wid);
-    if (this.contacts.has(normalized)) {
-      return true;
-    }
+    const normalized = requireBaileysJid(wid);
     const socket = await this.requireReadySocket();
-    if (!normalized.endsWith('@c.us')) {
+    if (!normalized.endsWith('@s.whatsapp.net')) {
       return false;
     }
-    const result = await socket.onWhatsApp(normalized.replace(/@c\.us$/i, ''));
+    const result = await socket.onWhatsApp(normalized.split('@')[0] ?? '');
     return Boolean(result?.some((entry) => entry.exists));
   }
 
@@ -449,7 +443,7 @@ export class BaileysAdapter implements TransportAdapter {
 
   async createGroup(title: string, participantWids: string[]): Promise<CreatedGroup> {
     const socket = await this.requireReadySocket();
-    const created = await socket.groupCreate(title, participantWids.map(toBaileysJid));
+    const created = await socket.groupCreate(title, participantWids.map(requireBaileysJid));
     this.rememberGroups([created]);
     return {
       chatId: platformWid(created.id),
@@ -477,7 +471,7 @@ export class BaileysAdapter implements TransportAdapter {
 
   async deactivateCommunity(chatId: string): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.communityLeave(toBaileysJid(chatId));
+    await socket.communityLeave(requireBaileysJid(chatId));
   }
 
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
@@ -574,7 +568,7 @@ export class BaileysAdapter implements TransportAdapter {
 
   async setGroupMemberTag(chatId: string, tag: string): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.updateMemberLabel(toBaileysJid(chatId), tag);
+    await socket.updateMemberLabel(requireBaileysJid(chatId), tag);
   }
 
   async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
@@ -587,27 +581,27 @@ export class BaileysAdapter implements TransportAdapter {
 
   async setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.groupSettingUpdate(toBaileysJid(chatId), enabled ? 'announcement' : 'not_announcement');
+    await socket.groupSettingUpdate(requireBaileysJid(chatId), enabled ? 'announcement' : 'not_announcement');
   }
 
   async setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.groupSettingUpdate(toBaileysJid(chatId), enabled ? 'locked' : 'unlocked');
+    await socket.groupSettingUpdate(requireBaileysJid(chatId), enabled ? 'locked' : 'unlocked');
   }
 
   async setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.groupMemberAddMode(toBaileysJid(chatId), enabled ? 'admin_add' : 'all_member_add');
+    await socket.groupMemberAddMode(requireBaileysJid(chatId), enabled ? 'admin_add' : 'all_member_add');
   }
 
   async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.groupJoinApprovalMode(toBaileysJid(chatId), enabled ? 'on' : 'off');
+    await socket.groupJoinApprovalMode(requireBaileysJid(chatId), enabled ? 'on' : 'off');
   }
 
   async setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.groupToggleEphemeral(toBaileysJid(chatId), durationSeconds);
+    await socket.groupToggleEphemeral(requireBaileysJid(chatId), durationSeconds);
   }
 
   setGroupReportToAdminMode(_chatId: string, _enabled: boolean): Promise<void> {
@@ -616,7 +610,7 @@ export class BaileysAdapter implements TransportAdapter {
 
   async setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.communityMemberAddMode(toBaileysJid(chatId), enabled ? 'all_member_add' : 'admin_add');
+    await socket.communityMemberAddMode(requireBaileysJid(chatId), enabled ? 'all_member_add' : 'admin_add');
   }
 
   async setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
@@ -627,52 +621,52 @@ export class BaileysAdapter implements TransportAdapter {
     if (typeof communitySettingUpdate !== 'function') {
       throw new Error('Baileys socket does not expose communitySettingUpdate.');
     }
-    await communitySettingUpdate(toBaileysJid(chatId), enabled ? 'allow_non_admin_sub_group_creation' : 'not_allow_non_admin_sub_group_creation');
+    await communitySettingUpdate(requireBaileysJid(chatId), enabled ? 'allow_non_admin_sub_group_creation' : 'not_allow_non_admin_sub_group_creation');
   }
 
   async setGroupSubject(chatId: string, subject: string): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.groupUpdateSubject(toBaileysJid(chatId), subject);
+    await socket.groupUpdateSubject(requireBaileysJid(chatId), subject);
   }
 
   async setGroupDescription(chatId: string, description: string): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.groupUpdateDescription(toBaileysJid(chatId), description);
+    await socket.groupUpdateDescription(requireBaileysJid(chatId), description);
   }
 
   async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.updateProfilePicture(toBaileysJid(chatId), await transportFileBuffer(file));
+    await socket.updateProfilePicture(requireBaileysJid(chatId), await transportFileBuffer(file));
   }
 
   async deleteGroupPicture(chatId: string): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.removeProfilePicture(toBaileysJid(chatId));
+    await socket.removeProfilePicture(requireBaileysJid(chatId));
   }
 
   async getGroupInviteCode(chatId: string): Promise<string | null> {
     const socket = await this.requireReadySocket();
-    return await socket.groupInviteCode(toBaileysJid(chatId)) ?? null;
+    return await socket.groupInviteCode(requireBaileysJid(chatId)) ?? null;
   }
 
   async revokeGroupInvite(chatId: string): Promise<string | null> {
     const socket = await this.requireReadySocket();
-    return await socket.groupRevokeInvite(toBaileysJid(chatId)) ?? null;
+    return await socket.groupRevokeInvite(requireBaileysJid(chatId)) ?? null;
   }
 
   async linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.communityLinkGroup(toBaileysJid(childGroupJid), toBaileysJid(parentCommunityJid));
+    await socket.communityLinkGroup(requireBaileysJid(childGroupJid), requireBaileysJid(parentCommunityJid));
   }
 
   async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.communityUnlinkGroup(toBaileysJid(childGroupJid), toBaileysJid(parentCommunityJid));
+    await socket.communityUnlinkGroup(requireBaileysJid(childGroupJid), requireBaileysJid(parentCommunityJid));
   }
 
   async leaveGroup(chatId: string): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.groupLeave(toBaileysJid(chatId));
+    await socket.groupLeave(requireBaileysJid(chatId));
   }
 
   async deleteChat(chatId: string): Promise<boolean> {
@@ -681,7 +675,7 @@ export class BaileysAdapter implements TransportAdapter {
     if (!lastMessage) {
       return false;
     }
-    await socket.chatModify({ delete: true, lastMessages: [lastMessage] }, toBaileysJid(chatId));
+    await socket.chatModify({ delete: true, lastMessages: [lastMessage] }, requireBaileysJid(chatId));
     return true;
   }
 
@@ -700,7 +694,7 @@ export class BaileysAdapter implements TransportAdapter {
   private async sendMessage(chatId: string, content: AnyMessageContent, options?: SendTextOptions): Promise<OutboundSendResult> {
     const socket = await this.requireReadySocket();
     const quoted = quotedMessageForOptions(options, this.messages);
-    const sent = await socket.sendMessage(toBaileysJid(chatId), content, quoted ? { quoted } : undefined);
+    const sent = await socket.sendMessage(requireBaileysJid(chatId), content, quoted ? { quoted } : undefined);
     if (sent) {
       this.rememberMessages([sent]);
       return outboundResultFromMessage(sent);
@@ -1034,7 +1028,7 @@ export class BaileysAdapter implements TransportAdapter {
       return cached;
     }
     const socket = await this.requireReadySocket();
-    const metadata = await socket.groupMetadata(toBaileysJid(chatId));
+    const metadata = await socket.groupMetadata(requireBaileysJid(chatId));
     this.rememberGroups([metadata]);
     return metadata;
   }
@@ -1045,12 +1039,12 @@ export class BaileysAdapter implements TransportAdapter {
     action: 'add' | 'remove' | 'promote' | 'demote'
   ): Promise<Array<{ status?: string | undefined }>> {
     const socket = await this.requireReadySocket();
-    return socket.groupParticipantsUpdate(toBaileysJid(chatId), participantWids.map(toBaileysJid), action);
+    return socket.groupParticipantsUpdate(requireBaileysJid(chatId), participantWids.map(requireBaileysJid), action);
   }
 
   private async requestParticipantsUpdate(chatId: string, participantWids: string[], action: 'approve' | 'reject'): Promise<void> {
     const socket = await this.requireReadySocket();
-    await socket.groupRequestParticipantsUpdate(toBaileysJid(chatId), participantWids.map(toBaileysJid), action);
+    await socket.groupRequestParticipantsUpdate(requireBaileysJid(chatId), participantWids.map(requireBaileysJid), action);
   }
 
   private unsupported(method: string): Promise<never> {
@@ -1396,9 +1390,9 @@ function messageKeyFromSerializedId(messageId: string): WAMessageKey {
   }
   return {
     fromMe: parts[1] === 'true',
-    remoteJid: toBaileysJid(parts[2]),
+    remoteJid: requireBaileysJid(parts[2]),
     id: parts[3],
-    ...(parts[4] ? { participant: toBaileysJid(parts[4]) } : {})
+    ...(parts[4] ? { participant: requireBaileysJid(parts[4]) } : {})
   };
 }
 
@@ -1508,16 +1502,19 @@ function platformWid(jid: string | null | undefined): string {
   const withoutDevice = trimmed
     .replace(/^(\d+):\d+@s\.whatsapp\.net$/i, '$1@s.whatsapp.net')
     .replace(/^(\d+):\d+@lid$/i, '$1@lid');
-  if (withoutDevice.endsWith('@s.whatsapp.net')) {
-    return withoutDevice.replace(/@s\.whatsapp\.net$/i, '@c.us');
-  }
-  return withoutDevice;
+  return normalizedIdentityAddress(withoutDevice) ?? withoutDevice;
 }
 
-function toBaileysJid(wid: string): string {
+function observedBaileysJid(jid: string | null | undefined): string {
+  return String(jid ?? '').trim()
+    .replace(/^(\d+):\d+@s\.whatsapp\.net$/i, '$1@s.whatsapp.net')
+    .replace(/^(\d+):\d+@lid$/i, '$1@lid');
+}
+
+function requireBaileysJid(wid: string): string {
   const normalized = String(wid).trim();
   if (normalized.endsWith('@c.us')) {
-    return normalized.replace(/@c\.us$/i, '@s.whatsapp.net');
+    throw new Error('Baileys received a non-authoritative @c.us address. Route identity addresses through IdentityAddressService.');
   }
   return normalized;
 }

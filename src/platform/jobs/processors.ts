@@ -25,7 +25,7 @@ import { FlowEngine } from '../../adminBot/flows/flowEngine';
 import { GroupManager } from '../governance/groups/groupManager';
 import { ContactCacheService } from '../governance/authz/contactCache';
 import { PolicyEngine } from '../governance/authz/policyEngine';
-import { PrivateRecipientResolver } from '../identity/privateRecipientResolver';
+import { IdentityAddressService } from '../identity/identityAddressService';
 import { createBotJobWorker } from './botJobProcessor';
 import { createJobQueue } from './queue';
 import { recoverStartupJobs } from './startupRecovery';
@@ -43,12 +43,16 @@ async function main(): Promise<void> {
   const config = await loadConfigWithDbOverrides();
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
-    runtimeBindingId: config.RUNTIME_BINDING_ID
+    runtimeBindingId: config.RUNTIME_BINDING_ID,
+    identityAddresses
   });
+  const runtimeTransport = createRuntimeTransport(config, { identityAddresses });
+  identityAddresses.bindSource(runtimeTransport);
   const transport: TransportAdapter = createChatArchiveTransport(
-    createRuntimeTransport(config),
+    runtimeTransport,
     {
       archive: chatArchive,
       policy: () => runtimeConfig.cachedChatArchivePolicy(config)
@@ -99,7 +103,8 @@ async function main(): Promise<void> {
     queue,
     config.RUNTIME_BINDING_ID,
     undefined,
-    async ({ session }) => i18n.translatorForIdentity(session.identityId, session.scopeId)
+    async ({ session }) => i18n.translatorForIdentity(session.identityId, session.scopeId),
+    identityAddresses
   );
   const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID);
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
@@ -111,10 +116,10 @@ async function main(): Promise<void> {
     runtimeConfig,
     groups: groupManager,
     transport,
+    identityAddresses,
     chatArchive
   });
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
-  const privateRecipientResolver = new PrivateRecipientResolver(prisma, transport, logger);
   const databaseRegistryFor = (plugin: (typeof pluginRuntime.plugins)[number]) => (plugin.manifest.databases ?? []).length > 0
     ? createPluginDatabaseRegistry({
         rootDir: config.PLUGIN_DATABASE_DIR,
@@ -198,7 +203,7 @@ async function main(): Promise<void> {
       audit: new PrismaAuditLogger(prisma),
       outbox,
       groups: groupManager,
-      privateRecipientResolver
+      identityAddresses
     }),
     scopeResolver: new PluginScopeResolver(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID),
     logger,
@@ -215,7 +220,7 @@ async function main(): Promise<void> {
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
     isKnownContact: (wid) => transport.isKnownContact(wid),
-    resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
+    resolveIdentityAddress: (wid) => identityAddresses.resolve(wid),
     pollVoteReadbackFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
     communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,

@@ -12,6 +12,7 @@ import {
 } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { IdentityAddressTestDouble, identityAddressResolution } from './identityAddressTestDouble';
 
 describe('PrivateManagedTargetFlow', () => {
   it('presents a deferred private help target selection as a single-answer WhatsApp poll', async () => {
@@ -22,7 +23,10 @@ describe('PrivateManagedTargetFlow', () => {
       db as never,
       { record: vi.fn(async () => undefined) },
       undefined,
-      'runtime-1'
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
     );
     const flow = new PrivateManagedTargetFlow(engine, vi.fn(), translate);
     const command = parseCommand('/help status');
@@ -35,6 +39,7 @@ describe('PrivateManagedTargetFlow', () => {
       actor: {
         wid: 'owner@c.us',
         aliases: ['owner@c.us', 'owner@lid'],
+        identityAddress: identityAddressResolution('owner@c.us', ['owner@c.us', 'owner@lid']),
         fromMe: false
       },
       command,
@@ -72,6 +77,7 @@ describe('PrivateManagedTargetFlow', () => {
       actor: {
         wid: 'owner@c.us',
         aliases: ['owner@c.us', 'owner@lid'],
+        identityAddress: identityAddressResolution('owner@c.us', ['owner@c.us', 'owner@lid']),
         fromMe: false
       },
       command,
@@ -153,6 +159,7 @@ describe('PrivateManagedTargetFlow', () => {
       actor: {
         wid: 'owner@c.us',
         aliases: ['owner@c.us', 'owner@lid'],
+        identityAddress: identityAddressResolution('owner@c.us', ['owner@c.us', 'owner@lid']),
         fromMe: false
       },
       command: expect.objectContaining({
@@ -330,6 +337,7 @@ function completedSnapshot(): NonNullable<Awaited<ReturnType<FlowEngine['getSess
           actor: {
             wid: 'owner@c.us',
             aliases: ['owner@c.us', 'owner@lid'],
+            identityAddress: identityAddressResolution('owner@c.us', ['owner@c.us', 'owner@lid']),
             fromMe: false
           },
           message: {

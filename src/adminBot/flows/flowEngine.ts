@@ -15,6 +15,7 @@ import type {
 import { normalizePrivateDeliveryFallback } from '../../platform/transport/privateDeliveryFallback';
 import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
 import type { TranslateFn } from '../../platform/i18n';
+import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { actorIdentityWids, type MessageActor } from '../../platform/identity/messageActor';
 import { parseNumberedChoices } from './choiceParser';
 import {
@@ -184,10 +185,11 @@ export class FlowEngine {
     private readonly queue?: BotJobQueue | undefined,
     runtimeBindingId?: string | undefined,
     private readonly fallbackT: TranslateFn = defaultCoreT,
-    private readonly resolveSessionTranslator?: FlowSessionTranslator | undefined
+    private readonly resolveSessionTranslator?: FlowSessionTranslator | undefined,
+    private readonly identityAddresses: Pick<IdentityAddressService, 'resolve' | 'aliasesFor'> = new IdentityAddressService(db)
   ) {
     this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId);
-    this.prompts = new FlowPromptManager(db, audit, queue, fallbackT, this.runtimeBindingId);
+    this.prompts = new FlowPromptManager(db, audit, queue, fallbackT, this.runtimeBindingId, identityAddresses);
   }
 
   register(definition: FlowDefinition): void {
@@ -613,12 +615,17 @@ export class FlowEngine {
 
   async startFlow(input: FlowStartInput): Promise<FlowStartResult> {
     assertContext(input.definition, input.message.context);
+    const actorAddress = await this.identityAddresses.resolve(input.message.senderWid);
+    const requestedConversationChatId = input.conversationChatId ?? input.message.chatId;
+    const conversationChatId = (input.conversationContext ?? input.message.context) === 'private'
+      ? (await this.identityAddresses.resolve(requestedConversationChatId)).deliveryChatId
+      : requestedConversationChatId;
     return this.startFlowSession({
       definition: input.definition,
       originMessage: input.message,
-      conversationChatId: input.conversationChatId ?? input.message.chatId,
+      conversationChatId,
       conversationContext: input.conversationContext ?? input.message.context,
-      identityId: input.message.senderWid,
+      identityId: actorAddress.canonicalWid,
       ...(input.scopeId ? { scopeId: input.scopeId } : {}),
       ...(input.initialData ? { initialData: input.initialData } : {}),
       ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
@@ -630,8 +637,10 @@ export class FlowEngine {
 
   async startPrivateContinuation(input: FlowPrivateContinuationStartInput): Promise<FlowStartResult> {
     assertContext(input.definition, 'private');
-    const recipientWid = normalizePrivateFlowRecipient(input.recipientWid);
-    const identityWids = privateContinuationIdentityWids(recipientWid, input.originMessage);
+    const requestedRecipientWid = normalizePrivateFlowRecipient(input.recipientWid);
+    const recipientAddress = await this.identityAddresses.resolve(requestedRecipientWid);
+    const recipientWid = recipientAddress.deliveryChatId;
+    const identityWids = recipientAddress.aliases;
     const startKeys = identityWids.map((wid) => wid.toLowerCase());
     if (startKeys.some((key) => this.startingPrivateContinuations.has(key))) {
       throw new Error('A private flow continuation is already being started for this recipient.');
@@ -665,7 +674,7 @@ export class FlowEngine {
         originMessage: input.originMessage,
         conversationChatId: recipientWid,
         conversationContext: 'private',
-        identityId: recipientWid,
+        identityId: recipientAddress.canonicalWid,
         ...(input.scopeId ? { scopeId: input.scopeId } : {}),
         ...(input.initialData ? { initialData: input.initialData } : {}),
         ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
@@ -1973,17 +1982,6 @@ function normalizePrivateFlowRecipient(recipientWid: string): string {
     throw new Error('A private flow continuation requires a private recipient WID.');
   }
   return normalized;
-}
-
-function privateContinuationIdentityWids(
-  recipientWid: string,
-  originMessage: NormalizedMessage
-): string[] {
-  return uniqueFlowWids([
-    recipientWid,
-    originMessage.senderWid,
-    originMessage.authorWid
-  ]).filter((wid) => !wid.endsWith('@g.us'));
 }
 
 function uniqueFlowWids(values: Array<string | undefined | null>): string[] {

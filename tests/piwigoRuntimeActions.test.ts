@@ -31,6 +31,7 @@ import {
   saveAlbumAnnouncement
 } from '../src/plugins/official/piwigo-gallery/store';
 import { MockTransportAdapter } from './support/transportTypes';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 const roots: string[] = [];
 const databaseRegistries: PluginDatabaseRegistry[] = [];
@@ -601,7 +602,14 @@ async function createHarness(options: HarnessOptions = {}) {
         groupWid,
         managementMode: 'MANAGE' as const
       }))),
-    platform: { messaging: options.messaging ?? transport, contacts: transport }
+    platform: {
+      messaging: options.messaging ?? transport,
+      contacts: {
+        resolveIdentityAddress: async (wid: string) => identityAddressResolution(wid),
+        getKnownContacts: async () => transport.getKnownContacts(),
+        isKnownContact: async (wid: string) => transport.isKnownContact(wid)
+      }
+    }
   } as unknown as PluginExternalActionRegistrationContext;
   const listEligibleScopes = vi.fn(async () => options.eligibleScopes ?? [
     eligibleScope('scope-1', 'group@g.us', 'Topo & Maré')

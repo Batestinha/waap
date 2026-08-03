@@ -14,6 +14,7 @@ import {
   type PollVoteEvent,
   type PollVoteUpdate
 } from './support/transportTypes';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('FlowPromptManager', () => {
   it('numbers entries and splits continuation polls with the down-arrow title when a prompt exceeds the per-poll option limit', async () => {
@@ -1240,11 +1241,10 @@ describe('FlowPromptManager', () => {
     });
   });
 
-  it('maps poll vote contact aliases before flow-prompt eligibility checks', async () => {
+  it('uses authoritative identity aliases before flow-prompt eligibility checks', async () => {
     const fixture = createFlowPromptFixture();
-    const transport = new MockTransportAdapter('bot@mock', [], [], {
-      'owner-device@lid': ['owner@c.us']
-    });
+    fixture.identityAddresses.set('owner-device@lid', ['owner-device@lid', 'owner@c.us']);
+    const transport = new MockTransportAdapter('bot@mock');
 
     await fixture.manager.prompt({
       purpose: 'test.decision',
@@ -1257,7 +1257,7 @@ describe('FlowPromptManager', () => {
     }, transport);
 
     const result = await fixture.manager.observeVote(
-      pollVote(mockMessageId('owner@c.us', 'mock-poll-1'), 'owner-device@lid', '1) Option 1', 1),
+      pollVote(mockMessageId('owner-device@lid', 'mock-poll-1'), 'owner-device@lid', '1) Option 1', 1),
       transport
     );
 
@@ -1652,6 +1652,7 @@ function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
       auditRecords.push(input);
     }
   };
+  const identityAddresses = new IdentityAddressTestDouble();
 
   return {
     manager: new FlowPromptManager(
@@ -1659,8 +1660,10 @@ function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
       audit,
       queue as never,
       undefined,
-      runtimeBindingId
+      runtimeBindingId,
+      identityAddresses as never
     ),
+    identityAddresses,
     db,
     audit,
     flowPrompts,

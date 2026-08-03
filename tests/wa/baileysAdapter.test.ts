@@ -532,7 +532,7 @@ describe('BaileysAdapter', () => {
     await waitUntil(() => onMessage.mock.calls.length === 1);
 
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
-      sourceEventId: 'false_group@g.us_live-1_member@c.us',
+      sourceEventId: 'false_group@g.us_live-1_member@s.whatsapp.net',
       kind: 'content'
     }));
   });

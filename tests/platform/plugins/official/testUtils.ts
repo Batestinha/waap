@@ -14,12 +14,13 @@ import type {
   PluginRuntimeCatalog,
   PluginRuntimeContext
 } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
-import type { PrivateRecipientResolution } from '../../../../src/platform/identity/privateRecipientResolver';
+import type { IdentityAddressResolution } from '../../../../src/platform/identity/identityAddressService';
 import type { BotPlugin } from '../../../../src/platform/pluginRuntime/types';
 import type { CommandRouter, RegisteredCommand } from '../../../../src/adminBot/router/commandRouter';
 import { CommandRouter as Router } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from '../../../support/transportTypes';
+import { identityAddressResolution } from '../../../identityAddressTestDouble';
 
 export class MemoryPluginDataStore implements PluginDataStore {
   private readonly records = new Map<string, PluginDataStoreRecord>();
@@ -67,7 +68,7 @@ export function runtimeContext(input: {
   ephemeralStore?: MemoryPluginEphemeralStore | undefined;
   audit?: PluginRuntimeContext['audit'] | undefined;
   exportChatArchive?: PluginRuntimeContext['exportChatArchive'] | undefined;
-  resolvePrivateRecipient?: ((wid: string) => Promise<PrivateRecipientResolution>) | undefined;
+  resolveIdentityAddress?: ((wid: string) => Promise<IdentityAddressResolution>) | undefined;
   commandInventory?: (() => RegisteredCommand[]) | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
   configFor?: PluginRuntimeContext['configFor'] | undefined;
@@ -100,7 +101,7 @@ export function runtimeContext(input: {
     i18n,
     configFor: input.configFor ?? vi.fn().mockResolvedValue(input.config ?? {}),
     enabledFor: vi.fn().mockResolvedValue(true),
-    ...(input.resolvePrivateRecipient ? { resolvePrivateRecipient: input.resolvePrivateRecipient } : {}),
+    resolveIdentityAddress: input.resolveIdentityAddress ?? (async (wid) => identityAddressResolution(wid)),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive } : {}),
     ...(input.commandInventory ? { commandInventory: input.commandInventory } : {}),
     ...(input.catalog ? { catalog: input.catalog } : {}),

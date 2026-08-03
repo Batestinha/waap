@@ -18,9 +18,13 @@ export interface CreateRuntimeTransportOptions {
   webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
   providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
   methodPolicy?: TransportProviderMethodPolicy | undefined;
+  identityAddresses: {
+    resolveDeliveryAddress(wid: string, providerId: import('./transportTypes').TransportProviderRuntimeId): Promise<string>;
+    resolveMentionAddress(wid: string, providerId: import('./transportTypes').TransportProviderRuntimeId): Promise<string>;
+  };
 }
 
-export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions = {}): TransportAdapter {
+export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions): TransportAdapter {
   const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
   return createTransportRouter([
     createWhatsmeowTransportProvider(
@@ -40,7 +44,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     mode: 'hybrid',
     primaryProviderId,
     lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS,
-    methodPolicy: options.methodPolicy
+    methodPolicy: options.methodPolicy,
+    identityAddresses: options.identityAddresses
   });
 }
 

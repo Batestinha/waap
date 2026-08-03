@@ -39,6 +39,16 @@ import {
   GEOCODER_SERVICE_ID
 } from '../../../../src/plugins/official/geocoder/serviceApi';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
+import { identityAddressResolution } from '../../../identityAddressTestDouble';
+
+function testActor(wid: string, aliases: string[] = [wid]) {
+  return {
+    wid,
+    aliases,
+    identityAddress: identityAddressResolution(wid, aliases, wid),
+    fromMe: false
+  };
+}
 
 describe('official.community-events command flow startup', () => {
   it('starts private event setup without a redundant started reply', async () => {
@@ -92,11 +102,7 @@ describe('official.community-events command flow startup', () => {
       message,
       command,
       transport: new MockTransportAdapter(),
-      actor: {
-        wid: 'creator@c.us',
-        aliases: ['creator@c.us'],
-        fromMe: false
-      }
+      actor: testActor('creator@c.us')
     });
 
     expect(result.response).toEqual({ kind: 'none' });
@@ -162,11 +168,7 @@ describe('official.community-events command flow startup', () => {
       message,
       command,
       transport: new MockTransportAdapter(),
-      actor: {
-        wid: '118000720031768@lid',
-        aliases: ['118000720031768@lid', '351928338869@c.us'],
-        fromMe: false
-      }
+      actor: testActor('118000720031768@lid', ['118000720031768@lid', '351928338869@c.us'])
     });
 
     expect(result.response).toMatchObject({
@@ -301,11 +303,7 @@ describe('official.community-events command flow startup', () => {
       message,
       command,
       transport: new MockTransportAdapter(),
-      actor: {
-        wid: 'creator@c.us',
-        aliases: ['creator@c.us'],
-        fromMe: false
-      }
+      actor: testActor('creator@c.us')
     });
 
     expect(result.response).toMatchObject({
@@ -426,11 +424,7 @@ describe('official.community-events command flow startup', () => {
           message,
           command,
           transport: new MockTransportAdapter(),
-          actor: {
-            wid: 'creator@lid',
-            aliases: ['creator@lid', 'creator@c.us'],
-            fromMe: false
-          }
+          actor: testActor('creator@lid', ['creator@lid', 'creator@c.us'])
         });
         expect(result.response).toMatchObject({
           kind: 'text',
@@ -1023,11 +1017,7 @@ describe('official.community-events command flow startup', () => {
             authorWid: 'creator@lid',
             context: 'private'
           }),
-          actor: {
-            wid: 'creator@lid',
-            aliases: ['creator@lid', 'creator@c.us'],
-            fromMe: false
-          },
+          actor: testActor('creator@lid', ['creator@lid', 'creator@c.us']),
           actorWids: ['creator@lid', 'creator@c.us'],
           scopeIds: [],
           cancelledFlows: []
@@ -1875,7 +1865,7 @@ describe('official.community-events command flow startup', () => {
             message,
             command,
             transport: commandTransport,
-            actor: { wid: 'creator@c.us', aliases: ['creator@c.us'], fromMe: false },
+            actor: testActor('creator@c.us'),
             scopeId: 'scope-1',
             groupId: 'event-group-id',
             groupWid: 'event-group@g.us',
@@ -2005,7 +1995,7 @@ describe('official.community-events command flow startup', () => {
             message,
             command,
             transport: new MockTransportAdapter(),
-            actor: { wid: 'creator@c.us', aliases: ['creator@c.us'], fromMe: false },
+            actor: testActor('creator@c.us'),
             scopeId: 'scope-1',
             groupId: 'event-group-id',
             groupWid: 'event-group@g.us',
@@ -2150,7 +2140,7 @@ describe('official.community-events command flow startup', () => {
             message,
             command,
             transport: new MockTransportAdapter(),
-            actor: { wid: 'creator@c.us', aliases: ['creator@c.us'], fromMe: false },
+            actor: testActor('creator@c.us'),
             scopeId: 'scope-1',
             groupId: 'event-group-id',
             groupWid: 'ambiguous-event-group@g.us',
@@ -2364,11 +2354,7 @@ async function createCreationHarness(
       message,
       command,
       transport: new MockTransportAdapter(),
-      actor: {
-        wid: 'creator@lid',
-        aliases: ['creator@lid', 'creator@c.us'],
-        fromMe: false
-      }
+      actor: testActor('creator@lid', ['creator@lid', 'creator@c.us'])
     });
     expect(result.response).toMatchObject({
       kind: 'text',
@@ -2546,11 +2532,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
         message,
         command,
         transport: new MockTransportAdapter(),
-        actor: {
-          wid: message.senderWid,
-          aliases: [message.senderWid],
-          fromMe: false
-        }
+        actor: testActor(message.senderWid)
       });
     }
   };
@@ -2610,11 +2592,7 @@ async function startTitleUpdateToLocationPrompt(
       message,
       command,
       transport: new MockTransportAdapter(),
-      actor: {
-        wid: 'creator@lid',
-        aliases: ['creator@lid', 'creator@c.us'],
-        fromMe: false
-      },
+      actor: testActor('creator@lid', ['creator@lid', 'creator@c.us']),
       scopeId: 'scope-1',
       groupId: 'event-group-id',
       groupWid: input.subgroupChatId,

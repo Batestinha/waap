@@ -7,6 +7,7 @@ import type { PluginActionExecutor } from '../../../src/platform/pluginRuntime/r
 import type { PluginScopeResolver } from '../../../src/platform/pluginRuntime/runtime/pluginScopeResolver';
 import type { BotPlugin } from '../../../src/platform/pluginRuntime/types';
 import type { NormalizedMessage } from '../../../src/platform/transport/transportTypes';
+import { identityAddressResolution } from '../../identityAddressTestDouble';
 
 describe('PluginEventDispatcher', () => {
   it('reveals a private message only to the single opted-in plugin that owns its persisted route', async () => {
@@ -540,6 +541,7 @@ function dispatcherFor(input: {
     audit: input.audit ?? auditMock(),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n: new I18nService(),
+    resolveIdentityAddress: async (wid: string) => identityAddressResolution(wid),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
     ...(input.services ? { services: input.services as never } : {})
   });

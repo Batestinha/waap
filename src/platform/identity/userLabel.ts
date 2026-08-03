@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { TransportAdapter } from '../transport/transportTypes';
+import { identityPhoneNumber } from './identityAddressService';
 
 export interface UserLabelInput {
   wid: string;
@@ -151,7 +152,8 @@ export class UserLabelService {
 
 export function formatUserLabel(wid: string, displayName?: string | null | undefined): string {
   const cleanName = cleanDisplayName(displayName);
-  const fallback = cleanName ?? phoneNumberFromWid(wid);
+  const phoneNumber = identityPhoneNumber(wid);
+  const fallback = cleanName ?? (phoneNumber ? `+${phoneNumber}` : null);
   if (!fallback || fallback === wid) {
     return wid;
   }
@@ -164,11 +166,6 @@ export function userRef(wid: string, displayName?: string | null | undefined): U
     wid,
     ...(displayName ? { displayName } : {})
   };
-}
-
-export function phoneNumberFromWid(wid: string): string | null {
-  const user = wid.split('@')[0];
-  return user && /^\d+$/.test(user) ? `+${user}` : null;
 }
 
 function isUserRef(value: UserFacingTextPart): value is UserRefToken {

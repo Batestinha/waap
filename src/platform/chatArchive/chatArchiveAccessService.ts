@@ -4,7 +4,7 @@ import {
   type PrismaClient
 } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import { IdentityResolver } from '../identity/identityResolver';
+import { IdentityAddressService } from '../identity/identityAddressService';
 import { IdentityAccessService } from '../governance/authz/accessPlanes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import type { ChatArchiveScopePolicy } from './chatArchiveService';
@@ -24,7 +24,7 @@ const MANAGED_GROUP_SOURCE_KINDS = [
 ];
 
 export class ChatArchiveAccessService {
-  private readonly identityResolver: IdentityResolver;
+  private readonly identityAddresses: IdentityAddressService;
   private readonly access: IdentityAccessService;
 
   constructor(
@@ -32,7 +32,7 @@ export class ChatArchiveAccessService {
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
-    this.identityResolver = new IdentityResolver(db);
+    this.identityAddresses = new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
@@ -44,7 +44,7 @@ export class ChatArchiveAccessService {
       return { kind: 'all', reason: 'bot-admin' };
     }
 
-    const identity = await this.identityResolver.findByWid(actorWid);
+    const identity = await this.identityAddresses.findByWid(actorWid);
     if (!identity) {
       return { kind: 'some', chatIds: [] };
     }

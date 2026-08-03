@@ -34,6 +34,11 @@ import {
   type ChatArchivePollState
 } from './chatArchiveObjectState';
 import { buildChatArchiveObjectView, type ChatArchiveObjectView } from './chatArchiveObjectView';
+import {
+  identityPhoneNumber,
+  IdentityAddressService,
+  type IdentityAddressResolution
+} from '../identity/identityAddressService';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
 
@@ -79,6 +84,7 @@ export interface ChatArchiveServiceOptions {
   mediaStore?: ChatArchiveMediaStore | undefined;
   runtimeBindingId?: string | undefined;
   archiveShadowStore?: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
+  identityAddresses?: Pick<IdentityAddressService, 'resolve'> | undefined;
 }
 
 export type ChatArchiveWriteResult =
@@ -253,6 +259,8 @@ export interface ChatArchiveReaction {
 
 export interface ChatArchiveAuthorIdentity {
   displayName?: string | undefined;
+  canonicalWid?: string | undefined;
+  referenceWid?: string | undefined;
   wids: string[];
   lids: string[];
   aliases: string[];
@@ -342,6 +350,7 @@ export class ChatArchiveService {
   private readonly mediaStore: ChatArchiveMediaStore;
   private readonly runtimeBindingId: string;
   private readonly archiveShadowStore: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
+  private readonly identityAddresses: Pick<IdentityAddressService, 'resolve'>;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -351,6 +360,7 @@ export class ChatArchiveService {
     this.mediaStore = options.mediaStore ?? new LocalChatArchiveMediaStore();
     this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, whatsAppAccountId);
     this.archiveShadowStore = options.archiveShadowStore;
+    this.identityAddresses = options.identityAddresses ?? new IdentityAddressService(db);
   }
 
   async archiveMessageIfEligible(
@@ -2445,7 +2455,7 @@ export class ChatArchiveService {
       const item: ChatArchiveReaction = {
         sourceMessageId: reaction.message.waMsgId,
         reactorWid: reaction.reactorWid,
-        reactorIdentity: identitiesByWid.get(reaction.reactorWid) ?? authorIdentityFromAliases([reaction.reactorWid]),
+        reactorIdentity: requiredAuthorIdentity(identitiesByWid, reaction.reactorWid),
         emoji: reaction.emoji,
         removed: reaction.removed,
         timestamp: reaction.reactedAt
@@ -2472,10 +2482,9 @@ export class ChatArchiveService {
         targetWaMsgId: row.targetWaMsgId,
         eventKind: row.eventKind,
         actorWid: row.actorWid,
-        ...(row.actorWid
+        ...(row.actorWid && !anonymousPollTargets.has(row.targetWaMsgId)
           ? {
-              actorIdentity: identitiesByWid.get(row.actorWid)
-                ?? authorIdentityFromAliases([row.actorWid])
+              actorIdentity: requiredAuthorIdentity(identitiesByWid, row.actorWid)
             }
           : {}),
         payload,
@@ -2515,20 +2524,19 @@ export class ChatArchiveService {
       return {
         ...result,
         ...(result.authorWid
-          ? { authorIdentity: identitiesByWid.get(result.authorWid) ?? authorIdentityFromAliases([result.authorWid]) }
+          ? { authorIdentity: requiredAuthorIdentity(identitiesByWid, result.authorWid) }
           : {}),
         ...(result.replyTo?.authorWid
           ? {
               replyTo: {
                 ...result.replyTo,
-                authorIdentity: identitiesByWid.get(result.replyTo.authorWid)
-                  ?? authorIdentityFromAliases([result.replyTo.authorWid])
+                authorIdentity: requiredAuthorIdentity(identitiesByWid, result.replyTo.authorWid)
               }
             }
           : {}),
         mentions: result.mentions.map((mention) => ({
           ...mention,
-          identity: identitiesByWid.get(mention.wid) ?? authorIdentityFromAliases([mention.wid])
+          identity: requiredAuthorIdentity(identitiesByWid, mention.wid)
         })),
         reactions: reactionsByTarget.get(result.waMsgId) ?? [],
         ...(objectStateEvents.length > 0 || result.payload?.kind === 'poll' ? { objectStateEvents } : {}),
@@ -2556,7 +2564,6 @@ export class ChatArchiveService {
         }>>;
       };
     };
-    const requested = new Set(authorWids);
     const [identities, contacts] = await Promise.all([
       db.waIdentity?.findMany
         ? db.waIdentity.findMany({
@@ -2619,24 +2626,20 @@ export class ChatArchiveService {
       }
     }
     const identitiesByWid = new Map<string, ChatArchiveAuthorIdentity>();
+    const persistedIdentitiesByWid = new Map<string, (typeof identities)[number]>();
     for (const identity of identities) {
-      const aliases = uniqueStrings([identity.wid, ...identity.aliases.map((alias) => alias.wid)]);
-      const displayName = cleanDisplayName(identity.displayName) ?? firstDisplayName(aliases, names);
-      const authorIdentity = authorIdentityFromAliases(aliases, displayName);
-      for (const alias of identity.aliases) {
-        if (requested.has(alias.wid)) {
-          identitiesByWid.set(alias.wid, authorIdentity);
-        }
-      }
-      if (requested.has(identity.wid)) {
-        identitiesByWid.set(identity.wid, authorIdentity);
-      }
+      persistedIdentitiesByWid.set(identity.wid, identity);
+      for (const alias of identity.aliases) persistedIdentitiesByWid.set(alias.wid, identity);
     }
-    for (const authorWid of authorWids) {
-      if (!identitiesByWid.has(authorWid)) {
-        identitiesByWid.set(authorWid, authorIdentityFromAliases([authorWid], names.get(authorWid)));
-      }
-    }
+    await Promise.all(authorWids.map(async (authorWid) => {
+      const address = await this.identityAddresses.resolve(authorWid);
+      const identity = persistedIdentitiesByWid.get(authorWid)
+        ?? address.aliases.map((alias) => persistedIdentitiesByWid.get(alias)).find(Boolean);
+      const displayName = cleanDisplayName(identity?.displayName)
+        ?? firstDisplayName(address.aliases, names)
+        ?? names.get(authorWid);
+      identitiesByWid.set(authorWid, authorIdentityFromAddress(address, displayName));
+    }));
     return identitiesByWid;
   }
 
@@ -3493,14 +3496,29 @@ function firstDisplayName(wids: string[], names: Map<string, string>): string | 
   return undefined;
 }
 
-function authorIdentityFromAliases(aliases: string[], displayName?: string | undefined): ChatArchiveAuthorIdentity {
-  const uniqueAliases = uniqueStrings(aliases);
+function authorIdentityFromAddress(
+  address: IdentityAddressResolution,
+  displayName?: string | undefined
+): ChatArchiveAuthorIdentity {
   return {
     ...(displayName ? { displayName } : {}),
-    wids: uniqueAliases.filter((alias) => alias.endsWith('@c.us')),
-    lids: uniqueAliases.filter((alias) => alias.endsWith('@lid')),
-    aliases: uniqueAliases
+    canonicalWid: address.canonicalWid,
+    referenceWid: address.addressBookWid,
+    wids: address.phoneWids,
+    lids: address.lidWids,
+    aliases: address.aliases
   };
+}
+
+function requiredAuthorIdentity(
+  identitiesByWid: Map<string, ChatArchiveAuthorIdentity>,
+  wid: string
+): ChatArchiveAuthorIdentity {
+  const identity = identitiesByWid.get(wid);
+  if (!identity) {
+    throw new Error(`Authoritative identity address was not resolved for archived author ${wid}.`);
+  }
+  return identity;
 }
 
 export function formatChatArchiveAuthor(message: Pick<ChatArchiveSearchResult, 'authorWid' | 'fromMe' | 'authorIdentity'>): string {
@@ -3509,9 +3527,9 @@ export function formatChatArchiveAuthor(message: Pick<ChatArchiveSearchResult, '
   if (displayName) {
     return displayName;
   }
-  const phoneWid = identity?.wids[0] ?? (message.authorWid?.endsWith('@c.us') ? message.authorWid : undefined);
+  const phoneWid = identity?.wids[0];
   if (phoneWid) {
-    const digits = phoneWid.split('@')[0]?.split(':')[0] ?? phoneWid;
+    const digits = identityPhoneNumber(phoneWid);
     return digits ? `+${digits}` : phoneWid;
   }
   if (message.fromMe) {

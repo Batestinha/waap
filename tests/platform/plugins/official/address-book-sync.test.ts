@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import type { PluginAction } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
 import { createAddressBookSyncHooks } from '../../../../src/plugins/official/address-book-sync/hooks';
@@ -44,11 +45,14 @@ describe('official.address-book-sync', () => {
         { wid: 'member@lid', displayName: 'Ana Rocha', isAdmin: false, isSuperAdmin: false }
       ]),
       isKnownContact: vi.fn(async () => false),
-      resolvePrivateRecipient: vi.fn(async () => ({
+      resolveIdentityAddress: vi.fn(async () => ({
         originalWid: 'member@lid',
-        chatId: '351900000001@c.us',
-        deliveryChatIds: ['351900000001@c.us'],
+        deliveryChatId: 'member@lid',
         canonicalWid: '351900000001@c.us',
+        mentionWid: '351900000001@c.us',
+        addressBookWid: '351900000001@c.us',
+        phoneWids: ['351900000001@c.us'],
+        lidWids: ['member@lid'],
         aliases: ['member@lid', '351900000001@c.us'],
         dedupeKey: 'identity:member'
       }))
@@ -147,6 +151,7 @@ describe('official.address-book-sync', () => {
     const input = {
       runtime: {
         ephemeralStore,
+        resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid)),
         isKnownContact: vi.fn(async () => false)
       },
       target: {
@@ -178,6 +183,7 @@ describe('official.address-book-sync', () => {
     const plan = await planAddressBookSync({
       runtime: {
         ephemeralStore: new MemoryPluginEphemeralStore(addressBookSyncManifest.pluginId),
+        resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid)),
         isKnownContact: vi.fn(async (wid: string) => wid === 'known@c.us')
       },
       target: {

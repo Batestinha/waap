@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { canActorTarget } from './roleHierarchy';
-import { IdentityResolver } from '../../identity/identityResolver';
+import { IdentityAddressService } from '../../identity/identityAddressService';
 import { IdentityAccessService } from './accessPlanes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
@@ -124,7 +124,7 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
 }
 
 export class PolicyEngine {
-  private readonly identityResolver: IdentityResolver;
+  private readonly identityAddresses: IdentityAddressService;
   private readonly access: IdentityAccessService;
   private readonly scopeResolver: PluginScopeResolver;
 
@@ -133,7 +133,7 @@ export class PolicyEngine {
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
-    this.identityResolver = new IdentityResolver(db);
+    this.identityAddresses = new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
   }
@@ -157,7 +157,7 @@ export class PolicyEngine {
       scopeId: input.scopeId,
       groupId: input.groupId
     });
-    const actorBase = await this.identityResolver.findByWid(input.actorWid);
+    const actorBase = await this.identityAddresses.findByWid(input.actorWid);
     const actor = actorBase
       ? await this.db.waIdentity.findUnique({
           where: { id: actorBase.id },
@@ -193,7 +193,7 @@ export class PolicyEngine {
       };
     }
 
-    const targetBase = input.targetWid ? await this.identityResolver.findByWid(input.targetWid) : null;
+    const targetBase = input.targetWid ? await this.identityAddresses.findByWid(input.targetWid) : null;
 
     const actorWids = actor
       ? unique([input.actorWid, actor.wid, ...actor.aliases.map((alias) => alias.wid)])

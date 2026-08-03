@@ -1,7 +1,7 @@
 import { KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { TransportAdapter } from '../../transport/transportTypes';
-import { IdentityResolver } from '../../identity/identityResolver';
+import { IdentityAddressService } from '../../identity/identityAddressService';
 import { IdentityAccessService, type AccessPlane } from './accessPlanes';
 import { ContactCacheService } from './contactCache';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
@@ -16,7 +16,7 @@ export interface KnownAccountClassification {
 
 export class KnownAccountService {
   private readonly access: IdentityAccessService;
-  private readonly identityResolver: IdentityResolver;
+  private readonly identityAddresses: IdentityAddressService;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -26,7 +26,7 @@ export class KnownAccountService {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.access = access ?? new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
-    this.identityResolver = new IdentityResolver(db);
+    this.identityAddresses = new IdentityAddressService(db);
   }
 
   async classify(input: {
@@ -61,7 +61,7 @@ export class KnownAccountService {
   }
 
   private async hasManagedGroupRecord(wid: string, groupId?: string | undefined): Promise<boolean> {
-    const identity = await this.identityResolver.findByWid(wid);
+    const identity = await this.identityAddresses.findByWid(wid);
     if (!identity) {
       return false;
     }

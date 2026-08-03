@@ -7,7 +7,7 @@ import type {
   TransportMessageObservation
 } from '../transport/transportTypes';
 import { resolveWhatsAppAccountId, resolveRuntimeBindingId, resolveWhatsAppSessionId } from '../tenancy/accountTenant';
-import { normalizedPlatformWid } from './accountService';
+import { normalizedIdentityAddress } from '../identity/identityAddressService';
 
 export type AccountRouteDisposition = 'process' | 'archive-only' | 'ignore';
 
@@ -306,7 +306,7 @@ export class WhatsAppAccountRoutingService {
         : Promise.resolve(null)
     ]);
     const sessionWid = session?.wid?.trim() || null;
-    const normalizedSessionWid = normalizedPlatformWid(sessionWid) ?? sessionWid;
+    const normalizedSessionWid = normalizedIdentityAddress(sessionWid) ?? sessionWid;
     const widOwner = normalizedSessionWid && this.db.whatsAppAccount?.findFirst
       ? await this.db.whatsAppAccount.findFirst({
           where: {
@@ -339,11 +339,11 @@ export class WhatsAppAccountRoutingService {
 }
 
 function sessionWidConflictReason(session: RuntimeSessionContext): string | undefined {
-  const sessionWid = normalizedPlatformWid(session.sessionWid) ?? session.sessionWid?.trim();
+  const sessionWid = normalizedIdentityAddress(session.sessionWid) ?? session.sessionWid?.trim();
   if (!sessionWid) {
     return undefined;
   }
-  const accountWid = normalizedPlatformWid(session.accountWid) ?? session.accountWid?.trim();
+  const accountWid = normalizedIdentityAddress(session.accountWid) ?? session.accountWid?.trim();
   if (accountWid && accountWid !== sessionWid) {
     return 'session-wid-mismatch';
   }

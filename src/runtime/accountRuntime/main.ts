@@ -94,8 +94,11 @@ import { IdentityAccessService } from '../../platform/governance/authz/accessPla
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
 import { KnownAccountService, type KnownAccountClassification } from '../../platform/governance/authz/knownAccounts';
 import { actorMatchesWid, messageWithActor, resolveMessageActor, type MessageActor } from '../../platform/identity/messageActor';
-import { IdentityResolver } from '../../platform/identity/identityResolver';
-import { PrivateRecipientResolver } from '../../platform/identity/privateRecipientResolver';
+import {
+  configuredAccountMatchesAddress,
+  IdentityAddressService,
+  normalizedIdentityAddress
+} from '../../platform/identity/identityAddressService';
 import { MessageLedger } from '../../platform/transport/messageLedger';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
 import { admitInboundMessage } from './inboundMessageAdmission';
@@ -163,7 +166,7 @@ import type {
 } from '../../platform/pluginRuntime/types';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 import { replayTargetChats } from './chatArchiveReplayTargets';
-import { accountIdentityMatchesWid, cleanWhatsAppAccountDisplayName, formattedPhoneNumber, normalizedPlatformWid } from '../../platform/whatsapp/accountService';
+import { cleanWhatsAppAccountDisplayName, formattedPhoneNumber } from '../../platform/whatsapp/accountService';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID = 'official.community-permanent-member-tag';
@@ -195,13 +198,17 @@ async function main(): Promise<void> {
   const config = await loadConfigWithDbOverrides(loadedEnv);
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
   const runtimeTransport = createRuntimeTransport(config, {
-    methodPolicy: await runtimeConfig.providerMethodPolicy()
+    methodPolicy: await runtimeConfig.providerMethodPolicy(),
+    identityAddresses
   });
+  identityAddresses.bindSource(runtimeTransport);
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
     runtimeBindingId: config.RUNTIME_BINDING_ID,
-    archiveShadowStore: runtimeTransport
+    archiveShadowStore: runtimeTransport,
+    identityAddresses
   });
   const transport: TransportAdapter = createChatArchiveTransport(runtimeTransport, {
     archive: chatArchive,
@@ -243,7 +250,13 @@ async function main(): Promise<void> {
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
-  const router = new CommandRouter(new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID), new PrismaAuditLogger(), true, i18n);
+  const router = new CommandRouter(
+    new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID),
+    new PrismaAuditLogger(),
+    true,
+    i18n,
+    identityAddresses
+  );
   const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n);
   const subownerManager = new SubownerManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
@@ -276,6 +289,7 @@ async function main(): Promise<void> {
     runtimeConfig,
     groups: groupManager,
     transport,
+    identityAddresses,
     chatArchive
   });
   const scopeManager = new ScopeManager(prisma, config.WHATSAPP_ACCOUNT_ID);
@@ -289,7 +303,6 @@ async function main(): Promise<void> {
   );
   const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
-  const privateRecipientResolver = new PrivateRecipientResolver(prisma, transport, logger);
   const finalizeGroupDismantle = async (
     result: DismantleManagedGroupResult,
     source: PluginGroupDismantleSource
@@ -337,7 +350,7 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     outbox,
     groups: groupManager,
-    privateRecipientResolver,
+    identityAddresses,
     afterGroupDismantle: finalizeGroupDismantle,
     dismantleManagedGroup: runGroupDismantle,
     dismantleCommunity: runCommunityDismantle,
@@ -598,7 +611,8 @@ async function main(): Promise<void> {
         return i18n.translator(locale.locale, locale.languagePackScopes);
       }
       return i18n.translatorForIdentity(session.identityId, session.scopeId);
-    }
+    },
+    identityAddresses
   );
   const executeCommand = async (input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult> => {
     const command = parseCommand(input.body);
@@ -729,7 +743,7 @@ async function main(): Promise<void> {
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
     isKnownContact: (wid) => transport.isKnownContact(wid),
     pollVoteReadbackFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
-    resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
+    resolveIdentityAddress: (wid) => identityAddresses.resolve(wid),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
@@ -746,30 +760,26 @@ async function main(): Promise<void> {
     dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
     explainPermission: (input) => pluginPolicy.explain(input)
   });
-  const identityResolver = new IdentityResolver();
   const messageLedger = new MessageLedger(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const accountRouting = new WhatsAppAccountRoutingService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   let currentBotWid: string | undefined;
   let currentBotWids: string[] | undefined;
   const resolveCurrentBotWids = async (botWid: string): Promise<string[]> => {
-    const aliases = [botWid];
     try {
-      aliases.push(...await transport.getContactAliases(botWid));
-    } catch (error) {
-      logger.debug({ error, botWid }, 'Unable to resolve current bot aliases');
-    }
-    try {
-      aliases.push(...await identityResolver.aliasesFor(botWid));
+      return await identityAddresses.aliasesFor(botWid);
     } catch (error) {
       logger.debug({ error, botWid }, 'Unable to load current bot identity aliases');
+      return [botWid];
     }
-    return uniqueNonEmptyStrings(aliases);
   };
   const actorWithKnownAliases = async (actor: MessageActor): Promise<MessageActor> => {
     try {
+      const identityAddress = await identityAddresses.resolve(actor.wid);
       return {
         ...actor,
-        aliases: await identityResolver.aliasesFor(actor)
+        wid: identityAddress.canonicalWid,
+        aliases: await identityAddresses.aliasesFor(actor),
+        identityAddress
       };
     } catch (error) {
       logger.debug({ error, actorWid: actor.wid }, 'Unable to load actor identity aliases');
@@ -839,7 +849,7 @@ async function main(): Promise<void> {
       runtimeConfig,
       pluginManager,
       scopeResolver: pluginScopeResolver,
-      privateRecipientResolver,
+      identityAddresses,
       pluginActionExecutor,
       addressBookSyncEphemeralStore: pluginEphemeralStores.create(ADDRESS_BOOK_SYNC_PLUGIN_ID),
       currentBotWids: () => currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined),
@@ -983,7 +993,7 @@ async function main(): Promise<void> {
   };
 
   const verifyRuntimeAccountIdentity = async (botWid: string, source: string, info?: TransportReadyInfo | undefined): Promise<string> => {
-    const normalizedBotWid = normalizedPlatformWid(botWid) ?? botWid.trim();
+    const normalizedBotWid = normalizedIdentityAddress(botWid) ?? botWid.trim();
     if (!normalizedBotWid) {
       return normalizedBotWid;
     }
@@ -999,7 +1009,7 @@ async function main(): Promise<void> {
     if (!account) {
       return normalizedBotWid;
     }
-    const match = accountIdentityMatchesWid(account, normalizedBotWid);
+    const match = configuredAccountMatchesAddress(account, normalizedBotWid);
     const providerId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
     if (!match.ok) {
       const message = `Runtime linked as ${match.actual}, but account ${account.displayName ?? formattedPhoneNumber(account.phoneNumber) ?? account.id} expects ${match.expected}. Clearing local auth and refusing to start.`;
@@ -2090,9 +2100,9 @@ async function main(): Promise<void> {
           }
         },
         contacts: {
-          getContactAliases: (wid, signal) => {
+          resolveIdentityAddress: (wid, signal) => {
             signal?.throwIfAborted();
-            return transport.getContactAliases(wid);
+            return identityAddresses.resolve(wid);
           },
           getKnownContacts: (signal) => {
             signal?.throwIfAborted();
@@ -2206,12 +2216,8 @@ async function main(): Promise<void> {
     },
     resolveNaturalLanguageHelp: async (input) => {
       const scopeId = input.target.scopeId;
-      const actor = input.context.actor ?? {
-        wid: input.context.message.senderWid,
-        aliases: [input.context.message.senderWid],
-        fromMe: input.context.message.fromMe
-      };
-      if (!scopeId || actor.aliases.length === 0) {
+      const actor = input.context.actor;
+      if (!scopeId || !actor || actor.aliases.length === 0) {
         return undefined;
       }
       if (!(await pluginManager.isEnabled(assistantManifest.pluginId, scopeId))) {
@@ -2409,14 +2415,14 @@ async function main(): Promise<void> {
             }).catch((error) => {
               logger.debug({ error, messageId: message.id, chatId: message.chatId }, 'Unable to remember outbound assistant quote-thread message');
             });
-            const actor = await resolveMessageActor(message, transport);
+            const actor = await resolveMessageActor(message, identityAddresses, transport);
             const actorMessage = messageWithActor(message, actor);
             const ownerWid = await ownerManager.getOwnerWid();
             const ownerSelfMessage =
               actorMessage.fromMe &&
               actorMessage.context === 'private' &&
               actorMatchesWid(actor, ownerWid) &&
-              (message.chatId === message.senderWid || await identityResolver.matches(message.chatId, ownerWid));
+              (message.chatId === message.senderWid || await identityAddresses.matches(message.chatId, ownerWid));
             if (await observeFlowPromptReply(actorMessage)) {
               return;
             }
@@ -2466,7 +2472,7 @@ async function main(): Promise<void> {
               assistantAmbientStore.remember(actorMessage);
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
-                actorWid: actorMessage.senderWid,
+                actorWid: knownActor.wid,
                 actorAliases: knownActor.aliases,
                 isCommandLike: actorMessage.body.trim().startsWith('/'),
                 isQuoteReplyToBot,
@@ -2485,7 +2491,7 @@ async function main(): Promise<void> {
               const botWids = currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined);
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
-                actorWid: actorMessage.senderWid,
+                actorWid: knownActor.wid,
                 actorAliases: knownActor.aliases,
                 isCommandLike: actorMessage.body.trim().startsWith('/'),
                 isQuoteReplyToBot,
@@ -2867,7 +2873,7 @@ function createRuntimeAdminActions(input: {
   runtimeConfig: RuntimeConfigService;
   pluginManager: PluginManager;
   scopeResolver: PluginScopeResolver;
-  privateRecipientResolver: PrivateRecipientResolver;
+  identityAddresses: IdentityAddressService;
   pluginActionExecutor: PluginActionExecutor;
   addressBookSyncEphemeralStore: PluginEphemeralStore;
   currentBotWids: () => string[] | undefined;
@@ -3150,7 +3156,14 @@ function createRuntimeAdminActions(input: {
         }
         case 'chatArchive.replayNow': {
           const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
-          const replayTargets = await replayTargetChats(input.groups, input.transport, parsed.mode, parsed.chatId, parsed.chatIds);
+          const replayTargets = await replayTargetChats(
+            input.groups,
+            input.transport,
+            input.identityAddresses,
+            parsed.mode,
+            parsed.chatId,
+            parsed.chatIds
+          );
           const policy = await input.runtimeConfig.chatArchivePolicy(input.config);
           const permissiveReplay = parsed.mode === 'allKnownNonEmptyChats' || parsed.mode === 'knownPrivateChats';
           const replayPolicy = permissiveReplay
@@ -3320,7 +3333,7 @@ async function backfillAddressBookSync(
     transport: TransportAdapter;
     pluginManager: PluginManager;
     scopeResolver: PluginScopeResolver;
-    privateRecipientResolver: PrivateRecipientResolver;
+  identityAddresses: IdentityAddressService;
     pluginActionExecutor: PluginActionExecutor;
     addressBookSyncEphemeralStore: PluginEphemeralStore;
     currentBotWids: () => string[] | undefined;
@@ -3430,7 +3443,7 @@ async function backfillAddressBookSyncGroup(
   config: AddressBookSyncConfig,
   input: {
     transport: TransportAdapter;
-    privateRecipientResolver: PrivateRecipientResolver;
+    identityAddresses: IdentityAddressService;
     pluginActionExecutor: PluginActionExecutor;
     addressBookSyncEphemeralStore: PluginEphemeralStore;
     currentBotWids: () => string[] | undefined;
@@ -3444,7 +3457,7 @@ async function backfillAddressBookSyncGroup(
     runtime: {
       ephemeralStore: input.addressBookSyncEphemeralStore,
       isKnownContact: (wid) => input.transport.isKnownContact(wid),
-      resolvePrivateRecipient: (wid) => input.privateRecipientResolver.resolve(wid)
+      resolveIdentityAddress: (wid) => input.identityAddresses.resolve(wid)
     },
     target: {
       scopeId: parsed.scopeId,
@@ -3573,7 +3586,7 @@ async function sendConfiguredGroupHistoryManually(
     transport: TransportAdapter;
     chatArchiveExporter: ChatArchiveExportService;
     pluginManager: PluginManager;
-    privateRecipientResolver: PrivateRecipientResolver;
+    identityAddresses: IdentityAddressService;
     audit: PrismaAuditLogger;
   }
 ): Promise<unknown> {
@@ -3585,10 +3598,9 @@ async function sendConfiguredGroupHistoryManually(
     ? new Date(Date.now() - pluginConfig.historyDays * SEND_GROUP_HISTORY_DAY_MS)
     : undefined;
   const results = [];
-  const fallbackBatch: PendingManualGroupHistoryFallback[] = [];
 
   for (const requestedWid of parsed.recipientWids) {
-    const recipient = await input.privateRecipientResolver.resolve(requestedWid);
+    const recipient = await input.identityAddresses.resolve(requestedWid);
     const firstFormat = pluginConfig.formats[0] ?? 'pdf';
     const remainingFormats = pluginConfig.formats.slice(1);
     const firstDocument = await input.chatArchiveExporter.exportChat({
@@ -3618,7 +3630,7 @@ async function sendConfiguredGroupHistoryManually(
       });
       results.push({
         requestedWid,
-        deliveryChatId: recipient.chatId,
+        deliveryChatId: recipient.deliveryChatId,
         canonicalWid: recipient.canonicalWid,
         skipped: true,
         reason
@@ -3697,28 +3709,24 @@ async function sendConfiguredGroupHistoryManually(
           ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
         });
       } catch (error) {
-        fallbackBatch.push({
-          parsed,
+        const reason = errorMessage(error);
+        await input.audit.record({
+          scopeId: parsed.scopeId,
+          action: 'send-group-history.manual_failed',
+          targetJson: sendGroupHistoryManualTarget(parsed, recipient),
+          metadataJson: { reason, format: document.format }
+        });
+        results.push({
           requestedWid,
-          recipient,
-          text,
-          file,
-          format: document.format,
-          filename: document.filename,
-          sizeBytes: document.buffer.length,
-          messageCount: document.messageCount,
-          sendableMessageCount,
-          ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
-          ...(document.placeholderMessageTypeCounts
-            ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
-            : {}),
-          privateFailureReason: errorMessage(error)
+          deliveryChatId: recipient.deliveryChatId,
+          canonicalWid: recipient.canonicalWid,
+          failed: true,
+          reason,
+          format: document.format
         });
       }
     }
   }
-
-  await flushManualGroupHistoryFallbacks(input.transport, input.audit, fallbackBatch, results);
 
   return {
     scopeId: parsed.scopeId,
@@ -3734,176 +3742,26 @@ interface ManualGroupHistoryBundleSendResult {
   documentSent: OutboundSendResult;
 }
 
-interface PendingManualGroupHistoryFallback {
-  parsed: z.infer<typeof runtimeActionSchemas.sendGroupHistoryManual>;
-  requestedWid: string;
-  recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>;
-  text?: string | undefined;
-  file: TransportFile;
-  format: ChatArchiveExportFormat;
-  filename: string;
-  sizeBytes: number;
-  messageCount: number;
-  sendableMessageCount: number;
-  messageTypeCounts?: Record<string, number> | undefined;
-  placeholderMessageTypeCounts?: Record<string, number> | undefined;
-  privateFailureReason: string;
-}
-
-interface ManualGroupHistoryFallbackBucket {
-  chatId: string;
-  text?: string | undefined;
-  file: TransportFile;
-  mentionedWids: string[];
-  items: PendingManualGroupHistoryFallback[];
-}
-
-async function flushManualGroupHistoryFallbacks(
-  transport: TransportAdapter,
-  audit: PrismaAuditLogger,
-  fallbackBatch: PendingManualGroupHistoryFallback[],
-  results: Array<Record<string, unknown>>
-): Promise<void> {
-  if (fallbackBatch.length === 0) {
-    return;
-  }
-
-  for (const bucket of groupManualHistoryFallbacks(fallbackBatch)) {
-    try {
-      const caption = formatGroupFallbackMentionText(bucket.text, bucket.mentionedWids).trim();
-      const documentSent = await transport.sendDocument(bucket.chatId, bucket.file, {
-        waitForServerAck: true,
-        ...(caption ? { caption } : {}),
-        mentionedWids: bucket.mentionedWids
-      });
-      const deliveryChatId = documentSent.deliveryChatId ?? bucket.chatId;
-      for (const item of bucket.items) {
-        await audit.record({
-          scopeId: item.parsed.scopeId,
-          action: 'send-group-history.manual_sent',
-          targetJson: sendGroupHistoryManualTarget(item.parsed, item.recipient),
-          metadataJson: {
-            format: item.format,
-            filename: item.filename,
-            sizeBytes: item.sizeBytes,
-            messageCount: item.messageCount,
-            sendableMessageCount: item.sendableMessageCount,
-            ...(item.messageTypeCounts ? { messageTypeCounts: item.messageTypeCounts } : {}),
-            ...(item.placeholderMessageTypeCounts
-              ? { placeholderMessageTypeCounts: item.placeholderMessageTypeCounts }
-              : {}),
-            deliveryMode: 'group-fallback',
-            privateDeliveryFailed: true,
-            privateFailureReason: item.privateFailureReason,
-            deliveryChatId,
-            fallbackChatId: bucket.chatId,
-            fallbackMentionedWids: bucket.mentionedWids,
-            ...(documentSent.messageId ? { messageId: documentSent.messageId } : {}),
-            ...(documentSent.remoteChatId ? { remoteChatId: documentSent.remoteChatId } : {}),
-            ...(documentSent.ack !== undefined ? { ack: documentSent.ack } : {})
-          }
-        });
-        results.push({
-          requestedWid: item.requestedWid,
-          deliveryChatId,
-          canonicalWid: item.recipient.canonicalWid,
-          format: item.format,
-          filename: item.filename,
-          sizeBytes: item.sizeBytes,
-          messageCount: item.messageCount,
-          sendableMessageCount: item.sendableMessageCount,
-          ...(item.messageTypeCounts ? { messageTypeCounts: item.messageTypeCounts } : {}),
-          ...(item.placeholderMessageTypeCounts
-            ? { placeholderMessageTypeCounts: item.placeholderMessageTypeCounts }
-            : {}),
-          deliveryMode: 'group-fallback',
-          privateDeliveryFailed: true,
-          privateFailureReason: item.privateFailureReason,
-          fallbackChatId: bucket.chatId,
-          fallbackMentionedWids: bucket.mentionedWids,
-          ...(documentSent.messageId ? { messageId: documentSent.messageId } : {}),
-          ...(documentSent.remoteChatId ? { remoteChatId: documentSent.remoteChatId } : {}),
-          ...(documentSent.ack !== undefined ? { ack: documentSent.ack } : {})
-        });
-      }
-    } catch (error) {
-      const reason = errorMessage(error);
-      for (const item of bucket.items) {
-        await audit.record({
-          scopeId: item.parsed.scopeId,
-          action: 'send-group-history.manual_failed',
-          targetJson: sendGroupHistoryManualTarget(item.parsed, item.recipient),
-          metadataJson: {
-            reason,
-            format: item.format,
-            privateFailureReason: item.privateFailureReason,
-            fallbackChatId: bucket.chatId,
-            fallbackMentionedWids: bucket.mentionedWids
-          }
-        });
-        results.push({
-          requestedWid: item.requestedWid,
-          deliveryChatId: item.recipient.chatId,
-          canonicalWid: item.recipient.canonicalWid,
-          failed: true,
-          reason,
-          format: item.format,
-          privateFailureReason: item.privateFailureReason
-        });
-      }
-    }
-  }
-}
-
-function groupManualHistoryFallbacks(fallbackBatch: PendingManualGroupHistoryFallback[]): ManualGroupHistoryFallbackBucket[] {
-  const buckets = new Map<string, ManualGroupHistoryFallbackBucket>();
-  for (const item of fallbackBatch) {
-    const key = textDocumentGroupFallbackKey({
-      chatId: item.parsed.chatId,
-      text: item.text,
-      file: item.file
-    });
-    const mentionedWid = preferredMentionWid(item.recipient);
-    const existing = buckets.get(key);
-    if (existing) {
-      existing.mentionedWids = normalizeGroupFallbackMentionWids([
-        ...existing.mentionedWids,
-        mentionedWid
-      ]);
-      existing.items.push(item);
-      continue;
-    }
-    buckets.set(key, {
-      chatId: item.parsed.chatId,
-      text: item.text,
-      file: item.file,
-      mentionedWids: normalizeGroupFallbackMentionWids([mentionedWid]),
-      items: [item]
-    });
-  }
-  return [...buckets.values()];
-}
-
 async function sendManualGroupHistoryBundle(
   transport: TransportAdapter,
-  recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>,
+  recipient: Awaited<ReturnType<IdentityAddressService['resolve']>>,
   file: TransportFile,
   text: string | undefined
 ): Promise<ManualGroupHistoryBundleSendResult> {
   const caption = text?.trim() ? text : undefined;
-  const documentSent = await transport.sendDocument(recipient.chatId, file, {
+  const documentSent = await transport.sendDocument(recipient.deliveryChatId, file, {
     waitForServerAck: true,
     ...(caption ? { caption } : {})
   });
   return {
-    deliveryChatId: documentSent.deliveryChatId ?? recipient.chatId,
+    deliveryChatId: documentSent.deliveryChatId ?? recipient.deliveryChatId,
     documentSent
   };
 }
 
 function sendGroupHistoryManualTarget(
   parsed: z.infer<typeof runtimeActionSchemas.sendGroupHistoryManual>,
-  recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>
+  recipient: Awaited<ReturnType<IdentityAddressService['resolve']>>
 ): Record<string, unknown> {
   return {
     pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
@@ -3911,20 +3769,13 @@ function sendGroupHistoryManualTarget(
     chatId: parsed.chatId,
     userWid: recipient.canonicalWid,
     requestedWid: recipient.originalWid,
-    deliveryChatId: recipient.chatId,
-    deliveryChatIds: recipient.deliveryChatIds,
+    deliveryChatId: recipient.deliveryChatId,
     aliases: recipient.aliases
   };
 }
 
 function renderSendGroupHistoryIntroText(text: string, groupDisplayName: string): string {
   return text.replace(/\{groupDisplayName\}/g, groupDisplayName.trim() || groupDisplayName);
-}
-
-function preferredMentionWid(recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>): string {
-  return recipient.deliveryChatIds.find((wid) => wid.endsWith('@c.us')) ??
-    recipient.deliveryChatIds.find((wid) => wid.endsWith('@lid')) ??
-    recipient.canonicalWid;
 }
 
 function errorMessage(error: unknown): string {

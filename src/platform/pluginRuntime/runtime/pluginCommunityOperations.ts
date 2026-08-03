@@ -13,6 +13,7 @@ import type {
   CreatedGroupParticipantResult,
   TransportAdapter
 } from '../../transport/transportTypes';
+import type { IdentityAddressService } from '../../identity/identityAddressService';
 
 export interface PluginCommunityOperationsDeps {
   db: PrismaClient;
@@ -22,6 +23,7 @@ export interface PluginCommunityOperationsDeps {
   runtimeConfig: RuntimeConfigService;
   groups: GroupManager;
   transport: TransportAdapter;
+  identityAddresses: Pick<IdentityAddressService, 'resolve'>;
   chatArchive: ChatArchiveService;
 }
 
@@ -243,7 +245,7 @@ export function createPluginCommunityOperations(
     },
 
     async createGroup(input) {
-      const participantWids = await groupCreateParticipantWids(deps.transport, input.participantWids);
+      const participantWids = await groupCreateParticipantWids(deps.identityAddresses, input.participantWids);
       return deps.transport.createGroup(input.title, participantWids, {
         ...(input.parentGroupWid ? { parentGroupId: input.parentGroupWid } : {}),
         ...(input.autoSendInviteV4 !== undefined ? { autoSendInviteV4: input.autoSendInviteV4 } : {}),
@@ -270,7 +272,7 @@ export function createPluginCommunityOperations(
       const messagesAdminsOnly = policy.sendMessagesPermission === 'admins_only';
       const memberAddAdminsOnly = policy.memberAddPermission === 'admins_only';
 
-      const participantTargets = await groupCreateParticipantTargets(deps.transport, input.participantWids);
+      const participantTargets = await groupCreateParticipantTargets(deps.identityAddresses, input.participantWids);
       if (participantTargets.length === 0) {
         throw new Error('At least one subgroup participant is required.');
       }
@@ -430,7 +432,7 @@ async function provisionManagedCommunitySubgroup(
   const participantTargets = input.participantTargets ?? await createPostCreateSubgroupStage(
     'verify_attendees',
     provisioning,
-    () => groupCreateParticipantTargets(deps.transport, input.participantWids ?? [])
+    () => groupCreateParticipantTargets(deps.identityAddresses, input.participantWids ?? [])
   );
   if (participantTargets.length === 0) {
     throw new ManagedCommunitySubgroupProvisioningError(
@@ -630,10 +632,10 @@ function sameStringSet(left: string[], right: string[]): boolean {
 }
 
 async function groupCreateParticipantWids(
-  transport: Pick<TransportAdapter, 'getContactAliases'>,
+  identityAddresses: Pick<IdentityAddressService, 'resolve'>,
   participantWids: string[]
 ): Promise<string[]> {
-  return uniqueStrings((await groupCreateParticipantTargets(transport, participantWids)).map((target) => target.createWid));
+  return uniqueStrings((await groupCreateParticipantTargets(identityAddresses, participantWids)).map((target) => target.createWid));
 }
 
 interface GroupCreateParticipantTarget {
@@ -643,40 +645,21 @@ interface GroupCreateParticipantTarget {
 }
 
 async function groupCreateParticipantTargets(
-  transport: Pick<TransportAdapter, 'getContactAliases'>,
+  identityAddresses: Pick<IdentityAddressService, 'resolve'>,
   participantWids: string[]
 ): Promise<GroupCreateParticipantTarget[]> {
   const requestedWids = uniqueStrings(participantWids);
   if (requestedWids.length === 0) {
     return [];
   }
-  const getContactAliases = typeof transport.getContactAliases === 'function'
-    ? transport.getContactAliases.bind(transport)
-    : undefined;
-  if (!getContactAliases) {
-    return requestedWids.map((wid) => ({
-      requestedWid: wid,
-      createWid: wid,
-      aliases: [wid]
-    }));
-  }
   return Promise.all(requestedWids.map(async (wid) => {
-    const aliases = uniqueStrings([wid, ...await getContactAliases(wid).catch(() => [wid])]);
+    const resolved = await identityAddresses.resolve(wid);
     return {
       requestedWid: wid,
-      createWid: preferredGroupCreateWid(aliases),
-      aliases
+      createWid: resolved.deliveryChatId,
+      aliases: resolved.aliases
     };
   }));
-}
-
-function preferredGroupCreateWid(wids: string[]): string {
-  const normalized = uniqueStrings(wids);
-  return normalized.find(isPhoneWid) ?? normalized.find((wid) => wid.endsWith('@lid')) ?? normalized[0] ?? '';
-}
-
-function isPhoneWid(wid: string): boolean {
-  return wid.endsWith('@c.us');
 }
 
 async function ensureSubgroupAttendees(

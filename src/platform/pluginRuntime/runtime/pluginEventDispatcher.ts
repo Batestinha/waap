@@ -3,7 +3,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import type { ChatArchiveExportDocument, ChatArchivePolicy } from '../../chatArchive';
 import type { I18nService } from '../../i18n';
 import type { MessageActor } from '../../identity/messageActor';
-import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
+import type { IdentityAddressResolution } from '../../identity/identityAddressService';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { BotJobQueue } from '../../jobs/queue';
 import type {
@@ -115,7 +115,7 @@ export interface PluginEventDispatcherDeps {
   getGroupParticipants?: NonNullable<PluginRuntimeContext['getGroupParticipants']> | undefined;
   isKnownContact?: NonNullable<PluginRuntimeContext['isKnownContact']> | undefined;
   pollVoteReadbackFor?: ((pollWaMsgId: string) => Promise<PollVoteReadback>) | undefined;
-  resolvePrivateRecipient?: ((wid: string) => Promise<PrivateRecipientResolution>) | undefined;
+  resolveIdentityAddress: (wid: string) => Promise<IdentityAddressResolution>;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityParentGroupWidForGroup?: NonNullable<PluginRuntimeContext['communityParentGroupWidForGroup']> | undefined;
@@ -250,8 +250,9 @@ export class PluginEventDispatcher {
   }
 
   async dispatchMessage(input: DispatchPluginMessageInput): Promise<void> {
+    const actor = await this.resolveMessageActor(input);
     if (input.message.context === 'private') {
-      await this.dispatchPrivateMessage(input);
+      await this.dispatchPrivateMessage(input, actor);
       return;
     }
     const scopes = await this.resolveGroupScopes(input.message.chatId);
@@ -268,8 +269,9 @@ export class PluginEventDispatcher {
         ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
         receivedAt: input.receivedAt ?? new Date(),
         message: input.message,
-        actorWid: input.actorWid,
-        ...(input.actorAliases ? { actorAliases: input.actorAliases } : {}),
+        actor,
+        actorWid: actor.wid,
+        actorAliases: actor.aliases,
         isCommandLike: input.isCommandLike,
         ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
         ...(input.botWid ? { botWid: input.botWid } : {}),
@@ -278,7 +280,7 @@ export class PluginEventDispatcher {
     });
   }
 
-  private async dispatchPrivateMessage(input: DispatchPluginMessageInput): Promise<void> {
+  private async dispatchPrivateMessage(input: DispatchPluginMessageInput, actor: MessageActor): Promise<void> {
     await this.initialize();
     const routeCandidates = this.deps.plugins.filter((plugin) => {
       const hooks = this.hooks.get(plugin.manifest.pluginId);
@@ -301,8 +303,8 @@ export class PluginEventDispatcher {
         const route = await resolveRoute({
           pluginId,
           chatId: input.message.chatId,
-          actorWid: input.actorWid,
-          ...(input.actorAliases ? { actorAliases: [...input.actorAliases] } : {}),
+          actorWid: actor.wid,
+          actorAliases: [...actor.aliases],
           receivedAt: input.receivedAt ?? new Date()
         });
         if (!route) {
@@ -360,14 +362,25 @@ export class PluginEventDispatcher {
         ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
         receivedAt: input.receivedAt ?? new Date(),
         message: input.message,
-        actorWid: input.actorWid,
-        ...(input.actorAliases ? { actorAliases: input.actorAliases } : {}),
+        actor,
+        actorWid: actor.wid,
+        actorAliases: actor.aliases,
         isCommandLike: input.isCommandLike,
         ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
         ...(input.botWid ? { botWid: input.botWid } : {}),
         ...(input.botWids ? { botWids: input.botWids } : {})
       })
     });
+  }
+
+  private async resolveMessageActor(input: DispatchPluginMessageInput): Promise<MessageActor> {
+    const identityAddress = await this.deps.resolveIdentityAddress(input.actorWid);
+    return {
+      wid: identityAddress.canonicalWid,
+      aliases: [...new Set([...identityAddress.aliases, ...(input.actorAliases ?? [])])],
+      identityAddress,
+      fromMe: input.message.fromMe
+    };
   }
 
   async dispatchParticipantChange(input: DispatchPluginParticipantChangeInput): Promise<void> {
@@ -664,7 +677,7 @@ export class PluginEventDispatcher {
       ...(this.deps.getGroupParticipants ? { getGroupParticipants: this.deps.getGroupParticipants } : {}),
       ...(this.deps.isKnownContact ? { isKnownContact: this.deps.isKnownContact } : {}),
       ...(this.deps.pollVoteReadbackFor ? { pollVoteReadbackFor: this.deps.pollVoteReadbackFor } : {}),
-      ...(this.deps.resolvePrivateRecipient ? { resolvePrivateRecipient: this.deps.resolvePrivateRecipient } : {}),
+      resolveIdentityAddress: this.deps.resolveIdentityAddress,
       ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
       ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
       ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),

@@ -190,7 +190,13 @@ describe('official.community-subgroups', () => {
         kind: 'socket',
         eventMode: 'silent'
       }
-    ], { mode: 'hybrid' });
+    ], {
+      mode: 'hybrid',
+      identityAddresses: {
+        resolveDeliveryAddress: async (wid) => wid,
+        resolveMentionAddress: async (wid) => wid
+      }
+    });
 
     await expect(handler({
       flowPromptId: 'prompt-1',

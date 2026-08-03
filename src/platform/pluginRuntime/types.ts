@@ -5,6 +5,7 @@ import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../chatArchive'
 import type { AppConfig } from '../config/runtimeConfig';
 import type { DismantleManagedGroupResult, DismantleManagedGroupStep } from '../governance/groups/groupLifecycle';
 import type { MessageActor } from '../identity/messageActor';
+import type { IdentityAddressResolution } from '../identity/identityAddressService';
 import type { I18nService } from '../i18n';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
 import type { FlowEngine, FlowSessionSnapshot } from '../../adminBot/flows/flowEngine';
@@ -255,7 +256,7 @@ export interface PluginExternalActionMessaging {
 }
 
 export interface PluginExternalActionContacts {
-  getContactAliases(wid: string, signal?: AbortSignal | undefined): Promise<string[]>;
+  resolveIdentityAddress(wid: string, signal?: AbortSignal | undefined): Promise<IdentityAddressResolution>;
   getKnownContacts(signal?: AbortSignal | undefined): Promise<KnownContact[]>;
   isKnownContact(wid: string, signal?: AbortSignal | undefined): Promise<boolean>;
 }
@@ -341,6 +342,7 @@ export interface PluginBaseEvent {
 
 export interface PluginMessageEvent extends PluginBaseEvent {
   message: NormalizedMessage;
+  actor: MessageActor;
   actorWid: string;
   actorAliases?: string[] | undefined;
   isCommandLike: boolean;

@@ -2,6 +2,7 @@ import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatArchiveService, mergeNormalizedMessagePayload, type ChatArchiveMediaStore } from '../src/platform/chatArchive';
 import type { NormalizedMessage, NormalizedMessagePayload, ObjectStateUpdate, PollVoteUpdate } from '../src/platform/transport/transportTypes';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('ChatArchiveService', () => {
   it('skips bot, command, and unmanaged group messages by default', async () => {
@@ -1720,7 +1721,10 @@ describe('ChatArchiveService', () => {
         write: vi.fn(async ({ mediaId }) => `test-bot/${mediaId}.bin`),
         read: vi.fn(async () => null),
         delete: vi.fn(async () => undefined)
-      }
+      },
+      identityAddresses: new IdentityAddressTestDouble([
+        { wid: 'alice@lid', aliases: ['alice@lid', 'alice@c.us'], deliveryChatId: 'alice@lid' }
+      ])
     });
     const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: 'group@g.us' }));
     const getChatMessages = vi.fn(async () => []);
@@ -2033,7 +2037,9 @@ describe('ChatArchiveService', () => {
       },
       waMessageSearchDocument: { findMany },
       waMessageReaction: { findMany: vi.fn(async () => []) }
-    } as never);
+    } as never, undefined, {
+      identityAddresses: new IdentityAddressTestDouble()
+    });
 
     await expect(service.search({
       query: 'needle haystack',
@@ -2054,6 +2060,8 @@ describe('ChatArchiveService', () => {
         groupId: 'group-1',
         authorWid: 'alice@c.us',
         authorIdentity: {
+          canonicalWid: 'alice@c.us',
+          referenceWid: 'alice@c.us',
           wids: ['alice@c.us'],
           lids: [],
           aliases: ['alice@c.us']
@@ -2068,6 +2076,8 @@ describe('ChatArchiveService', () => {
           start: null,
           length: null,
           identity: {
+            canonicalWid: 'bob@c.us',
+            referenceWid: 'bob@c.us',
             wids: ['bob@c.us'],
             lids: [],
             aliases: ['bob@c.us']
@@ -2134,7 +2144,15 @@ describe('ChatArchiveService', () => {
       waMessageReaction: { findMany: vi.fn(async () => []) },
       waIdentity: { findMany: identityFindMany },
       waContactSnapshot: { findMany: vi.fn(async () => []) }
-    } as never);
+    } as never, undefined, {
+      identityAddresses: new IdentityAddressTestDouble([
+        {
+          wid: 'alice-device@lid',
+          aliases: ['alice-device@lid', 'alice@c.us', 'alice-alt@c.us'],
+          deliveryChatId: 'alice-device@lid'
+        }
+      ])
+    });
 
     await expect(service.listMessages({
       chatId: 'group@g.us',
@@ -2152,9 +2170,11 @@ describe('ChatArchiveService', () => {
         authorWid: 'alice-device@lid',
         authorIdentity: {
           displayName: 'Alice Display',
+          canonicalWid: 'alice@c.us',
+          referenceWid: 'alice@c.us',
           wids: ['alice@c.us', 'alice-alt@c.us'],
           lids: ['alice-device@lid'],
-          aliases: ['alice@c.us', 'alice-device@lid', 'alice-alt@c.us']
+          aliases: ['alice-device@lid', 'alice@c.us', 'alice-alt@c.us']
         },
         fromMe: false,
         timestamp: new Date('2026-06-12T10:00:00.000Z'),
@@ -2246,7 +2266,10 @@ describe('ChatArchiveService', () => {
         }])
       },
       waContactSnapshot: { findMany: vi.fn(async () => []) }
-    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
 
     const [result] = await service.listMessages({ chatId: 'group@g.us' });
     const event = result?.objectStateEvents?.[0];
