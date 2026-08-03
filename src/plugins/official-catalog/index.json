@@ -965,7 +965,7 @@
       ],
       "versions": [
         {
-          "version": "0.4.0",
+          "version": "0.5.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -980,6 +980,22 @@
             "poll.vote",
             "plugin.job",
             "group.dismantled"
+          ],
+          "services": [
+            {
+              "serviceId": "official.community-events.album-source.v1",
+              "description": "List and resolve scoped community events as immutable album metadata sources.",
+              "methods": [
+                {
+                  "name": "listCandidates",
+                  "access": "read"
+                },
+                {
+                  "name": "resolve",
+                  "access": "read"
+                }
+              ]
+            }
           ],
           "requiredPermissions": [
             "events.configure",

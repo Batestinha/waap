@@ -4,7 +4,7 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
@@ -56,6 +56,22 @@
     "poll.vote",
     "plugin.job",
     "group.dismantled"
+  ],
+  "services": [
+    {
+      "serviceId": "official.community-events.album-source.v1",
+      "description": "List and resolve scoped community events as immutable album metadata sources.",
+      "methods": [
+        {
+          "name": "listCandidates",
+          "access": "read"
+        },
+        {
+          "name": "resolve",
+          "access": "read"
+        }
+      ]
+    }
   ],
   "requiredPermissions": [
     "events.configure",
