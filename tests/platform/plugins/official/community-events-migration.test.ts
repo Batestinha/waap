@@ -151,6 +151,12 @@ describe('official.community-events event-record migrations', () => {
       '2026-08-03T23:00:25.570Z',
       'rate-overlimit'
     );
+    preCursorDb.run(
+      `CREATE TABLE event_provisioning_retries (
+        event_id TEXT PRIMARY KEY,
+        attempt INTEGER NOT NULL
+      )`
+    );
     preCursorRegistry.closeAll();
 
     await migratePluginDatabases({
@@ -176,6 +182,15 @@ describe('official.community-events event-record migrations', () => {
     expect(migratedDb.get(
       'SELECT name FROM _plugin_database_migrations WHERE name = ?',
       '014_event_provisioning_recovery_cursor.sql'
+    )).toBeDefined();
+    expect(migratedDb.get(
+      'SELECT name FROM sqlite_master WHERE type = ? AND name = ?',
+      'table',
+      'event_provisioning_retries'
+    )).toBeUndefined();
+    expect(migratedDb.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '015_drop_legacy_provisioning_retries.sql'
     )).toBeDefined();
     migratedRegistry.closeAll();
   });
