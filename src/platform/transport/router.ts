@@ -254,6 +254,26 @@ class TransportRouterCore {
     };
   }
 
+  async resolveOutboundChatId(chatId: string): Promise<string> {
+    const providers = this.providersFor('sendPoll');
+    let unavailableError: unknown;
+    for (const provider of providers) {
+      const index = this.providers.indexOf(provider);
+      try {
+        return await this.invokeProviderMethod<string>(provider, index, 'resolveOutboundChatId', [chatId]);
+      } catch (error) {
+        if (!isTransportProviderUnavailableError(error)) {
+          throw error;
+        }
+        unavailableError = error;
+      }
+    }
+    if (unavailableError) {
+      throw unavailableError;
+    }
+    throw new TransportCapabilityError('sendPoll', this.providers.map((entry) => entry.id));
+  }
+
   async requestProviderPairingCode(
     providerId: TransportProviderRuntimeId,
     phoneNumber?: string,

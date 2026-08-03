@@ -1,7 +1,6 @@
 import type {
   ChatHistoryBundleInspectResult,
   ChatHistoryBundleProcessResult,
-  PollCharacterLimits,
   TransportPrivateProbeHealthReport,
   TransportPrivateProbeRisk,
   TransportPrivateProbeStatus,
@@ -11,7 +10,6 @@ import type {
 export type PrivateProbeId =
   | 'session.webVersion.read'
   | 'session.pairingCode.request'
-  | 'poll.limits.detect'
   | 'poll.votes.read'
   | 'message.quote.inspect'
   | 'message.private.send'
@@ -164,12 +162,6 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'mutation',
     modules: ['AuthStore.PairingCodeLinkUtils', 'WAWebAltDeviceLinkingApi'],
     fallback: 'Unsupported when the WhatsApp Web alternate-device linking API is unavailable.'
-  },
-  {
-    id: 'poll.limits.detect',
-    risk: 'read-only',
-    modules: ['Store', 'WWebJS'],
-    fallback: 'Static platform defaults and server-side validation.'
   },
   {
     id: 'poll.votes.read',
@@ -534,10 +526,6 @@ export async function runPrivateProbeInPage(
         return resolvePairingCodeApi()
           ? { status: 'available' }
           : { status: 'unsupported', detail: 'Pairing code API is unavailable.' };
-      case 'poll.limits.detect':
-        return ((globalThis as Record<string, any>).Store || (globalThis as Record<string, any>).WWebJS)
-          ? { status: 'available' }
-          : { status: 'degraded', detail: 'Poll limit roots are unavailable; static validation will be used.' };
       case 'poll.votes.read':
         return requireMethods([
           ['WAWebCollections', []],
@@ -701,8 +689,6 @@ export async function runPrivateProbeInPage(
         return readWhatsAppWebBuild();
       case 'session.pairingCode.request':
         return requestPairingCode(input);
-      case 'poll.limits.detect':
-        return detectPollLimits();
       case 'poll.votes.read':
         return readPollVotes(input);
       case 'message.quote.inspect':
@@ -913,65 +899,6 @@ export async function runPrivateProbeInPage(
     const runtime = globalThis as Record<string, any>;
     const authStore = runtime.AuthStore as Record<string, any> | undefined;
     return authStore?.PairingCodeLinkUtils ?? requireOptional('WAWebAltDeviceLinkingApi');
-  }
-
-  function detectPollLimits(): PollCharacterLimits {
-    const roots = [
-      (globalThis as Record<string, any>).Store,
-      (globalThis as Record<string, any>).WWebJS
-    ].filter(Boolean);
-    const titleNumbers: number[] = [];
-    const optionNumbers: number[] = [];
-    const visited = new Set<unknown>();
-
-    const visit = (value: unknown, path: string, depth: number): void => {
-      if (!value || depth > 5 || visited.has(value)) {
-        return;
-      }
-      if (typeof value !== 'object' && typeof value !== 'function') {
-        return;
-      }
-      visited.add(value);
-
-      for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-        const keyPath = `${path}.${key}`;
-        const normalized = keyPath.toLowerCase();
-        if (
-          typeof child === 'number' &&
-          Number.isSafeInteger(child) &&
-          child > 0 &&
-          child < 10_000 &&
-          normalized.includes('poll') &&
-          /(max|limit|length|chars?|characters?)/.test(normalized)
-        ) {
-          if (/(title|name|question)/.test(normalized)) {
-            titleNumbers.push(child);
-          }
-          if (/(option|choice|answer)/.test(normalized)) {
-            optionNumbers.push(child);
-          }
-        }
-        if (
-          child &&
-          (typeof child === 'object' || typeof child === 'function') &&
-          (normalized.includes('poll') || path.toLowerCase().includes('poll'))
-        ) {
-          visit(child, keyPath, depth + 1);
-        }
-      }
-    };
-
-    for (const root of roots) {
-      visit(root, 'root', 0);
-    }
-
-    const pickSmallest = (values: number[]): number | undefined =>
-      values.length > 0 ? Math.min(...values) : undefined;
-
-    return {
-      ...(pickSmallest(titleNumbers) ? { titleMaxCharacters: pickSmallest(titleNumbers) } : {}),
-      ...(pickSmallest(optionNumbers) ? { optionMaxCharacters: pickSmallest(optionNumbers) } : {})
-    };
   }
 
   async function readGroupMetadataFromChatModel(input: unknown): Promise<unknown | null> {

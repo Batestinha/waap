@@ -94,7 +94,6 @@ describe('dismantleManagedGroup', () => {
       [],
       {},
       {},
-      {},
       capabilities({
         botIsMember: false,
         botIsAdmin: false,
@@ -198,7 +197,6 @@ describe('dismantleManagedGroup', () => {
       'bot@mock',
       [{ chatId: 'child@g.us', displayName: 'Community Child' }],
       [],
-      {},
       {},
       {
         'child@g.us': {
@@ -307,7 +305,6 @@ describe('dismantleManagedGroup', () => {
       ],
       [],
       {},
-      {},
       {
         'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
         'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
@@ -348,7 +345,6 @@ describe('dismantleManagedGroup', () => {
             { chatId: 'child-b@g.us', displayName: 'Child B' }
           ],
           [],
-          {},
           {},
           {
             'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
@@ -406,7 +402,6 @@ describe('dismantleManagedGroup', () => {
       ],
       [],
       {},
-      {},
       {
         'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
         'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
@@ -460,7 +455,6 @@ describe('dismantleManagedGroup', () => {
       ],
       [],
       {},
-      {},
       {
         'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
         'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
@@ -501,7 +495,6 @@ describe('dismantleManagedGroup', () => {
       'bot@mock',
       [{ chatId: 'child@g.us', displayName: 'Community Child' }],
       [],
-      {},
       {},
       {
         'child@g.us': {

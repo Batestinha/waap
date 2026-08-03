@@ -22,6 +22,7 @@ import { serializeWhatsAppMessageKey } from './messageIds';
 import { acceptedPairingCode } from './pairingCode';
 import { downloadProfilePictureUrl } from './profilePicture';
 import { qrCodeMatrix } from './qrCodeMatrix';
+import { preparePollContent } from './pollContract';
 import { splitTransportText } from './textChunking';
 import { whatsappOutboundMimeType } from './mediaMimeType';
 import { TransportProviderUnavailableError } from './transportErrors';
@@ -45,7 +46,6 @@ import type {
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
   OutboundSendResult,
-  PollContentValidation,
   PollVoteEvent,
   PollVoteReadback,
   PollVoteSelection,
@@ -275,23 +275,19 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
-    const values = numberPollOptions(options);
-    return this.sendMessage(chatId, {
+    const content = preparePollContent(question, options);
+    return this.sendMessage(config?.requiredRemoteChatId ?? chatId, {
       poll: {
-        name: question,
-        values,
-        selectableCount: config?.allowMultipleAnswers ? values.length : 1,
+        name: content.question,
+        values: content.options,
+        selectableCount: config?.allowMultipleAnswers ? content.options.length : 1,
         ...(config?.messageSecret ? { messageSecret: config.messageSecret } : {})
       }
     });
   }
 
-  async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
-    return {
-      titleFits: question.length > 0,
-      optionsFit: options.length > 0 && options.every((option) => option.length > 0),
-      limits: {}
-    };
+  async resolveOutboundChatId(chatId: string): Promise<string> {
+    return platformWid(toBaileysJid(chatId));
   }
 
   async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
@@ -1580,10 +1576,6 @@ function isNodeError(error: unknown): error is NodeJS.ErrnoException {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function numberPollOptions(options: string[]): string[] {
-  return options.map((option, index) => /^\s*\d+[).:-]\s+/.test(option) ? option : `${index + 1}) ${option}`);
 }
 
 function latestMessage(messages: readonly WAMessage[]): WAMessage | undefined {

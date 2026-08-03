@@ -62,7 +62,7 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
   PairPhone: ['requestPairingCode'],
   Logout: ['unpair'],
   SendMessage: ['sendText', 'sendPoll', 'sendMedia', 'sendDocument'],
-  BuildPollCreation: ['sendPoll', 'validatePollContent'],
+  BuildPollCreation: ['sendPoll'],
   DecryptPollVote: ['getPollVotes'],
   Download: ['downloadMedia'],
   DownloadAny: ['downloadMedia'],

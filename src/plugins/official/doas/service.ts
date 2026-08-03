@@ -1,5 +1,6 @@
 import type { AuditLogger } from '../../../platform/audit/auditLog';
-import type { GroupCapabilities, OutboundSendResult, PollContentValidation, SendPollConfig } from '../../../platform/transport/transportTypes';
+import { validatePollContent } from '../../../platform/transport/pollContract';
+import type { GroupCapabilities, OutboundSendResult, SendPollConfig } from '../../../platform/transport/transportTypes';
 import type { PluginServiceRegistrationContext } from '../../../platform/pluginRuntime/types';
 import { parseDoasConfig } from './config';
 import { DOAS_PLUGIN_ID } from './manifest';
@@ -14,7 +15,6 @@ import {
 export interface DoasPollPublisherDeps {
   sender: {
     getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
-    validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
     sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult>;
   };
   audit: AuditLogger;
@@ -42,7 +42,7 @@ export async function publishDoasPoll(
     throw new Error('Bot cannot send messages to the target group.');
   }
 
-  const validation = await deps.sender.validatePollContent(input.question, input.options);
+  const validation = validatePollContent(input.question, input.options);
   if (!validation.titleFits || !validation.optionsFit) {
     throw new Error('Poll content exceeds WhatsApp poll limits.');
   }

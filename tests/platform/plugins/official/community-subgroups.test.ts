@@ -556,7 +556,7 @@ function createHarness(input: {
       return router.route({
         message,
         command,
-        transport: new MockTransportAdapter('bot@mock', [], [], {}, {}, {
+        transport: new MockTransportAdapter('bot@mock', [], [], {}, {
           'group@g.us': currentMetadata()
         }),
         actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false }

@@ -14,9 +14,16 @@ import { downloadProfilePictureUrl } from './profilePicture';
 import { normalizePollVote, normalizePollVoteEvent } from './pollVoteNormalizer';
 import { acceptedPairingCode } from './pairingCode';
 import { qrCodeMatrix } from './qrCodeMatrix';
+import { preparePollContent } from './pollContract';
 import { recordTransportRawError } from './rawErrorLog';
 import { whatsappOutboundMimeType } from './mediaMimeType';
 import { splitTransportText } from './textChunking';
+import {
+  isDefinitelyNotSentTransportError,
+  isPrivateAddressUnavailableTransportError,
+  isTransportProviderUnavailableError,
+  TransportDeliveryError
+} from './transportErrors';
 import {
   quotedMessageIdFromQuotePolicy,
   quotePolicyFromQuotedMessageId
@@ -68,8 +75,6 @@ import type {
   OutboundAddressMode,
   OutboundSendAttempt,
   OutboundSendResult,
-  PollCharacterLimits,
-  PollContentValidation,
   PollVoteReadback,
   PollVoteUpdate,
   PrivateDeliveryFallback,
@@ -158,7 +163,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private handlers: TransportEventHandlers = {};
   private readonly messageCache = new Map<string, any>();
   private readonly deliveredMessageIds = new Set<string>();
-  private pollCharacterLimits: PollCharacterLimits | undefined;
   private readonly messageCacheLimit: number;
   private readonly createClient: (config: AppConfig) => WhatsappClientLike;
   private pairingCodeRequest: Promise<TransportPairingCode> | undefined;
@@ -528,6 +532,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     try {
       return await this.sendMessageWithPrivateAddressing(input.operation, input.requestedChatId, input.content, input.sendOptions, input.verifyOptions);
     } catch (error) {
+      if (!isPrivateAddressUnavailableTransportError(error)) {
+        throw error;
+      }
       const fallback = normalizePrivateDeliveryFallback(input.verifyOptions?.privateDeliveryFallback);
       if (!fallback || !isPrivateWid(input.requestedChatId)) {
         throw error;
@@ -560,23 +567,20 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const wwebjs = require('whatsapp-web.js') as { Poll?: new (...args: any[]) => unknown };
-    const numberedOptions = numberPollOptions(options);
+    const content = preparePollContent(question, options);
     const pollContent = wwebjs.Poll
-      ? new wwebjs.Poll(question, numberedOptions, {
+      ? new wwebjs.Poll(content.question, content.options, {
           allowMultipleAnswers: config?.allowMultipleAnswers
         })
-      : `${question}\n\n${numberedOptions.join('\n')}`;
-    const sent = await this.requireClient().sendMessage(chatId, pollContent);
-    return { messageId: sent?.id?._serialized };
+      : `${content.question}\n\n${content.options.join('\n')}`;
+    const targetChatId = config?.requiredRemoteChatId ?? chatId;
+    const sent = await this.requireClient().sendMessage(targetChatId, pollContent);
+    return outboundSendResultFromMessage(sent);
   }
 
-  async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
-    const limits = await this.getPollCharacterLimits();
-    return {
-      titleFits: fitsCharacterLimit(question, limits.titleMaxCharacters),
-      optionsFit: options.every((option) => fitsCharacterLimit(option, limits.optionMaxCharacters)),
-      limits
-    };
+  async resolveOutboundChatId(chatId: string): Promise<string> {
+    const [candidate] = await this.privateOutboundCandidates(chatId);
+    return candidate?.chatId ?? chatId.trim();
   }
 
   async getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
@@ -1569,8 +1573,12 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         attempts.push(attempt);
         return this.withPrivateSendMetadata(result, candidate, attempts, requestedChatId);
       } catch (error) {
-        lastError = error;
-        this.recordRawError(`${operation}.attempt`, error, {
+        if (isTransportProviderUnavailableError(error)) {
+          throw error;
+        }
+        const classifiedError = classifyWebDeliveryError(error);
+        lastError = classifiedError;
+        this.recordRawError(`${operation}.attempt`, classifiedError, {
           operation,
           requestedChatId,
           addressMode: candidate.addressMode,
@@ -1581,12 +1589,25 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           addressMode: candidate.addressMode,
           chatId: candidate.chatId,
           ...sentResultForAttempt(),
-          error: errorMessage(error)
+          error: errorMessage(classifiedError)
         });
+        if (!isDefinitelyNotSentTransportError(classifiedError)) {
+          throw webDeliveryFailure(
+            privateDeliveryFailureMessage(operation, requestedChatId, attempts, classifiedError),
+            classifiedError
+          );
+        }
       }
     }
 
-    throw new Error(privateDeliveryFailureMessage(operation, requestedChatId, attempts, lastError));
+    const message = privateDeliveryFailureMessage(operation, requestedChatId, attempts, lastError);
+    if (isPrivateWid(requestedChatId)) {
+      throw new TransportDeliveryError(message, 'not_sent', 'private_address_unavailable', { cause: lastError });
+    }
+    if (lastError instanceof TransportDeliveryError) {
+      throw new TransportDeliveryError(message, lastError.certainty, lastError.code, { cause: lastError });
+    }
+    throw new TransportDeliveryError(message, 'unknown', 'delivery_unknown', { cause: lastError });
   }
 
   private async privateOutboundCandidates(
@@ -1791,15 +1812,19 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         : result;
     }
     if (!result.messageId) {
-      throw new Error(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
+      throw webRemoteVerificationError(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
     }
     if (!result.remoteChatId) {
       void this.deleteMisdeliveredMessage(sent, operation, requestedChatId, requiredRemoteChatId, undefined);
-      throw new Error(`${operation} could not verify the WhatsApp remote for ${result.messageId}; expected ${requiredRemoteChatId}.`);
+      throw webRemoteVerificationError(
+        `${operation} could not verify the WhatsApp remote for ${result.messageId}; expected ${requiredRemoteChatId}.`
+      );
     }
     if (result.remoteChatId !== requiredRemoteChatId) {
       void this.deleteMisdeliveredMessage(sent, operation, requestedChatId, requiredRemoteChatId, result.remoteChatId);
-      throw new Error(`${operation} returned remote ${result.remoteChatId} for ${requestedChatId}; expected ${requiredRemoteChatId}.`);
+      throw webRemoteVerificationError(
+        `${operation} returned remote ${result.remoteChatId} for ${requestedChatId}; expected ${requiredRemoteChatId}.`
+      );
     }
     return options?.waitForServerAck
       ? this.withServerAck(operation, requestedChatId, sent, result, options.deliveryAckTimeoutMs)
@@ -1814,7 +1839,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     timeoutMs: number | undefined
   ): Promise<OutboundSendResult> {
     if (!result.messageId) {
-      throw new Error(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
+      throw webRemoteVerificationError(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
     }
     const ack = await this.waitForServerAck(result.messageId, sent?.ack, timeoutMs);
     return { ...result, ack };
@@ -1828,7 +1853,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const currentAck = maxAck(normalizeAck(initialAck), this.recentAcks.get(messageId));
     if (currentAck !== undefined) {
       if (currentAck === ACK_ERROR) {
-        throw new Error(`WhatsApp reported an error ACK for ${messageId}.`);
+        throw webDeliveryRejectedError(`WhatsApp reported an error ACK for ${messageId}.`);
       }
       if (currentAck >= ACK_SERVER) {
         return currentAck;
@@ -1838,7 +1863,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return new Promise<number>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.removeAckWaiter(messageId, waiter);
-        reject(new Error(`Timed out waiting for WhatsApp server ACK for ${messageId}.`));
+        reject(new TransportDeliveryError(
+          `Timed out waiting for WhatsApp server ACK for ${messageId}.`,
+          'unknown',
+          'delivery_unknown'
+        ));
       }, normalizeDeliveryAckTimeoutMs(timeoutMs));
       const waiter: AckWaiter = {
         timer,
@@ -1877,7 +1906,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (ack === ACK_ERROR) {
       this.ackWaiters.delete(messageId);
       for (const waiter of waiters) {
-        waiter.reject(new Error(`WhatsApp reported an error ACK for ${messageId}.`));
+        waiter.reject(webDeliveryRejectedError(`WhatsApp reported an error ACK for ${messageId}.`));
       }
       return;
     }
@@ -1915,7 +1944,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     this.stopReadyFallbackPoll();
     this.messageCache.clear();
     this.deliveredMessageIds.clear();
-    this.pollCharacterLimits = undefined;
     this.pairingCodeRequest = undefined;
     this.readyDelivered = false;
     this.readyDeliveryInFlight = undefined;
@@ -2201,26 +2229,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return false;
   }
 
-  private async getPollCharacterLimits(): Promise<PollCharacterLimits> {
-    if (this.pollCharacterLimits) {
-      return this.pollCharacterLimits;
-    }
-
-    this.pollCharacterLimits = await this.detectPollCharacterLimits();
-    return this.pollCharacterLimits;
-  }
-
-  private async detectPollCharacterLimits(): Promise<PollCharacterLimits> {
-    try {
-      const detected = await this.executePrivateProbe<PollCharacterLimits>('poll.limits.detect');
-      return compactPollCharacterLimits(detected);
-    } catch (error) {
-      this.recordRawError('poll.limits.detect', error);
-      logger.warn({ error }, 'Unable to detect WhatsApp poll character limits');
-      return {};
-    }
-  }
-
   private async readGroupMetadataFromChat(
     chatId: string,
     client: WhatsappClientLike
@@ -2401,13 +2409,6 @@ function formatScheduledEventFallback(event: ScheduledEventInput): string {
     ...(event.location ? [`Location: ${event.location}`] : []),
     ...(event.description ? ['', event.description] : [])
   ].join('\n');
-}
-
-function compactPollCharacterLimits(value: PollCharacterLimits): PollCharacterLimits {
-  return {
-    ...(typeof value.titleMaxCharacters === 'number' ? { titleMaxCharacters: value.titleMaxCharacters } : {}),
-    ...(typeof value.optionMaxCharacters === 'number' ? { optionMaxCharacters: value.optionMaxCharacters } : {})
-  };
 }
 
 function rawMessageLike(value: unknown): value is { getQuotedMessage?: () => Promise<unknown> } {
@@ -2781,10 +2782,6 @@ function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
-function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
-  return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
-}
-
 function unique(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }
@@ -2912,13 +2909,6 @@ function isPhoneWid(wid: string): boolean {
 
 function isLidWid(wid: string): boolean {
   return wid.endsWith('@lid');
-}
-
-function numberPollOptions(options: string[]): string[] {
-  return options.map((option, index) => {
-    const trimmed = option.trim();
-    return /^\d+[).:-]\s+/.test(trimmed) ? trimmed : `${index + 1}) ${trimmed}`;
-  });
 }
 
 function outboundSendResultFromMessage(sent: any): OutboundSendResult {
@@ -3082,6 +3072,29 @@ function errorMessage(error: unknown): string {
     return error.message;
   }
   return String(error);
+}
+
+function classifyWebDeliveryError(error: unknown): TransportDeliveryError {
+  if (error instanceof TransportDeliveryError) {
+    return error;
+  }
+  const message = errorMessage(error);
+  if (/^WhatsApp send result\s+\S+/i.test(message)) {
+    return webDeliveryRejectedError(message, error);
+  }
+  return new TransportDeliveryError(message, 'unknown', 'delivery_unknown', { cause: error });
+}
+
+function webDeliveryFailure(message: string, error: TransportDeliveryError): TransportDeliveryError {
+  return new TransportDeliveryError(message, error.certainty, error.code, { cause: error });
+}
+
+function webDeliveryRejectedError(message: string, cause?: unknown): TransportDeliveryError {
+  return new TransportDeliveryError(message, 'not_sent', 'delivery_rejected', { cause });
+}
+
+function webRemoteVerificationError(message: string): TransportDeliveryError {
+  return new TransportDeliveryError(message, 'unknown', 'remote_verification_failed');
 }
 
 function assertGroupJid(value: string, fieldName: string): void {

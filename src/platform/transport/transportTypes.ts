@@ -184,6 +184,8 @@ export interface ChatHistorySyncSeedMessage {
 export interface SendPollConfig {
   /** Stable logical send key. Supporting transports reuse one provider message ID on retries. */
   idempotencyKey?: string | undefined;
+  /** Pin delivery to a previously resolved WhatsApp remote address. */
+  requiredRemoteChatId?: string | undefined;
   allowMultipleAnswers?: boolean;
   messageSecret?: Uint8Array;
 }
@@ -795,7 +797,8 @@ export interface TransportAdapter {
     options: string[],
     config?: SendPollConfig
   ): Promise<OutboundSendResult>;
-  validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
+  /** Resolve the concrete WhatsApp remote that an outbound send will target. */
+  resolveOutboundChatId(chatId: string): Promise<string>;
   getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
   getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback>;
   deleteArchiveShadows?(input: ArchiveShadowDeleteInput): Promise<ArchiveShadowMutationResult>;

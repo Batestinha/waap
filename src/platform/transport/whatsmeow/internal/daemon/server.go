@@ -41,6 +41,10 @@ import (
 const providerID = "whatsmeow"
 const pairingCodeConnectTimeout = 10 * time.Second
 const pairingCodeConnectSettleDelay = time.Second
+const pollMinOptions = 2
+const pollMaxOptions = 12
+const pollMaxTitleCodepoints = 255
+const pollMaxOptionCodepoints = 100
 
 var messageLinkPattern = regexp.MustCompile(`\b(?:https?://|www\.)[^\s<>"']+`)
 var pollOptionNumberPattern = regexp.MustCompile(`^\s*(\d+)[).:-]\s+`)
@@ -383,18 +387,13 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	question, options, err := normalizePollContent(request.Question, request.Options)
+	if err != nil {
+		writeCodedError(w, http.StatusBadRequest, "poll_content_invalid", err.Error())
+		return
+	}
 	client, chat, ok := s.clientAndChat(w, request.ChatID)
 	if !ok {
-		return
-	}
-	question := strings.TrimSpace(request.Question)
-	options := uniqueNonEmpty(request.Options)
-	if question == "" {
-		writeError(w, http.StatusBadRequest, "poll question is required")
-		return
-	}
-	if len(options) == 0 {
-		writeError(w, http.StatusBadRequest, "poll options are required")
 		return
 	}
 	selectableOptions := 1
@@ -4126,6 +4125,30 @@ func uniqueNonEmpty(values []string) []string {
 		result = append(result, value)
 	}
 	return result
+}
+
+func normalizePollContent(question string, rawOptions []string) (string, []string, error) {
+	question = strings.TrimSpace(question)
+	if utf8.RuneCountInString(question) == 0 || utf8.RuneCountInString(question) > pollMaxTitleCodepoints {
+		return "", nil, fmt.Errorf("poll question must contain 1-%d Unicode code points", pollMaxTitleCodepoints)
+	}
+	if len(rawOptions) < pollMinOptions || len(rawOptions) > pollMaxOptions {
+		return "", nil, fmt.Errorf("polls require %d-%d options", pollMinOptions, pollMaxOptions)
+	}
+	options := make([]string, 0, len(rawOptions))
+	seen := make(map[string]struct{}, len(rawOptions))
+	for _, rawOption := range rawOptions {
+		option := strings.TrimSpace(rawOption)
+		if utf8.RuneCountInString(option) == 0 || utf8.RuneCountInString(option) > pollMaxOptionCodepoints {
+			return "", nil, fmt.Errorf("poll options must contain 1-%d Unicode code points", pollMaxOptionCodepoints)
+		}
+		if _, duplicate := seen[option]; duplicate {
+			return "", nil, errors.New("poll options must be unique")
+		}
+		seen[option] = struct{}{}
+		options = append(options, option)
+	}
+	return question, options, nil
 }
 
 func appendUniqueStrings(values []string, candidates ...string) []string {

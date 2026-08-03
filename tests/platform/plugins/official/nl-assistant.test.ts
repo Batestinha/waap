@@ -2415,7 +2415,7 @@ function assistantHarness(input: {
   const router = new CommandRouter(guard as never, undefined, false, i18n);
   const dataStore = new MemoryPluginDataStore();
   const ephemeralStore = new MemoryPluginEphemeralStore(assistantManifest.pluginId);
-  const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, capabilities());
+  const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, capabilities());
   let config = { ...(input.config ?? {}) };
   const catalogEnabled: Record<string, boolean> = {
     'official.nl-assistant': true,

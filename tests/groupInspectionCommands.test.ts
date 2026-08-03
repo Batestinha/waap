@@ -837,7 +837,6 @@ describe('group inspection commands', () => {
       ],
       [],
       {},
-      {},
       {
         [GROUP_CHAT_ID]: {
           chatId: GROUP_CHAT_ID,
@@ -1044,7 +1043,6 @@ describe('group inspection commands', () => {
       [{ chatId: childChatId, displayName: childChatId }],
       [],
       {},
-      {},
       {
         [childChatId]: {
           chatId: childChatId,
@@ -1160,7 +1158,6 @@ describe('group inspection commands', () => {
       'bot@mock',
       [{ chatId: GROUP_CHAT_ID, displayName: 'Child Group' }],
       [],
-      {},
       {},
       {
         [GROUP_CHAT_ID]: {

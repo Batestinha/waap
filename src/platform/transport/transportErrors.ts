@@ -8,15 +8,53 @@ export class TransportProviderUnavailableError extends Error {
   }
 }
 
+/**
+ * Whether a failed transport operation is known not to have reached WhatsApp.
+ *
+ * Callers may retry only `not_sent` failures. `unknown` means that retrying could
+ * duplicate a message that WhatsApp already accepted.
+ */
+export type TransportDeliveryCertainty = 'not_sent' | 'unknown';
+
+export type TransportDeliveryErrorCode =
+  | 'poll_content_invalid'
+  | 'private_address_unavailable'
+  | 'remote_verification_failed'
+  | 'delivery_rejected'
+  | 'http_client_rejected'
+  | 'delivery_unknown'
+  | 'group_not_found';
+
+export class TransportDeliveryError extends Error {
+  readonly cause: unknown;
+
+  constructor(
+    message: string,
+    readonly certainty: TransportDeliveryCertainty,
+    readonly code: TransportDeliveryErrorCode,
+    options?: { cause?: unknown } | undefined
+  ) {
+    super(message);
+    this.name = 'TransportDeliveryError';
+    this.cause = options?.cause;
+  }
+}
+
+export function isDefinitelyNotSentTransportError(error: unknown): error is TransportDeliveryError {
+  return error instanceof TransportDeliveryError && error.certainty === 'not_sent';
+}
+
+export function isPrivateAddressUnavailableTransportError(error: unknown): error is TransportDeliveryError {
+  return isDefinitelyNotSentTransportError(error) && error.code === 'private_address_unavailable';
+}
+
 export function isTransportProviderUnavailableError(error: unknown): error is TransportProviderUnavailableError {
   return error instanceof TransportProviderUnavailableError;
 }
 
-export class TransportGroupNotFoundError extends Error {
-  readonly code = 'group_not_found';
-
+export class TransportGroupNotFoundError extends TransportDeliveryError {
   constructor(message = 'WhatsApp group was not found.') {
-    super(message);
+    super(message, 'not_sent', 'group_not_found');
     this.name = 'TransportGroupNotFoundError';
   }
 }

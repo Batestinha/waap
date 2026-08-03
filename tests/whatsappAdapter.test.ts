@@ -1563,36 +1563,6 @@ describe('WhatsappWebJsAdapter', () => {
     ]);
   });
 
-  it('validates poll content from runtime poll limits when they are exposed', async () => {
-    fake.client = new FakeWhatsappClient();
-    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
-    (globalThis as Record<string, unknown>).Store = {
-      PollComposer: {
-        pollNameMaxCharacters: 5,
-        pollOptionMaxCharacters: 8
-      }
-    };
-
-    try {
-      await adapter.start({});
-
-      await expect(adapter.validatePollContent('short', ['1) ok'])).resolves.toMatchObject({
-        titleFits: true,
-        optionsFit: true,
-        limits: {
-          titleMaxCharacters: 5,
-          optionMaxCharacters: 8
-        }
-      });
-      await expect(adapter.validatePollContent('too long', ['1) definitely too long'])).resolves.toMatchObject({
-        titleFits: false,
-        optionsFit: false
-      });
-    } finally {
-      delete (globalThis as Record<string, unknown>).Store;
-    }
-  });
-
   it('sends documents from file paths', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -1650,8 +1620,44 @@ describe('WhatsappWebJsAdapter', () => {
     await adapter.start({});
     await expect(adapter.sendText('351962326736@c.us', 'Catch up here.', {
       requiredRemoteChatId: '351962326736@c.us'
-    })).rejects.toThrow('sendText failed for 351962326736@c.us; attempts: pn:351962326736@c.us message=true_75570285142027@lid_3EB0LID remote=75570285142027@lid error=sendText returned remote 75570285142027@lid for 351962326736@c.us; expected 351962326736@c.us.');
+    })).rejects.toMatchObject({
+      certainty: 'unknown',
+      code: 'remote_verification_failed',
+      message: 'sendText failed for 351962326736@c.us; attempts: pn:351962326736@c.us message=true_75570285142027@lid_3EB0LID remote=75570285142027@lid error=sendText returned remote 75570285142027@lid for 351962326736@c.us; expected 351962326736@c.us.'
+    });
     expect(fake.client.deletedMessageIds).toEqual(['true_75570285142027@lid_3EB0LID']);
+  });
+
+  it('does not retry aliases or use group fallback after an unknown Web send outcome', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.contactLidAndPhone.set('75570285142027@lid', {
+      pn: '351962326736@c.us',
+      lid: '75570285142027@lid'
+    });
+    fake.client.privatePageSendErrors.set(
+      '351962326736@c.us',
+      new Error('Browser connection closed after dispatch')
+    );
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await expect(adapter.sendText('75570285142027@lid', 'Catch up here.', {
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['75570285142027@lid']
+      }
+    })).rejects.toMatchObject({
+      certainty: 'unknown',
+      code: 'delivery_unknown',
+      message: expect.stringContaining(
+        'sendText failed for 75570285142027@lid; attempts: pn:351962326736@c.us error=Browser connection closed after dispatch'
+      )
+    });
+    expect(fake.client.sentMessages).toHaveLength(1);
+    expect(fake.client.sentMessages[0]).toMatchObject({
+      chatId: '351962326736@c.us',
+      privatePage: true
+    });
   });
 
   it('tries PN mode before LID fallback for private sends', async () => {

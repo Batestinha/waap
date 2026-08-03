@@ -477,7 +477,7 @@ describe('official.doas', () => {
       kind: 'poll',
       payload: {
         question: 'Climbing?',
-        options: ['Yes', 'No'],
+        options: ['1) Yes', '2) No'],
         config: { allowMultipleAnswers: false }
       }
     });

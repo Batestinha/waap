@@ -62,7 +62,7 @@ describe('message actor resolution', () => {
   });
 
   it('includes transport-resolved LID and phone aliases', async () => {
-    const transport = new MockTransportAdapter('bot@c.us', [], [], {}, {
+    const transport = new MockTransportAdapter('bot@c.us', [], [], {
       'user-device@lid': ['351912345678@c.us']
     });
     const message = normalizedMessage({

@@ -470,7 +470,7 @@ describe('PluginActionExecutor', () => {
   });
 
   it('rejects group message sends when the bot cannot send', async () => {
-    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, {
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {
       ...capabilities(),
       canSend: false
     });
@@ -675,7 +675,7 @@ describe('PluginActionExecutor', () => {
   });
 
   it('sets the bot member tag without requiring admin capabilities', async () => {
-    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, {
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {
       ...capabilities(),
       botIsAdmin: false,
       botIsSuperAdmin: false
@@ -827,7 +827,6 @@ describe('PluginActionExecutor', () => {
       ],
       [],
       {},
-      {},
       {
         'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
         'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
@@ -889,7 +888,7 @@ describe('PluginActionExecutor', () => {
   });
 
   it('rejects actions when required capability is missing', async () => {
-    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, {
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {
       ...capabilities(),
       canRemoveMembers: false
     });
@@ -912,7 +911,7 @@ describe('PluginActionExecutor', () => {
   it('records lifecycle preflight failure when dismantle is requested without group admin authority', async () => {
     const transport = new MockTransportAdapter('bot@mock', [
       { chatId: 'group@g.us', displayName: 'Group' }
-    ], [], {}, {}, {}, {
+    ], [], {}, {}, {
       ...capabilities(),
       botIsAdmin: false,
       canRemoveMembers: false

@@ -1,5 +1,6 @@
 import { serializeWhatsAppMessageKey } from '../../src/platform/transport/messageIds';
 import { splitTransportText, transportIdempotencyKeyForPart } from '../../src/platform/transport/textChunking';
+import { preparePollContent } from '../../src/platform/transport/pollContract';
 import type {
   AddParticipantResult,
   AddParticipantsWithHistoryOptions,
@@ -21,8 +22,6 @@ import type {
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
   OutboundSendResult,
-  PollCharacterLimits,
-  PollContentValidation,
   PollVoteReadback,
   PollVoteEvent,
   PollVoteUpdate,
@@ -51,7 +50,6 @@ export class MockTransportAdapter implements TransportAdapter {
     private readonly botWid = 'bot@mock',
     private readonly groups: KnownGroup[] = [],
     private readonly contacts: KnownContact[] = [],
-    private readonly pollLimits: PollCharacterLimits = {},
     private readonly contactAliases: Record<string, string[]> = {},
     private readonly groupMetadataSnapshots: Record<string, GroupMetadataSnapshot> = {},
     private readonly capabilities: GroupCapabilities = defaultMockGroupCapabilities()
@@ -135,16 +133,17 @@ export class MockTransportAdapter implements TransportAdapter {
   }
 
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
-    this.sent.push({ chatId, kind: 'poll', payload: { question, options, config } });
-    return { messageId: mockOutboundMessageId(chatId, `mock-poll-${this.sent.length}`, this.botWid) };
+    const content = preparePollContent(question, options);
+    const targetChatId = config?.requiredRemoteChatId ?? chatId;
+    this.sent.push({ chatId: targetChatId, kind: 'poll', payload: { ...content, config } });
+    return { messageId: mockOutboundMessageId(targetChatId, `mock-poll-${this.sent.length}`, this.botWid) };
   }
 
-  async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
-    return {
-      titleFits: fitsCharacterLimit(question, this.pollLimits.titleMaxCharacters),
-      optionsFit: options.every((option) => fitsCharacterLimit(option, this.pollLimits.optionMaxCharacters)),
-      limits: this.pollLimits
-    };
+  async resolveOutboundChatId(chatId: string): Promise<string> {
+    const aliases = await this.getContactAliases(chatId);
+    return aliases.find((wid) => wid.endsWith('@c.us'))
+      ?? aliases.find((wid) => wid.endsWith('@lid'))
+      ?? chatId.trim();
   }
 
   async getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
@@ -609,10 +608,6 @@ function mockOutboundMessageId(chatId: string, stanzaId: string, botWid: string)
   }) ?? stanzaId;
 }
 
-function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
-  return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
-}
-
 function mockSendTextOptions(options: SendTextOptions | undefined): SendTextOptions | undefined {
   const chunkOptions: SendTextOptions = {
     ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
@@ -668,7 +663,6 @@ function mockPrivateProbeIds(): string[] {
   return [
     'session.webVersion.read',
     'session.pairingCode.request',
-    'poll.limits.detect',
     'metadata.chatModel.read',
     'metadata.groupCollection.read',
     'community.linkedGroups.list',

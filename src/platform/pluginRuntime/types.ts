@@ -240,7 +240,7 @@ export interface PluginServiceRegistrationContext {
     allowCurrentManagedGroupMember?: boolean | undefined;
   }): Promise<PluginPermissionExplanation>;
   platform: {
-    transport: Pick<TransportAdapter, 'getGroupCapabilities' | 'validatePollContent' | 'sendPoll'>;
+    transport: Pick<TransportAdapter, 'getGroupCapabilities' | 'sendPoll'>;
     communityOperations?: PluginCommunityOperations | undefined;
   };
 }

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../src/platform/config/runtimeConfig';
 import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
 import {
+  isPrivateAddressUnavailableTransportError,
+  TransportDeliveryError,
   TransportGroupNotFoundError,
   TransportProviderUnavailableError
 } from '../../src/platform/transport/transportErrors';
@@ -430,16 +432,99 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it('validates poll content without Web private probes', async () => {
-    const fetchImpl = vi.fn<typeof fetch>();
+  it('pins poll delivery to a resolved remote and verifies the daemon response', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes('/v1/contact-aliases?')) {
+        return jsonResponse(['351928338869@c.us', '118000720031768@lid']);
+      }
+      if (url.endsWith('/v1/send/poll')) {
+        return jsonResponse({
+          messageId: 'true_118000720031768@lid_poll_bot@lid',
+          remoteChatId: '118000720031768@lid'
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.validatePollContent('Question', ['A'])).resolves.toEqual({
-      titleFits: true,
-      optionsFit: true,
-      limits: {}
+    await expect(adapter.sendPoll('351928338869@c.us', 'Choose', ['Yes', 'No'], {
+      requiredRemoteChatId: '118000720031768@lid'
+    })).resolves.toMatchObject({
+      remoteChatId: '118000720031768@lid',
+      deliveryChatId: '118000720031768@lid'
     });
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/poll', expect.objectContaining({
+      body: JSON.stringify({
+        chatId: '118000720031768@lid',
+        question: 'Choose',
+        options: ['1) Yes', '2) No'],
+        allowMultipleAnswers: false
+      })
+    }));
+  });
+
+  it('does not try an alternate private address after an unknown send outcome', async () => {
+    let sendAttempts = 0;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes('/v1/contact-aliases?')) {
+        return jsonResponse(['351928338869@c.us', '118000720031768@lid']);
+      }
+      if (url.endsWith('/v1/send/poll')) {
+        sendAttempts += 1;
+        throw new TypeError('connection reset after request write');
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No'])).rejects.toMatchObject({
+      name: 'TransportDeliveryError',
+      certainty: 'unknown',
+      code: 'delivery_unknown'
+    } satisfies Partial<TransportDeliveryError>);
+    expect(sendAttempts).toBe(1);
+  });
+
+  it('classifies exhausted pre-send private-address rejections for safe fallback', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes('/v1/contact-aliases?')) {
+        return jsonResponse(['351928338869@c.us', '118000720031768@lid']);
+      }
+      return jsonResponse({ message: 'recipient address rejected' }, 400);
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    try {
+      await adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No']);
+      throw new Error('expected sendPoll to reject');
+    } catch (error) {
+      expect(isPrivateAddressUnavailableTransportError(error)).toBe(true);
+    }
+  });
+
+  it('never reclassifies daemon poll validation as a private-address failure', async () => {
+    let sendAttempts = 0;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes('/v1/contact-aliases?')) {
+        return jsonResponse(['351928338869@c.us', '118000720031768@lid']);
+      }
+      sendAttempts += 1;
+      return jsonResponse({
+        code: 'poll_content_invalid',
+        message: 'poll option exceeds the canonical limit'
+      }, 400);
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No'])).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'poll_content_invalid'
+    });
+    expect(sendAttempts).toBe(1);
   });
 
   it('routes direct group admin mutations through the daemon RPC API', async () => {
@@ -1357,9 +1442,9 @@ describe('WhatsmeowRpcAdapter', () => {
   });
 });
 
-function jsonResponse(body: unknown): Response {
+function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
-    status: 200,
+    status,
     headers: { 'content-type': 'application/json' }
   });
 }

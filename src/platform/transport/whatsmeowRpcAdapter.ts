@@ -11,6 +11,7 @@ import {
   normalizePrivateDeliveryFallback
 } from './privateDeliveryFallback';
 import { qrCodeMatrix } from './qrCodeMatrix';
+import { preparePollContent } from './pollContract';
 import type {
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
@@ -41,7 +42,6 @@ import type {
   OutboundAddressMode,
   OutboundSendAttempt,
   OutboundSendResult,
-  PollContentValidation,
   PollVoteEvent,
   PollVoteReadback,
   PollVoteSnapshot,
@@ -68,7 +68,10 @@ import {
   quotePolicyFromQuotedMessageId
 } from './transportTypes';
 import {
+  isDefinitelyNotSentTransportError,
+  isPrivateAddressUnavailableTransportError,
   isTransportProviderUnavailableError,
+  TransportDeliveryError,
   TransportGroupNotFoundError,
   TransportProviderUnavailableError
 } from './transportErrors';
@@ -381,23 +384,24 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
-    return this.sendWithPrivateAddressing('sendPoll', chatId, undefined, (targetChatId) =>
+    const content = preparePollContent(question, options);
+    const addressingOptions = config?.requiredRemoteChatId
+      ? { requiredRemoteChatId: config.requiredRemoteChatId }
+      : undefined;
+    return this.sendWithPrivateAddressing('sendPoll', chatId, addressingOptions, (targetChatId) =>
       this.request<OutboundSendResult>('POST', '/v1/send/poll', {
         chatId: targetChatId,
-        question,
-        options: numberPollOptions(options),
+        question: content.question,
+        options: content.options,
         ...(config?.idempotencyKey ? { idempotencyKey: config.idempotencyKey } : {}),
         allowMultipleAnswers: Boolean(config?.allowMultipleAnswers)
-      })
+      }, 30000, true)
     );
   }
 
-  async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
-    return {
-      titleFits: fitsCharacterLimit(question, undefined),
-      optionsFit: options.every((option) => fitsCharacterLimit(option, undefined)),
-      limits: {}
-    };
+  async resolveOutboundChatId(chatId: string): Promise<string> {
+    const [candidate] = await this.privateOutboundCandidates(chatId);
+    return candidate?.chatId ?? nonDevicePrivateWid(chatId);
   }
 
   getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
@@ -888,7 +892,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       chatId,
       text,
       ...rpcSendContext(options)
-    });
+    }, 30000, true);
   }
 
   private sendMediaOnce(
@@ -906,7 +910,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       caption: options?.caption,
       forceDocument: options?.forceDocument,
       ...rpcSendContext(options)
-    });
+    }, 30000, true);
   }
 
   private async sendWithPrivateDeliveryFallback(input: SendWithPrivateDeliveryFallbackInput): Promise<OutboundSendResult> {
@@ -914,6 +918,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       return await this.sendWithPrivateAddressing(input.operation, input.requestedChatId, input.options, input.send);
     } catch (error) {
       if (isTransportProviderUnavailableError(error)) {
+        throw error;
+      }
+      if (!isPrivateAddressUnavailableTransportError(error)) {
         throw error;
       }
       const fallback = normalizePrivateDeliveryFallback(input.options?.privateDeliveryFallback);
@@ -971,10 +978,29 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
           ...outboundAttemptFieldsFromResult(result),
           error: errorMessage(error)
         });
+        if (error instanceof TransportDeliveryError && error.code === 'poll_content_invalid') {
+          throw error;
+        }
+        if (!isDefinitelyNotSentTransportError(error)) {
+          if (error instanceof TransportDeliveryError) {
+            throw error;
+          }
+          throw deliveryUnknownError(
+            privateDeliveryFailureMessage(operation, requestedChatId, attempts, error),
+            error
+          );
+        }
       }
     }
 
-    throw new Error(privateDeliveryFailureMessage(operation, requestedChatId, attempts, lastError));
+    const message = privateDeliveryFailureMessage(operation, requestedChatId, attempts, lastError);
+    if (isPrivateWid(requestedChatId)) {
+      throw new TransportDeliveryError(message, 'not_sent', 'private_address_unavailable', { cause: lastError });
+    }
+    if (lastError instanceof TransportDeliveryError) {
+      throw lastError;
+    }
+    throw new TransportDeliveryError(message, 'not_sent', 'http_client_rejected', { cause: lastError });
   }
 
   private async privateOutboundCandidates(
@@ -1226,7 +1252,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.handlers.onPairingCode?.(code);
   }
 
-  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 30000): Promise<T> {
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    timeoutMs = 30000,
+    deliveryOperation = false
+  ): Promise<T> {
     if (this.readinessKnown && !this.ready && !isWhatsmeowLifecyclePath(path)) {
       throw new TransportProviderUnavailableError('whatsmeow', 'Whatsmeow daemon is connected but not paired yet.');
     }
@@ -1244,7 +1276,22 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         ...init
       });
-      const parsed = await readJsonResponse(response);
+      let parsed: unknown;
+      try {
+        parsed = await readJsonResponse(response);
+      } catch (error) {
+        if (deliveryOperation) {
+          const certainty = response.status >= 400 && response.status < 500 ? 'not_sent' : 'unknown';
+          const code = certainty === 'not_sent' ? 'http_client_rejected' : 'delivery_unknown';
+          throw new TransportDeliveryError(
+            `Whatsmeow daemon returned an unreadable HTTP ${response.status} response for ${method} ${path}.`,
+            certainty,
+            code,
+            { cause: error }
+          );
+        }
+        throw error;
+      }
       if (!response.ok) {
         const message = isRpcErrorResponse(parsed) && parsed.message
           ? parsed.message
@@ -1252,9 +1299,32 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         if (isRpcErrorResponse(parsed) && parsed.code === 'group_not_found') {
           throw new TransportGroupNotFoundError(message);
         }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'poll_content_invalid') {
+          throw new TransportDeliveryError(message, 'not_sent', 'poll_content_invalid');
+        }
+        if (deliveryOperation) {
+          const certainty = response.status >= 400 && response.status < 500 ? 'not_sent' : 'unknown';
+          throw new TransportDeliveryError(
+            message,
+            certainty,
+            certainty === 'not_sent' ? 'http_client_rejected' : 'delivery_unknown'
+          );
+        }
         throw new Error(message);
       }
       return parsed as T;
+    } catch (error) {
+      if (
+        !deliveryOperation
+        || error instanceof TransportDeliveryError
+        || isTransportProviderUnavailableError(error)
+      ) {
+        throw error;
+      }
+      throw deliveryUnknownError(
+        `Whatsmeow daemon request ${method} ${path} failed with unknown delivery state: ${errorMessage(error)}`,
+        error
+      );
     } finally {
       clearTimeout(timeout);
     }
@@ -1577,13 +1647,17 @@ function verifyOutboundSendResult(
   const requiredRemoteChatId = options?.requiredRemoteChatId;
   if (requiredRemoteChatId) {
     if (!result.messageId) {
-      throw new Error(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
+      throw remoteVerificationError(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
     }
     if (!result.remoteChatId) {
-      throw new Error(`${operation} could not verify the WhatsApp remote for ${result.messageId}; expected ${requiredRemoteChatId}.`);
+      throw remoteVerificationError(
+        `${operation} could not verify the WhatsApp remote for ${result.messageId}; expected ${requiredRemoteChatId}.`
+      );
     }
     if (result.remoteChatId !== requiredRemoteChatId) {
-      throw new Error(`${operation} returned remote ${result.remoteChatId} for ${requestedChatId}; expected ${requiredRemoteChatId}.`);
+      throw remoteVerificationError(
+        `${operation} returned remote ${result.remoteChatId} for ${requestedChatId}; expected ${requiredRemoteChatId}.`
+      );
     }
   }
   return options?.waitForServerAck
@@ -1684,15 +1758,12 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
-  return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
+function deliveryUnknownError(message: string, cause: unknown): TransportDeliveryError {
+  return new TransportDeliveryError(message, 'unknown', 'delivery_unknown', { cause });
 }
 
-function numberPollOptions(options: string[]): string[] {
-  return options.map((option, index) => {
-    const trimmed = option.trim();
-    return /^\d+[).:-]\s+/.test(trimmed) ? trimmed : `${index + 1}) ${trimmed}`;
-  });
+function remoteVerificationError(message: string): TransportDeliveryError {
+  return new TransportDeliveryError(message, 'unknown', 'remote_verification_failed');
 }
 
 async function transportFileBuffer(file: TransportFile): Promise<Buffer> {

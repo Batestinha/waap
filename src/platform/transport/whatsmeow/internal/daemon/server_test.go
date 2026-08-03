@@ -83,6 +83,62 @@ func TestEventsStreamFlushesInitialComment(t *testing.T) {
 	}
 }
 
+func TestNormalizePollContentEnforcesCanonicalWireContract(t *testing.T) {
+	title255 := strings.Repeat("😀", pollMaxTitleCodepoints)
+	option100 := strings.Repeat("é", pollMaxOptionCodepoints)
+	question, options, err := normalizePollContent("  "+title255+"  ", []string{" 1) Yes ", option100})
+	if err != nil {
+		t.Fatalf("normalizePollContent() error = %v", err)
+	}
+	if question != title255 || len(options) != 2 || options[0] != "1) Yes" || options[1] != option100 {
+		t.Fatalf("normalizePollContent() = %q, %#v", question, options)
+	}
+
+	tests := []struct {
+		name     string
+		question string
+		options  []string
+	}{
+		{name: "blank title", question: " ", options: []string{"1) Yes", "2) No"}},
+		{name: "long title", question: strings.Repeat("x", pollMaxTitleCodepoints+1), options: []string{"1) Yes", "2) No"}},
+		{name: "one option", question: "Choose", options: []string{"1) Yes"}},
+		{name: "thirteen options", question: "Choose", options: make([]string, pollMaxOptions+1)},
+		{name: "blank option", question: "Choose", options: []string{"1) Yes", " "}},
+		{name: "long option", question: "Choose", options: []string{"1) Yes", strings.Repeat("x", pollMaxOptionCodepoints+1)}},
+		{name: "duplicate option", question: "Choose", options: []string{"1) Same", "1) Same"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, _, err := normalizePollContent(test.question, test.options); err == nil {
+				t.Fatal("normalizePollContent() error = nil")
+			}
+		})
+	}
+}
+
+func TestSendPollRejectsInvalidContentWithStableCodeBeforeClientUse(t *testing.T) {
+	server := NewServer(Config{})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/send/poll",
+		strings.NewReader(`{"chatId":"group@g.us","question":"Choose","options":["Only one"]}`),
+	)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusBadRequest, recorder.Body.String())
+	}
+	var response rpc.ErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	if response.Code != "poll_content_invalid" {
+		t.Fatalf("response.Code = %q, want poll_content_invalid", response.Code)
+	}
+}
+
 func TestSanitizeStoreDSN(t *testing.T) {
 	tests := []struct {
 		name string
