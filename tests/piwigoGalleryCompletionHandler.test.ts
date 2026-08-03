@@ -63,6 +63,18 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       source: 'whatsmeow.GetGroupInfo' as const
     }));
     const translatorForIdentity = vi.fn(async () => translatePiwigoMessage);
+    const eventSource = {
+      eventId: 'event-cordas-1',
+      revision: 'a'.repeat(64),
+      title: 'Cordas em Portugal dos Pequeninos',
+      startsAt: '2026-08-02T08:30:00.000Z',
+      localDate: '2026-08-02',
+      localTime: '09:30',
+      timezone: 'Europe/Lisbon',
+      place: 'Portugal dos Pequenitos',
+      eventStatus: 'completed' as const
+    };
+    const serviceCall = vi.fn(async () => ({ kind: 'found' as const, event: eventSource }));
     let promptLocked = true;
     const acknowledgePromptLock = vi.fn(async () => {
       if (!promptLocked) {
@@ -87,7 +99,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
         scopeId,
         state: {
           currentStepId: 'confirmar',
-          history: ['onde', 'quando', 'com', 'confirmar'],
+          history: ['source', 'event', 'com', 'confirmar'],
           data: {
             gallery: {
               copy: {
@@ -99,10 +111,11 @@ describe('Piwigo gallery upload-flow completion handler', () => {
                 no: 'No'
               },
               people: [{ id: 4, label: 'Diogo Batista' }],
+              eventCandidates: [{ ...eventSource, label: 'Cordas — 02-08-2026' }],
               targetLabel: 'Topo & Maré'
             },
-            onde: 'Praia da Ursa',
-            quando: '02-08-2026',
+            source: ['community-event'],
+            event: ['event-cordas-1'],
             com: [4, 8],
             confirmar: ['yes']
           }
@@ -150,6 +163,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       enabledFor: vi.fn(async () => true),
       setConfig: vi.fn(async () => undefined),
       enqueuePluginJob,
+      services: { call: serviceCall as never },
       getGroupMetadataSnapshot
     });
 
@@ -175,9 +189,11 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       group_wid: string;
       chat_id: string;
       collection_chat_id: string;
+      source_kind: string;
+      source_ref: string | null;
       deadline_generation: number;
     }>(
-      `SELECT id, status, scope_id, group_wid, chat_id, collection_chat_id, deadline_generation
+      `SELECT id, status, scope_id, group_wid, chat_id, collection_chat_id, source_kind, source_ref, deadline_generation
          FROM gallery_upload_batches`
     );
     expect(batches).toEqual([expect.objectContaining({
@@ -187,6 +203,8 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       group_wid: exactGroupWid,
       chat_id: exactGroupWid,
       collection_chat_id: privateChatWid,
+      source_kind: 'community-event',
+      source_ref: 'event-cordas-1',
       deadline_generation: 1
     })]);
     expect(batches[0]?.group_wid).not.toBe(siblingGroupWid);
@@ -205,9 +223,11 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       group_wid: string;
       chat_id: string;
       collection_chat_id: string;
+      source_kind: string;
+      source_ref: string | null;
       deadline_generation: number;
     }>(
-      `SELECT id, status, scope_id, group_wid, chat_id, collection_chat_id, deadline_generation
+      `SELECT id, status, scope_id, group_wid, chat_id, collection_chat_id, source_kind, source_ref, deadline_generation
          FROM gallery_upload_batches`
     );
     expect(batches).toHaveLength(1);
@@ -234,6 +254,13 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       dedupeKey: `${PIWIGO_GALLERY_FINALIZE_JOB}:${batches[0]?.id}:1`
     });
     expect(enqueuePluginJob).toHaveBeenCalledTimes(2);
+    expect(serviceCall).toHaveBeenCalledOnce();
+    expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
+      serviceId: 'official.community-events.album-source.v1',
+      method: 'resolve',
+      scopeId,
+      input: { eventId: 'event-cordas-1' }
+    }));
     expect(getGroupMetadataSnapshot).not.toHaveBeenCalled();
     expect(translatorForIdentity).toHaveBeenCalledWith('identity-diogo', scopeId);
     expect(transport.sentMessages).toEqual([

@@ -99,6 +99,31 @@ describe('official.piwigo-gallery SQLite store', () => {
     expect(getBatch(db, 'scope-1', 'batch-2')).toBeUndefined();
   });
 
+  it('persists an event source snapshot and makes its identity immutable', async () => {
+    const { db } = await isolatedStore();
+    const albumSource = {
+      kind: 'community-event' as const,
+      eventId: 'event-1',
+      revision: 'a'.repeat(64),
+      title: 'Cordas em Portugal dos Pequeninos',
+      startsAt: '2026-08-02T08:30:00.000Z',
+      localDate: '2026-08-02',
+      localTime: '09:30',
+      timezone: 'Europe/Lisbon',
+      place: 'Portugal dos Pequenitos',
+      eventStatus: 'completed' as const
+    };
+
+    createBatch(db, { ...uploadBatch(), albumSource });
+
+    expect(getBatch(db, 'scope-1', 'batch-1')?.albumSource).toEqual(albumSource);
+    expect(() => db.run(
+      'UPDATE gallery_upload_batches SET source_ref = ? WHERE id = ?',
+      'event-2',
+      'batch-1'
+    )).toThrow(/album source is immutable/);
+  });
+
   it('routes an upload through its collection inbox while preserving exact group provenance', async () => {
     const { db } = await isolatedStore();
     const collectionChatId = 'actor@c.us';
@@ -617,6 +642,7 @@ function uploadBatch(): GalleryUploadBatch {
     actorIdentityId: 'identity-1',
     piwigoLinkedWid: 'actor@c.us',
     actorLabel: 'Actor',
+    albumSource: { kind: 'manual' },
     onde: 'Sintra',
     quando: '2026-08-02',
     withUserIds: [10],

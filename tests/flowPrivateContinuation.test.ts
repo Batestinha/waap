@@ -86,6 +86,46 @@ describe('FlowEngine private continuations', () => {
     });
   });
 
+  it('starts a new continuation from a validated alternate entry step', async () => {
+    const fixture = createFixture();
+    const definition: FlowDefinition = {
+      ...privateDefinition,
+      steps: {
+        source: {
+          id: 'source',
+          kind: 'text',
+          prompt: 'Choose a source',
+          nextStepId: 'album'
+        },
+        ...privateDefinition.steps
+      }
+    };
+
+    await fixture.engine.startPrivateContinuation({
+      definition,
+      startStepId: 'source',
+      originMessage: groupMessage('/send gallery'),
+      recipientWid: 'diogo@c.us'
+    });
+
+    expect(fixture.createdSession()).toMatchObject({
+      stateJson: expect.objectContaining({ currentStepId: 'source' })
+    });
+    expect(fixture.transport.sentMessages).toContainEqual(expect.objectContaining({
+      chatId: 'diogo@c.us',
+      kind: 'text',
+      payload: expect.objectContaining({ text: expect.stringContaining('Choose a source') })
+    }));
+
+    const invalidFixture = createFixture();
+    await expect(invalidFixture.engine.startPrivateContinuation({
+      definition,
+      startStepId: 'missing',
+      originMessage: groupMessage('/send gallery'),
+      recipientWid: 'diogo@c.us'
+    })).rejects.toThrow(`Flow ${definition.flowType} has no start step missing`);
+  });
+
   it('keeps startFlow context validation backward compatible', async () => {
     const fixture = createFixture();
 

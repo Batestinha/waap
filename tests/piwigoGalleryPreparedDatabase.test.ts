@@ -590,6 +590,7 @@ function uploadBatch(overrides: Partial<GalleryUploadBatch> = {}): GalleryUpload
     actorIdentityId: 'identity-diogo',
     piwigoLinkedWid: 'diogo@c.us',
     actorLabel: 'Diogo Batista',
+    albumSource: { kind: 'manual' },
     onde: 'Sintra',
     quando: '2026-08-03',
     withUserIds: [],

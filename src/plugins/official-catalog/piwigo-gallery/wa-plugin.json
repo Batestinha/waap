@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "pluginId": "official.piwigo-gallery",
   "name": "Piwigo Gallery",
-  "description": "WhatsApp document upload workflow for managed Piwigo galleries.",
+  "description": "WhatsApp document upload workflow for managed Piwigo galleries, with optional community-event album sources.",
   "kind": "managed_group",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.piwigo-gallery",
@@ -151,7 +151,7 @@
       "migrations": "migrations/gallery"
     }
   ],
-  "dataVersion": "5",
+  "dataVersion": "6",
   "cancellation": {
     "workflows": [
       {
@@ -200,7 +200,13 @@
       }
     ]
   },
-  "dependencies": [],
+  "dependencies": [
+    {
+      "pluginId": "official.community-events",
+      "versionRange": ">=0.5.0",
+      "optional": true
+    }
+  ],
   "assistant": {
     "summary": "Piwigo gallery upload workflow for collecting WhatsApp documents, linking users, and finalizing gallery batches.",
     "useCases": [

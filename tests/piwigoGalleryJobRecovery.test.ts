@@ -1031,6 +1031,7 @@ function uploadBatch(): GalleryUploadBatch {
     actorWid: 'actor@c.us',
     actorAliases: ['actor@lid'],
     actorLabel: 'Actor',
+    albumSource: { kind: 'manual' },
     onde: 'Sintra',
     quando: '2026-08-03',
     withUserIds: [10],

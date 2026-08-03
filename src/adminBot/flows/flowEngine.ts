@@ -124,6 +124,8 @@ export interface FlowStartResult {
 
 interface FlowStartOptions {
   definition: FlowDefinition;
+  /** Optional validated entry step for a new session using this definition. */
+  startStepId?: string | undefined;
   scopeId?: string | undefined;
   initialData?: Record<string, unknown> | undefined;
   initialHistory?: string[] | undefined;
@@ -622,6 +624,7 @@ export class FlowEngine {
       : requestedConversationChatId;
     return this.startFlowSession({
       definition: input.definition,
+      ...(input.startStepId ? { startStepId: input.startStepId } : {}),
       originMessage: input.message,
       conversationChatId,
       conversationContext: input.conversationContext ?? input.message.context,
@@ -671,6 +674,7 @@ export class FlowEngine {
       }
       return await this.startFlowSession({
         definition: input.definition,
+        ...(input.startStepId ? { startStepId: input.startStepId } : {}),
         originMessage: input.originMessage,
         conversationChatId: recipientWid,
         conversationContext: 'private',
@@ -691,14 +695,15 @@ export class FlowEngine {
 
   private async startFlowSession(input: FlowSessionStartInput): Promise<FlowStartResult> {
     this.register(input.definition);
+    const startStepId = input.startStepId ?? input.definition.initialStepId;
     const state = withNewPromptDelivery({
-      currentStepId: input.definition.initialStepId,
+      currentStepId: startStepId,
       history: input.initialHistory ?? [],
       data: flowInitialData(input.initialData, input.privateDeliveryFallback)
     }, input.onSessionCreated ? 'preparing' : 'pending');
-    const rawStep = input.definition.steps[input.definition.initialStepId];
+    const rawStep = input.definition.steps[startStepId];
     if (!rawStep) {
-      throw new Error(`Flow ${input.definition.flowType} has no initial step ${input.definition.initialStepId}`);
+      throw new Error(`Flow ${input.definition.flowType} has no start step ${startStepId}`);
     }
     const step = flowStepForState(rawStep, state);
 

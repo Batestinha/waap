@@ -159,8 +159,13 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
       'SELECT name FROM _plugin_database_migrations WHERE name = ?',
       '005_collection_inbox.sql'
     )).toEqual({ name: '005_collection_inbox.sql' });
+    expect(upgraded.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '006_album_sources.sql'
+    )).toEqual({ name: '006_album_sources.sql' });
     expect(getBatch(upgraded, 'scope-1', 'batch-v1')).toMatchObject({
       status: 'finalizing',
+      albumSource: { kind: 'manual' },
       groupWid: 'target@g.us',
       chatId: 'target@g.us',
       collectionChatId: 'target@g.us',

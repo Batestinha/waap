@@ -166,6 +166,7 @@ describe('Piwigo gallery scoped contract', () => {
       onde: 'Sintra',
       quando: '2026-08-03',
       withUserIds: [4],
+      albumSource: { kind: 'manual' },
       filename: 'photo.jpg',
       mimeType: 'image/jpeg',
       buffer: Buffer.from('photo')
@@ -174,6 +175,49 @@ describe('Piwigo gallery scoped contract', () => {
     expect(() => upload('too-short')).toThrow();
     expect(() => upload(`invalid key ${'x'.repeat(16)}`)).toThrow();
     expect(() => upload('x'.repeat(129))).toThrow();
+  });
+
+  it('sends event album identity and revision only for event-backed uploads', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => piwigoOk({
+      image_id: 42,
+      category_id: 7,
+      category_label: 'Cordas em Portugal dos Pequeninos'
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new PiwigoGalleryClient({
+      piwigoBaseUrl: 'http://piwigo-gallery',
+      botSecret: 'secret'
+    });
+
+    await client.uploadForJid({
+      idempotencyKey: 'event-upload-key-0000000000000001',
+      whatsappJid: '351928338869@c.us',
+      scopeId: 'scope-1',
+      onde: 'Portugal dos Pequenitos',
+      quando: '02-08-2026',
+      withUserIds: [4],
+      albumSource: {
+        kind: 'community-event',
+        eventId: 'event-1',
+        revision: 'a'.repeat(64),
+        title: 'Cordas em Portugal dos Pequeninos',
+        startsAt: '2026-08-02T08:30:00.000Z',
+        localDate: '2026-08-02',
+        localTime: '09:30',
+        timezone: 'Europe/Lisbon',
+        place: 'Portugal dos Pequenitos',
+        eventStatus: 'completed'
+      },
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from('photo')
+    });
+
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    expect(requestBodyParam(init, 'source_kind')).toBe('community-event');
+    expect(requestBodyParam(init, 'source_ref')).toBe('event-1');
+    expect(requestBodyParam(init, 'source_revision')).toBe('a'.repeat(64));
+    expect(requestBodyParam(init, 'source_label')).toBe('Cordas em Portugal dos Pequeninos');
   });
 
   it('accepts successful Piwigo JSON envelopes even when Piwigo sends an HTTP 401 status', async () => {
@@ -439,6 +483,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
       recipientWid: '118000720031768@lid',
       scopeId: 'scope-1',
+      startStepId: 'onde',
       onSessionCreated: expect.any(Function),
       onSessionStartFailed: expect.any(Function),
       originMessage: expect.objectContaining({
@@ -459,6 +504,21 @@ describe('Piwigo gallery scoped contract', () => {
       return { flowSessionId: 'flow-1' };
     });
     const registerPromptHandler = vi.fn();
+    const eventCandidate = {
+      eventId: 'event-1',
+      revision: 'a'.repeat(64),
+      title: 'Cordas em Portugal dos Pequeninos',
+      startsAt: '2026-08-02T08:30:00.000Z',
+      localDate: '2026-08-02',
+      localTime: '09:30',
+      timezone: 'Europe/Lisbon',
+      place: 'Portugal dos Pequenitos',
+      eventStatus: 'completed'
+    } as const;
+    const serviceCall = vi.fn(async () => ({
+      generatedAt: '2026-08-03T09:00:00.000Z',
+      candidates: [eventCandidate]
+    }));
     const router = new CommandRouter(
       {
         authorize: vi.fn(async () => ({
@@ -496,6 +556,12 @@ describe('Piwigo gallery scoped contract', () => {
       enabledFor: async () => true,
       setConfig: vi.fn(async () => undefined),
       enqueuePluginJob: vi.fn(async () => undefined),
+      services: { call: serviceCall as never },
+      catalog: {
+        listManifests: vi.fn(() => []),
+        enabledFor: vi.fn(async () => true),
+        configFor: vi.fn(async () => ({ enabled: true }))
+      },
       getGroupMetadataSnapshot: vi.fn(async (chatId: string) => ({
         chatId,
         displayName: 'Target group',
@@ -512,6 +578,13 @@ describe('Piwigo gallery scoped contract', () => {
       }
       if (method === 'wabp.piwigo.media.acceptedTypes') {
         return piwigoOk({ extensions: ['jpg'], max_file_size: 1000 });
+      }
+      if (method === 'wabp.piwigo.status') {
+        return piwigoOk({
+          ok: true,
+          plugin: 'piwigo-wabp-integration',
+          capabilities: { event_album_source_v1: true }
+        });
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
     });
@@ -541,6 +614,12 @@ describe('Piwigo gallery scoped contract', () => {
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
       recipientWid: '118000720031768@lid',
       scopeId: 'scope-1',
+      startStepId: 'source',
+      initialData: expect.objectContaining({
+        gallery: expect.objectContaining({
+          eventCandidates: [expect.objectContaining(eventCandidate)]
+        })
+      }),
       onSessionCreated: expect.any(Function),
       onSessionStartFailed: expect.any(Function),
       privateDeliveryFallback: {
@@ -555,6 +634,13 @@ describe('Piwigo gallery scoped contract', () => {
       })
     }));
     expect(startFlow).toHaveBeenCalledOnce();
+    expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
+      serviceId: 'official.community-events.album-source.v1',
+      method: 'listCandidates',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us'
+    }));
     expect(registerPromptHandler).toHaveBeenCalledOnce();
   });
 
@@ -722,6 +808,7 @@ describe('Piwigo gallery scoped contract', () => {
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
       piwigoLinkedWid: '351928338869@c.us',
       actorLabel: 'Diogo Batista',
+      albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
       withUserIds: [4],
@@ -758,6 +845,7 @@ describe('Piwigo gallery scoped contract', () => {
       actorAliases: ['118000720031768@lid', privateChatId],
       piwigoLinkedWid: privateChatId,
       actorLabel: 'Diogo Batista',
+      albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
       withUserIds: [4],
@@ -1130,6 +1218,7 @@ describe('Piwigo gallery scoped contract', () => {
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
       piwigoLinkedWid: '351928338869@c.us',
       actorLabel: 'Diogo Batista',
+      albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
       withUserIds: [4],
@@ -1174,6 +1263,7 @@ describe('Piwigo gallery scoped contract', () => {
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
       piwigoLinkedWid: '351928338869@c.us',
       actorLabel: 'Diogo Batista',
+      albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
       withUserIds: [4],
@@ -1281,6 +1371,7 @@ describe('Piwigo gallery scoped contract', () => {
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
       piwigoLinkedWid: '351928338869@c.us',
       actorLabel: 'Diogo Batista',
+      albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
       withUserIds: [4],
@@ -1538,6 +1629,7 @@ describe('Piwigo gallery scoped contract', () => {
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
       piwigoLinkedWid: '351928338869@c.us',
       actorLabel: 'Diogo Batista',
+      albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
       withUserIds: [4],
@@ -1636,6 +1728,7 @@ describe('Piwigo gallery scoped contract', () => {
       actorWid: '118000720031768@lid',
       actorAliases: ['118000720031768@lid', '351928338869@c.us'],
       actorLabel: 'Diogo Batista',
+      albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
       withUserIds: [4],
@@ -1782,6 +1875,7 @@ function privateUploadBatch(patch: Partial<GalleryUploadBatch> = {}): GalleryUpl
     actorAliases: ['118000720031768@lid', privateChatId],
     piwigoLinkedWid: privateChatId,
     actorLabel: 'Diogo Batista',
+    albumSource: { kind: 'manual' },
     onde: 'Praia',
     quando: '06-07-2026',
     withUserIds: [4],

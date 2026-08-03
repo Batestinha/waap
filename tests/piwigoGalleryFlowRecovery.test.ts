@@ -5,6 +5,7 @@ import type { TranslateFn } from '../src/platform/i18n';
 import {
   createGalleryUploadFlowDefinition,
   galleryConfirmPurpose,
+  galleryFlowAnswers,
   galleryUploadBatchId,
   galleryUploadFlowInitialData,
   PIWIGO_GALLERY_UPLOAD_FLOW_TYPE
@@ -15,6 +16,9 @@ const persistedCopy = {
   'official.piwigo-gallery.flow.when': 'Quando foram tiradas?',
   'official.piwigo-gallery.flow.with': 'Quem aparece nas fotografias?',
   'official.piwigo-gallery.flow.confirm': 'Confirmar este envio?',
+  'official.piwigo-gallery.flow.confirm.where': 'Local',
+  'official.piwigo-gallery.flow.confirm.when': 'Data',
+  'official.piwigo-gallery.flow.confirm.event': 'Evento',
   'official.piwigo-gallery.flow.yes': 'Sim',
   'official.piwigo-gallery.flow.no': 'Não'
 } as const;
@@ -63,7 +67,7 @@ describe('stable Piwigo gallery upload flow', () => {
     ]);
     expect(afterRestart.steps.com?.maxSelectionsForState?.(state)).toBe(2);
     expect(afterRestart.steps.confirmar?.promptForState?.(state)).toBe(
-      persistedCopy['official.piwigo-gallery.flow.confirm']
+      'Confirmar este envio?\n\nLocal: Portugal dos Pequenitos\nData: 02-08-2026'
     );
     expect(afterRestart.steps.confirmar?.optionsForState?.(state)).toEqual([
       { label: 'Sim', value: 'yes' },
@@ -116,7 +120,7 @@ describe('stable Piwigo gallery upload flow', () => {
       throw new Error(`Expected the recovered flow to continue, got ${peopleResolution.status}.`);
     }
     expect(peopleResolution.nextStep.promptForState?.(peopleResolution.state)).toBe(
-      persistedCopy['official.piwigo-gallery.flow.confirm']
+      'Confirmar este envio?\n\nLocal: Portugal dos Pequenitos\nData: 02-08-2026'
     );
 
     const confirmationResolution = resolveFlowStepInput(afterRestart, peopleResolution.state, '1');
@@ -133,6 +137,44 @@ describe('stable Piwigo gallery upload flow', () => {
         }
       },
       reply: ''
+    });
+  });
+
+  it('derives album metadata and durable provenance from an event selection', () => {
+    const event = {
+      eventId: 'event-1',
+      revision: 'a'.repeat(64),
+      title: 'Cordas em Portugal dos Pequeninos',
+      startsAt: '2026-08-02T08:30:00.000Z',
+      localDate: '2026-08-02',
+      localTime: '09:30',
+      timezone: 'Europe/Lisbon',
+      place: 'Portugal dos Pequenitos',
+      eventStatus: 'completed' as const
+    };
+    const snapshot = {
+      state: {
+        currentStepId: 'confirmar',
+        history: ['source', 'event', 'com', 'confirmar'],
+        data: {
+          ...galleryUploadFlowInitialData({
+            t: persistedTranslator,
+            people: [{ id: 17, label: 'Diogo Batista' }],
+            eventCandidates: [event]
+          }),
+          source: ['community-event'],
+          event: ['event-1'],
+          com: [17],
+          confirmar: ['yes']
+        }
+      }
+    } as unknown as Parameters<typeof galleryFlowAnswers>[0];
+
+    expect(galleryFlowAnswers(snapshot)).toEqual({
+      onde: 'Portugal dos Pequenitos',
+      quando: '02-08-2026',
+      withUserIds: [17],
+      albumSource: { kind: 'community-event', ...event }
     });
   });
 });
