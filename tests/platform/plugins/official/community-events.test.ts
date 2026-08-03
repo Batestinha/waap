@@ -2173,16 +2173,35 @@ describe('official.community-events', () => {
             checkpointPersisted: true
           })
         }));
-
-        await expect(resumeEventProvisioning({
-          context,
+        expect(failedActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          pluginId: EVENTS_PLUGIN_ID,
+          jobName: EVENTS_JOBS.provisioningRecovery,
           scopeId: 'scope-1',
-          eventId,
-          subgroupChatId,
-          participants: {
-            '351100000002@c.us': pendingInvite
+          payload: {
+            eventId,
+            subgroupChatId,
+            attempt: 1
           }
-        })).rejects.toThrow('rate-overlimit after invitation');
+        }));
+
+        const firstRecoveryActions = await hooks.onPluginJob?.({
+          ...closeJob,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, subgroupChatId, attempt: 1 }
+        });
+
+        expect(firstRecoveryActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          pluginId: EVENTS_PLUGIN_ID,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          scopeId: 'scope-1',
+          payload: { eventId, subgroupChatId, attempt: 2 }
+        }));
+        expect(firstRecoveryActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_retry_scheduled'
+        }));
 
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'failed',
@@ -2214,23 +2233,22 @@ describe('official.community-events', () => {
           })
         }));
 
-        const recovery = await resumeEventProvisioning({
-          context,
-          scopeId: 'scope-1',
-          eventId,
-          subgroupChatId
+        const secondRecoveryActions = await hooks.onPluginJob?.({
+          ...closeJob,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, subgroupChatId, attempt: 2 }
         });
 
-        expect(recovery).toMatchObject({
-          status: 'queued',
-          resumed: true,
-          event: {
-            eventStatus: 'active',
-            groupLifecycleStatus: 'poll_open',
-            calendarStatus: 'included',
-            subgroupChatId,
-            subgroupTitle
-          }
+        expect(secondRecoveryActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_queued'
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
+          subgroupChatId,
+          subgroupTitle
         });
         expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
           COMMUNITY_SUBGROUPS_CREATE_METHOD,
@@ -3098,6 +3116,50 @@ describe('official.community-events', () => {
         });
 
         expect(recovered).toBe(1);
+        expect(serviceCall).not.toHaveBeenCalled();
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.provisioningRecovery,
+            payload: {
+              eventId: 'evt-failed-provisioning',
+              subgroupChatId: 'persisted-event-group@g.us',
+              attempt: 1
+            }
+          })
+        }, expect.objectContaining({
+          jobId: expect.stringContaining(
+            'event.provisioningRecovery%3Ascope-1%3Aevt-failed-provisioning%3Apersisted-event-group@g.us%3A1%3A'
+          )
+        }));
+        expect(getEvent(db, 'evt-failed-provisioning')).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          subgroupChatId: 'persisted-event-group@g.us'
+        });
+
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const recoveryActions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date('2026-07-12T00:00:01.000Z'),
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: {
+            eventId: 'evt-failed-provisioning',
+            subgroupChatId: 'persisted-event-group@g.us',
+            attempt: 1
+          },
+          runAt: new Date('2026-07-12T00:00:00.000Z')
+        });
+
+        expect(recoveryActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_queued'
+        }));
         expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
           method: COMMUNITY_SUBGROUPS_RESUME_METHOD

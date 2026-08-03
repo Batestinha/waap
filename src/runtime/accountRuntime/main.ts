@@ -952,6 +952,17 @@ async function main(): Promise<void> {
       logger.warn({ error: describeRuntimeError(error) }, 'Unable to recover pending help navigation prompts');
       return 0;
     });
+    const recoveredEventJobs = loadedPlugins.some((plugin) => plugin.manifest.pluginId === EVENTS_PLUGIN_ID)
+      ? await recoverEventJobs(
+          pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID)
+        ).catch((error) => {
+          logger.warn(
+            { error: describeRuntimeError(error) },
+            'Unable to recover community event jobs after transport readiness'
+          );
+          return 0;
+        })
+      : 0;
     startEmbeddedWorker();
     await enqueueOutboxSendIfNeeded(queue, outbox, {
       limit: 25,
@@ -966,7 +977,8 @@ async function main(): Promise<void> {
       botWid: normalizedBotWid,
       source,
       readyHooks: runReadyHooks,
-      recoveredHelpPrompts
+      recoveredHelpPrompts,
+      recoveredEventJobs
     }, 'WhatsApp runtime ready');
   };
 
