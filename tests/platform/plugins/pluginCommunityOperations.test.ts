@@ -300,6 +300,89 @@ describe('PluginCommunityOperations', () => {
     ]);
   });
 
+  it('tracks partially applied parent policy across A to B to A transitions', async () => {
+    const setGroupCreate = vi.fn(async () => undefined);
+    const setMemberAdd = vi.fn(async (_chatId: string, enabled: boolean) => {
+      if (!enabled) {
+        throw new Error('member-add policy rejected');
+      }
+    });
+    const { ops } = managedSubgroupPolicyHarness(setGroupCreate, setMemberAdd);
+    const policyA = defaultCommunitySubgroupCreationPolicy;
+    const policyB = {
+      ...defaultCommunitySubgroupCreationPolicy,
+      parentGroupCreatePermission: 'everyone' as const,
+      parentMemberAddPermission: 'community_admins' as const
+    };
+
+    await provisionPolicyTestSubgroup(ops, 'A-1', policyA);
+    await provisionPolicyTestSubgroup(ops, 'B', policyB);
+    await provisionPolicyTestSubgroup(ops, 'A-2', policyA);
+
+    expect(setGroupCreate.mock.calls).toEqual([
+      ['community@g.us', false],
+      ['community@g.us', true],
+      ['community@g.us', false]
+    ]);
+    expect(setMemberAdd.mock.calls).toEqual([
+      ['community@g.us', true],
+      ['community@g.us', false]
+    ]);
+  });
+
+  it('serializes concurrent parent policy transitions for the same community', async () => {
+    const policyCalls: string[] = [];
+    let markFirstStarted: (() => void) | undefined;
+    let releaseFirst: (() => void) | undefined;
+    const firstStarted = new Promise<void>((resolve) => {
+      markFirstStarted = resolve;
+    });
+    const firstRelease = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const setGroupCreate = vi.fn(async (_chatId: string, enabled: boolean) => {
+      policyCalls.push(`group:${String(enabled)}:start`);
+      if (!enabled && setGroupCreate.mock.calls.length === 1) {
+        markFirstStarted?.();
+        await firstRelease;
+      }
+      policyCalls.push(`group:${String(enabled)}:end`);
+    });
+    const setMemberAdd = vi.fn(async (_chatId: string, enabled: boolean) => {
+      policyCalls.push(`member:${String(enabled)}`);
+    });
+    const { ops, groups } = managedSubgroupPolicyHarness(setGroupCreate, setMemberAdd);
+    const policyB = {
+      ...defaultCommunitySubgroupCreationPolicy,
+      parentGroupCreatePermission: 'everyone' as const,
+      parentMemberAddPermission: 'community_admins' as const
+    };
+
+    const first = provisionPolicyTestSubgroup(
+      ops,
+      'first',
+      defaultCommunitySubgroupCreationPolicy
+    );
+    await firstStarted;
+    const second = provisionPolicyTestSubgroup(ops, 'second', policyB);
+    await vi.waitFor(() => {
+      expect(groups.syncCurrentGroupMembers).toHaveBeenCalledTimes(2);
+    });
+    expect(policyCalls).toEqual(['group:false:start']);
+
+    releaseFirst?.();
+    await Promise.all([first, second]);
+
+    expect(policyCalls).toEqual([
+      'group:false:start',
+      'group:false:end',
+      'member:true',
+      'group:true:start',
+      'group:true:end',
+      'member:false'
+    ]);
+  });
+
   it('uses cached parent admin capability when live parent capability lookup is rate limited', async () => {
     const calls: string[] = [];
     const transport = {
@@ -1029,9 +1112,8 @@ describe('PluginCommunityOperations', () => {
     ]);
   });
 
-  it('resumes a standalone subgroup, sends one fresh invitation, and links the same chat', async () => {
+  it('trusts a parent-list-verified router link while resumed subgroup metadata remains stale', async () => {
     const calls: string[] = [];
-    let linkedParent: string | undefined;
     const transport = {
       createGroup: vi.fn(),
       getContactAliases: vi.fn(async (wid: string) => [wid]),
@@ -1053,14 +1135,12 @@ describe('PluginCommunityOperations', () => {
         calls.push('metadata');
         return {
           chatId: 'child@g.us',
-          ...(linkedParent ? { linkedParent } : {}),
-          metadataKeys: linkedParent ? ['linkedParent'] : [],
+          metadataKeys: [],
           source: 'whatsmeow.GetGroupInfo'
         };
       }),
-      linkCommunityGroup: vi.fn(async (_chatId: string, parentCommunityWid: string) => {
+      linkCommunityGroup: vi.fn(async () => {
         calls.push('link');
-        linkedParent = parentCommunityWid;
       }),
       setGroupDescription: vi.fn(async () => undefined),
       setGroupDisappearingMessages: vi.fn(async () => undefined),
@@ -1121,7 +1201,6 @@ describe('PluginCommunityOperations', () => {
       'invite:pending@lid',
       'metadata',
       'link',
-      'metadata',
       'register'
     ]);
   });
@@ -1744,4 +1823,69 @@ function capabilities() {
 
 function participants(...wids: string[]) {
   return wids.map((wid) => ({ wid, isAdmin: false, isSuperAdmin: false }));
+}
+
+function managedSubgroupPolicyHarness(
+  setCommunityGroupCreateEveryoneAllowed: (chatId: string, enabled: boolean) => Promise<void>,
+  setCommunityMemberAddEveryoneAllowed: (chatId: string, enabled: boolean) => Promise<void>
+) {
+  let childSequence = 0;
+  const transport = {
+    getGroupCapabilities: vi.fn(async () => capabilities()),
+    setCommunityGroupCreateEveryoneAllowed,
+    setCommunityMemberAddEveryoneAllowed,
+    setGroupAddMembersAdminsOnly: vi.fn(async () => undefined),
+    createGroup: vi.fn(async (_title: string) => {
+      childSequence += 1;
+      return {
+        chatId: `child-${String(childSequence)}@g.us`,
+        title: `Child ${String(childSequence)}`,
+        participants: {}
+      };
+    }),
+    addParticipant: vi.fn(async () => undefined),
+    getGroupParticipants: vi.fn(async () => participants('creator@c.us')),
+    linkCommunityGroup: vi.fn(async () => undefined),
+    setGroupDescription: vi.fn(async () => undefined),
+    setGroupDisappearingMessages: vi.fn(async () => undefined),
+    setGroupInfoAdminsOnly: vi.fn(async () => undefined),
+    setGroupMessagesAdminsOnly: vi.fn(async () => undefined),
+    setGroupMembershipApprovalMode: vi.fn(async () => undefined)
+  };
+  const groups = {
+    attach: vi.fn(async () => undefined),
+    registerLinkedCommunityChild: vi.fn(async () => undefined),
+    syncCurrentGroupMembers: vi.fn(async () => undefined)
+  };
+  return {
+    ops: createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    }),
+    groups,
+    transport
+  };
+}
+
+function provisionPolicyTestSubgroup(
+  ops: ReturnType<typeof createPluginCommunityOperations>,
+  title: string,
+  creationPolicy: typeof defaultCommunitySubgroupCreationPolicy
+): Promise<unknown> {
+  return ops.createManagedCommunitySubgroup({
+    scopeId: 'scope-1',
+    actorWid: 'creator@c.us',
+    title,
+    participantWids: ['creator@c.us'],
+    parentCommunityWid: 'community@g.us',
+    creationPolicy
+  });
 }

@@ -576,33 +576,25 @@ async function ensureExpectedCommunityParent(
     return;
   }
 
-  let linkError: unknown;
   try {
     await transport.linkCommunityGroup(chatId, expectedParentCommunityWid);
-  } catch (error) {
-    linkError = error;
-  }
-
-  let observedParent: string | undefined;
-  try {
-    const after = await transport.getGroupMetadataSnapshot(chatId);
-    observedParent = linkedParentForSubgroup(after.linkedParent, chatId);
-  } catch (error) {
-    if (linkError !== undefined) {
+    // The transport router resolves only after verifying either the child metadata or
+    // the parent community's linked-group list. Child metadata can lag that readback.
+    return;
+  } catch (linkError) {
+    let observedParent: string | undefined;
+    try {
+      const after = await transport.getGroupMetadataSnapshot(chatId);
+      observedParent = linkedParentForSubgroup(after.linkedParent, chatId);
+    } catch {
       throw linkError;
     }
-    throw error;
-  }
-  if (observedParent) {
-    assertExpectedCommunityParent(chatId, observedParent, expectedParentCommunityWid);
-    return;
-  }
-  if (linkError !== undefined) {
+    if (observedParent) {
+      assertExpectedCommunityParent(chatId, observedParent, expectedParentCommunityWid);
+      return;
+    }
     throw linkError;
   }
-  throw new Error(
-    `Subgroup ${chatId} was not linked to expected parent community ${expectedParentCommunityWid}.`
-  );
 }
 
 function linkedParentForSubgroup(
@@ -898,44 +890,47 @@ function parentCommunityPolicyReconciler(
     'setCommunityGroupCreateEveryoneAllowed' | 'setCommunityMemberAddEveryoneAllowed'
   >
 ): (parentCommunityWid: string, policy: ManagedCommunitySubgroupCreationPolicy) => Promise<void> {
-  const reconciled = new Set<string>();
-  const pending = new Map<string, Promise<void>>();
+  interface ParentPolicyState {
+    tail: Promise<void>;
+    groupCreateEveryoneAllowed?: boolean | undefined;
+    memberAddEveryoneAllowed?: boolean | undefined;
+  }
+
+  const states = new Map<string, ParentPolicyState>();
   return async (parentCommunityWid, policy) => {
-    const key = [
-      parentCommunityWid,
-      policy.parentGroupCreatePermission,
-      policy.parentMemberAddPermission
-    ].join('|');
-    if (reconciled.has(key)) {
-      return;
-    }
-    const existing = pending.get(key);
-    if (existing) {
-      return existing;
-    }
-    const task = (async () => {
-      const groupCreateApplied = await bestEffortParentCommunityPolicyMutation(() =>
-        transport.setCommunityGroupCreateEveryoneAllowed(
-          parentCommunityWid,
-          policy.parentGroupCreatePermission === 'everyone'
-        )
-      );
-      const memberAddApplied = await bestEffortParentCommunityPolicyMutation(() =>
-        transport.setCommunityMemberAddEveryoneAllowed(
-          parentCommunityWid,
-          policy.parentMemberAddPermission === 'everyone'
-        )
-      );
-      if (groupCreateApplied && memberAddApplied) {
-        reconciled.add(key);
+    const requestedGroupCreateEveryoneAllowed = policy.parentGroupCreatePermission === 'everyone';
+    const requestedMemberAddEveryoneAllowed = policy.parentMemberAddPermission === 'everyone';
+    const state = states.get(parentCommunityWid) ?? {
+      tail: Promise.resolve()
+    };
+    states.set(parentCommunityWid, state);
+
+    const task = state.tail.then(async () => {
+      if (state.groupCreateEveryoneAllowed !== requestedGroupCreateEveryoneAllowed) {
+        const applied = await bestEffortParentCommunityPolicyMutation(() =>
+          transport.setCommunityGroupCreateEveryoneAllowed(
+            parentCommunityWid,
+            requestedGroupCreateEveryoneAllowed
+          )
+        );
+        if (applied) {
+          state.groupCreateEveryoneAllowed = requestedGroupCreateEveryoneAllowed;
+        }
       }
-    })();
-    pending.set(key, task);
-    try {
-      await task;
-    } finally {
-      pending.delete(key);
-    }
+      if (state.memberAddEveryoneAllowed !== requestedMemberAddEveryoneAllowed) {
+        const applied = await bestEffortParentCommunityPolicyMutation(() =>
+          transport.setCommunityMemberAddEveryoneAllowed(
+            parentCommunityWid,
+            requestedMemberAddEveryoneAllowed
+          )
+        );
+        if (applied) {
+          state.memberAddEveryoneAllowed = requestedMemberAddEveryoneAllowed;
+        }
+      }
+    });
+    state.tail = task;
+    await task;
   };
 }
 
