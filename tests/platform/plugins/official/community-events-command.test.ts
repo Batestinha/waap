@@ -893,15 +893,33 @@ describe('official.community-events command flow startup', () => {
           })
         }));
 
-        await completeLocationSelection(harness.flowEngine, harness.activeTransport);
+        await completeLocationSelection(harness.flowEngine, harness.activeTransport, undefined, {
+          place: 'Nowhere',
+          searchQuery: 'Sintra'
+        });
 
         expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: DOAS_POLL_SERVICE_ID,
           method: DOAS_POLL_PUBLISH_METHOD,
           input: expect.objectContaining({
-            question: expect.stringContaining('Sintra')
+            question: expect.stringContaining('Nowhere')
           })
         }));
+        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1')[0]!;
+        expect(event).toMatchObject({
+          answers: expect.objectContaining({ place: 'Nowhere' }),
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Nowhere',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
       } finally {
         harness.registry.closeAll();
       }
@@ -938,6 +956,7 @@ describe('official.community-events command flow startup', () => {
 
         await completeLocationSelection(harness.flowEngine, harness.activeTransport, undefined, {
           place: 'Baía do Mexilhoeiro',
+          searchQuery: 'Cascais',
           optionLabels: ['Cascais, Lisbon, Portugal']
         });
 
@@ -957,6 +976,21 @@ describe('official.community-events command flow startup', () => {
             }
           })
         ]));
+        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1')[0]!;
+        expect(event).toMatchObject({
+          answers: expect.objectContaining({ place: 'Baía do Mexilhoeiro' }),
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Baía do Mexilhoeiro',
+            resolvedLabel: 'Cascais, Lisbon, Portugal',
+            latitude: 38.6968,
+            longitude: -9.4215,
+            timezone: 'Europe/Lisbon',
+            query: 'Cascais',
+            provider: 'nominatim',
+            providerRef: '67890'
+          }
+        });
       } finally {
         harness.registry.closeAll();
       }
@@ -1475,16 +1509,20 @@ describe('official.community-events command flow startup', () => {
           purpose: 'official.community-events.location.select',
           subjectType: 'CommunityEventLocation',
           subjectId: expect.any(String),
-          question: 'Is “Cascais” in one of these places?\nReply with another location if none match.',
+          question: renderEventLocationQuestion(
+            eventsManifest.defaultMessages['official.community-events.location.select'] ?? '',
+            'Cascais',
+            'Cascais'
+          ),
           options: [{ id: '0', label: 'Cascais, Lisbon, Portugal' }],
           freeTextOption: {
             id: 'location-query',
             label: eventsManifest.defaultMessages['official.community-events.location.freeText']
           },
           recipientWids: ['creator@lid'],
-          eligibleVoterWids: ['creator@lid', 'creator@c.us'],
-          presentation: 'text'
+          eligibleVoterWids: ['creator@lid', 'creator@c.us']
         });
+        expect(promptInput).not.toHaveProperty('presentation');
         expect(promptInput.privateDeliveryFallback).toEqual({
           chatId: 'event-group@g.us',
           mentionedWids: ['creator@c.us'],
@@ -1494,8 +1532,8 @@ describe('official.community-events command flow startup', () => {
           kind: 'update',
           eventId,
           responseChatId: 'creator@lid',
-          place: 'Cascais',
-          query: 'Cascais',
+          displayPlace: 'Cascais',
+          searchQuery: 'Cascais',
           candidates: [{ label: 'Cascais, Lisbon, Portugal' }]
         });
         expect(await ephemeralStore.get('event-location-selection-active:creator@lid')).toBe(promptInput.subjectId);
@@ -1545,6 +1583,117 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('keeps the /title display place while refining a non-empty geocoder search', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-title-location-refine-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          groupLifecycleStatus: 'poll_closed',
+          pollWaMsgId: 'poll-title-location-refine',
+          subgroupChatId: 'event-group@g.us',
+          groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          subgroupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          closedAt: '2026-07-11T00:30:00.000Z',
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
+        const before = getEvent(db, eventId);
+        const { activeTransport } = await startTitleUpdateToLocationPrompt(harness, {
+          subgroupChatId: 'event-group@g.us',
+          place: 'Merlin',
+          localDate: '2026-08-04',
+          localTime: '15:30',
+          style: 'Bouldering'
+        });
+
+        await completeLocationSelection(harness.flowEngine, activeTransport, [{
+          id: 'location-query',
+          label: 'Colares, sintra',
+          number: 0,
+          isFreeText: true
+        }], {
+          place: 'Merlin'
+        });
+
+        expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: GEOCODER_SERVICE_ID,
+          method: GEOCODER_GEOCODE_METHOD,
+          input: expect.objectContaining({ query: 'Colares, sintra' })
+        }));
+        const refinedPromptInput = harness.flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+        expect(refinedPromptInput).toMatchObject({
+          purpose: 'official.community-events.location.select',
+          question: renderEventLocationQuestion(
+            eventsManifest.defaultMessages['official.community-events.location.select'] ?? '',
+            'Merlin',
+            'Colares, sintra'
+          ),
+          options: [{ id: '0', label: 'Colares, Sintra, Lisbon, 2705-190, Portugal' }]
+        });
+        expect(await harness.ephemeralStore.get(
+          `event-location-selection:${refinedPromptInput.subjectId}`
+        )).toMatchObject({
+          kind: 'update',
+          eventId,
+          displayPlace: 'Merlin',
+          searchQuery: 'Colares, sintra'
+        });
+        expect(getEvent(db, eventId)).toEqual(before);
+
+        await completeLocationSelection(harness.flowEngine, activeTransport, [{
+          id: '0',
+          label: 'Colares, Sintra, Lisbon, 2705-190, Portugal',
+          number: 1
+        }], {
+          place: 'Merlin',
+          searchQuery: 'Colares, sintra',
+          optionLabels: ['Colares, Sintra, Lisbon, 2705-190, Portugal']
+        });
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          id: eventId,
+          groupTitle: 'Bouldering in Merlin: Tuesday, 04-08-26',
+          subgroupTitle: 'Bouldering in Merlin: Tuesday, 04-08-26',
+          answers: expect.objectContaining({ place: 'Merlin' }),
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Merlin',
+            resolvedLabel: 'Colares, Sintra, Lisbon, 2705-190, Portugal',
+            latitude: 38.7991,
+            longitude: -9.4469,
+            timezone: 'Europe/Lisbon',
+            query: 'Colares, sintra',
+            provider: 'nominatim',
+            providerRef: 'colares-1'
+          }
+        });
+        expect(activeTransport.sentMessages).toContainEqual({
+          chatId: 'event-group@g.us',
+          kind: 'setGroupSubject',
+          payload: { subject: 'Bouldering in Merlin: Tuesday, 04-08-26' }
+        });
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps a changed /title location open for free-text retry after zero geocoder results', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
@@ -1584,16 +1733,20 @@ describe('official.community-events command flow startup', () => {
           purpose: 'official.community-events.location.select',
           subjectType: 'CommunityEventLocation',
           subjectId: expect.any(String),
-          question: 'I could not find a place matching “Nowhere”. Reply with another location, /cancel, or /stop.',
+          question: renderEventLocationQuestion(
+            eventsManifest.defaultMessages['official.community-events.location.noResults'] ?? '',
+            'Nowhere',
+            'Nowhere'
+          ),
           options: [],
           freeTextOption: {
             id: 'location-query',
             label: eventsManifest.defaultMessages['official.community-events.location.freeText']
           },
           recipientWids: ['creator@lid'],
-          eligibleVoterWids: ['creator@lid', 'creator@c.us'],
-          presentation: 'text'
+          eligibleVoterWids: ['creator@lid', 'creator@c.us']
         });
+        expect(promptInput).not.toHaveProperty('presentation');
         expect(promptInput.privateDeliveryFallback).toEqual({
           chatId: 'event-group@g.us',
           mentionedWids: ['creator@c.us'],
@@ -1603,15 +1756,71 @@ describe('official.community-events command flow startup', () => {
           kind: 'update',
           eventId,
           responseChatId: 'creator@lid',
-          place: 'Nowhere',
-          query: 'Nowhere',
+          displayPlace: 'Nowhere',
+          searchQuery: 'Nowhere',
           candidates: []
         });
         expect(getEvent(db, eventId)).toEqual(before);
         expect(activeTransport.sentMessages).not.toContainEqual(expect.objectContaining({ kind: 'setGroupSubject' }));
         expect(activeTransport.sentMessages.some((entry) =>
-          sentTextIncludes(entry, 'I could not find a place matching “Nowhere”.')
+          sentTextIncludes(entry, 'I could not find a result for “Nowhere”.')
         )).toBe(false);
+
+        await completeLocationSelection(harness.flowEngine, activeTransport, [{
+          id: 'location-query',
+          label: 'Sintra',
+          number: 0,
+          isFreeText: true
+        }], {
+          place: 'Nowhere',
+          optionLabels: [],
+          questionKey: 'official.community-events.location.noResults'
+        });
+
+        const refinedPromptInput = harness.flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+        expect(refinedPromptInput).toMatchObject({
+          question: renderEventLocationQuestion(
+            eventsManifest.defaultMessages['official.community-events.location.select'] ?? '',
+            'Nowhere',
+            'Sintra'
+          ),
+          options: [
+            { id: '0', label: 'Sintra, Lisbon, Portugal' },
+            { id: '1', label: 'Portela de Sintra, Sintra, Lisbon, Portugal' }
+          ]
+        });
+        expect(await harness.ephemeralStore.get(
+          `event-location-selection:${refinedPromptInput.subjectId}`
+        )).toMatchObject({
+          kind: 'update',
+          eventId,
+          displayPlace: 'Nowhere',
+          searchQuery: 'Sintra'
+        });
+        expect(getEvent(db, eventId)).toEqual(before);
+
+        await completeLocationSelection(harness.flowEngine, activeTransport, undefined, {
+          place: 'Nowhere',
+          searchQuery: 'Sintra'
+        });
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          id: eventId,
+          groupTitle: 'Bouldering in Nowhere: Tuesday, 04-08-26',
+          subgroupTitle: 'Bouldering in Nowhere: Tuesday, 04-08-26',
+          answers: expect.objectContaining({ place: 'Nowhere' }),
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Nowhere',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
       } finally {
         harness.registry.closeAll();
       }
@@ -2077,6 +2286,9 @@ async function createCreationHarness(
       if (normalizedQuery === 'cascais') {
         return cascaisGeocodeOutput();
       }
+      if (normalizedQuery === 'colares, sintra') {
+        return colaresGeocodeOutput();
+      }
       if (normalizedQuery === 'nowhere') {
         return noResultsGeocodeOutput();
       }
@@ -2196,7 +2408,7 @@ async function createCreationHarness(
       purpose: 'official.community-events.location.select',
       subjectType: 'CommunityEventLocation',
       subjectId: expect.any(String),
-      question: questionTemplate.replace('{query}', place),
+      question: renderEventLocationQuestion(questionTemplate, place, place),
       options: locationOptions.map((label, index) => ({
         id: String(index),
         label
@@ -2204,9 +2416,9 @@ async function createCreationHarness(
       freeTextOption: {
         id: 'location-query',
         label: eventsManifest.defaultMessages['official.community-events.location.freeText']
-      },
-      presentation: 'text'
+      }
     });
+    expect(promptInput).not.toHaveProperty('presentation');
     expect(promptInput.privateDeliveryFallback).toEqual({
       chatId: 'group@g.us',
       mentionedWids: ['creator@c.us'],
@@ -2475,12 +2687,14 @@ async function completeLocationSelection(
   }],
   expected: {
     place?: string | undefined;
+    searchQuery?: string | undefined;
     optionLabels?: string[] | undefined;
     questionKey?: string | undefined;
   } = {}
 ): Promise<void> {
   const promptInput = flowEngine.promptChoice.mock.calls.at(-1)?.[0];
   const place = expected.place ?? 'Sintra';
+  const searchQuery = expected.searchQuery ?? place;
   const optionLabels = expected.optionLabels ?? [
     'Sintra, Lisbon, Portugal',
     'Portela de Sintra, Sintra, Lisbon, Portugal'
@@ -2490,7 +2704,7 @@ async function completeLocationSelection(
     purpose: 'official.community-events.location.select',
     subjectType: 'CommunityEventLocation',
     subjectId: expect.any(String),
-    question: questionTemplate.replace('{query}', place),
+    question: renderEventLocationQuestion(questionTemplate, place, searchQuery),
     options: optionLabels.map((label, index) => ({
       id: String(index),
       label
@@ -2510,6 +2724,16 @@ async function completeLocationSelection(
     selectedOptions,
     selectionRule: PollSelectionRule.SINGLE
   }, activeTransport)).resolves.toBe(true);
+}
+
+function renderEventLocationQuestion(
+  template: string,
+  displayPlace: string,
+  searchQuery: string
+): string {
+  return template
+    .replaceAll('{displayPlace}', displayPlace)
+    .replaceAll('{searchQuery}', searchQuery);
 }
 
 function locationSelectionHandler(flowEngine: {
@@ -2584,6 +2808,32 @@ function cascaisGeocodeOutput() {
         countryCode: 'PT'
       },
       providerRef: '67890',
+      attribution: {
+        text: 'OpenStreetMap contributors',
+        url: 'https://www.openstreetmap.org/copyright'
+      }
+    }]
+  };
+}
+
+function colaresGeocodeOutput() {
+  return {
+    provider: 'nominatim',
+    fetchedAt: '2026-08-03T13:57:00.000Z',
+    results: [{
+      label: 'Colares, Sintra, Lisbon, 2705-190, Portugal',
+      name: 'Colares',
+      point: {
+        latitude: 38.7991,
+        longitude: -9.4469
+      },
+      address: {
+        city: 'Colares',
+        state: 'Lisbon',
+        country: 'Portugal',
+        countryCode: 'PT'
+      },
+      providerRef: 'colares-1',
       attribution: {
         text: 'OpenStreetMap contributors',
         url: 'https://www.openstreetmap.org/copyright'
