@@ -143,6 +143,26 @@ describe('official.community-events datetime parsing', () => {
     });
   });
 
+  it('accepts past event times only when an update explicitly allows them', () => {
+    const updateOptions = { ...base, allowPast: true };
+    expect(parseEventDateTimeInput('yesterday at 19:00', updateOptions)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-06-26T18:00:00.000Z')
+    });
+    expect(parseEventDateTimeInput('2026-06-27 10:00', updateOptions)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-06-27T09:00:00.000Z')
+    });
+    expect(parseEventDateTimeInput('friday at 20:00', updateOptions)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-07-03T19:00:00.000Z')
+    });
+    expect(parseEventDateTimeInput('in 3 years at 19:00', updateOptions)).toMatchObject({
+      status: 'invalid',
+      reason: 'too_far'
+    });
+  });
+
   it('formats normalized confirmation datetimes', () => {
     expect(formatEventDateTime(new Date('2026-06-30T17:30:00.000Z'), 'Europe/Lisbon'))
       .toBe('Tuesday, 30-06-26 18:30 Europe/Lisbon');

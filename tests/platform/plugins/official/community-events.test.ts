@@ -35,7 +35,13 @@ import {
   recoverEventProvisioningJobs
 } from '../../../../src/plugins/official/community-events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
-import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/community-events/flow';
+import {
+  createEventFlowDefinition,
+  eventFlowAnswers,
+  eventFlowPastCompletionConfirmed,
+  eventInitialFlowData,
+  renderEventTemplate
+} from '../../../../src/plugins/official/community-events/flow';
 import { parseEventDateTime } from '../../../../src/plugins/official/community-events/datetime';
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { renderIcs, renderScopeCalendar } from '../../../../src/plugins/official/community-events/ics';
@@ -1347,6 +1353,75 @@ describe('official.community-events', () => {
       .toContain('When: Tuesday, 30-06-26 18:30 Europe/Lisbon');
   });
 
+  it('hydrates past dates only for updates and binds them to the completion warning', () => {
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    const now = new Date('2026-06-27T21:20:00.000Z');
+    const prefill = {
+      profileId: 'climbing',
+      answers: {
+        place: 'Sintra',
+        startDate: '2026-06-20',
+        startTime: '18:30',
+        style: 'Bouldering'
+      }
+    };
+    const createData = eventInitialFlowData([profile], prefill, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now
+    });
+    expect(createData['q-climbing-startDate']).toBeUndefined();
+
+    const updateData = eventInitialFlowData([profile], prefill, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now,
+      allowPast: true
+    });
+    expect(updateData['q-climbing-startDate']).toMatchObject({
+      kind: 'event-date',
+      normalized: '2026-06-20'
+    });
+
+    const definition = createEventFlowDefinition({
+      t: (key, params) => {
+        if (key === 'official.community-events.flow.confirmSummary') return `${params?.startsAt}`;
+        if (key === 'official.community-events.update.confirm') return `Update?\n${params?.summary}`;
+        if (key === 'official.community-events.update.confirmPastCompletion') return `Complete and clean up?\n${params?.summary}`;
+        if (key === 'official.community-events.flow.yes') return 'Yes';
+        if (key === 'official.community-events.flow.no') return 'No';
+        return key;
+      },
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData: updateData,
+      allowPastStartsAt: true,
+      confirmMessageKey: 'official.community-events.update.confirm',
+      pastCompletionConfirmMessageKey: 'official.community-events.update.confirmPastCompletion',
+      now: () => now
+    });
+    const confirmState = {
+      currentStepId: 'confirm-climbing',
+      history: [],
+      data: updateData
+    };
+    expect(definition.steps['confirm-climbing']?.promptForState?.(confirmState))
+      .toContain('Complete and clean up?');
+    expect(definition.steps['confirm-climbing']?.optionsForState?.(confirmState))
+      .toContainEqual({ label: 'Yes', value: 'yes-complete' });
+
+    const confirmed = resolveFlowStepInput(definition, confirmState, '1');
+    expect(confirmed.status).toBe('complete');
+    if (confirmed.status !== 'complete') return;
+    expect(eventFlowPastCompletionConfirmed({ state: confirmed.state } as any, profile)).toBe(true);
+
+    const declined = resolveFlowStepInput(definition, confirmState, '2');
+    expect(declined.status).toBe('complete');
+    if (declined.status !== 'complete') return;
+    expect(eventFlowPastCompletionConfirmed({ state: declined.state } as any, profile)).toBe(false);
+  });
+
   it('allows optional event start time to be skipped and closes from date midnight', () => {
     const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
     const profile = parseEventsConfig({
@@ -2581,6 +2656,157 @@ describe('official.community-events', () => {
           status: 'queued'
         });
         expect(duplicateActions).not.toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('suppresses an in-flight weather result when event cleanup becomes due during the provider query', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-weather-cleanup-race';
+        const localDate = todayInTimezone('Europe/Lisbon');
+        const closeAt = new Date(Date.now() - 60_000).toISOString();
+        const startsAt = new Date(Date.now() + 2 * 3_600_000).toISOString();
+        insertEvent(db, eventFixture({
+          id: eventId,
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          startsAt,
+          startsAtUtc: startsAt,
+          localDate,
+          localTime: '18:30',
+          closeAt,
+          cleanupAt: new Date(Date.now() + 48 * 3_600_000).toISOString(),
+          closedAt: closeAt,
+          updatedAt: closeAt
+        }));
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const profile = baseConfig.eventProfiles[0]!;
+        const config = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...profile,
+            weather: {
+              ...profile.weather,
+              enabled: true,
+              template: 'Forecast {weatherDate} {weatherLocation}: {weatherSummary}'
+            }
+          }]
+        });
+        const forecast: WeatherForecastOutput = {
+          provider: 'open-meteo',
+          fetchedAt: new Date().toISOString(),
+          location: { label: 'Sintra', latitude: 38.8029, longitude: -9.3817, timezone: 'Europe/Lisbon' },
+          units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
+          days: [{
+            date: localDate,
+            temperatureMax: { value: 28, unit: '°C' }
+          }]
+        };
+        let markProviderStarted!: () => void;
+        let releaseProvider!: () => void;
+        const providerStarted = new Promise<void>((resolve) => {
+          markProviderStarted = resolve;
+        });
+        const providerReleased = new Promise<void>((resolve) => {
+          releaseProvider = resolve;
+        });
+        const weatherServiceCall = vi.fn(async (_request: PluginServiceCallInput) => {
+          markProviderStarted();
+          await providerReleased;
+          return {
+            kind: 'forecast' as const,
+            selection: { startDay: 0, endDay: 0 },
+            report: forecast
+          };
+        });
+        const i18n = new I18nService();
+        i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          services: {
+            call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+              weatherServiceCall(request) as Promise<Output>
+          },
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n,
+          configFor: vi.fn().mockResolvedValue(config),
+          enabledFor: vi.fn().mockResolvedValue(true)
+        };
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+
+        const pendingActions = hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.weatherForecast,
+          payload: {
+            eventId,
+            deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+            scheduleKind: 'poll-close',
+            scheduledAt: closeAt
+          },
+          runAt: new Date()
+        });
+        await providerStarted;
+
+        const cleanupAt = new Date(Date.now() - 1_000).toISOString();
+        db.run(
+          'UPDATE event_records SET cleanup_at = ?, updated_at = ? WHERE id = ?',
+          cleanupAt,
+          cleanupAt,
+          eventId
+        );
+        releaseProvider();
+        const actions = await pendingActions;
+
+        expect(weatherServiceCall).toHaveBeenCalledOnce();
+        expect(actions).toEqual([{
+          type: 'audit.record',
+          action: 'events.weather_forecast.skipped',
+          metadataJson: {
+            eventId,
+            deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+            reason: 'cleanup_due_or_past'
+          }
+        }]);
+        expect(actions).not.toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
+        expect(getEventWeatherDelivery(db, eventId, EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND)).toMatchObject({
+          status: 'skipped',
+          error: 'cleanup_due_or_past'
+        });
       } finally {
         registry.closeAll();
       }
@@ -4737,7 +4963,8 @@ describe('official.community-events', () => {
         expect(cleanupActions).toContainEqual(expect.objectContaining({
           type: 'plugin.enqueueJob',
           jobName: EVENTS_JOBS.cleanup,
-          payload: { eventId, attempt: 1 }
+          payload: { eventId, attempt: 1 },
+          dedupeKey: `${EVENTS_JOBS.cleanup}:${eventId}:retry:2026-07-13T08:30:00.000Z:1`
         }));
         expect(setConfig).toHaveBeenCalledWith('scope-1', {
           cleanup: {
