@@ -8,7 +8,7 @@ import type { MessageActor } from '../../platform/identity/messageActor';
 import type { TranslateFn } from '../../platform/i18n';
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
 
-export const PRIVATE_MANAGED_TARGET_FLOW_TYPE = 'core.command.private-managed-target';
+export const PRIVATE_MANAGED_TARGET_FLOW_TYPE = 'core.command.private-managed-target.v2';
 const PRIVATE_MANAGED_TARGET_STEP_ID = 'target';
 const PRIVATE_MANAGED_TARGET_PROMPT_PURPOSE =
   `flow.${PRIVATE_MANAGED_TARGET_FLOW_TYPE}.${PRIVATE_MANAGED_TARGET_STEP_ID}`;
@@ -92,8 +92,10 @@ export class PrivateManagedTargetFlow {
     private readonly fallbackT: TranslateFn
   ) {
     this.flowEngine.register(privateManagedTargetFlowDefinition(fallbackT));
-    this.flowEngine.registerPromptHandler(PRIVATE_MANAGED_TARGET_PROMPT_PURPOSE, (lock, transport) =>
-      this.handlePromptLock(lock, transport)
+    this.flowEngine.registerPromptHandler(
+      PRIVATE_MANAGED_TARGET_PROMPT_PURPOSE,
+      (lock, transport) => this.handlePromptLock(lock, transport),
+      { recoverLocked: true }
     );
   }
 
@@ -128,23 +130,50 @@ export class PrivateManagedTargetFlow {
       return false;
     }
     const snapshot = await this.flowEngine.getSessionSnapshot(lock.flowSessionId);
-    if (!snapshot || snapshot.status !== FlowSessionStatus.COMPLETED) {
+    if (!snapshot) {
       return false;
+    }
+    if (snapshot.flowType !== PRIVATE_MANAGED_TARGET_FLOW_TYPE) {
+      await this.flowEngine.acknowledgePromptLock(lock.flowPromptId);
+      return true;
+    }
+    if (snapshot.status === FlowSessionStatus.ACTIVE) {
+      return false;
+    }
+    if (snapshot.status !== FlowSessionStatus.COMPLETED) {
+      await this.flowEngine.acknowledgePromptLock(lock.flowPromptId);
+      return true;
     }
     const parsed = pendingSelectionSchema.safeParse(snapshot.state.data.pending);
     const selectedTargetId = selectedTargetIdFromState(snapshot.state);
     if (!parsed.success || !selectedTargetId) {
       const fallbackChatId = parsed.success ? parsed.data.message.chatId : snapshot.chatId;
       const fallbackText = parsed.success ? parsed.data.commandFailedText : this.fallbackT('core.router.commandFailed');
-      await transport?.sendText(fallbackChatId, fallbackText);
+      if (!await this.flowEngine.acknowledgePromptLock(lock.flowPromptId)) {
+        return true;
+      }
+      await transport?.sendText(fallbackChatId, fallbackText, {
+        idempotencyKey: `private-managed-target:${lock.flowPromptId}:failed`
+      });
       return true;
     }
     const command = parseCommand(parsed.data.commandBody, parsed.data.commandMentions);
     if (!command) {
-      await transport?.sendText(parsed.data.message.chatId, parsed.data.commandFailedText);
+      if (!await this.flowEngine.acknowledgePromptLock(lock.flowPromptId)) {
+        return true;
+      }
+      await transport?.sendText(parsed.data.message.chatId, parsed.data.commandFailedText, {
+        idempotencyKey: `private-managed-target:${lock.flowPromptId}:failed`
+      });
       return true;
     }
 
+    // The selected command may have non-idempotent effects. Claim the durable
+    // lock before dispatch so a crash can lose this attempt, but can never
+    // replay the command after any of those effects have happened.
+    if (!await this.flowEngine.acknowledgePromptLock(lock.flowPromptId)) {
+      return true;
+    }
     await this.execute({
       message: restoreMessage(parsed.data),
       actor: parsed.data.actor,

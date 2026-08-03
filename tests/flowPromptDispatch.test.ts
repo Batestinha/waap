@@ -45,6 +45,73 @@ describe('FlowEngine prompt lock dispatch', () => {
     expect(() => engine.registerPromptHandler(' ', () => undefined)).toThrow('FlowPrompt lock handler purpose is required.');
   });
 
+  it('rejects mixed recovery contracts for one prompt purpose', () => {
+    const engine = new FlowEngine(new MockTransportAdapter());
+
+    engine.registerPromptHandler('example.mixed', () => true);
+
+    expect(() => engine.registerPromptHandler(
+      'example.mixed',
+      () => true,
+      { recoverLocked: true }
+    )).toThrow('FlowPrompt lock handler purpose "example.mixed" cannot mix recovery modes.');
+  });
+
+  it('does not advance or invoke an ordinary registered flow handler during lock recovery', async () => {
+    const purpose = 'flow.ordinary-flow.confirm';
+    const persistedPrompt = persistedFlowPrompt(purpose);
+    const db = flowDispatchDatabase(persistedPrompt);
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      db.client as never,
+      undefined,
+      undefined,
+      'runtime-1'
+    );
+    const handler = vi.fn(() => true);
+    engine.register(flowDefinition('ordinary-flow'));
+    engine.registerPromptHandler(purpose, handler);
+    engine.markTransportReady();
+
+    await expect(engine.recoverLockedPromptLocks({ purpose })).resolves.toEqual({
+      discovered: 1,
+      handled: 0,
+      failed: 0
+    });
+    await vi.waitFor(() => expect(db.client.flowSession.findMany).toHaveBeenCalled());
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(db.client.flowSession.findUnique).not.toHaveBeenCalled();
+    expect(persistedPrompt.status).toBe(FlowPromptStatus.LOCKED);
+  });
+
+  it('acknowledges a successfully handled ordinary registered flow lock', async () => {
+    const purpose = 'flow.ordinary-flow.confirm';
+    const persistedPrompt = persistedFlowPrompt(purpose);
+    const db = flowDispatchDatabase(persistedPrompt);
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      db.client as never,
+      undefined,
+      undefined,
+      'runtime-1'
+    );
+    const handler = vi.fn(() => true);
+    engine.register(flowDefinition('ordinary-flow'));
+    engine.registerPromptHandler(purpose, handler);
+
+    await expect(engine.dispatchPromptLock(lockFor(purpose, {
+      flowPromptId: persistedPrompt.id,
+      flowSessionId: 'flow-session-1',
+      stepId: 'confirm',
+      subjectType: 'FlowSession',
+      subjectId: 'flow-session-1'
+    }))).resolves.toBe(true);
+
+    expect(handler).toHaveBeenCalledOnce();
+    expect(persistedPrompt.status).toBe(FlowPromptStatus.CANCELLED);
+  });
+
   it('rediscovers a persisted locked prompt after restart and retries until it is acknowledged', async () => {
     const persistedPrompt = {
       id: 'persisted-lock-1',
@@ -209,7 +276,7 @@ describe('FlowEngine prompt lock dispatch', () => {
   });
 });
 
-function lockFor(purpose: string): FlowPromptLock {
+function lockFor(purpose: string, overrides: Partial<FlowPromptLock> = {}): FlowPromptLock {
   return {
     flowPromptId: 'flow-prompt-1',
     purpose,
@@ -217,6 +284,96 @@ function lockFor(purpose: string): FlowPromptLock {
     subjectId: 'subject-1',
     voterWid: 'owner@c.us',
     selectedOptions: [{ id: 'approve', label: 'Approve', number: 1 }],
-    selectionRule: PollSelectionRule.SINGLE
+    selectionRule: PollSelectionRule.SINGLE,
+    ...overrides
+  };
+}
+
+function flowDefinition(flowType: string): FlowDefinition {
+  return {
+    flowType,
+    t: (key) => key,
+    initialStepId: 'confirm',
+    context: 'private',
+    timeoutMinutes: 10,
+    steps: {
+      confirm: {
+        id: 'confirm',
+        kind: 'choice',
+        prompt: 'Confirm?',
+        options: [{ label: 'Yes', value: 'yes' }]
+      }
+    }
+  };
+}
+
+function persistedFlowPrompt(purpose: string) {
+  return {
+    id: 'ordinary-flow-lock-1',
+    purpose,
+    flowSessionId: 'flow-session-1',
+    stepId: 'confirm',
+    subjectType: 'FlowSession',
+    subjectId: 'flow-session-1',
+    question: 'Confirm?',
+    optionsJson: [{ id: 'yes', label: 'Yes', number: 1 }],
+    eligibleVoterWidsJson: ['owner@c.us'],
+    selectionRule: PollSelectionRule.SINGLE,
+    minSelections: 1,
+    maxSelections: 1,
+    status: FlowPromptStatus.LOCKED as FlowPromptStatus,
+    expiresAt: null,
+    lockedOptionIdsJson: ['yes'],
+    lockedOptionLabelsJson: ['Yes'],
+    lockedByWid: 'owner@c.us',
+    lockedAt: new Date('2026-08-03T09:00:00.000Z'),
+    createdAt: new Date('2026-08-03T08:59:00.000Z')
+  };
+}
+
+function flowDispatchDatabase(persistedPrompt: ReturnType<typeof persistedFlowPrompt>) {
+  const session = {
+    id: 'flow-session-1',
+    runtimeBindingId: 'runtime-1',
+    flowType: 'ordinary-flow',
+    status: 'COMPLETED',
+    chatId: 'owner@c.us',
+    identityId: 'owner@c.us',
+    stateJson: {
+      currentStepId: 'confirm',
+      history: ['confirm'],
+      data: { confirm: ['yes'] }
+    },
+    expiresAt: new Date('2026-08-03T09:10:00.000Z')
+  };
+  return {
+    client: {
+      flowSession: {
+        findMany: vi.fn(async () => []),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
+          where.id === session.id ? session : null
+        ))
+      },
+      flowPrompt: {
+        findMany: vi.fn(async ({ where }: { where: { purpose: string; status: FlowPromptStatus } }) => (
+          persistedPrompt.purpose === where.purpose && persistedPrompt.status === where.status
+            ? [persistedPrompt]
+            : []
+        )),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
+          persistedPrompt.id === where.id ? persistedPrompt : null
+        )),
+        updateMany: vi.fn(async ({ where, data }: {
+          where: { id: string; status: FlowPromptStatus };
+          data: { status: FlowPromptStatus };
+        }) => {
+          if (persistedPrompt.id !== where.id || persistedPrompt.status !== where.status) {
+            return { count: 0 };
+          }
+          persistedPrompt.status = data.status;
+          return { count: 1 };
+        })
+      }
+    }
   };
 }

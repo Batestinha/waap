@@ -45,9 +45,13 @@ export type FlowPromptLockHandler = (
 
 export interface FlowPromptLockHandlerOptions {
   /**
-   * Re-dispatch persisted locks when the handler is registered and retry a lock
-   * after a handler failure. Handlers using this option must acknowledge the
-   * lock only after their durable side effects have completed.
+   * Re-dispatch persisted locks during recovery and retry a lock after a
+   * handler failure. Recovery is purpose-wide: every handler registered for a
+   * purpose must opt in. A recoverable handler must own acknowledgement: it
+   * can acknowledge after idempotent durable work, or acknowledge before a
+   * non-idempotent effect to claim at-most-once execution. Changing an existing
+   * purpose from ordinary to recoverable requires a versioned purpose or an
+   * audited cleanup of its older ambiguous locks.
    */
   recoverLocked?: boolean | undefined;
   retryDelaysMs?: readonly number[] | undefined;
@@ -364,8 +368,17 @@ export class FlowEngine {
       throw new Error('FlowPrompt lock handler purpose is required.');
     }
 
+    const existing = this.promptHandlers.get(normalizedPurpose) ?? [];
+    if (
+      existing.some((registration) => (
+        registration.options.recoverLocked === true
+      ) !== (options.recoverLocked === true))
+    ) {
+      throw new Error(`FlowPrompt lock handler purpose "${normalizedPurpose}" cannot mix recovery modes.`);
+    }
+
     this.promptHandlers.set(normalizedPurpose, [
-      ...(this.promptHandlers.get(normalizedPurpose) ?? []),
+      ...existing,
       { handler, options }
     ]);
     const owningFlowType = this.registeredFlowStepPurposeOwners.get(normalizedPurpose);
@@ -397,7 +410,7 @@ export class FlowEngine {
     let failed = 0;
     for (const lock of locks) {
       try {
-        if (await this.dispatchPromptLock(lock, input.transport ?? this.transport)) {
+        if (await this.dispatchPromptLockForRecovery(lock, input.transport ?? this.transport)) {
           handled += 1;
         }
       } catch {
@@ -507,11 +520,35 @@ export class FlowEngine {
   }
 
   async dispatchPromptLock(lock: FlowPromptLock, transport: TransportAdapter = this.transport): Promise<boolean> {
+    return this.dispatchPromptLockInternal(lock, transport, false);
+  }
+
+  private async dispatchPromptLockForRecovery(
+    lock: FlowPromptLock,
+    transport: TransportAdapter
+  ): Promise<boolean> {
+    return this.dispatchPromptLockInternal(lock, transport, true);
+  }
+
+  private async dispatchPromptLockInternal(
+    lock: FlowPromptLock,
+    transport: TransportAdapter,
+    recovering: boolean
+  ): Promise<boolean> {
     if (!promptSubjectBelongsToRuntime(lock.subjectType, this.runtimeBindingId)) {
       return false;
     }
-    let handled = await this.advanceFlowFromPromptLock(lock, transport);
     const registrations = this.promptHandlers.get(lock.purpose) ?? [];
+    if (
+      recovering
+      && registrations.length > 0
+      && registrations.some((registration) => !registration.options.recoverLocked)
+    ) {
+      return false;
+    }
+
+    let handled = await this.advanceFlowFromPromptLock(lock, transport);
+    let handledByRegistration = false;
     const owningFlowType = this.registeredFlowStepPurposeOwners.get(lock.purpose);
 
     for (const registration of registrations) {
@@ -519,6 +556,7 @@ export class FlowEngine {
         const result = await registration.handler(lock, transport);
         if (result !== false) {
           handled = true;
+          handledByRegistration = true;
         }
       } catch (error) {
         if (registration.options.recoverLocked) {
@@ -532,17 +570,20 @@ export class FlowEngine {
       }
     }
 
+    const recoveryRegistration = registrations.find((registration) => registration.options.recoverLocked);
     if (
-      registrations.length === 0
+      !recoveryRegistration
       && lock.flowSessionId
       && lock.stepId
-      && (handled || await this.flowStepPromptLockWasConsumed(lock))
+      && (
+        handledByRegistration
+        || (registrations.length === 0 && (handled || await this.flowStepPromptLockWasConsumed(lock)))
+      )
     ) {
       await this.acknowledgePromptLock(lock.flowPromptId);
       handled = true;
     }
 
-    const recoveryRegistration = registrations.find((registration) => registration.options.recoverLocked);
     if (recoveryRegistration) {
       const persisted = await this.getLockedPromptLock(lock.flowPromptId).catch(() => lock);
       if (persisted) {
@@ -1140,8 +1181,12 @@ export class FlowEngine {
         if (step.kind !== 'choice') {
           continue;
         }
+        const purpose = flowStepPromptPurpose(flowType, step.id);
+        if (!this.promptPurposeSupportsRecovery(purpose)) {
+          continue;
+        }
         const locked = await this.recoverLockedPromptLocks({
-          purpose: flowStepPromptPurpose(flowType, step.id),
+          purpose,
           limit: DEFAULT_ACTIVE_PROMPT_RECOVERY_LIMIT
         });
         retry ||= locked.failed > 0
@@ -1565,7 +1610,7 @@ export class FlowEngine {
       return;
     }
     try {
-      await this.dispatchPromptLock(persisted, transport);
+      await this.dispatchPromptLockForRecovery(persisted, transport);
       const stillLocked = await this.getLockedPromptLock(flowPromptId).catch(() => persisted);
       if (!stillLocked) {
         this.promptLockRetryAttempts.delete(flowPromptId);
@@ -1585,6 +1630,12 @@ export class FlowEngine {
       this.promptLockRetryTimers.delete(flowPromptId);
     }
     this.promptLockRetryAttempts.delete(flowPromptId);
+  }
+
+  private promptPurposeSupportsRecovery(purpose: string): boolean {
+    const registrations = this.promptHandlers.get(purpose) ?? [];
+    return registrations.length === 0
+      || registrations.every((registration) => registration.options.recoverLocked === true);
   }
 }
 

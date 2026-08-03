@@ -5,7 +5,11 @@ import {
   PrivateManagedTargetFlow,
   PRIVATE_MANAGED_TARGET_FLOW_TYPE
 } from '../src/adminBot/router/privateManagedTargetFlow';
-import { FlowEngine, type FlowPromptLock } from '../src/adminBot/flows/flowEngine';
+import {
+  FlowEngine,
+  type FlowPromptLock,
+  type FlowPromptLockHandlerOptions
+} from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
@@ -132,6 +136,14 @@ describe('PrivateManagedTargetFlow', () => {
 
     await restarted.promptHandler?.(promptLock(), new MockTransportAdapter());
 
+    expect(PRIVATE_MANAGED_TARGET_FLOW_TYPE).toBe('core.command.private-managed-target.v2');
+    expect(restarted.promptHandlerPurpose).toBe(
+      'flow.core.command.private-managed-target.v2.target'
+    );
+    expect(restarted.promptHandlerOptions).toEqual({ recoverLocked: true });
+    expect(restarted.acknowledgePromptLock).toHaveBeenCalledWith('flow-prompt-1');
+    expect(restarted.acknowledgePromptLock.mock.invocationCallOrder[0])
+      .toBeLessThan(execute.mock.invocationCallOrder[0]!);
     expect(execute).toHaveBeenCalledWith({
       message: expect.objectContaining({
         id: 'message-1',
@@ -151,31 +163,195 @@ describe('PrivateManagedTargetFlow', () => {
     });
     expect(firstExecute).not.toHaveBeenCalled();
   });
+
+  it('does not execute a restored command when another dispatch already claimed its lock', async () => {
+    const restarted = flowEngineStub(completedSnapshot());
+    restarted.acknowledgePromptLock.mockResolvedValue(false);
+    const execute = vi.fn().mockResolvedValue(undefined);
+    new PrivateManagedTargetFlow(restarted.engine, execute, translate);
+
+    await expect(restarted.promptHandler?.(promptLock(), new MockTransportAdapter()))
+      .resolves.toBe(true);
+
+    expect(restarted.acknowledgePromptLock).toHaveBeenCalledOnce();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('cannot replay a restored command after execution fails beyond the durable claim', async () => {
+    const restarted = flowEngineStub(completedSnapshot());
+    restarted.acknowledgePromptLock
+      .mockResolvedValueOnce(true)
+      .mockResolvedValue(false);
+    const execute = vi.fn().mockRejectedValue(new Error('command failed after claim'));
+    new PrivateManagedTargetFlow(restarted.engine, execute, translate);
+    const lock = promptLock();
+    const transport = new MockTransportAdapter();
+
+    await expect(restarted.promptHandler?.(lock, transport))
+      .rejects.toThrow('command failed after claim');
+    await expect(restarted.promptHandler?.(lock, transport)).resolves.toBe(true);
+
+    expect(restarted.acknowledgePromptLock).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it('leaves all legacy v1 terminal locks untouched when v2 recovery starts', async () => {
+    const legacyFlowType = 'core.command.private-managed-target';
+    const legacyPurpose = `flow.${legacyFlowType}.target`;
+    const sessions = Array.from({ length: 24 }, (_, index) => ({
+      id: `legacy-session-${index + 1}`,
+      flowType: legacyFlowType,
+      status: FlowSessionStatus.COMPLETED
+    }));
+    const prompts = sessions.map((session, index) => ({
+      id: `legacy-prompt-${index + 1}`,
+      purpose: legacyPurpose,
+      flowSessionId: session.id,
+      status: 'LOCKED'
+    }));
+    const flowSessionFindMany = vi.fn(async ({ where }: {
+      where: { flowType?: string; status?: FlowSessionStatus };
+    }) => sessions.filter((session) => (
+      (!where.flowType || session.flowType === where.flowType)
+      && (!where.status || session.status === where.status)
+    )));
+    const flowSessionFindUnique = vi.fn();
+    const flowSessionUpdate = vi.fn();
+    const flowPromptFindMany = vi.fn(async ({ where }: {
+      where: { purpose?: string; status?: string };
+    }) => prompts.filter((prompt) => (
+      (!where.purpose || prompt.purpose === where.purpose)
+      && (!where.status || prompt.status === where.status)
+    )));
+    const flowPromptUpdateMany = vi.fn();
+    const transport = new MockTransportAdapter();
+    const engine = new FlowEngine(
+      transport,
+      {
+        flowSession: {
+          findMany: flowSessionFindMany,
+          findUnique: flowSessionFindUnique,
+          update: flowSessionUpdate
+        },
+        flowPrompt: {
+          findMany: flowPromptFindMany,
+          updateMany: flowPromptUpdateMany
+        }
+      } as never,
+      undefined,
+      undefined,
+      'runtime-1'
+    );
+    const execute = vi.fn();
+    new PrivateManagedTargetFlow(engine, execute, translate);
+
+    engine.markTransportReady();
+    await vi.waitFor(() => expect(flowPromptFindMany).toHaveBeenCalled());
+
+    expect(flowSessionFindMany.mock.calls.every(([input]) => (
+      input.where.flowType === PRIVATE_MANAGED_TARGET_FLOW_TYPE
+    ))).toBe(true);
+    expect(flowPromptFindMany.mock.calls.every(([input]) => (
+      input.where.purpose === `flow.${PRIVATE_MANAGED_TARGET_FLOW_TYPE}.target`
+    ))).toBe(true);
+    expect(flowSessionFindUnique).not.toHaveBeenCalled();
+    expect(flowSessionUpdate).not.toHaveBeenCalled();
+    expect(flowPromptUpdateMany).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toEqual([]);
+    expect(prompts).toHaveLength(24);
+    expect(prompts.every((prompt) => prompt.status === 'LOCKED')).toBe(true);
+  });
 });
 
 function flowEngineStub(snapshot?: Awaited<ReturnType<FlowEngine['getSessionSnapshot']>>) {
   let definition: FlowDefinition | undefined;
   let promptHandler: ((lock: FlowPromptLock, transport: MockTransportAdapter) => Promise<boolean | void> | boolean | void) | undefined;
+  let promptHandlerPurpose: string | undefined;
+  let promptHandlerOptions: FlowPromptLockHandlerOptions | undefined;
   const startFlow = vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' });
+  const acknowledgePromptLock = vi.fn().mockResolvedValue(true);
   const engine = {
     register: vi.fn((candidate: FlowDefinition) => {
       definition = candidate;
     }),
-    registerPromptHandler: vi.fn((_purpose: string, handler: typeof promptHandler) => {
+    registerPromptHandler: vi.fn((
+      purpose: string,
+      handler: typeof promptHandler,
+      options?: FlowPromptLockHandlerOptions
+    ) => {
+      promptHandlerPurpose = purpose;
       promptHandler = handler;
+      promptHandlerOptions = options;
     }),
     startFlow,
-    getSessionSnapshot: vi.fn().mockResolvedValue(snapshot)
+    getSessionSnapshot: vi.fn().mockResolvedValue(snapshot),
+    acknowledgePromptLock
   } as unknown as FlowEngine;
   return {
     engine,
     startFlow,
+    acknowledgePromptLock,
     get definition() {
       return definition;
     },
     get promptHandler() {
       return promptHandler;
+    },
+    get promptHandlerPurpose() {
+      return promptHandlerPurpose;
+    },
+    get promptHandlerOptions() {
+      return promptHandlerOptions;
     }
+  };
+}
+
+function completedSnapshot(): NonNullable<Awaited<ReturnType<FlowEngine['getSessionSnapshot']>>> {
+  return {
+    id: 'flow-session-1',
+    flowType: PRIVATE_MANAGED_TARGET_FLOW_TYPE,
+    status: FlowSessionStatus.COMPLETED,
+    chatId: 'owner@c.us',
+    identityId: 'owner@c.us',
+    state: {
+      currentStepId: 'target',
+      history: ['target'],
+      data: {
+        pending: {
+          commandBody: '/event',
+          commandMentions: [],
+          question: 'Which target for /event?',
+          commandFailedText: 'Command failed.',
+          choices: [
+            { id: 'community-a@g.us', label: 'Community A' },
+            { id: 'community-b@g.us', label: 'Community B' }
+          ],
+          actor: {
+            wid: 'owner@c.us',
+            aliases: ['owner@c.us', 'owner@lid'],
+            fromMe: false
+          },
+          message: {
+            id: 'message-1',
+            chatId: 'owner@c.us',
+            authorWid: 'owner@c.us',
+            senderWid: 'owner@c.us',
+            senderDisplayName: 'Owner',
+            fromMe: false,
+            timestamp: '2026-07-27T15:00:00.000Z',
+            type: 'chat',
+            body: '/event',
+            hasMedia: false,
+            links: [],
+            mentions: [],
+            context: 'private'
+          }
+        },
+        target: ['community-b@g.us']
+      }
+    },
+    expiresAt: new Date('2026-07-27T15:30:00.000Z')
   };
 }
 
