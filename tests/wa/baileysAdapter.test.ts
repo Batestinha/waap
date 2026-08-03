@@ -56,6 +56,56 @@ describe('BaileysAdapter', () => {
     expect(socket.communityLinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
   });
 
+  it('ignores late readiness updates from a replaced socket generation', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [
+        [{ connection: 'connecting' }],
+        [{ connection: 'connecting' }]
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const firstSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    await adapter.stop();
+    await adapter.start({});
+    const secondSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[1]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    secondSocket.communityLinkGroup = vi.fn(async () => undefined);
+
+    const linking = adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    await Promise.resolve();
+    firstSocket.ev.emit('connection.update', { connection: 'open' });
+    await Promise.resolve();
+    expect(secondSocket.communityLinkGroup).not.toHaveBeenCalled();
+
+    secondSocket.ev.emit('connection.update', { connection: 'open' });
+    await expect(linking).resolves.toBeUndefined();
+    expect(secondSocket.communityLinkGroup).toHaveBeenCalledTimes(1);
+
+    firstSocket.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: { error: new Error('late old-socket close') }
+    });
+    await expect(adapter.linkCommunityGroup('child-2@g.us', 'community@g.us')).resolves.toBeUndefined();
+    expect(secondSocket.communityLinkGroup).toHaveBeenCalledTimes(2);
+    await expect(adapter.getTransportStatus()).resolves.toMatchObject({
+      components: [expect.objectContaining({ providerId: 'baileys', ready: true })]
+    });
+  });
+
   it('clears unregistered auth state before requesting a fresh pairing code', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({

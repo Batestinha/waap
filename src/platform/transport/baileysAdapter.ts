@@ -156,10 +156,10 @@ export class BaileysAdapter implements TransportAdapter {
     });
     this.socket = socket;
     socket.ev.on('creds.update', () => {
-      void this.saveCreds?.().catch((error) => logger.warn({ error }, 'Unable to persist Baileys credentials'));
+      void saveCreds().catch((error) => logger.warn({ error }, 'Unable to persist Baileys credentials'));
     });
     socket.ev.on('connection.update', (update) => {
-      void this.handleConnectionUpdate(update).catch((error) => logger.warn({ error }, 'Baileys connection update failed'));
+      void this.handleConnectionUpdate(socket, update).catch((error) => logger.warn({ error }, 'Baileys connection update failed'));
     });
     socket.ev.on('pairing.update', (update) => {
       void this.handlePairingUpdate(update).catch((error) => logger.warn({ error }, 'Baileys pairing update failed'));
@@ -775,7 +775,10 @@ export class BaileysAdapter implements TransportAdapter {
     return socket;
   }
 
-  private async handleConnectionUpdate(update: Partial<ConnectionState>): Promise<void> {
+  private async handleConnectionUpdate(socket: WASocket, update: Partial<ConnectionState>): Promise<void> {
+    if (socket !== this.socket) {
+      return;
+    }
     if (update.qr) {
       this.pairingQrReady = true;
       this.resolvePairingQrWaiters();
@@ -791,9 +794,9 @@ export class BaileysAdapter implements TransportAdapter {
       this.passkeyPairingMessage = undefined;
       this.restartRequiredReconnects = 0;
       this.restartRequiredReconnecting = false;
-      this.currentWid = platformWid(this.socket?.user?.id ?? this.currentWid ?? '');
+      this.currentWid = platformWid(socket.user?.id ?? this.currentWid ?? '');
       this.lastStatusMessage = undefined;
-      this.resolveReadySocketWaiters(this.socket);
+      this.resolveReadySocketWaiters(socket);
       if (this.currentWid) {
         const displayName = this.currentSocketDisplayName();
         if (displayName) {
@@ -812,14 +815,16 @@ export class BaileysAdapter implements TransportAdapter {
       this.lastStatusMessage = update.lastDisconnect?.error?.message ?? 'Baileys connection closed.';
       this.rejectReadySocketWaiters(
         new Error(`Baileys connection closed before it became ready: ${this.lastStatusMessage}`),
-        this.socket
+        socket
       );
       this.rejectPairingQrWaiters(new Error(`Baileys connection closed before a login QR was received: ${this.lastStatusMessage}`));
       if (this.shouldReconnectAfterRestartRequired(update.lastDisconnect?.error)) {
         const message = 'Baileys requested a post-pairing socket restart.';
         this.lastStatusMessage = message;
         await this.handlers.onDisconnected?.(message);
-        this.restartAfterRequiredDisconnect();
+        if (this.socket === socket) {
+          this.restartAfterRequiredDisconnect();
+        }
         return;
       }
       await this.handlers.onDisconnected?.(this.lastStatusMessage);

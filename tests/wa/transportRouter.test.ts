@@ -908,6 +908,119 @@ describe('createTransportRouter', () => {
     ]);
   });
 
+  it('serializes community link and unlink mutations without blocking unrelated methods', async () => {
+    let releaseLink!: () => void;
+    const linkGate = new Promise<void>((resolve) => {
+      releaseLink = resolve;
+    });
+    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
+    const baileysOwner = new RecordingTransport('baileys@mock', {
+      linkCommunityGroupGate: linkGate,
+      onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
+        stableReader.observeLink(childGroupJid, parentCommunityJid),
+      onCommunityUnlinkApplied: (childGroupJid, parentCommunityJid) =>
+        stableReader.observeUnlink(childGroupJid, parentCommunityJid)
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stableReader,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'sendText',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysOwner,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup'
+        ]),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+    const linking = transport.linkCommunityGroup('child@g.us', 'community@g.us');
+    await vi.waitFor(() => expect(baileysOwner.calls).toContain(
+      'linkCommunityGroup:child@g.us:community@g.us'
+    ));
+    const unlinking = transport.unlinkCommunityGroup('child@g.us', 'community@g.us');
+
+    await expect(transport.sendText('other@g.us', 'unrelated')).resolves.toBeDefined();
+    expect(baileysOwner.calls.filter((call) =>
+      call.startsWith('linkCommunityGroup:') || call.startsWith('unlinkCommunityGroup:')
+    )).toEqual(['linkCommunityGroup:child@g.us:community@g.us']);
+
+    releaseLink();
+    await expect(linking).resolves.toBeUndefined();
+    await expect(unlinking).resolves.toBeUndefined();
+    await transport.stop();
+
+    expect(baileysOwner.calls.filter((call) =>
+      call.startsWith('linkCommunityGroup:') || call.startsWith('unlinkCommunityGroup:')
+    )).toEqual([
+      'linkCommunityGroup:child@g.us:community@g.us',
+      'unlinkCommunityGroup:child@g.us:community@g.us'
+    ]);
+    expect(stableReader.calls).toContain('sendText:other@g.us:unrelated');
+  });
+
+  it('releases the serialized community mutation lane after a rate-limit failure', async () => {
+    vi.useFakeTimers();
+    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
+    const rateLimit = Object.assign(new Error('rate-overlimit'), { data: 429 });
+    const baileysOwner = new RecordingTransport('baileys@mock', {
+      linkCommunityGroupError: rateLimit,
+      linkCommunityGroupErrorAttempts: 1,
+      onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
+        stableReader.observeLink(childGroupJid, parentCommunityJid)
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stableReader,
+        capabilities: transportCapabilitySet([
+          'start',
+          'stop',
+          'getGroupMetadataSnapshot',
+          'getCommunityLinkedGroups'
+        ]),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysOwner,
+        capabilities: transportCapabilitySet(['start', 'stop', 'linkCommunityGroup']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    try {
+      await transport.start({});
+      const first = transport.linkCommunityGroup('child@g.us', 'community@g.us');
+      const firstRejection = expect(first).rejects.toBe(rateLimit);
+      const second = transport.linkCommunityGroup('child@g.us', 'community@g.us');
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(baileysOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await firstRejection;
+      await expect(second).resolves.toBeUndefined();
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
+
+    expect(baileysOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toHaveLength(2);
+  });
+
   it('accepts an ambiguous Baileys link error when owner readback confirms the mutation', async () => {
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const primary = new RecordingTransport('primary@mock', {
@@ -1624,6 +1737,8 @@ interface RecordingTransportOptions {
   noopLinkCommunityGroupAttempts?: number | undefined;
   noopUnlinkCommunityGroupAttempts?: number | undefined;
   linkCommunityGroupError?: Error | undefined;
+  linkCommunityGroupErrorAttempts?: number | undefined;
+  linkCommunityGroupGate?: Promise<void> | undefined;
   applyLinkBeforeError?: boolean | undefined;
   onCommunityLinkApplied?: ((childGroupJid: string, parentCommunityJid: string) => void | Promise<void>) | undefined;
   unlinkCommunityGroupError?: Error | undefined;
@@ -1710,11 +1825,18 @@ class RecordingTransport extends MockTransportAdapter {
     const [childGroupJid, parentCommunityJid] = args;
     this.linkCommunityGroupAttempts += 1;
     this.calls.push(`linkCommunityGroup:${childGroupJid}:${parentCommunityJid}`);
+    await this.options.linkCommunityGroupGate;
     if (this.options.applyLinkBeforeError) {
       await super.linkCommunityGroup(...args);
       await this.options.onCommunityLinkApplied?.(childGroupJid, parentCommunityJid);
     }
-    if (this.options.linkCommunityGroupError) {
+    if (
+      this.options.linkCommunityGroupError &&
+      (
+        this.options.linkCommunityGroupErrorAttempts === undefined ||
+        this.linkCommunityGroupAttempts <= this.options.linkCommunityGroupErrorAttempts
+      )
+    ) {
       throw this.options.linkCommunityGroupError;
     }
     if (

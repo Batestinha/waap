@@ -115,6 +115,7 @@ class TransportRouterCore {
   private readonly stoppingProviders = new Map<TransportProviderBinding, Promise<void>>();
   private readonly activeProviderInvocations = new Map<TransportProviderBinding, number>();
   private readonly lazyProviderIdleTimers = new Map<TransportProviderBinding, ReturnType<typeof setTimeout>>();
+  private communityLinkMutationTail: Promise<void> = Promise.resolve();
   private handlers: TransportEventHandlers = {};
 
   constructor(providers: readonly TransportProviderBinding[], options: TransportRouterOptions) {
@@ -493,6 +494,16 @@ class TransportRouterCore {
     args: readonly unknown[],
     shouldBeLinked: boolean
   ): Promise<void> {
+    return this.serializeCommunityLinkMutation(async () => {
+      await this.executeCommunityLinkWithOwnedProvider(methodName, args, shouldBeLinked);
+    });
+  }
+
+  private async executeCommunityLinkWithOwnedProvider(
+    methodName: 'linkCommunityGroup' | 'unlinkCommunityGroup',
+    args: readonly unknown[],
+    shouldBeLinked: boolean
+  ): Promise<void> {
     const provider = this.providersFor(methodName)[0];
     if (!provider) {
       throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
@@ -521,6 +532,15 @@ class TransportRouterCore {
       throw operationError;
     }
     throw new Error(communityLinkVerificationMessage(childGroupJid, parentCommunityJid, shouldBeLinked));
+  }
+
+  private serializeCommunityLinkMutation(operation: () => Promise<void>): Promise<void> {
+    const current = this.communityLinkMutationTail.then(operation, operation);
+    this.communityLinkMutationTail = current.then(
+      () => undefined,
+      () => undefined
+    );
+    return current;
   }
 
   private async verifyCommunityLinkState(
