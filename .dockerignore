@@ -5,6 +5,7 @@
 !.env.docker.example
 backups
 coverage
+data
 dist
 logs
 node_modules
