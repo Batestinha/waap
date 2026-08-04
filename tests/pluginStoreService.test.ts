@@ -139,7 +139,7 @@ describe('PluginStoreService', () => {
     expect(store.pluginInstallations.find((row) => row.pluginId === 'official.piwigo-gallery'))
       .toMatchObject({ status: 'INSTALLED', sourceKind: 'BUNDLED', removedAt: null });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
-      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.6.0' });
+      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.7.0' });
   });
 
   it('enables installed official catalog plugins through local runtime manifests', async () => {

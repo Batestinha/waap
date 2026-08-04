@@ -4,7 +4,7 @@
   "name": "Piwigo Gallery",
   "description": "WhatsApp document upload workflow for managed Piwigo galleries, with optional community-event album sources.",
   "kind": "managed_group",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.piwigo-gallery",
@@ -346,18 +346,18 @@
         "id": "plugin.official.piwigo-gallery.maxFileBytes",
         "path": "maxFileBytes",
         "label": "Max file size",
-        "description": "Maximum accepted WhatsApp document size for gallery uploads.",
+        "description": "Optional WhatsApp document size cap for gallery uploads. Set 0 for no plugin-specific limit.",
         "section": "Piwigo Gallery",
         "order": 50,
         "schema": {
           "type": "number",
           "unit": "bytes",
-          "min": 1,
+          "min": 0,
           "max": 26843545600
         },
         "ui": {
           "widget": "number",
-          "helpText": "Maximum accepted WhatsApp document size for gallery uploads."
+          "helpText": "Set 0 to rely on WhatsApp, available storage, and the gallery server without an additional plugin cap."
         }
       },
       {

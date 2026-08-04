@@ -17,7 +17,11 @@ import type { PluginJobEvent, PluginMessageEvent } from '../src/platform/pluginR
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { identityAddressResolution } from './identityAddressTestDouble';
 import { formatWhatsappLinkRequestMessage } from '../src/plugins/official/piwigo-gallery/externalActions';
-import { parsePiwigoGalleryConfig } from '../src/plugins/official/piwigo-gallery/config';
+import {
+  parsePiwigoGalleryConfig,
+  PIWIGO_GALLERY_UNLIMITED_FILE_BYTES,
+  resolvePiwigoUploadMaxBytes
+} from '../src/plugins/official/piwigo-gallery/config';
 import { selectLinkedPrivateGalleryScope } from '../src/plugins/official/piwigo-gallery/commands';
 import { linkChoiceCountForScopes, type ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
 import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
@@ -102,6 +106,13 @@ describe('Piwigo gallery scoped contract', () => {
     });
   });
 
+  it('treats zero as no configured upload limit', () => {
+    expect(parsePiwigoGalleryConfig({ enabled: true }).maxFileBytes).toBe(0);
+    expect(resolvePiwigoUploadMaxBytes(0, 0)).toBe(PIWIGO_GALLERY_UNLIMITED_FILE_BYTES);
+    expect(resolvePiwigoUploadMaxBytes(0, 512 * 1024 * 1024)).toBe(512 * 1024 * 1024);
+    expect(resolvePiwigoUploadMaxBytes(64 * 1024 * 1024, 0)).toBe(64 * 1024 * 1024);
+  });
+
   it('uses the WABP Piwigo webservice namespace', async () => {
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
@@ -117,7 +128,8 @@ describe('Piwigo gallery scoped contract', () => {
               updated_on: '2026-07-12 12:00:00'
             }
           : {
-              extensions: ['jpg']
+              extensions: ['jpg'],
+              max_file_size: 0
             }
       }));
     });
@@ -127,7 +139,7 @@ describe('Piwigo gallery scoped contract', () => {
       piwigoBaseUrl: 'https://gallery.example',
       botSecret: 'secret'
     });
-    await expect(client.acceptedTypes()).resolves.toEqual({ extensions: ['jpg'] });
+    await expect(client.acceptedTypes()).resolves.toEqual({ extensions: ['jpg'], max_file_size: 0 });
     await expect(client.publishCalendar({
       scopeId: 'scope-1',
       calendarId: 'events',
