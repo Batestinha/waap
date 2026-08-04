@@ -418,7 +418,7 @@ describe('Piwigo plugin external actions', () => {
     };
 
     const result = await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, payload);
-    const pending = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'upload-1:42')!;
+    const pending = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')!;
     saveAlbumAnnouncement(harness.database, {
       ...pending,
       downloadRetryCount: 2,
@@ -451,13 +451,74 @@ describe('Piwigo plugin external actions', () => {
       jobId: expect.stringContaining('callback-recovery')
     });
     expect(queueCalls[1]?.[2].jobId).not.toBe(queueCalls[0]?.[2].jobId);
-    expect(getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'upload-1:42')).toMatchObject({
+    expect(getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')).toMatchObject({
       status: 'pending',
       announcementGroupWid: 'announcements@g.us',
       downloadRetryCount: 2,
       downloadNextRetryAt: '2026-07-07T12:00:00.000Z',
       albumName: 'Praia',
       files: [{ imageId: 100 }]
+    });
+  });
+
+  it('aggregates album upload callbacks and extends the quiet-period deadline', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-07T10:00:00.000Z'));
+    const harness = await createHarness({
+      config: {
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'announcements@g.us',
+        newAlbumAnnouncementDelayMinutes: 120
+      }
+    });
+    const base = {
+      scopeId: 'scope-1',
+      albumId: 42,
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo'
+    };
+
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
+      ...base,
+      eventId: 'upload-1',
+      observedAt: '2026-07-07T09:30:00.000Z',
+      files: [{ imageId: 100, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+    })).resolves.toMatchObject({
+      accepted: true,
+      duplicate: false,
+      announceAt: '2026-07-07T11:30:00.000Z'
+    });
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
+      ...base,
+      eventId: 'upload-2',
+      observedAt: '2026-07-07T10:00:00.000Z',
+      files: [{ imageId: 101, filename: 'video.mp4', mimeType: 'video/mp4' }]
+    })).resolves.toMatchObject({
+      accepted: true,
+      duplicate: true,
+      announceAt: '2026-07-07T12:00:00.000Z'
+    });
+
+    expect(getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')).toMatchObject({
+      dedupeKey: 'album:42',
+      observedAt: '2026-07-07T09:30:00.000Z',
+      announceAt: '2026-07-07T12:00:00.000Z',
+      files: [
+        { imageId: 100, filename: 'photo.jpg' },
+        { imageId: 101, filename: 'video.mp4' }
+      ]
+    });
+    expect(harness.queue.add).toHaveBeenCalledTimes(2);
+    const queueCalls = harness.queue.add.mock.calls as unknown as Array<[
+      string,
+      unknown,
+      { delay?: number | undefined; jobId?: string | undefined }
+    ]>;
+    expect(queueCalls[1]?.[2]).toMatchObject({
+      delay: 120 * 60 * 1000,
+      jobId: expect.stringContaining('callback-recovery')
     });
   });
 
