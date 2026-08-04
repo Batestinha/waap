@@ -128,6 +128,27 @@ describe('I18nService', () => {
     expect(t('core.router.unknownCommand')).toBe('Comando desconhecido.');
   });
 
+  it('resolves scope-only translators without an identity or synthetic message', async () => {
+    const db = createI18nDb();
+    const i18n = new I18nService({ db });
+    const sourcePath = await createLanguagePack({
+      packId: 'community.pt',
+      locale: 'pt',
+      displayName: 'Portuguese',
+      catalog: {
+        'router.unknownCommand': 'Comando desconhecido.'
+      }
+    });
+
+    await i18n.installFromDirectory(sourcePath, { kind: 'SCOPE', subjectId: 'scope-1' });
+    await i18n.setLocalePreference('SCOPE', 'scope-1', 'pt');
+
+    const resolved = await i18n.resolveScopeLocale('scope-1');
+    const t = await i18n.translatorForScope('scope-1');
+    expect(resolved).toMatchObject({ locale: 'pt', source: 'SCOPE', subjectId: 'scope-1' });
+    expect(t('core.router.unknownCommand')).toBe('Comando desconhecido.');
+  });
+
   it('refreshes source-backed language pack rows before runtime reload', async () => {
     const db = createI18nDb();
     const sourcePath = await createLanguagePack({

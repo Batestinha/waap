@@ -20,6 +20,7 @@ import { formatWhatsappLinkRequestMessage } from '../src/plugins/official/piwigo
 import {
   parsePiwigoGalleryConfig,
   PIWIGO_GALLERY_UNLIMITED_FILE_BYTES,
+  renderPiwigoAlbumAnnouncementTemplate,
   resolvePiwigoUploadMaxBytes
 } from '../src/plugins/official/piwigo-gallery/config';
 import { selectLinkedPrivateGalleryScope } from '../src/plugins/official/piwigo-gallery/commands';
@@ -111,6 +112,20 @@ describe('Piwigo gallery scoped contract', () => {
     expect(resolvePiwigoUploadMaxBytes(0, 0)).toBe(PIWIGO_GALLERY_UNLIMITED_FILE_BYTES);
     expect(resolvePiwigoUploadMaxBytes(0, 512 * 1024 * 1024)).toBe(512 * 1024 * 1024);
     expect(resolvePiwigoUploadMaxBytes(64 * 1024 * 1024, 0)).toBe(64 * 1024 * 1024);
+  });
+
+  it('validates and renders operator-authored album announcement templates', () => {
+    const config = parsePiwigoGalleryConfig({
+      newAlbumAnnouncementTemplate: 'Novo álbum {album} em {site}, por {user}.'
+    });
+    expect(renderPiwigoAlbumAnnouncementTemplate(config.newAlbumAnnouncementTemplate, {
+      album: 'Praia',
+      site: 'topomare.de',
+      user: 'Diogo'
+    })).toBe('Novo álbum Praia em topomare.de, por Diogo.');
+    expect(() => parsePiwigoGalleryConfig({
+      newAlbumAnnouncementTemplate: 'Album {unknown}'
+    })).toThrow('unknown announcement template variable {unknown}');
   });
 
   it('uses the WABP Piwigo webservice namespace', async () => {
@@ -1579,7 +1594,9 @@ describe('Piwigo gallery scoped contract', () => {
       databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
-      i18n: piwigoTestI18n(),
+      i18n: piwigoTestI18n((key, params = {}) => key === 'official.piwigo-gallery.albumAnnouncementCaption'
+        ? `Novo álbum ${params.album} adicionado a ${params.site} por ${params.user}.`
+        : translatePiwigoMessage(key, params)),
       configFor: vi.fn(async () => ({
         enabled: true,
         newAlbumAnnouncementsEnabled: true,
@@ -1632,7 +1649,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(mediaActions[0]).toMatchObject({
       type: 'message.sendMedia',
       chatId: 'announcements@g.us',
-      caption: 'New album Praia added to topomare.de by Diogo Batista.',
+      caption: 'Novo álbum Praia adicionado a topomare.de por Diogo Batista.',
       waitUntilMsgSent: true,
       abortBatchOnFailure: true,
       idempotencyKey: 'album-announcement:scope-1:announcement-1:file:0',
@@ -2157,7 +2174,8 @@ function piwigoTestI18n(
   return {
     getDefaultLocale: () => 'en',
     translator,
-    translatorForIdentity: vi.fn(async () => translator())
+    translatorForIdentity: vi.fn(async () => translator()),
+    translatorForScope: vi.fn(async () => translator())
   } as never;
 }
 

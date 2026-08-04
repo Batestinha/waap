@@ -3773,6 +3773,8 @@ describe('operator console', () => {
     expect(app).toContain('onCommit={(value) => void input.save(value)}');
     expect(app).toContain('props.onCommit(checked)');
     expect(app).toContain('function SchemaValueInput');
+    expect(app).toContain('props.ui?.templateVariables?.length');
+    expect(app).toContain('BuilderTokenTemplateInput');
     expect(app).toContain("supportedValuesOf('timeZone')");
     expect(app).toContain("schema.format !== 'timezone'");
     expect(app).toContain('showSearch={options.length > 8}');

@@ -6,6 +6,7 @@ import { CircleHelp, Plus, Trash2 } from 'lucide-react';
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
+import { BuilderTokenTemplateInput } from './GuidedBuilder';
 
 export function SchemaForm(props: {
   controls: ControlValueResponse[];
@@ -315,6 +316,21 @@ export function SchemaValueInput(props: {
         {...(props.schema.unit ? { addonAfter: unitLabel(props.schema.unit) } : {})}
         {...(props.schema.min !== undefined ? { min: props.schema.min } : {})}
         {...(props.schema.max !== undefined ? { max: props.schema.max } : {})}
+      />
+    );
+  }
+  if (props.schema.type === 'string' && props.ui?.templateVariables?.length) {
+    return (
+      <BuilderTokenTemplateInput
+        label={props.ui.label ?? 'Message template'}
+        value={String(props.value ?? '')}
+        variables={props.ui.templateVariables}
+        multiline={props.ui.multiline}
+        disabled={props.disabled}
+        maxLength={props.schema.max}
+        placeholder={props.redacted ? 'Configured; enter a new value to replace' : props.ui.placeholder}
+        onChange={props.onChange}
+        onCommit={props.onCommit}
       />
     );
   }

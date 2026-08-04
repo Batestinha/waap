@@ -58,6 +58,9 @@ export function BuilderTokenTemplateInput(props: {
   variables: BuilderTemplateVariable[];
   preview?: string | undefined;
   multiline?: boolean | undefined;
+  disabled?: boolean | undefined;
+  maxLength?: number | undefined;
+  placeholder?: string | undefined;
   onChange: (value: string) => void;
   onCommit?: ((value: string) => void) | undefined;
 }): ReactElement {
@@ -92,6 +95,9 @@ export function BuilderTokenTemplateInput(props: {
     const lower = Math.min(start, end);
     const upper = Math.max(start, end);
     const next = `${props.value.slice(0, lower)}${tokenText}${props.value.slice(upper)}`;
+    if (props.maxLength !== undefined && next.length > props.maxLength) {
+      return;
+    }
     const nextCaret = lower + tokenText.length;
     props.onChange(next);
     window.requestAnimationFrame(() => {
@@ -120,10 +126,12 @@ export function BuilderTokenTemplateInput(props: {
       </div>
       <Input.TextArea
         ref={inputRef}
+        disabled={props.disabled}
+        maxLength={props.maxLength}
         className={['guided-template-editor', props.multiline ? 'guided-template-editor-multiline' : undefined].filter(Boolean).join(' ')}
         aria-label={props.label}
         autoSize={props.multiline ? { minRows: 4, maxRows: 10 } : { minRows: 1, maxRows: 3 }}
-        placeholder="Template"
+        placeholder={props.placeholder ?? 'Template'}
         value={props.value}
         onChange={(event) => {
           props.onChange(event.target.value);
@@ -143,6 +151,7 @@ export function BuilderTokenTemplateInput(props: {
           <Button
             key={variable.token}
             size="small"
+            disabled={Boolean(props.disabled)}
             className="guided-token-button"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => insertToken(variable.token)}

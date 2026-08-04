@@ -1011,7 +1011,8 @@ function createHooks(
     i18n: {
       getDefaultLocale: () => 'en',
       translator,
-      translatorForIdentity: vi.fn(async () => translator())
+      translatorForIdentity: vi.fn(async () => translator()),
+      translatorForScope: vi.fn(async () => translator())
     } as never,
     configFor: vi.fn(async () => pluginConfig),
     enabledFor: vi.fn(async () => true),

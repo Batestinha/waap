@@ -95,7 +95,12 @@ const operatorConsoleUiHintSchema = z.object({
   builderId: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\.v[0-9]+$/).optional(),
   builderEndpoints: z.record(z.string().min(1), z.string().min(1)).optional(),
   hideWhenBuilderMounted: z.boolean().optional(),
-  dynamicOptions: operatorConsoleDynamicOptionsHintSchema.optional()
+  dynamicOptions: operatorConsoleDynamicOptionsHintSchema.optional(),
+  templateVariables: z.array(z.object({
+    token: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+    label: z.string().min(1)
+  }).strict()).min(1).optional(),
+  multiline: z.boolean().optional()
 }).strict();
 
 const operatorConsoleNavIconSchema = z.enum(['home', 'runtime', 'whatsapp', 'bot', 'database', 'plugins', 'developer']);

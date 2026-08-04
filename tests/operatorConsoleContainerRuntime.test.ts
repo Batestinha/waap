@@ -206,6 +206,45 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('patches the Piwigo album announcement template through the installed catalog control', async () => {
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
+      pluginInstallations: [{
+        pluginId: 'official.piwigo-gallery',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+      }]
+    });
+    const { service } = fixture({ db });
+
+    const updated = await service.patchControl('plugin.official.piwigo-gallery.newAlbumAnnouncementTemplate', {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: 'Novo álbum {album} em {site}, por {user}.'
+    });
+
+    expect(updated).toMatchObject({
+      effectiveValue: 'Novo álbum {album} em {site}, por {user}.',
+      source: 'db',
+      descriptor: {
+        ui: {
+          multiline: true,
+          templateVariables: [
+            { token: 'album', label: 'Album name' },
+            { token: 'site', label: 'Gallery site' },
+            { token: 'user', label: 'Uploader' }
+          ]
+        }
+      }
+    });
+    expect(db.state.pluginInstances[0]).toMatchObject({
+      pluginId: 'official.piwigo-gallery',
+      scopeId: 'scope-1',
+      configJson: expect.objectContaining({
+        newAlbumAnnouncementTemplate: 'Novo álbum {album} em {site}, por {user}.'
+      })
+    });
+  });
+
   it('hydrates installed official catalog controls from current descriptors when install metadata is stale', async () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
@@ -234,7 +273,12 @@ describe('operator console container runtime catalog', () => {
       'historyDays',
       'introText'
     ]));
-    expect(pathsByPlugin.get('official.piwigo-gallery')).toEqual(expect.arrayContaining(['announcementGroupWid', 'mediaDumpDocumentsHint', 'newAlbumAnnouncementDelayMinutes']));
+    expect(pathsByPlugin.get('official.piwigo-gallery')).toEqual(expect.arrayContaining([
+      'announcementGroupWid',
+      'mediaDumpDocumentsHint',
+      'newAlbumAnnouncementDelayMinutes',
+      'newAlbumAnnouncementTemplate'
+    ]));
     expect(archiveSendOnJoin).toMatchObject({ effectiveValue: true, source: 'default' });
     expect(piwigoAnnouncementGroup).toMatchObject({ effectiveValue: '', source: 'default' });
   });

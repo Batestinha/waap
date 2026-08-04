@@ -576,6 +576,43 @@ export class I18nService {
     return this.translator(locale.locale, locale.languagePackScopes);
   }
 
+  async resolveScopeLocale(scopeId: string): Promise<ResolvedLocale> {
+    const languagePackScopes = this.scopeCandidatesForSubject('SCOPE', scopeId);
+    if (!this.options.db) {
+      return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
+    }
+
+    const preferences = await Promise.all((['SCOPE', 'GLOBAL'] as const).map((subjectKind) =>
+      this.options.db!.localePreference.findUnique({
+        where: {
+          whatsAppAccountId_subjectKind_subjectId: {
+            whatsAppAccountId: this.whatsAppAccountId,
+            subjectKind,
+            subjectId: subjectKind === 'SCOPE' ? scopeId : 'global'
+          }
+        }
+      })
+    ));
+    for (const [index, subjectKind] of (['SCOPE', 'GLOBAL'] as const).entries()) {
+      const preference = preferences[index];
+      if (preference && this.hasLocale(preference.locale, languagePackScopes)) {
+        return this.readyResolvedLocale({
+          locale: normalizeLocale(preference.locale),
+          source: subjectKind,
+          subjectId: preference.subjectId,
+          languagePackScopes
+        });
+      }
+    }
+
+    return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
+  }
+
+  async translatorForScope(scopeId: string): Promise<TranslateFn> {
+    const locale = await this.resolveScopeLocale(scopeId);
+    return this.translator(locale.locale, locale.languagePackScopes);
+  }
+
   translator(locale: string, scopes?: LanguagePackScope[] | undefined): TranslateFn {
     const normalizedLocale = normalizeLocale(locale);
     return (key, params) => this.translate(normalizedLocale, key, params, scopes);

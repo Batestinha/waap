@@ -67,6 +67,13 @@ export interface ControlUiHint {
   builderEndpoints?: Record<string, string> | undefined;
   hideWhenBuilderMounted?: boolean | undefined;
   dynamicOptions?: ControlDynamicOptionsHint | undefined;
+  templateVariables?: ControlTemplateVariable[] | undefined;
+  multiline?: boolean | undefined;
+}
+
+export interface ControlTemplateVariable {
+  token: string;
+  label: string;
 }
 
 export interface ControlDynamicOptionsHint {
