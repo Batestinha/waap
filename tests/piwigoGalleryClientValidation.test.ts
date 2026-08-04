@@ -7,6 +7,7 @@ import {
 describe('PiwigoGalleryClient response validation', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it('rejects a malformed success envelope with request metadata', async () => {
@@ -99,6 +100,43 @@ describe('PiwigoGalleryClient response validation', () => {
       httpStatus: 413,
       ambiguousOutcome: false
     });
+  });
+
+  it('uses the long transfer timeout for uploads instead of the API timeout', async () => {
+    vi.useFakeTimers();
+    let requestSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      requestSignal = init?.signal ?? undefined;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return jsonResponse({
+        stat: 'ok',
+        result: {
+          image_id: 42,
+          category_id: 7,
+          category_label: 'Sintra'
+        }
+      });
+    }));
+    const upload = new PiwigoGalleryClient({
+      piwigoBaseUrl: 'https://gallery.example',
+      botSecret: 'secret'
+    }, 10, 100).uploadForJid({
+      idempotencyKey: 'upload-attempt-1234',
+      whatsappJid: 'actor@c.us',
+      scopeId: 'scope-1',
+      onde: 'Sintra',
+      quando: '2026-08-04',
+      withUserIds: [4],
+      albumSource: { kind: 'manual' },
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from('image')
+    });
+
+    await vi.advanceTimersByTimeAsync(11);
+    expect(requestSignal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(39);
+    await expect(upload).resolves.toMatchObject({ image_id: 42 });
   });
 });
 
