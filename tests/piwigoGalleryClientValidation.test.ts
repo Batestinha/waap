@@ -84,6 +84,22 @@ describe('PiwigoGalleryClient response validation', () => {
       max_file_size: 12_000_000
     });
   });
+
+  it('classifies a non-JSON HTTP 413 as a confirmed rejection', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      '<html><body>Request Entity Too Large</body></html>',
+      { status: 413, headers: { 'content-type': 'text/html' } }
+    )));
+
+    const error = await rejectedError(client().acceptedTypes());
+
+    expect(error).toBeInstanceOf(PiwigoApiError);
+    expect(error).toMatchObject({
+      method: 'wabp.piwigo.media.acceptedTypes',
+      httpStatus: 413,
+      ambiguousOutcome: false
+    });
+  });
 });
 
 function client(): PiwigoGalleryClient {

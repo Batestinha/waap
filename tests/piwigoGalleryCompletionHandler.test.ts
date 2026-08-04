@@ -268,7 +268,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
         chatId: privateChatWid,
         kind: 'text',
         payload: {
-          text: 'Upload collection is active here for Topo & Maré. Send photos/videos in this chat as WhatsApp documents, not normal media. Use /upload when finished, or I will upload automatically 30 minutes after the last accepted document. Current deadline: 2026-08-03T09:45:00.000Z.',
+          text: 'Upload collection is active here for Topo & Maré. Send photos/videos in this chat as WhatsApp documents, not normal media. Use /upload when finished, or I will upload automatically 30 minutes after the last accepted document.',
           options: {
             idempotencyKey: `piwigo-gallery:flow:${flowSessionId}:collecting-ready`
           }

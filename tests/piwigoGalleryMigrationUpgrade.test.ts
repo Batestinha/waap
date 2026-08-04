@@ -163,6 +163,10 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
       'SELECT name FROM _plugin_database_migrations WHERE name = ?',
       '006_album_sources.sql'
     )).toEqual({ name: '006_album_sources.sql' });
+    expect(upgraded.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '007_file_failures.sql'
+    )).toEqual({ name: '007_file_failures.sql' });
     expect(getBatch(upgraded, 'scope-1', 'batch-v1')).toMatchObject({
       status: 'finalizing',
       albumSource: { kind: 'manual' },
@@ -207,8 +211,10 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
       upload_retry_count: number;
       upload_next_retry_at: string | null;
       upload_last_error: string | null;
+      failure_code: string | null;
+      failed_at: string | null;
     }>(
-      `SELECT upload_retry_count, upload_next_retry_at, upload_last_error
+      `SELECT upload_retry_count, upload_next_retry_at, upload_last_error, failure_code, failed_at
          FROM gallery_upload_batch_files
         WHERE batch_id = ? AND message_id = ?`,
       'batch-v1',
@@ -216,7 +222,9 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
     )).toEqual({
       upload_retry_count: 0,
       upload_next_retry_at: null,
-      upload_last_error: null
+      upload_last_error: null,
+      failure_code: null,
+      failed_at: null
     });
   });
 });

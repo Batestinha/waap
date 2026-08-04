@@ -1359,7 +1359,7 @@ describe('Piwigo gallery scoped contract', () => {
     }));
   });
 
-  it('records definitive Piwigo rejections and durably cleans staged media after finalization fails', async () => {
+  it('records an HTTP 413 per file, continues the batch, and reports the partial result', async () => {
     const store = new MemoryPluginDataStore();
     createBatch(galleryDb, {
       id: 'batch-1',
@@ -1378,19 +1378,30 @@ describe('Piwigo gallery scoped contract', () => {
       acceptedExtensions: ['jpg'],
       maxFileBytes: 1000,
       autoFinalizeMinutes: 30,
-      files: [{
-        mediaId: 'media-1',
-        messageId: 'message-1',
-        filename: 'photo.jpg',
-        mimeType: 'image/jpeg',
-        sizeBytes: 10,
-        status: 'staged'
-      }],
+      files: [
+        {
+          mediaId: 'media-1',
+          messageId: 'message-1',
+          filename: 'too-large.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 10,
+          status: 'staged'
+        },
+        {
+          mediaId: 'media-2',
+          messageId: 'message-2',
+          filename: 'accepted.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 10,
+          status: 'staged'
+        }
+      ],
       createdAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
       updatedAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
       autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
     });
     const deleteMedia = vi.fn(async () => undefined);
+    let uploads = 0;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const method = new URL(url).searchParams.get('method');
       if (method === 'wabp.piwigo.status') {
@@ -1401,8 +1412,15 @@ describe('Piwigo gallery scoped contract', () => {
         });
       }
       if (method === 'wabp.piwigo.media.uploadForJid') {
-        return new Response(JSON.stringify({ stat: 'fail', err: 400, message: 'Rejected upload' }), {
-          status: 400
+        uploads += 1;
+        if (uploads === 1) {
+          return new Response('<html>Request Entity Too Large</html>', { status: 413 });
+        }
+        return piwigoOk({
+          image_id: 42,
+          category_id: 7,
+          category_label: 'Praia',
+          url: 'https://gallery.example/picture/42'
         });
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
@@ -1420,12 +1438,12 @@ describe('Piwigo gallery scoped contract', () => {
       databases,
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       mediaStore: {
-        read: vi.fn(async () => ({
+        read: vi.fn(async (mediaId: string) => ({
           media: {
-            id: 'media-1',
+            id: mediaId,
             pluginId: piwigoGalleryPlugin.manifest.pluginId,
-            messageId: 'message-1',
-            filename: 'photo.jpg',
+            messageId: mediaId === 'media-1' ? 'message-1' : 'message-2',
+            filename: mediaId === 'media-1' ? 'too-large.jpg' : 'accepted.jpg',
             mimeType: 'image/jpeg',
             sizeBytes: 10,
             sha256: 'sha',
@@ -1454,26 +1472,41 @@ describe('Piwigo gallery scoped contract', () => {
 
     expect(saved).toMatchObject({
       status: 'failed',
-      files: [expect.objectContaining({
-        status: 'uploading',
-        mediaId: 'media-1',
-        uploadAttemptId: expect.any(String),
-        uploadStartedAt: expect.any(String),
-        cleanupCompletedAt: expect.any(String)
-      })]
+      files: [
+        expect.objectContaining({
+          status: 'failed',
+          mediaId: 'media-1',
+          failureCode: 'too-large',
+          uploadLastError: expect.stringContaining('HTTP 413'),
+          failedAt: expect.any(String),
+          cleanupCompletedAt: expect.any(String)
+        }),
+        expect.objectContaining({
+          status: 'uploaded',
+          mediaId: 'media-2',
+          imageId: 42,
+          cleanupCompletedAt: expect.any(String)
+        })
+      ]
     });
+    expect(uploads).toBe(2);
     expect(deleteMedia).toHaveBeenCalledWith('media-1');
+    expect(deleteMedia).toHaveBeenCalledWith('media-2');
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'message.sendText',
-      text: translatePiwigoMessage('official.piwigo-gallery.failed', {
-        reason: translatePiwigoMessage('official.piwigo-gallery.error.requestRejected')
+      text: translatePiwigoMessage('official.piwigo-gallery.completedWithFailures', {
+        uploaded: '1',
+        total: '2',
+        failed: '1',
+        failedFiles: 'too-large.jpg'
       })
     }));
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
-      action: 'piwigo-gallery.finalize.failed',
+      action: 'piwigo-gallery.finalize.partial',
       metadataJson: expect.objectContaining({
-        reason: 'Rejected upload'
+        uploaded: 1,
+        failed: [expect.objectContaining({ filename: 'too-large.jpg', failureCode: 'too-large' })]
       })
     }));
   });
