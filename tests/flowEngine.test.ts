@@ -178,7 +178,7 @@ describe('flow step resolution', () => {
     });
   });
 
-  it('presents a private multi-choice FlowEngine step as a multiple-answer poll', async () => {
+  it('presents a private multi-choice FlowEngine step as submitted numbered text', async () => {
     const fixture = createChoiceFlowEngineFixture();
     const choiceDefinition: FlowDefinition = {
       ...definition,
@@ -201,15 +201,19 @@ describe('flow step resolution', () => {
       message: message('/choose')
     });
 
-    expect(fixture.transport.sentMessages).toMatchObject([{
-      chatId: 'owner@c.us',
-      kind: 'poll',
-      payload: {
-        question: 'Choose:',
-        options: ['1) A', '2) B', '3) C'],
-        config: { allowMultipleAnswers: true }
+    expect(fixture.transport.sentMessages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: 'Choose:' }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: '1) A\n2) B\n3) C' }
       }
-    }]);
+    ]);
+    expect(fixture.transport.sentMessages.some((sent) => sent.kind === 'poll')).toBe(false);
   });
 
   it('presents a group FlowEngine choice as numbered text regardless of its one eligible voter', async () => {

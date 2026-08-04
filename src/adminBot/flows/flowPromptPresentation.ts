@@ -4,6 +4,7 @@ export type FlowPromptPresentationReason =
   | 'private_preferred'
   | 'group_chat'
   | 'requested_text'
+  | 'multiple_requires_submission'
   | 'not_enough_poll_options'
   | 'title_too_long'
   | 'options_too_long';
@@ -19,7 +20,15 @@ export function resolveFlowPromptPresentation(input: {
   optionCount: number;
   titleFits: boolean;
   optionsFit: boolean;
+  requiresSubmission: boolean;
 }): FlowPromptPresentationDecision {
+  if (input.requiresSubmission) {
+    return {
+      recipientWid: input.recipientWid,
+      mode: 'text',
+      reason: 'multiple_requires_submission'
+    };
+  }
   if (input.recipientWid.endsWith('@g.us')) {
     return {
       recipientWid: input.recipientWid,

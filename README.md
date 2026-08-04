@@ -316,16 +316,17 @@ RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `g
 
 ## Flow Prompts
 
-`FlowPrompt` is FlowEngine's poll-backed choice primitive. Use it when a flow or command needs one or more humans to choose option(s), whether the result advances a flow step or commits a system action.
+`FlowPrompt` is FlowEngine's transactional choice primitive. Use it when a flow or command needs one or more humans to choose option(s), whether the result advances a flow step or commits a system action. Private single-choice prompts prefer native WhatsApp polls; multiple-choice prompts require one submitted numbered text reply because WhatsApp multiple-answer polls have no final-submit event.
 
 FlowPrompt rules:
 
 - Entries are always numbered and stored with stable option IDs.
 - Callers choose `SINGLE` or `MULTIPLE`, plus optional min/max selection counts.
-- If there are more options than allowed in one WhatsApp poll, the logical FlowPrompt is split into multiple physical polls. Polls after the first use a continuation title.
-- WhatsApp poll selections, readback reconciliation, and quoted text replies containing option numbers are equivalent inputs. Quoted numeric replies accept generous separators such as spaces, commas, semicolons, slashes, pipes, plus signs, ampersands, and `and`.
+- `SINGLE` prompts may use native WhatsApp polls. If there are more options than allowed in one poll, the logical FlowPrompt is split into multiple physical polls whose later parts use a continuation title.
+- `MULTIPLE` prompts never use native polls. They render numbered text and lock only after the voter submits all choices in one reply, such as `2 3 4 11`.
+- Poll selections and readback reconciliation are accepted for `SINGLE` prompts. Numbered text replies work for both rules and accept generous separators such as spaces, commas, semicolons, slashes, pipes, plus signs, ampersands, and `and`.
 - The first valid eligible voter selection that satisfies the selection rule locks the FlowPrompt. Later vote changes are ignored.
-- After lock, the bot echoes the locked choice(s) in each recipient chat, quoting the relevant poll message where possible. Flow-owned prompts advance the active flow; command-owned prompts dispatch through FlowEngine prompt handlers.
+- After lock, the bot echoes the locked choice(s) in each recipient chat, quoting the relevant choice message where possible. Flow-owned prompts advance the active flow; command-owned prompts dispatch through FlowEngine prompt handlers.
 
 ## Jobs And Outbox
 

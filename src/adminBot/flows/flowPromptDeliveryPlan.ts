@@ -38,7 +38,7 @@ export interface FlowPromptPollDeliveryPart extends FlowPromptDeliveryPartBase {
   messageKind: 'poll';
   question: string;
   options: string[];
-  allowMultipleAnswers: boolean;
+  allowMultipleAnswers: false;
 }
 
 export type FlowPromptDeliveryPart = FlowPromptTextDeliveryPart | FlowPromptPollDeliveryPart;
@@ -99,7 +99,7 @@ const deliveryPartSchema = z.discriminatedUnion('messageKind', [
     messageKind: z.literal('poll'),
     question: z.string().min(1),
     options: z.array(z.string().min(1)).min(2).max(WHATSAPP_POLL_MAX_OPTIONS),
-    allowMultipleAnswers: z.boolean()
+    allowMultipleAnswers: z.literal(false)
   }).strict()
 ]);
 
@@ -117,6 +117,7 @@ const presentationDecisionSchema = z.object({
     'private_preferred',
     'group_chat',
     'requested_text',
+    'multiple_requires_submission',
     'not_enough_poll_options',
     'title_too_long',
     'options_too_long'

@@ -120,7 +120,7 @@ export interface FlowPromptLock {
 
 export type FlowPromptObservationResult =
   | { handled: false }
-  | { handled: true; locked: false; reason: 'already_closed' | 'expired' | 'ineligible_voter' | 'invalid_selection' | 'lost_race' }
+  | { handled: true; locked: false; reason: 'already_closed' | 'expired' | 'ineligible_voter' | 'invalid_selection' | 'lost_race' | 'unsupported_multiple_poll' }
   | { handled: true; locked: true; lock: FlowPromptLock };
 
 type FlowPromptWithMessages = FlowPrompt & {
@@ -468,6 +468,9 @@ export class FlowPromptManager {
     }) as FlowPromptMessageWithPoll | null;
     if (!message || !promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)) {
       return { handled: false };
+    }
+    if (message.flowPrompt.selectionRule === PollSelectionRule.MULTIPLE) {
+      return { handled: true, locked: false, reason: 'unsupported_multiple_poll' };
     }
     const context = message.chatId.endsWith('@g.us') ? 'group' : 'private';
     const voter = await resolveActorAliases({
@@ -1365,7 +1368,8 @@ async function buildFlowPromptDeliveryPlan(
           recipientWid: targetChatId,
           optionCount: input.visibleOptions.length,
           titleFits: pollContent.titleFits,
-          optionsFit: pollContent.optionsFit
+          optionsFit: pollContent.optionsFit,
+          requiresSubmission: input.selectionRule === PollSelectionRule.MULTIPLE
         });
     const decision: FlowPromptPresentationDecision = {
       ...requestedDecision,
@@ -1428,9 +1432,16 @@ async function buildFlowPromptDeliveryPlan(
         messageKind: 'poll',
         question: index === 0 && !promptRequiresText ? input.question : CONTINUATION_POLL_TITLE,
         options: options.map(renderPollOption),
-        allowMultipleAnswers: input.selectionRule === PollSelectionRule.MULTIPLE
+        allowMultipleAnswers: false
       });
     }
+  }
+
+  if (
+    input.selectionRule === PollSelectionRule.MULTIPLE &&
+    primaryParts.some((part) => part.messageKind === 'poll')
+  ) {
+    throw new Error('Multiple-choice FlowPrompt prompts require submitted text delivery.');
   }
 
   const fallback = input.privateDeliveryFallback;

@@ -17,7 +17,7 @@ import {
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('FlowPromptManager', () => {
-  it('numbers entries and splits continuation polls with the down-arrow title when a prompt exceeds the per-poll option limit', async () => {
+  it('uses submitted numbered text instead of polls for private multiple-choice prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
@@ -33,45 +33,38 @@ describe('FlowPromptManager', () => {
       maxOptionsPerPoll: 5
     }, transport);
 
-    expect(prompt.messageIds).toEqual([
-      mockMessageId('owner@c.us', 'mock-poll-1'),
-      mockMessageId('owner@c.us', 'mock-poll-2'),
-      mockMessageId('owner@c.us', 'mock-poll-3')
-    ]);
+    expect(prompt).toMatchObject({
+      messageIds: [
+        mockMessageId('owner@c.us', 'mock-text-1'),
+        mockMessageId('owner@c.us', 'mock-text-2')
+      ],
+      hasPollMessages: false
+    });
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
-        kind: 'poll',
+        kind: 'text',
         payload: {
-          question: 'Choose options',
-          options: ['1) Option 1', '2) Option 2', '3) Option 3', '4) Option 4', '5) Option 5'],
-          config: { allowMultipleAnswers: true }
+          text: 'Choose options'
         }
       },
       {
         chatId: 'owner@c.us',
-        kind: 'poll',
+        kind: 'text',
         payload: {
-          question: '⬇️',
-          options: ['6) Option 6', '7) Option 7', '8) Option 8', '9) Option 9', '10) Option 10'],
-          config: { allowMultipleAnswers: true }
-        }
-      },
-      {
-        chatId: 'owner@c.us',
-        kind: 'poll',
-        payload: {
-          question: '⬇️',
-          options: ['11) Option 11', '12) Option 12'],
-          config: { allowMultipleAnswers: true }
+          text: numberedOptions(12)
+            .map((option, index) => `${index + 1}) ${option.label}`)
+            .join('\n')
         }
       }
     ]);
+    expect(transport.sentMessages.some((message) => message.kind === 'poll')).toBe(false);
+    expect(fixture.messages.map((message) => message.messageKind)).toEqual(['text', 'text']);
     expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
       presentationDecisions: [{
         recipientWid: 'owner@c.us',
-        mode: 'poll',
-        reason: 'private_preferred'
+        mode: 'text',
+        reason: 'multiple_requires_submission'
       }]
     });
   });
@@ -228,7 +221,7 @@ describe('FlowPromptManager', () => {
     expect(fixture.auditRecords).toEqual([]);
   });
 
-  it('treats quoted numeric replies as decision selections', async () => {
+  it('locks a multiple-choice prompt from one submitted numeric reply', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('bot@mock', [], [
       { wid: '351920121402@c.us', displayName: 'Diogo Batista' }
@@ -246,9 +239,8 @@ describe('FlowPromptManager', () => {
       maxOptionsPerPoll: 5
     }, transport);
 
-    const quotedMessageId = mockMessageId('351920121402@c.us', 'mock-poll-1');
-    const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId,
+    const result = await fixture.manager.observePlainReply({
+      chatId: '351920121402@c.us',
       voterWid: '351920121402@c.us',
       body: '2, 7 and 12',
       transport
@@ -276,9 +268,42 @@ describe('FlowPromptManager', () => {
       kind: 'text',
       payload: {
         text: 'Diogo Batista locked choice: Option 2, Option 7, Option 12.',
-        options: { quotedMessageId }
+        options: { quotedMessageId: mockMessageId('351920121402@c.us', 'mock-text-1') }
       }
     });
+  });
+
+  it('refuses to lock a multiple-choice prompt from a poll vote', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose options',
+      options: numberedOptions(3),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.MULTIPLE,
+      minSelections: 1,
+      maxSelections: 3
+    }, transport);
+    const messageId = prompt.messageIds[0] ?? '';
+    const persistedMessage = fixture.messages.find((message) => message.pollWaMsgId === messageId);
+    persistedMessage.messageKind = 'poll';
+
+    await expect(fixture.manager.observeVote(
+      pollVote(messageId, 'owner@c.us', '1) Option 1', 1),
+      transport
+    )).resolves.toEqual({
+      handled: true,
+      locked: false,
+      reason: 'unsupported_multiple_poll'
+    });
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.OPEN,
+      lockedByWid: null,
+      lockedOptionIdsJson: null
+    });
+    expect(fixture.votes).toEqual([]);
   });
 
   it('treats quoted free-text replies as selections only when the prompt opts in', async () => {
@@ -1064,9 +1089,7 @@ describe('FlowPromptManager', () => {
         chatId: 'group@g.us',
         mentionedWids: ['owner@c.us']
       },
-      selectionRule: PollSelectionRule.MULTIPLE,
-      minSelections: 2,
-      maxSelections: 3,
+      selectionRule: PollSelectionRule.SINGLE,
       maxOptionsPerPoll: 5
     };
 
@@ -1108,7 +1131,32 @@ describe('FlowPromptManager', () => {
       'partial-primary-delivery|primary|0|poll:1',
       'partial-primary-delivery|primary|0|poll:2'
     ]);
-    expect(transport.sentMessages).toHaveLength(3);
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'poll',
+        payload: {
+          question: 'Choose options',
+          options: ['1) Option 1', '2) Option 2', '3) Option 3', '4) Option 4', '5) Option 5'],
+          config: { allowMultipleAnswers: false }
+        }
+      },
+      {
+        kind: 'poll',
+        payload: {
+          question: '⬇️',
+          options: ['6) Option 6', '7) Option 7', '8) Option 8', '9) Option 9', '10) Option 10'],
+          config: { allowMultipleAnswers: false }
+        }
+      },
+      {
+        kind: 'poll',
+        payload: {
+          question: '⬇️',
+          options: ['11) Option 11', '12) Option 12'],
+          config: { allowMultipleAnswers: false }
+        }
+      }
+    ]);
     expect(transport.sentMessages.every((message) => message.chatId === 'owner@c.us')).toBe(true);
     expect(transport.sentMessages.map((message: any) => message.payload.config.idempotencyKey)).toEqual([
       expect.any(String),
