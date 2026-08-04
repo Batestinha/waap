@@ -191,7 +191,15 @@ export class FlowEngine {
     private readonly identityAddresses: Pick<IdentityAddressService, 'resolve' | 'aliasesFor'> = new IdentityAddressService(db)
   ) {
     this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId);
-    this.prompts = new FlowPromptManager(db, audit, queue, fallbackT, this.runtimeBindingId, identityAddresses);
+    this.prompts = new FlowPromptManager(
+      db,
+      audit,
+      queue,
+      fallbackT,
+      this.runtimeBindingId,
+      identityAddresses,
+      (flowSessionId) => this.translatorForPromptSession(flowSessionId)
+    );
   }
 
   register(definition: FlowDefinition): void {
@@ -1272,6 +1280,26 @@ export class FlowEngine {
       ...(input.definition ? { definition: input.definition } : {})
     });
     return scoped ?? input.definition?.t ?? input.fallback ?? this.fallbackT;
+  }
+
+  private async translatorForPromptSession(flowSessionId: string): Promise<TranslateFn | undefined> {
+    const session = await this.db.flowSession.findUnique({
+      where: { id: flowSessionId },
+      select: {
+        id: true,
+        flowType: true,
+        chatId: true,
+        identityId: true,
+        scopeId: true
+      }
+    });
+    if (!session) {
+      return undefined;
+    }
+    return this.tForSession(session, {
+      definition: this.definitions.get(session.flowType),
+      fallback: this.fallbackT
+    });
   }
 
   private async expireSession(

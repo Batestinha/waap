@@ -15,6 +15,7 @@ import {
   type PollVoteUpdate
 } from './support/transportTypes';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
+import type { TranslateFn } from '../src/platform/i18n';
 
 describe('FlowPromptManager', () => {
   it('uses submitted numbered text instead of polls for private multiple-choice prompts', async () => {
@@ -500,6 +501,41 @@ describe('FlowPromptManager', () => {
         text: 'owner@c.us bloqueou a escolha: Option 2.',
         options: { quotedMessageId }
       }
+    });
+  });
+
+  it('prefers the persisted flow-session translator over a cached definition translator', async () => {
+    const fixture = createFlowPromptFixture(undefined, undefined, async (flowSessionId) => {
+      expect(flowSessionId).toBe('flow-session-1');
+      return ((key, params) => key === 'core.flow.choiceLocked'
+        ? `${params?.voter} bloqueou a escolha: ${params?.choices}.`
+        : key) satisfies TranslateFn;
+    });
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      flowSessionId: 'flow-session-1',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE,
+      t: (key, params) => key === 'core.flow.choiceLocked'
+        ? `${params?.voter} locked choice: ${params?.choices}.`
+        : key
+    }, transport);
+
+    const quotedMessageId = mockMessageId('owner@c.us', 'mock-poll-1');
+    await fixture.manager.observeQuotedReply({
+      quotedMessageId,
+      voterWid: 'owner@c.us',
+      body: '2',
+      transport
+    });
+
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      payload: { text: 'owner@c.us bloqueou a escolha: Option 2.' }
     });
   });
 
@@ -1478,7 +1514,11 @@ describe('FlowPromptManager', () => {
   });
 });
 
-function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
+function createFlowPromptFixture(
+  queue?: unknown,
+  runtimeBindingId?: string,
+  resolveFlowSessionTranslator?: (flowSessionId: string) => Promise<TranslateFn | undefined>
+) {
   const flowPrompts: any[] = [];
   const messages: any[] = [];
   const votes: any[] = [];
@@ -1709,7 +1749,8 @@ function createFlowPromptFixture(queue?: unknown, runtimeBindingId?: string) {
       queue as never,
       undefined,
       runtimeBindingId,
-      identityAddresses as never
+      identityAddresses as never,
+      resolveFlowSessionTranslator
     ),
     identityAddresses,
     db,

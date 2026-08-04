@@ -54,6 +54,10 @@ export const FLOW_PROMPT_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 1
 const FLOW_PROMPT_MESSAGE_KIND_POLL = 'poll';
 const FLOW_PROMPT_MESSAGE_KIND_TEXT = 'text';
 
+export type FlowPromptTranslatorResolver = (
+  flowSessionId: string
+) => Promise<TranslateFn | undefined>;
+
 export type FlowPromptOptionInput = string | {
   id: string;
   label: string;
@@ -174,7 +178,8 @@ export class FlowPromptManager {
     private readonly queue?: BotJobQueue | undefined,
     private readonly fallbackT: TranslateFn = defaultCoreT,
     private readonly runtimeBindingId?: string | undefined,
-    private readonly identityAddresses: Pick<IdentityAddressService, 'resolve' | 'aliasesFor'> = new IdentityAddressService(db)
+    private readonly identityAddresses: Pick<IdentityAddressService, 'resolve' | 'aliasesFor'> = new IdentityAddressService(db),
+    private readonly resolveFlowSessionTranslator?: FlowPromptTranslatorResolver | undefined
   ) {
     this.userLabels = new UserLabelService(db);
   }
@@ -898,11 +903,14 @@ export class FlowPromptManager {
       include: { messages: true }
     }) as FlowPromptWithMessages | null;
     const lock = buildLock(persisted ?? { ...input.flowPrompt, messages: input.message ? [input.message] : [] }, input.voterWid, selectedOptions);
+    const sessionT = !input.t && lock.flowSessionId
+      ? await this.translatorForFlowSession(lock.flowSessionId)
+      : undefined;
     await this.announceLock(
       persisted?.messages ?? (input.message ? [input.message] : []),
       lock,
       input.transport,
-      input.t ?? this.promptTranslators.get(lock.flowPromptId)
+      input.t ?? sessionT ?? this.promptTranslators.get(lock.flowPromptId)
     );
     this.promptTranslators.delete(lock.flowPromptId);
     await this.audit.record({
@@ -920,6 +928,15 @@ export class FlowPromptManager {
       }
     });
     return { handled: true, locked: true, lock };
+  }
+
+  private async translatorForFlowSession(flowSessionId: string): Promise<TranslateFn | undefined> {
+    try {
+      return await this.resolveFlowSessionTranslator?.(flowSessionId);
+    } catch (error) {
+      logger.warn({ error, flowSessionId }, 'Unable to resolve the persisted flow-session translator');
+      return undefined;
+    }
   }
 
   private async recordVote(input: {

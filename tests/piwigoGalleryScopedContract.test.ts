@@ -962,10 +962,7 @@ describe('Piwigo gallery scoped contract', () => {
       context: 'private'
     }, ['118000720031768@lid', privateChatId]);
 
-    expect(result.response).toEqual({
-      kind: 'text',
-      text: piwigoGalleryMessages['official.piwigo-gallery.finalizeQueued']
-    });
+    expect(result.response).toBeUndefined();
     expect(getBatch(galleryDb, 'scope-1', 'batch-private-upload')).toMatchObject({
       status: 'collecting',
       collectionChatId: privateChatId,
@@ -978,17 +975,26 @@ describe('Piwigo gallery scoped contract', () => {
       groupId: 'group-1',
       groupWid: 'group@g.us'
     }));
-    expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
-      jobName: PIWIGO_GALLERY_FINALIZE_JOB,
-      scopeId: 'scope-1',
-      groupId: 'group-1',
-      groupWid: 'group@g.us',
-      payload: {
-        batchId: 'batch-private-upload',
-        deadlineGeneration: 2,
-        forced: true
-      }
-    }));
+    expect(result.pluginActions).toEqual([
+      expect.objectContaining({
+        type: 'message.sendText',
+        chatId: privateChatId,
+        text: piwigoGalleryMessages['official.piwigo-gallery.finalizeQueued'],
+        idempotencyKey: 'piwigo-gallery:upload-request:msg-1'
+      }),
+      expect.objectContaining({
+        type: 'plugin.enqueueJob',
+        jobName: PIWIGO_GALLERY_FINALIZE_JOB,
+        scopeId: 'scope-1',
+        payload: {
+          batchId: 'batch-private-upload',
+          deadlineGeneration: 2,
+          forced: true
+        },
+        abortBatchOnFailure: true
+      })
+    ]);
+    expect(enqueuePluginJob).not.toHaveBeenCalled();
   });
 
   it('cancels an active private collection even when the generic cancel route has no scope', async () => {
