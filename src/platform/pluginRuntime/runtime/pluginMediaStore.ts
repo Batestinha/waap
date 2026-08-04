@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Logger } from 'pino';
 import type { TransportAdapter } from '../../transport/transportTypes';
@@ -38,9 +39,15 @@ export interface PluginStoredMedia {
   buffer: Buffer;
 }
 
+export interface PluginStoredMediaFile {
+  media: PluginStagedMedia;
+  path: string;
+}
+
 export interface PluginMediaStore {
   stageMessage(messageId: string, options?: StagePluginMediaOptions): Promise<StagePluginMediaResult>;
   read(mediaId: string): Promise<PluginStoredMedia | undefined>;
+  openFile?(mediaId: string): Promise<PluginStoredMediaFile | undefined>;
   delete(mediaId: string): Promise<void>;
 }
 
@@ -69,6 +76,9 @@ class ScopedPluginMediaStore implements PluginMediaStore {
   }
 
   async stageMessage(messageId: string, options: StagePluginMediaOptions = {}): Promise<StagePluginMediaResult> {
+    if (this.input.transport.downloadMediaToFile) {
+      return this.stageMessageToFile(messageId, options);
+    }
     const media = await this.input.transport.downloadMedia(messageId);
     if (!media) {
       return {
@@ -124,6 +134,66 @@ class ScopedPluginMediaStore implements PluginMediaStore {
     return { ok: true, media: staged };
   }
 
+  private async stageMessageToFile(
+    messageId: string,
+    options: StagePluginMediaOptions
+  ): Promise<StagePluginMediaResult> {
+    const mediaId = randomUUID();
+    await mkdir(this.pluginDir(), { recursive: true });
+    const partialPath = path.join(this.pluginDir(), `${mediaId}.partial`);
+    try {
+      const result = await this.input.transport.downloadMediaToFile!(messageId, partialPath, {
+        ...(options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {})
+      });
+      if (!result.ok) {
+        await rm(partialPath, { force: true });
+        return {
+          ok: false,
+          reason: result.reason,
+          message: result.reason === 'too-large'
+            ? 'File is larger than the configured limit.'
+            : 'Media is no longer available to download.',
+          ...(result.sizeBytes !== undefined ? { sizeBytes: result.sizeBytes } : {})
+        };
+      }
+
+      const filename = sanitizeFilename(result.filename || options.fallbackFilename || `${messageId}.bin`);
+      const extension = extensionOf(filename);
+      const allowedExtensions = normalizedAllowedExtensions(options.allowedExtensions);
+      if (allowedExtensions.size > 0 && (!extension || !allowedExtensions.has(extension))) {
+        await rm(partialPath, { force: true });
+        return {
+          ok: false,
+          reason: 'extension-not-allowed',
+          message: 'File type is not allowed.',
+          filename,
+          ...(extension ? { extension } : {})
+        };
+      }
+
+      const dataPath = this.dataPath(mediaId);
+      await rename(partialPath, dataPath);
+      const staged: PluginStagedMedia = {
+        id: mediaId,
+        pluginId: this.input.pluginId,
+        messageId,
+        filename,
+        mimeType: result.mimeType,
+        ...(extension ? { extension } : {}),
+        sizeBytes: result.sizeBytes,
+        sha256: await hashFile(dataPath),
+        createdAt: new Date().toISOString()
+      };
+      await writeFile(this.metaPath(mediaId), JSON.stringify(staged, null, 2));
+      this.input.logger?.debug({ pluginId: this.input.pluginId, mediaId, messageId }, 'Plugin media staged');
+      return { ok: true, media: staged };
+    } catch (error) {
+      await rm(partialPath, { force: true }).catch(() => undefined);
+      await rm(this.dataPath(mediaId), { force: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+
   async read(mediaId: string): Promise<PluginStoredMedia | undefined> {
     const safeMediaId = assertSafeMediaId(mediaId);
     try {
@@ -136,6 +206,24 @@ class ScopedPluginMediaStore implements PluginMediaStore {
         return undefined;
       }
       return { media, buffer };
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  async openFile(mediaId: string): Promise<PluginStoredMediaFile | undefined> {
+    const safeMediaId = assertSafeMediaId(mediaId);
+    try {
+      const rawMeta = await readFile(this.metaPath(safeMediaId), 'utf8');
+      const media = JSON.parse(rawMeta) as PluginStagedMedia;
+      if (media.pluginId !== this.input.pluginId || media.id !== safeMediaId) {
+        return undefined;
+      }
+      await stat(this.dataPath(safeMediaId));
+      return { media, path: this.dataPath(safeMediaId) };
     } catch (error) {
       if (isMissingFileError(error)) {
         return undefined;
@@ -176,6 +264,20 @@ function sanitizeFilename(value: string): string {
 function extensionOf(filename: string): string | undefined {
   const ext = path.extname(filename).toLowerCase().replace(/^\./, '');
   return ext || undefined;
+}
+
+function normalizedAllowedExtensions(values: readonly string[] | undefined): Set<string> {
+  return new Set((values ?? []).map((entry) => entry.toLowerCase().replace(/^\./, '')));
+}
+
+function hashFile(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(filePath);
+    stream.on('error', reject);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
 }
 
 function assertSafeMediaId(mediaId: string): string {

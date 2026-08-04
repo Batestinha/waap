@@ -174,6 +174,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/messages/pin", s.handlePinMessage)
 	mux.HandleFunc("POST /v1/messages/unpin", s.handleUnpinMessage)
 	mux.HandleFunc("GET /v1/messages/{messageId}/media", s.handleDownloadMedia)
+	mux.HandleFunc("GET /v1/messages/{messageId}/media-file", s.handleDownloadMediaFile)
 	mux.HandleFunc("GET /v1/contacts/{jid}/picture", s.handleProfilePicture)
 	mux.HandleFunc("POST /v1/chats/history-sync", s.handleSyncChatHistory)
 	mux.HandleFunc("GET /v1/chats/{jid}/messages", s.handleChatMessages)
@@ -701,6 +702,69 @@ func (s *Server) handleDownloadMedia(w http.ResponseWriter, r *http.Request) {
 		MimeType:   mimeType,
 		DataBase64: base64.StdEncoding.EncodeToString(data),
 	})
+}
+
+func (s *Server) handleDownloadMediaFile(w http.ResponseWriter, r *http.Request) {
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	entry, ok, err := s.journalMessageByID(r.PathValue("messageId"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	downloadable := downloadableMessage(entry.raw)
+	if !ok || entry.raw == nil || !entry.message.HasMedia || downloadable == nil {
+		writeCodedError(w, http.StatusNotFound, "media_not_found", "Media is no longer available to download.")
+		return
+	}
+	temp, err := os.CreateTemp("", "wabp-whatsmeow-media-*")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	tempName := temp.Name()
+	defer func() {
+		_ = temp.Close()
+		_ = os.Remove(tempName)
+	}()
+	if err = client.DownloadToFile(r.Context(), downloadable, temp); err != nil {
+		if errors.Is(err, whatsmeow.ErrNothingDownloadableFound) {
+			writeCodedError(w, http.StatusNotFound, "media_not_found", "Media is no longer available to download.")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	info, err := temp.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err = temp.Seek(0, io.SeekStart); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	mimeType := entry.message.MediaMimeType
+	filename := ""
+	if entry.message.Media != nil {
+		if mimeType == "" {
+			mimeType = entry.message.Media.MimeType
+		}
+		filename = entry.message.Media.Filename
+	}
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	if filename != "" {
+		w.Header().Set("X-WABP-Filename-Base64", base64.StdEncoding.EncodeToString([]byte(filename)))
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, temp)
 }
 
 func (s *Server) handleProfilePicture(w http.ResponseWriter, r *http.Request) {
@@ -3806,6 +3870,31 @@ func messageMedia(message *waE2E.Message) (*rpc.NormalizedMessageMediaMetadata, 
 		}, mimeType
 	}
 	return nil, ""
+}
+
+func downloadableMessage(message *waE2E.Message) whatsmeow.DownloadableMessage {
+	if message == nil {
+		return nil
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if downloadable := downloadableMessage(wrapped); downloadable != nil {
+			return downloadable
+		}
+	}
+	switch {
+	case message.ImageMessage != nil:
+		return message.ImageMessage
+	case message.VideoMessage != nil:
+		return message.VideoMessage
+	case message.AudioMessage != nil:
+		return message.AudioMessage
+	case message.DocumentMessage != nil:
+		return message.DocumentMessage
+	case message.StickerMessage != nil:
+		return message.StickerMessage
+	default:
+		return nil
+	}
 }
 
 func normalizedMessageContextInfo(event *events.Message) *waE2E.ContextInfo {

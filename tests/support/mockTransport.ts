@@ -12,6 +12,8 @@ import type {
   CreatedCommunity,
   CreatedGroup,
   CreateGroupOptions,
+  DownloadMediaToFileOptions,
+  DownloadMediaToFileResult,
   DownloadedMedia,
   GroupCapabilities,
   GroupMetadataSnapshot,
@@ -276,6 +278,14 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async downloadMedia(): Promise<DownloadedMedia | null> {
     return null;
+  }
+
+  async downloadMediaToFile(
+    _messageId: string,
+    _destinationPath: string,
+    _options?: DownloadMediaToFileOptions
+  ): Promise<DownloadMediaToFileResult> {
+    return { ok: false, reason: 'not-found' };
   }
 
   async deleteMessage(messageId: string): Promise<void> {

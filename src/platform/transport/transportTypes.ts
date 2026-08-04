@@ -266,6 +266,23 @@ export interface DownloadedMedia {
   buffer: Buffer;
 }
 
+export type DownloadMediaToFileResult =
+  | {
+      ok: true;
+      filename?: string | undefined;
+      mimeType: string;
+      sizeBytes: number;
+    }
+  | {
+      ok: false;
+      reason: 'not-found' | 'too-large';
+      sizeBytes?: number | undefined;
+    };
+
+export interface DownloadMediaToFileOptions {
+  maxBytes?: number | undefined;
+}
+
 export interface KnownGroup {
   chatId: string;
   displayName: string;
@@ -811,6 +828,11 @@ export interface TransportAdapter {
   sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
   sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
+  downloadMediaToFile?(
+    messageId: string,
+    destinationPath: string,
+    options?: DownloadMediaToFileOptions
+  ): Promise<DownloadMediaToFileResult>;
   downloadProfilePicture?(wid: string): Promise<DownloadedMedia | null>;
   deleteMessage(messageId: string): Promise<void>;
   pinMessage(messageId: string, durationSeconds: number): Promise<void>;

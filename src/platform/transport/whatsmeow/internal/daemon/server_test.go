@@ -1094,6 +1094,23 @@ func TestNormalizeMessageTreatsStickersAsDownloadableMedia(t *testing.T) {
 	}
 }
 
+func TestDownloadableMessageFindsWrappedDocument(t *testing.T) {
+	document := &waE2E.DocumentMessage{
+		FileName:   proto.String("original.mp4"),
+		Mimetype:   proto.String("video/mp4"),
+		DirectPath: proto.String("/media/path"),
+	}
+	message := &waE2E.Message{
+		DocumentWithCaptionMessage: &waE2E.FutureProofMessage{
+			Message: &waE2E.Message{DocumentMessage: document},
+		},
+	}
+
+	if got := downloadableMessage(message); got != document {
+		t.Fatalf("downloadableMessage() = %T, want wrapped document", got)
+	}
+}
+
 func TestNormalizeMessageTreatsAlbumWrappersAsAlbumWithoutDownloadableMedia(t *testing.T) {
 	event := &events.Message{
 		Info: types.MessageInfo{

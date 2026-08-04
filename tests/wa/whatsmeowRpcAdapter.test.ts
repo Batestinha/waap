@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../src/platform/config/runtimeConfig';
 import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
@@ -876,6 +879,56 @@ describe('WhatsmeowRpcAdapter', () => {
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
     await expect(adapter.downloadMedia('false_group@g.us_missing_member@lid')).resolves.toBeNull();
+  });
+
+  it('streams daemon media to a bounded file without base64 JSON', async () => {
+    const bytes = Buffer.from('streamed-media-bytes');
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(bytes, {
+      status: 200,
+      headers: {
+        'content-type': 'video/mp4',
+        'content-length': String(bytes.length),
+        'x-wabp-filename-base64': Buffer.from('vídeo original.mp4').toString('base64')
+      }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const root = await mkdtemp(path.join(os.tmpdir(), 'whatsmeow-media-file-'));
+    const destination = path.join(root, 'media.bin');
+    try {
+      await expect(adapter.downloadMediaToFile('message-1', destination, { maxBytes: 1000 })).resolves.toEqual({
+        ok: true,
+        filename: 'vídeo original.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: bytes.length
+      });
+      await expect(readFile(destination)).resolves.toEqual(bytes);
+      expect(fetchImpl).toHaveBeenCalledWith(
+        'http://127.0.0.1:32145/v1/messages/message-1/media-file',
+        expect.objectContaining({ method: 'GET' })
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a declared oversized media file before writing it', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response('oversized', {
+      status: 200,
+      headers: { 'content-type': 'video/mp4', 'content-length': '5000' }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const root = await mkdtemp(path.join(os.tmpdir(), 'whatsmeow-media-limit-'));
+    const destination = path.join(root, 'media.bin');
+    try {
+      await expect(adapter.downloadMediaToFile('message-2', destination, { maxBytes: 1000 })).resolves.toEqual({
+        ok: false,
+        reason: 'too-large',
+        sizeBytes: 5000
+      });
+      await expect(stat(destination)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('prepares chat history through the daemon sync endpoint', async () => {

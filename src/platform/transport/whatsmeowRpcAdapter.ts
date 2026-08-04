@@ -1,5 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import { readFile, rm } from 'node:fs/promises';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
@@ -28,6 +31,8 @@ import type {
   CreatedCommunity,
   CreatedGroup,
   CreateGroupOptions,
+  DownloadMediaToFileOptions,
+  DownloadMediaToFileResult,
   DownloadedMedia,
   GroupCapabilities,
   GroupMetadataSnapshot,
@@ -88,6 +93,7 @@ interface WhatsmeowRpcAdapterOptions {
 const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
 const EVENT_STREAM_RECONNECT_MAX_DELAY_MS = 30_000;
 const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
+const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
 interface HealthResponse {
   providerId: string;
@@ -645,6 +651,71 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       mimeType: response.mimeType,
       buffer: Buffer.from(response.dataBase64, 'base64')
     };
+  }
+
+  async downloadMediaToFile(
+    messageId: string,
+    destinationPath: string,
+    options: DownloadMediaToFileOptions = {}
+  ): Promise<DownloadMediaToFileResult> {
+    if (this.readinessKnown && !this.ready) {
+      throw new TransportProviderUnavailableError('whatsmeow', 'Whatsmeow daemon is connected but not paired yet.');
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), MEDIA_FILE_DOWNLOAD_TIMEOUT_MS);
+    try {
+      const response = await this.fetchImpl(
+        `${this.baseUrl}/v1/messages/${encodeURIComponent(messageId)}/media-file`,
+        { method: 'GET', signal: controller.signal }
+      );
+      if (response.status === 404) {
+        return { ok: false, reason: 'not-found' };
+      }
+      if (!response.ok || !response.body) {
+        const detail = await response.text().catch(() => '');
+        throw new Error(
+          detail.trim() || `Whatsmeow media-file request failed with HTTP ${response.status}.`
+        );
+      }
+
+      const declaredSize = positiveIntegerHeader(response.headers.get('content-length'));
+      if (options.maxBytes !== undefined && declaredSize !== undefined && declaredSize > options.maxBytes) {
+        return { ok: false, reason: 'too-large', sizeBytes: declaredSize };
+      }
+
+      let sizeBytes = 0;
+      const limiter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          sizeBytes += chunk.length;
+          if (options.maxBytes !== undefined && sizeBytes > options.maxBytes) {
+            callback(new MediaDownloadTooLargeError(sizeBytes));
+            return;
+          }
+          callback(null, chunk);
+        }
+      });
+      try {
+        await pipeline(
+          Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream),
+          limiter,
+          createWriteStream(destinationPath, { flags: 'wx' })
+        );
+      } catch (error) {
+        await rm(destinationPath, { force: true }).catch(() => undefined);
+        if (error instanceof MediaDownloadTooLargeError) {
+          return { ok: false, reason: 'too-large', sizeBytes: declaredSize ?? error.sizeBytes };
+        }
+        throw error;
+      }
+      return {
+        ok: true,
+        ...decodedMediaFilename(response.headers),
+        mimeType: response.headers.get('content-type')?.trim() || 'application/octet-stream',
+        sizeBytes
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   async downloadProfilePicture(wid: string): Promise<DownloadedMedia | null> {
@@ -1337,6 +1408,34 @@ async function readJsonResponse(response: Response): Promise<unknown> {
 
 function isRpcErrorResponse(value: unknown): value is RpcErrorResponse {
   return !!value && typeof value === 'object' && 'message' in value;
+}
+
+class MediaDownloadTooLargeError extends Error {
+  constructor(readonly sizeBytes: number) {
+    super('WhatsApp media exceeded the bounded file download limit.');
+    this.name = 'MediaDownloadTooLargeError';
+  }
+}
+
+function positiveIntegerHeader(value: string | null): number | undefined {
+  if (!value || !/^\d+$/.test(value)) {
+    return undefined;
+  }
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+function decodedMediaFilename(headers: Headers): { filename?: string | undefined } {
+  const encoded = headers.get('x-wabp-filename-base64')?.trim();
+  if (!encoded) {
+    return {};
+  }
+  try {
+    const filename = Buffer.from(encoded, 'base64').toString('utf8').trim();
+    return filename ? { filename } : {};
+  } catch {
+    return {};
+  }
 }
 
 function trimTrailingSlash(value: string): string {
