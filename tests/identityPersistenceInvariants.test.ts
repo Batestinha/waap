@@ -9,6 +9,9 @@ const migrationPath = path.resolve(
 const accountIdentityMigrationPath = path.resolve(
   'prisma/migrations/20260805050000_authoritative_whatsapp_account_identity/migration.sql'
 );
+const clearUnprovenAccountIdentityMigrationPath = path.resolve(
+  'prisma/migrations/20260805070000_clear_unproven_whatsapp_account_identity_bindings/migration.sql'
+);
 
 describe('authoritative identity persistence invariants', () => {
   it('rejects unknown flow-session principals with a real WaIdentity relation', () => {
@@ -59,7 +62,7 @@ describe('authoritative identity persistence invariants', () => {
     });
   });
 
-  it('resumes the account identity migration from a pre-added nullable column without guessing or deleting data', () => {
+  it('records the historical exact-WID account backfill without projecting or deleting source data', () => {
     const migration = readFileSync(accountIdentityMigrationPath, 'utf8');
 
     expect(migration).toContain('ADD COLUMN IF NOT EXISTS "identityId" TEXT');
@@ -76,6 +79,24 @@ describe('authoritative identity persistence invariants', () => {
     expect(migration).not.toContain('UPDATE "WhatsAppSession"');
     expect(migration).not.toContain('UPDATE "WhatsAppProviderLink"');
     expect(migration).not.toContain('SET "wid" = NULL');
+  });
+
+  it('clears every unproven account binding while preserving accounts and their source data', () => {
+    const migration = readFileSync(clearUnprovenAccountIdentityMigrationPath, 'utf8');
+
+    expect(migration).toContain('UPDATE "WhatsAppAccount"');
+    expect(migration).toContain('SET "identityId" = NULL');
+    expect(migration).toContain('WHERE "identityId" IS NOT NULL');
+    expect(migration).not.toMatch(/\bDELETE\s+FROM\b/);
+    expect(migration).not.toMatch(/\bTRUNCATE\b/);
+    expect(migration).not.toContain('DROP INDEX');
+    expect(migration).not.toContain('DROP CONSTRAINT');
+    expect(migration).not.toContain('UPDATE "WhatsAppSession"');
+    expect(migration).not.toContain('UPDATE "WhatsAppProviderLink"');
+    expect(migration).not.toContain('UPDATE "WaIdentity"');
+    expect(migration).not.toContain('UPDATE "WaIdentityAlias"');
+    expect(migration).not.toContain('SET "wid" = NULL');
+    expect(migration).not.toContain('SET "phoneNumber" = NULL');
   });
 
   it('leaves unmapped accounts nullable while rejecting invalid, ambiguous, and duplicate principal bindings', () => {
