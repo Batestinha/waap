@@ -1228,6 +1228,131 @@ describe('FlowPromptManager', () => {
     ]);
   });
 
+  it('delivers an immutable preface before the prompt, resumes only the prompt, and anchors lock replies to the question', async () => {
+    const fixture = createFlowPromptFixture();
+    class FailFirstPollOnceTransport extends MockTransportAdapter {
+      private failed = false;
+
+      override async sendPoll(...args: Parameters<MockTransportAdapter['sendPoll']>) {
+        if (!this.failed) {
+          this.failed = true;
+          throw new TransportDeliveryError(
+            'poll unavailable after preface receipt',
+            'not_sent',
+            'http_client_rejected'
+          );
+        }
+        return super.sendPoll(...args);
+      }
+    }
+    const transport = new FailFirstPollOnceTransport();
+    const input = {
+      purpose: 'test.prefaced-decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      prefaceText: 'Your suggested group was declined.',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      questionSendOptions: { idempotencyKey: 'prefaced-delivery' },
+      selectionRule: PollSelectionRule.SINGLE
+    };
+
+    await expect(fixture.manager.prompt(input, transport))
+      .rejects.toThrow('poll unavailable after preface receipt');
+
+    expect(transport.sentMessages).toMatchObject([{
+      kind: 'text',
+      payload: {
+        text: 'Your suggested group was declined.',
+        options: { idempotencyKey: 'prefaced-delivery:primary:preface' }
+      }
+    }]);
+    const persistedPlan = structuredClone(fixture.flowPrompts[0]?.deliveryPlanJson);
+    expect(persistedPlan).toMatchObject({
+      primaryParts: [
+        expect.objectContaining({ messageKind: 'text', questionAnchor: false }),
+        expect.objectContaining({ messageKind: 'poll', questionAnchor: true })
+      ]
+    });
+
+    const recovered = await fixture.manager.prompt({
+      ...input,
+      prefaceText: 'A later config value must not replace the durable plan.'
+    }, transport);
+
+    const questionMessageId = mockMessageId('owner@c.us', 'mock-poll-2');
+    expect(recovered.messageIds).toEqual([
+      mockMessageId('owner@c.us', 'mock-text-1'),
+      questionMessageId
+    ]);
+    expect(fixture.flowPrompts[0]?.deliveryPlanJson).toEqual(persistedPlan);
+    expect(transport.sentMessages.map((message) => message.kind)).toEqual(['text', 'poll']);
+    expect(transport.sentMessages).not.toContainEqual(expect.objectContaining({
+      payload: expect.objectContaining({
+        text: 'A later config value must not replace the durable plan.'
+      })
+    }));
+
+    await fixture.manager.observeQuotedReply({
+      quotedMessageId: questionMessageId,
+      voterWid: 'owner@c.us',
+      body: '1',
+      transport
+    });
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      kind: 'text',
+      payload: { options: { quotedMessageId: questionMessageId } }
+    });
+  });
+
+  it('replays a preface with the same transport key when acceptance preceded a lost receipt', async () => {
+    const fixture = createFlowPromptFixture();
+    class LoseFirstPrefaceReceiptTransport extends MockTransportAdapter {
+      private lost = false;
+
+      override async sendText(...args: Parameters<MockTransportAdapter['sendText']>) {
+        const sent = await super.sendText(...args);
+        if (!this.lost) {
+          this.lost = true;
+          throw new TransportDeliveryError(
+            'connection closed after provider acceptance',
+            'unknown',
+            'delivery_unknown'
+          );
+        }
+        return sent;
+      }
+    }
+    const transport = new LoseFirstPrefaceReceiptTransport();
+    const input = {
+      purpose: 'test.ambiguous-preface',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      prefaceText: 'Context before the question.',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      questionSendOptions: { idempotencyKey: 'ambiguous-preface' },
+      selectionRule: PollSelectionRule.SINGLE
+    };
+
+    await expect(fixture.manager.prompt(input, transport))
+      .rejects.toThrow('connection closed after provider acceptance');
+    await expect(fixture.manager.prompt(input, transport)).resolves.toMatchObject({
+      hasPollMessages: true,
+      deliveryCompletedNow: true
+    });
+
+    const prefaceAttempts = transport.sentMessages.filter((message) => message.kind === 'text');
+    expect(prefaceAttempts).toHaveLength(2);
+    expect(prefaceAttempts.map((message: any) => message.payload.options.idempotencyKey))
+      .toEqual([
+        'ambiguous-preface:primary:preface',
+        'ambiguous-preface:primary:preface'
+      ]);
+  });
+
   it('reuses a completed prompt plan and receipts without sending again', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();

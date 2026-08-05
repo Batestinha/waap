@@ -379,16 +379,24 @@ describe('flow step resolution', () => {
         }
       }
     };
+    let session: any;
     const db = {
       flowSession: {
-        create: async ({ data }: { data: any }) => ({
-          id: 'flow-session-1',
-          chatId: data.chatId,
-          identityId: data.identityId,
-          stateJson: data.stateJson,
-          expiresAt: data.expiresAt
-        }),
-        update: async () => ({})
+        create: async ({ data }: { data: any }) => {
+          session = {
+            id: 'flow-session-1',
+            status: FlowSessionStatus.ACTIVE,
+            ...data
+          };
+          return session;
+        },
+        findUnique: async ({ where }: { where: { id: string } }) => (
+          session?.id === where.id ? session : null
+        ),
+        update: async ({ data }: { data: any }) => {
+          Object.assign(session, data);
+          return session;
+        }
       },
       menuOption: {
         deleteMany: async () => ({}),
@@ -668,18 +676,24 @@ describe('flow step resolution', () => {
         }
       }
     };
+    let session: any;
     const db = {
       flowSession: {
-        create: async ({ data }: { data: any }) => ({
-          id: 'flow-session-1',
-          chatId: data.chatId,
-          identityId: data.identityId,
-          stateJson: data.stateJson,
-          expiresAt: data.expiresAt
-        }),
-        update: async (args: { data: unknown }) => {
+        create: async ({ data }: { data: any }) => {
+          session = {
+            id: 'flow-session-1',
+            status: FlowSessionStatus.ACTIVE,
+            ...data
+          };
+          return session;
+        },
+        findUnique: async ({ where }: { where: { id: string } }) => (
+          session?.id === where.id ? session : null
+        ),
+        update: async (args: { data: any }) => {
           updates.push(args.data);
-          return {};
+          Object.assign(session, args.data);
+          return session;
         }
       },
       menuOption: {
@@ -764,14 +778,24 @@ function createChoiceFlowEngineFixture() {
   const transport = new MockTransportAdapter();
   const flowPrompts: any[] = [];
   const flowPromptMessages: any[] = [];
+  let session: any;
   const db: any = {
     flowSession: {
-      create: async ({ data }: { data: any }) => ({
-        id: 'flow-session-1',
-        status: FlowSessionStatus.ACTIVE,
-        ...data
-      }),
-      update: async () => ({})
+      create: async ({ data }: { data: any }) => {
+        session = {
+          id: 'flow-session-1',
+          status: FlowSessionStatus.ACTIVE,
+          ...data
+        };
+        return session;
+      },
+      findUnique: async ({ where }: { where: { id: string } }) => (
+        session?.id === where.id ? session : null
+      ),
+      update: async ({ data }: { data: any }) => {
+        Object.assign(session, data);
+        return session;
+      }
     },
     menuOption: {
       deleteMany: async () => ({ count: 0 }),

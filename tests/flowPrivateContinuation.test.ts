@@ -387,16 +387,14 @@ describe('FlowEngine private continuations', () => {
     expect(fixture.transport.sentMessages).toEqual([]);
   });
 
-  it('cancels partial prompts and rolls back caller-owned state when first delivery fails', async () => {
+  it('preserves caller-owned state and the active session when durable first delivery fails', async () => {
     const transport = new class extends MockTransportAdapter {
       override async sendText(): Promise<never> {
         throw new Error('first prompt delivery failed');
       }
     }();
     const fixture = createFixture(transport);
-    const rollback = vi.fn(async () => {
-      expect(fixture.createdSession()).toMatchObject({ status: FlowSessionStatus.CANCELLED });
-    });
+    const rollback = vi.fn();
 
     await expect(fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
@@ -406,39 +404,26 @@ describe('FlowEngine private continuations', () => {
       onSessionStartFailed: rollback
     })).rejects.toThrow('first prompt delivery failed');
 
-    expect(rollback).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'flow-session-1',
-      status: FlowSessionStatus.CANCELLED
-    }), expect.objectContaining({ message: 'first prompt delivery failed' }));
-    expect(fixture.cancelPrompts).toHaveBeenCalledWith({
-      where: {
-        flowSessionId: 'flow-session-1',
-        status: { in: ['PENDING_DELIVERY', 'OPEN', 'LOCKED'] }
-      },
-      data: { status: 'CANCELLED' }
+    expect(rollback).not.toHaveBeenCalled();
+    expect(fixture.cancelPrompts).not.toHaveBeenCalled();
+    expect(fixture.createdSession()).toMatchObject({
+      status: FlowSessionStatus.ACTIVE,
+      stateJson: {
+        promptDelivery: { status: 'dispatching' }
+      }
     });
-    const cancelledUpdateIndex = fixture.update.mock.calls.findIndex((call) => (
-      call[0].data.status === FlowSessionStatus.CANCELLED
-    ));
-    expect(cancelledUpdateIndex).toBeGreaterThanOrEqual(0);
-    expect(fixture.update.mock.invocationCallOrder[cancelledUpdateIndex])
-      .toBeLessThan(rollback.mock.invocationCallOrder[0]!);
-    expect(fixture.createdSession()).toMatchObject({ status: FlowSessionStatus.CANCELLED });
   });
 
-  it('keeps the session durably cancelled when caller-owned rollback crashes', async () => {
-    const transport = new class extends MockTransportAdapter {
-      override async sendText(): Promise<never> {
-        throw new Error('first prompt delivery failed');
-      }
-    }();
-    const fixture = createFixture(transport);
+  it('keeps a pre-intent preparation durably cancelled when caller-owned rollback crashes', async () => {
+    const fixture = createFixture();
 
     await expect(fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
       originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us',
-      onSessionCreated: async () => undefined,
+      onSessionCreated: async () => {
+        throw new Error('draft preparation failed');
+      },
       onSessionStartFailed: async () => {
         expect(fixture.createdSession()).toMatchObject({ status: FlowSessionStatus.CANCELLED });
         throw new Error('draft rollback crashed');

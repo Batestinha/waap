@@ -405,16 +405,26 @@ function message(body = '/event'): NormalizedMessage {
 function flowDatabaseStub() {
   let promptSequence = 0;
   let promptMessageSequence = 0;
+  let session: Record<string, any> | undefined;
   const prompts: Array<Record<string, any>> = [];
   const promptMessages: Array<Record<string, any>> = [];
   return {
     flowSession: {
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
-        id: 'flow-session-1',
-        status: FlowSessionStatus.ACTIVE,
-        ...data
-      })),
-      update: vi.fn(async () => ({}))
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        session = {
+          id: 'flow-session-1',
+          status: FlowSessionStatus.ACTIVE,
+          ...data
+        };
+        return session;
+      }),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
+        session?.id === where.id ? session : null
+      )),
+      update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        Object.assign(session ?? {}, data);
+        return session ?? {};
+      })
     },
     menuOption: {
       deleteMany: vi.fn(async () => ({ count: 0 })),

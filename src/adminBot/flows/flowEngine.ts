@@ -139,17 +139,19 @@ export interface FlowStartOrigin {
   context: 'private' | 'group';
 }
 
-interface FlowStartOptions {
+export interface FlowStartOptions {
   definition: FlowDefinition;
   /** Optional validated entry step for a new session using this definition. */
   startStepId?: string | undefined;
+  /** Immutable text delivered immediately before the first choice prompt. */
+  initialPromptPreface?: string | undefined;
   scopeId?: string | undefined;
   initialData?: Record<string, unknown> | undefined;
   initialHistory?: string[] | undefined;
   privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
   /** Runs after the session is durable but before its first prompt is sent. */
   onSessionCreated?: ((session: FlowSessionSnapshot) => void | Promise<void>) | undefined;
-  /** Rolls back caller-owned state when initial preparation or prompt delivery fails. */
+  /** Rolls back caller-owned state only when preparation fails before a durable prompt intent. */
   onSessionStartFailed?: ((session: FlowSessionSnapshot, error: unknown) => void | Promise<void>) | undefined;
 }
 
@@ -231,6 +233,10 @@ export class FlowEngine {
   }>();
   private readonly preparingPromptSessions = new Set<string>();
   private readonly dispatchingPromptSessions = new Set<string>();
+  private readonly sessionStepPromptDeliveries = new Map<
+    string,
+    Promise<StepPromptDeliveryResult>
+  >();
   private readonly prompts: FlowPromptManager;
   private readonly runtimeBindingId: string;
 
@@ -310,6 +316,59 @@ export class FlowEngine {
       return undefined;
     }
     return this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
+  }
+
+  /**
+   * Delivers the current step prompt for one exact active session and returns
+   * only after its durable delivery marker has been re-read as delivered.
+   */
+  async ensureSessionStepPromptDelivered(flowSessionId: string): Promise<boolean> {
+    const normalizedSessionId = flowSessionId.trim();
+    if (!normalizedSessionId) {
+      throw new Error('A flow session id is required to ensure prompt delivery.');
+    }
+
+    for (let acknowledgementAttempt = 0; acknowledgementAttempt < 2; acknowledgementAttempt += 1) {
+      const session = await this.db.flowSession.findUnique({
+        where: { id: normalizedSessionId }
+      });
+      if (
+        !session
+        || session.runtimeBindingId !== this.runtimeBindingId
+        || session.status !== FlowSessionStatus.ACTIVE
+        || session.expiresAt <= new Date()
+      ) {
+        return false;
+      }
+      const state = parseFlowState(session.stateJson);
+      const delivery = currentStepPromptDelivery(state);
+      if (!delivery) {
+        return false;
+      }
+      if (delivery.status === 'delivered') {
+        return true;
+      }
+      if (delivery.status === 'preparing' || delivery.status === 'preparation-failed') {
+        return false;
+      }
+
+      try {
+        const rawDefinition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
+        const rawStep = rawDefinition?.steps[state.currentStepId];
+        if (!rawDefinition || !rawStep) {
+          return false;
+        }
+        const definition = await this.definitionForSession(session, rawDefinition);
+        const step = flowStepForState(rawStep, state);
+        await this.scheduleSessionExpiry(session.id, session.expiresAt);
+        await this.replaceMenuOptions(session.id, step);
+        await this.deliverStepPrompt(session, definition, step, state, this.transport, true);
+      } catch {
+        return false;
+      }
+    }
+
+    return this.sessionStepPromptIsDelivered(normalizedSessionId);
   }
 
   /**
@@ -734,6 +793,9 @@ export class FlowEngine {
     return this.startFlowSession({
       definition: input.definition,
       ...(input.startStepId ? { startStepId: input.startStepId } : {}),
+      ...(input.initialPromptPreface !== undefined
+        ? { initialPromptPreface: input.initialPromptPreface }
+        : {}),
       origin: {
         chatId: input.message.chatId,
         context: input.message.context
@@ -777,6 +839,7 @@ export class FlowEngine {
     assertContext(input.definition, 'private');
     const actorIdentityId = requireIdentityId(input.actorIdentityId);
     const externalIdempotencyKey = requireExternalFlowIdempotencyKey(input.externalIdempotencyKey);
+    this.register(input.definition);
     const inProgress = this.startingIdentityFlows.get(actorIdentityId);
     if (inProgress) {
       if (inProgress.externalIdempotencyKey !== externalIdempotencyKey) {
@@ -788,7 +851,7 @@ export class FlowEngine {
         externalIdempotencyKey
       );
       if (duplicate) {
-        return { flowSessionId: duplicate.id, deduplicated: true };
+        return this.completedDuplicateFlow(duplicate.id, input.definition.flowType);
       }
       return this.startFlowForIdentity(input);
     }
@@ -820,7 +883,7 @@ export class FlowEngine {
       input.externalIdempotencyKey
     );
     if (duplicate) {
-      return { flowSessionId: duplicate.id, deduplicated: true };
+      return this.completedDuplicateFlow(duplicate.id, input.definition.flowType);
     }
 
     const actorAddress = await this.identityAddresses.resolveStableIdentityById(input.actorIdentityId);
@@ -841,6 +904,9 @@ export class FlowEngine {
       return await this.startFlowSession({
         definition: input.definition,
         ...(input.startStepId ? { startStepId: input.startStepId } : {}),
+        ...(input.initialPromptPreface !== undefined
+          ? { initialPromptPreface: input.initialPromptPreface }
+          : {}),
         origin: input.origin,
         conversationChatId: recipientWid,
         conversationContext: 'private',
@@ -862,7 +928,7 @@ export class FlowEngine {
         input.externalIdempotencyKey
       );
       if (racedDuplicate) {
-        return { flowSessionId: racedDuplicate.id, deduplicated: true };
+        return this.completedDuplicateFlow(racedDuplicate.id, input.definition.flowType);
       }
       const racedActive = await this.findActivePrivateFlow(input.actorIdentityId, { unexpiredOnly: true });
       if (racedActive) {
@@ -903,6 +969,9 @@ export class FlowEngine {
       return await this.startFlowSession({
         definition: input.definition,
         ...(input.startStepId ? { startStepId: input.startStepId } : {}),
+        ...(input.initialPromptPreface !== undefined
+          ? { initialPromptPreface: input.initialPromptPreface }
+          : {}),
         origin: {
           chatId: input.originMessage.chatId,
           context: input.originMessage.context
@@ -939,6 +1008,55 @@ export class FlowEngine {
     });
   }
 
+  private async completedDuplicateFlow(
+    flowSessionId: string,
+    expectedFlowType: string
+  ): Promise<FlowStartResult> {
+    const session = await this.db.flowSession.findUnique({
+      where: { id: flowSessionId }
+    });
+    if (
+      !session
+      || session.runtimeBindingId !== this.runtimeBindingId
+      || session.flowType !== expectedFlowType
+    ) {
+      throw new Error(
+        `Flow session ${flowSessionId} does not match duplicate flow type ${expectedFlowType}.`
+      );
+    }
+    if (!await this.ensureSessionStepPromptDelivered(flowSessionId)) {
+      throw new Error(
+        `Flow session ${flowSessionId} exists but its current prompt delivery is not complete.`
+      );
+    }
+    return { flowSessionId, deduplicated: true };
+  }
+
+  private async sessionStepPromptIsDelivered(flowSessionId: string): Promise<boolean> {
+    const session = await this.db.flowSession.findUnique({
+      where: { id: flowSessionId }
+    });
+    if (
+      !session
+      || session.runtimeBindingId !== this.runtimeBindingId
+      || session.status !== FlowSessionStatus.ACTIVE
+    ) {
+      return false;
+    }
+    return currentStepPromptDelivery(parseFlowState(session.stateJson))?.status === 'delivered';
+  }
+
+  private async sessionHasDurablePromptIntent(flowSessionId: string): Promise<boolean> {
+    const session = await this.db.flowSession.findUnique({
+      where: { id: flowSessionId }
+    });
+    if (!session || session.runtimeBindingId !== this.runtimeBindingId) {
+      return false;
+    }
+    const status = currentStepPromptDelivery(parseFlowState(session.stateJson))?.status;
+    return status === 'pending' || status === 'dispatching' || status === 'delivered';
+  }
+
   private findActivePrivateFlow(
     actorIdentityId: string,
     options: { unexpiredOnly?: boolean | undefined } = {}
@@ -961,15 +1079,19 @@ export class FlowEngine {
   private async startFlowSession(input: FlowSessionStartInput): Promise<FlowStartResult> {
     this.register(input.definition);
     const startStepId = input.startStepId ?? input.definition.initialStepId;
-    const state = withNewPromptDelivery({
-      currentStepId: startStepId,
-      history: input.initialHistory ?? [],
-      data: flowInitialData(input.initialData, input.privateDeliveryFallback)
-    }, input.onSessionCreated ? 'preparing' : 'pending');
     const rawStep = input.definition.steps[startStepId];
     if (!rawStep) {
       throw new Error(`Flow ${input.definition.flowType} has no start step ${startStepId}`);
     }
+    const initialPromptPreface = nonBlankExactText(input.initialPromptPreface);
+    if (initialPromptPreface && rawStep.kind !== 'choice') {
+      throw new Error('An initial prompt preface requires a choice start step.');
+    }
+    const state = withNewPromptDelivery({
+      currentStepId: startStepId,
+      history: input.initialHistory ?? [],
+      data: flowInitialData(input.initialData, input.privateDeliveryFallback)
+    }, input.onSessionCreated ? 'preparing' : 'pending', initialPromptPreface);
     const step = flowStepForState(rawStep, state);
 
     const data: Prisma.FlowSessionUncheckedCreateInput = {
@@ -997,6 +1119,7 @@ export class FlowEngine {
       throw error;
     }
     this.preparingPromptSessions.add(session.id);
+    let promptIntentDurable = !input.onSessionCreated;
 
     try {
       await input.onSessionCreated?.({
@@ -1017,6 +1140,7 @@ export class FlowEngine {
       if (promptState !== state && !await this.compareAndSetFlowState(session.id, state, promptState)) {
         throw new Error(`Flow session ${session.id} was no longer awaiting preparation.`);
       }
+      promptIntentDurable = true;
       await this.scheduleSessionExpiry(session.id, session.expiresAt);
       await this.replaceMenuOptions(session.id, step);
       this.preparingPromptSessions.delete(session.id);
@@ -1028,6 +1152,11 @@ export class FlowEngine {
         this.transport,
         false
       );
+      if (!await this.sessionStepPromptIsDelivered(session.id)) {
+        throw new Error(
+          `Flow session ${session.id} prompt send completed without a durable delivery acknowledgement.`
+        );
+      }
       return {
         flowSessionId: session.id,
         ...(delivered.privateDeliveryFallback
@@ -1035,6 +1164,12 @@ export class FlowEngine {
           : {})
       };
     } catch (error) {
+      const durablePromptIntent = promptIntentDurable
+        || await this.sessionHasDurablePromptIntent(session.id).catch(() => true);
+      if (durablePromptIntent) {
+        this.scheduleRegisteredFlowRecovery(input.definition.flowType, false);
+        throw error;
+      }
       try {
         await this.db.flowSession.update({
           where: { id: session.id },
@@ -1165,6 +1300,12 @@ export class FlowEngine {
         definition: registeredDefinition,
         fallback: context?.t
       }));
+      return;
+    }
+    const stateAtReceipt = parseFlowState(session.stateJson);
+    const promptDeliveryAtReceipt = currentStepPromptDelivery(stateAtReceipt);
+    if (promptDeliveryAtReceipt && promptDeliveryAtReceipt.status !== 'delivered') {
+      await this.ensureSessionStepPromptDelivered(session.id).catch(() => false);
       return;
     }
     const rawDefinition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
@@ -1780,7 +1921,35 @@ export class FlowEngine {
     return true;
   }
 
-  private async deliverStepPrompt(
+  private deliverStepPrompt(
+    session: { id: string; chatId: string; identityId: string; expiresAt: Date },
+    definition: FlowDefinition,
+    step: FlowStep,
+    state: FlowState,
+    transport: TransportAdapter,
+    recovering: boolean
+  ): Promise<StepPromptDeliveryResult> {
+    const existing = this.sessionStepPromptDeliveries.get(session.id);
+    if (existing) {
+      return existing;
+    }
+    const delivery = this.deliverStepPromptOnce(
+      session,
+      definition,
+      step,
+      state,
+      transport,
+      recovering
+    ).finally(() => {
+      if (this.sessionStepPromptDeliveries.get(session.id) === delivery) {
+        this.sessionStepPromptDeliveries.delete(session.id);
+      }
+    });
+    this.sessionStepPromptDeliveries.set(session.id, delivery);
+    return delivery;
+  }
+
+  private async deliverStepPromptOnce(
     session: { id: string; chatId: string; identityId: string; expiresAt: Date },
     definition: FlowDefinition,
     step: FlowStep,
@@ -1789,7 +1958,7 @@ export class FlowEngine {
     recovering: boolean
   ): Promise<StepPromptDeliveryResult> {
     const delivery = currentStepPromptDelivery(state);
-    if (!delivery || delivery.status === 'delivered' || this.dispatchingPromptSessions.has(session.id)) {
+    if (!delivery || delivery.status === 'delivered') {
       return { status: 'skipped' };
     }
 
@@ -1807,11 +1976,18 @@ export class FlowEngine {
         dispatchingState,
         transport
       );
-      // The outbound operation already succeeded. A failed acknowledgement must
-      // not turn the live flow into a cancelled one; the durable dispatching
-      // marker remains available for idempotent recovery with the same stable
-      // text or poll delivery keys.
-      await this.markStepPromptDelivered(session.id, dispatchingState).catch(() => false);
+      // The outbound operation already succeeded. A failed acknowledgement
+      // leaves the durable dispatching marker in place and must surface as a
+      // recovery failure; the same stable part keys make its replay safe.
+      const acknowledged = await this.markStepPromptDelivered(
+        session.id,
+        dispatchingState
+      ).catch(() => false);
+      if (!acknowledged && !await this.sessionStepPromptIsDelivered(session.id)) {
+        throw new Error(
+          `Flow session ${session.id} prompt delivery could not be durably acknowledged.`
+        );
+      }
       return {
         status: recovering && step.kind === 'choice' && !sent.deliveryCompletedNow
           ? 'already-delivered'
@@ -1875,7 +2051,8 @@ export class FlowEngine {
     const prompt = step.promptForState?.(state) ?? step.prompt;
     const mentionedWids = step.mentionedWidsForState?.(state) ?? [];
     const promptSendOptions = step.promptSendOptionsForState?.(state);
-    const deliveryKey = currentStepPromptDelivery(state)?.deliveryKey;
+    const promptDelivery = currentStepPromptDelivery(state);
+    const deliveryKey = promptDelivery?.deliveryKey;
     if (step.kind === 'choice') {
       const privateDeliveryFallback = flowPrivateDeliveryFallback(state);
       const questionSendOptions: SendTextOptions | undefined = promptSendOptions || deliveryKey
@@ -1894,6 +2071,7 @@ export class FlowEngine {
         }),
         subjectId: session.id,
         question: prompt,
+        ...(promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText } : {}),
         options: (step.options ?? []).map((option, index) => ({
           id: `option-${index + 1}`,
           label: option.label
@@ -2249,7 +2427,8 @@ function parseFlowState(value: unknown): FlowState {
 
 function withNewPromptDelivery(
   state: FlowState,
-  status: FlowStepPromptDelivery['status']
+  status: FlowStepPromptDelivery['status'],
+  prefaceText?: string | undefined
 ): FlowState {
   return {
     ...state,
@@ -2257,6 +2436,7 @@ function withNewPromptDelivery(
       deliveryKey: `flow-step:${randomUUID()}`,
       stepId: state.currentStepId,
       status,
+      ...(prefaceText ? { prefaceText } : {}),
       updatedAt: new Date().toISOString()
     }
   };
@@ -2277,6 +2457,7 @@ function withPromptDeliveryStatus(
       deliveryKey: current.deliveryKey,
       stepId: current.stepId,
       status,
+      ...(current.prefaceText ? { prefaceText: current.prefaceText } : {}),
       ...(attemptId ? { attemptId } : {}),
       updatedAt: new Date().toISOString()
     }
@@ -2310,11 +2491,18 @@ function parseFlowStepPromptDelivery(value: unknown): FlowStepPromptDelivery | u
     deliveryKey: record.deliveryKey,
     stepId: record.stepId,
     status: status as FlowStepPromptDelivery['status'],
+    ...(typeof record.prefaceText === 'string' && record.prefaceText.trim()
+      ? { prefaceText: record.prefaceText }
+      : {}),
     ...(typeof record.attemptId === 'string' && record.attemptId.trim()
       ? { attemptId: record.attemptId }
       : {}),
     updatedAt: record.updatedAt
   };
+}
+
+function nonBlankExactText(value: string | undefined): string | undefined {
+  return value && value.trim() ? value : undefined;
 }
 
 function flowStepPromptPurpose(flowType: string, stepId: string): string {

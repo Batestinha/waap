@@ -82,6 +82,8 @@ export interface FlowPromptPromptInput {
   subjectType?: string | undefined;
   subjectId?: string | undefined;
   question: string;
+  /** Immutable text delivered before the question for every active route. */
+  prefaceText?: string | undefined;
   options: FlowPromptOptionInput[];
   freeTextOption?: FlowPromptFreeTextOptionInput | undefined;
   recipientWids: string[];
@@ -142,6 +144,7 @@ interface NormalizedFlowPromptPromptInput {
   subjectType?: string | undefined;
   subjectId?: string | undefined;
   question: string;
+  prefaceText?: string | undefined;
   options: FlowPromptOption[];
   visibleOptions: FlowPromptOption[];
   recipientWids: string[];
@@ -877,6 +880,7 @@ export class FlowPromptManager {
       ? await this.translatorForFlowSession(lock.flowSessionId)
       : undefined;
     await this.announceLock(
+      persisted ?? input.flowPrompt,
       persisted?.messages ?? (input.message ? [input.message] : []),
       lock,
       input.transport,
@@ -981,6 +985,7 @@ export class FlowPromptManager {
   }
 
   private async announceLock(
+    flowPrompt: FlowPrompt,
     messages: FlowPromptMessage[],
     lock: FlowPromptLock,
     transport?: TransportAdapter | undefined,
@@ -993,7 +998,7 @@ export class FlowPromptManager {
       return;
     }
     const text = await renderLockNotice(lock, transport, this.userLabels, t ?? this.fallbackT);
-    for (const message of questionMessageByChat(messages)) {
+    for (const message of questionMessageByChat(flowPrompt, messages)) {
       await transport.sendText(message.chatId, text, { quotedMessageId: message.pollWaMsgId });
     }
   }
@@ -1002,6 +1007,7 @@ export class FlowPromptManager {
 function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromptPromptInput {
   const purpose = input.purpose.trim();
   const question = input.question.trim();
+  const prefaceText = nonBlankExactText(input.prefaceText);
   const recipientWids = unique(input.recipientWids);
   const eligibleVoterIdentityIds = unique(input.eligibleVoterIdentityIds);
   if (!purpose) {
@@ -1037,6 +1043,7 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
   return {
     purpose,
     question,
+    ...(prefaceText ? { prefaceText } : {}),
     options,
     visibleOptions,
     recipientWids,
@@ -1365,6 +1372,19 @@ async function buildFlowPromptDeliveryPlan(
       mentionedWids: input.mentionedWids
     });
 
+    if (input.prefaceText) {
+      primaryParts.push(...plannedTextParts({
+        deliveryKey,
+        route: 'primary',
+        recipientIndex,
+        targetChatId,
+        part: `${partPrefix}preface`,
+        text: input.prefaceText,
+        options: { requiredRemoteChatId: targetChatId },
+        questionAnchor: false
+      }));
+    }
+
     if (input.combineTextEntries && decision.mode === 'text') {
       primaryParts.push(...plannedTextParts({
         deliveryKey,
@@ -1374,7 +1394,8 @@ async function buildFlowPromptDeliveryPlan(
         part: `${partPrefix}combined`,
         text: renderCombinedTextPrompt(input.question, input.visibleOptions),
         options: primaryTextOptions,
-        preserveBaseKey: input.recipientWids.length === 1
+        preserveBaseKey: input.recipientWids.length === 1 && !input.prefaceText,
+        questionAnchor: true
       }));
       continue;
     }
@@ -1390,7 +1411,8 @@ async function buildFlowPromptDeliveryPlan(
         part: `${partPrefix}question`,
         text: input.question,
         options: primaryTextOptions,
-        preserveBaseKey: input.recipientWids.length === 1
+        preserveBaseKey: input.recipientWids.length === 1 && !input.prefaceText,
+        questionAnchor: true
       }));
     }
     if (useTextEntries && input.visibleOptions.length > 0) {
@@ -1401,7 +1423,8 @@ async function buildFlowPromptDeliveryPlan(
         targetChatId,
         part: `${partPrefix}entries`,
         text: renderNumberedEntries(input.visibleOptions),
-        options: { requiredRemoteChatId: targetChatId }
+        options: { requiredRemoteChatId: targetChatId },
+        questionAnchor: false
       }));
       continue;
     }
@@ -1414,7 +1437,8 @@ async function buildFlowPromptDeliveryPlan(
         messageKind: 'poll',
         question: index === 0 && !promptRequiresText ? input.question : CONTINUATION_POLL_TITLE,
         options: options.map(renderPollOption),
-        allowMultipleAnswers: false
+        allowMultipleAnswers: false,
+        questionAnchor: index === 0 && !promptRequiresText
       });
     }
   }
@@ -1428,24 +1452,43 @@ async function buildFlowPromptDeliveryPlan(
 
   const fallback = input.privateDeliveryFallback;
   const fallbackParts = fallback
-    ? plannedTextParts({
-        deliveryKey,
-        route: 'fallback',
-        recipientIndex: 0,
-        targetChatId: fallback.chatId,
-        part: 'combined',
-        text: formatPrivateDeliveryFallbackText(
-          renderCombinedTextPrompt(input.question, input.visibleOptions),
-          fallback.mentionedWids
-        ),
-        options: {
-          mentionedWids: fallback.mentionedWids,
-          ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
-          ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {}),
-          requiredRemoteChatId: fallback.chatId,
-          waitForServerAck: true
-        }
-      })
+    ? [
+        ...(input.prefaceText ? plannedTextParts({
+          deliveryKey,
+          route: 'fallback',
+          recipientIndex: 0,
+          targetChatId: fallback.chatId,
+          part: 'preface',
+          text: formatPrivateDeliveryFallbackText(input.prefaceText, fallback.mentionedWids),
+          options: {
+            mentionedWids: fallback.mentionedWids,
+            ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
+            ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {}),
+            requiredRemoteChatId: fallback.chatId,
+            waitForServerAck: true
+          },
+          questionAnchor: false
+        }) : []),
+        ...plannedTextParts({
+          deliveryKey,
+          route: 'fallback',
+          recipientIndex: 0,
+          targetChatId: fallback.chatId,
+          part: 'combined',
+          text: formatPrivateDeliveryFallbackText(
+            renderCombinedTextPrompt(input.question, input.visibleOptions),
+            fallback.mentionedWids
+          ),
+          options: {
+            mentionedWids: fallback.mentionedWids,
+            ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
+            ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {}),
+            requiredRemoteChatId: fallback.chatId,
+            waitForServerAck: true
+          },
+          questionAnchor: true
+        })
+      ]
     : undefined;
   return {
     version: 1,
@@ -1466,6 +1509,7 @@ function plannedTextParts(input: {
   text: string;
   options?: FlowPromptTextDeliveryPart['options'] | undefined;
   preserveBaseKey?: boolean | undefined;
+  questionAnchor: boolean;
 }): FlowPromptTextDeliveryPart[] {
   const chunks = splitTransportText(input.text);
   return chunks.map((text, chunkIndex) => {
@@ -1479,6 +1523,7 @@ function plannedTextParts(input: {
       idempotencyKey,
       messageKind: 'text',
       text,
+      questionAnchor: input.questionAnchor && chunkIndex === 0,
       ...(input.options ? { options: input.options } : {})
     };
   });
@@ -1625,7 +1670,27 @@ function chunkOptions(options: FlowPromptOption[], maxOptionsPerPoll: number): F
   return chunks;
 }
 
-function questionMessageByChat(messages: FlowPromptMessage[]): FlowPromptMessage[] {
+function questionMessageByChat(
+  flowPrompt: Pick<FlowPrompt, 'deliveryPlanJson' | 'deliveryRoute'>,
+  messages: FlowPromptMessage[]
+): FlowPromptMessage[] {
+  const plan = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson);
+  if (plan) {
+    const parts = activeFlowPromptDeliveryParts(
+      plan,
+      flowPromptDeliveryRoute(flowPrompt.deliveryRoute)
+    );
+    if (parts.some((part) => part.questionAnchor !== undefined)) {
+      const anchorKeys = new Set(parts
+        .filter((part) => part.questionAnchor)
+        .map((part) => part.key));
+      return messages
+        .filter((message) => Boolean(
+          message.deliveryPartKey && anchorKeys.has(message.deliveryPartKey)
+        ))
+        .sort(compareFlowPromptMessages);
+    }
+  }
   const byChat = new Map<string, FlowPromptMessage>();
   for (const message of [...messages].sort(compareFlowPromptMessages)) {
     if (!byChat.has(message.chatId)) {
@@ -1633,6 +1698,10 @@ function questionMessageByChat(messages: FlowPromptMessage[]): FlowPromptMessage
     }
   }
   return [...byChat.values()];
+}
+
+function nonBlankExactText(value: string | undefined): string | undefined {
+  return value && value.trim() ? value : undefined;
 }
 
 function compareFlowPromptMessages(left: FlowPromptMessage, right: FlowPromptMessage): number {

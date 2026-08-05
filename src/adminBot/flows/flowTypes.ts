@@ -83,6 +83,8 @@ export interface FlowStepPromptDelivery {
   deliveryKey: string;
   stepId: string;
   status: FlowStepPromptDeliveryStatus;
+  /** Immutable text delivered immediately before this step's first prompt. */
+  prefaceText?: string | undefined;
   attemptId?: string | undefined;
   updatedAt: string;
 }

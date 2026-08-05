@@ -72,6 +72,202 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     engine.markTransportReady();
   });
 
+  it('persists the exact initial choice preface before delivery and rejects it for non-choice starts', async () => {
+    const choiceDefinition = prefacedChoiceDefinition();
+    const fixture = flowDbFixture();
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    const promptChoice = vi.spyOn(engine, 'promptChoice').mockResolvedValue({
+      flowPromptId: 'prefaced-prompt',
+      messageIds: ['preface-message', 'question-message'],
+      hasPollMessages: true,
+      deliveryCompletedNow: true
+    });
+
+    await engine.startFlow({
+      definition: choiceDefinition,
+      message: privateMessage('/start'),
+      initialPromptPreface: '  Exact operator text.\n'
+    });
+
+    expect(fixture.row?.stateJson).toMatchObject({
+      promptDelivery: {
+        prefaceText: '  Exact operator text.\n',
+        status: 'delivered'
+      }
+    });
+    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
+      prefaceText: '  Exact operator text.\n'
+    }), expect.anything());
+
+    const invalidFixture = flowDbFixture();
+    const invalidEngine = new FlowEngine(
+      new MockTransportAdapter(),
+      invalidFixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    await expect(invalidEngine.startFlow({
+      definition,
+      message: privateMessage('/start'),
+      initialPromptPreface: 'Not valid for a text step.'
+    })).rejects.toThrow('requires a choice start step');
+    expect(invalidFixture.db.flowSession.create).not.toHaveBeenCalled();
+  });
+
+  it('preserves a durable initial prompt failure and completes the exact duplicate through the barrier', async () => {
+    const choiceDefinition = prefacedChoiceDefinition();
+    const fixture = flowDbFixture();
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    const promptChoice = vi.spyOn(engine, 'promptChoice')
+      .mockRejectedValueOnce(new Error('poll failed after the preface'))
+      .mockResolvedValueOnce({
+        flowPromptId: 'prefaced-prompt',
+        messageIds: ['preface-message', 'question-message'],
+        hasPollMessages: true,
+        deliveryCompletedNow: true
+      });
+    const onSessionStartFailed = vi.fn();
+    const input = {
+      definition: choiceDefinition,
+      actorIdentityId: 'identity:owner@c.us',
+      externalIdempotencyKey: 'external-prefaced-flow',
+      origin: { chatId: 'community@g.us', context: 'group' as const },
+      initialPromptPreface: 'The suggestion was declined.',
+      onSessionCreated: vi.fn(),
+      onSessionStartFailed
+    };
+
+    await expect(engine.startFlowForIdentity(input))
+      .rejects.toThrow('poll failed after the preface');
+    expect(fixture.row).toMatchObject({
+      status: FlowSessionStatus.ACTIVE,
+      externalIdempotencyKey: 'external-prefaced-flow',
+      stateJson: {
+        promptDelivery: {
+          status: 'dispatching',
+          prefaceText: 'The suggestion was declined.'
+        }
+      }
+    });
+    expect(onSessionStartFailed).not.toHaveBeenCalled();
+
+    await expect(engine.startFlowForIdentity(input)).resolves.toMatchObject({
+      flowSessionId: 'flow-session-1',
+      deduplicated: true
+    });
+    expect(promptChoice).toHaveBeenCalledTimes(2);
+    expect(promptChoice.mock.calls[1]?.[0]).toMatchObject({
+      prefaceText: 'The suggestion was declined.'
+    });
+    expect(fixture.row?.stateJson).toMatchObject({
+      promptDelivery: { status: 'delivered' }
+    });
+  });
+
+  it('does not report success until the delivered-state acknowledgement is durable', async () => {
+    const choiceDefinition = prefacedChoiceDefinition();
+    const fixture = flowDbFixture();
+    const originalUpdateMany = fixture.db.flowSession.updateMany.getMockImplementation()!;
+    let rejectDeliveredAcknowledgement = true;
+    fixture.db.flowSession.updateMany.mockImplementation(async (args: any) => {
+      const nextStatus = (args.data.stateJson as FlowState | undefined)
+        ?.promptDelivery?.status;
+      if (nextStatus === 'delivered' && rejectDeliveredAcknowledgement) {
+        rejectDeliveredAcknowledgement = false;
+        return { count: 0 };
+      }
+      return originalUpdateMany(args);
+    });
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    const promptChoice = vi.spyOn(engine, 'promptChoice').mockResolvedValue({
+      flowPromptId: 'prefaced-prompt',
+      messageIds: ['preface-message', 'question-message'],
+      hasPollMessages: true,
+      deliveryCompletedNow: true
+    });
+
+    await expect(engine.startFlow({
+      definition: choiceDefinition,
+      message: privateMessage('/start'),
+      initialPromptPreface: 'Durable first.'
+    })).rejects.toThrow('could not be durably acknowledged');
+    expect(fixture.row?.stateJson).toMatchObject({
+      promptDelivery: { status: 'dispatching' }
+    });
+
+    await expect(engine.ensureSessionStepPromptDelivered('flow-session-1'))
+      .resolves.toBe(true);
+    expect(promptChoice).toHaveBeenCalledTimes(2);
+    expect(fixture.row?.stateJson).toMatchObject({
+      promptDelivery: { status: 'delivered' }
+    });
+  });
+
+  it('gates input received while the current prompt is still being delivered', async () => {
+    const pendingState: FlowState = {
+      currentStepId: 'first',
+      history: [],
+      data: {},
+      promptDelivery: {
+        deliveryKey: 'flow-step:pending-input-gate',
+        stepId: 'first',
+        status: 'dispatching',
+        updatedAt: '2026-08-05T10:00:00.000Z'
+      }
+    };
+    const fixture = flowDbFixture(flowSession(pendingState));
+    const transport = new IdempotencyCapturingTransport();
+    const engine = new FlowEngine(
+      transport,
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    engine.register(definition);
+    const barrier = vi.spyOn(engine, 'ensureSessionStepPromptDelivered').mockResolvedValue(true);
+
+    await engine.handleFlowInput(privateMessage('premature answer'), 'premature answer');
+
+    expect(barrier).toHaveBeenCalledWith('flow-session-1');
+    expect(fixture.row?.stateJson).toEqual(pendingState);
+    expect(transport.sentMessages).toEqual([]);
+  });
+
   it('persists a distinct stable idempotency key for every delivered text step', async () => {
     const transport = new IdempotencyCapturingTransport();
     const fixture = flowDbFixture();
@@ -899,6 +1095,37 @@ function flowDbFixture(
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
         row?.id === where.id ? row : null
       )),
+      findFirst: vi.fn(async ({ where }: { where: Record<string, any> }) => {
+        if (!row) {
+          return null;
+        }
+        if (where.runtimeBindingId && row.runtimeBindingId !== where.runtimeBindingId) {
+          return null;
+        }
+        if (where.identityId && row.identityId !== where.identityId) {
+          return null;
+        }
+        if (
+          where.externalIdempotencyKey
+          && (row as Record<string, unknown>).externalIdempotencyKey
+            !== where.externalIdempotencyKey
+        ) {
+          return null;
+        }
+        if (where.status && row.status !== where.status) {
+          return null;
+        }
+        if (
+          where.conversationContext
+          && row.conversationContext !== where.conversationContext
+        ) {
+          return null;
+        }
+        if (where.expiresAt?.gt && row.expiresAt <= where.expiresAt.gt) {
+          return null;
+        }
+        return row;
+      }),
       update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         if (!row) throw new Error('missing flow row');
         row = { ...row, ...data, updatedAt: new Date() };
@@ -954,6 +1181,24 @@ function flowSession(state: FlowState) {
     expiresAt: new Date(Date.now() + 10 * 60_000),
     createdAt: new Date('2026-08-03T00:00:00.000Z'),
     updatedAt: new Date('2026-08-03T00:00:00.000Z')
+  };
+}
+
+function prefacedChoiceDefinition(): FlowDefinition {
+  return {
+    ...definition,
+    initialStepId: 'choice',
+    steps: {
+      choice: {
+        id: 'choice',
+        kind: 'choice',
+        prompt: 'Choose one',
+        options: [
+          { label: 'One', value: 'one' },
+          { label: 'Two', value: 'two' }
+        ]
+      }
+    }
   };
 }
 

@@ -26,6 +26,8 @@ interface FlowPromptDeliveryPartBase {
   key: string;
   chatId: string;
   idempotencyKey: string;
+  /** Identifies the message that lock acknowledgements should quote. */
+  questionAnchor?: boolean | undefined;
 }
 
 export interface FlowPromptTextDeliveryPart extends FlowPromptDeliveryPartBase {
@@ -84,7 +86,8 @@ const textDeliveryOptionsSchema = z.object({
 const partBaseSchema = {
   key: z.string().min(1),
   chatId: z.string().min(1),
-  idempotencyKey: z.string().min(1)
+  idempotencyKey: z.string().min(1),
+  questionAnchor: z.boolean().optional()
 };
 
 const deliveryPartSchema = z.discriminatedUnion('messageKind', [
@@ -148,6 +151,27 @@ const deliveryPlanSchema = z.object({
   }
   if (new Set(allParts.map((part) => part.idempotencyKey)).size !== allParts.length) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'FlowPrompt delivery idempotency keys must be unique.' });
+  }
+  for (const routeParts of [plan.primaryParts, plan.fallbackParts ?? []]) {
+    if (routeParts.length === 0 || routeParts.every((part) => part.questionAnchor === undefined)) {
+      continue;
+    }
+    if (routeParts.some((part) => part.questionAnchor === undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'FlowPrompt delivery plans with question anchors must classify every part.'
+      });
+      continue;
+    }
+    const chatIds = new Set(routeParts.map((part) => part.chatId));
+    for (const chatId of chatIds) {
+      if (routeParts.filter((part) => part.chatId === chatId && part.questionAnchor).length !== 1) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `FlowPrompt delivery plan must define exactly one question anchor for ${chatId}.`
+        });
+      }
+    }
   }
   for (const part of allParts) {
     if (part.messageKind === 'text' && part.options?.requiredRemoteChatId !== part.chatId) {
