@@ -64,6 +64,11 @@ export interface FlowState {
   history: string[];
   data: Record<string, unknown>;
   /**
+   * Durable evidence for the session's first prompt. Unlike
+   * `promptDelivery`, this record is never replaced when the flow advances.
+   */
+  initialPromptDelivery?: FlowInitialPromptDelivery | undefined;
+  /**
    * Durable delivery state for the prompt belonging to `currentStepId`.
    *
    * `deliveryKey` is stable across recovery attempts and is threaded into
@@ -85,7 +90,19 @@ export interface FlowStepPromptDelivery {
   status: FlowStepPromptDeliveryStatus;
   /** Immutable text delivered immediately before this step's first prompt. */
   prefaceText?: string | undefined;
+  /** Durable receipt for a directly delivered, non-choice preface. */
+  prefaceDeliveredAt?: string | undefined;
+  prefaceMessageId?: string | undefined;
   attemptId?: string | undefined;
+  updatedAt: string;
+}
+
+export type FlowInitialPromptDeliveryStatus = 'pending' | 'delivered';
+
+export interface FlowInitialPromptDelivery {
+  deliveryKey: string;
+  stepId: string;
+  status: FlowInitialPromptDeliveryStatus;
   updatedAt: string;
 }
 

@@ -72,7 +72,7 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     engine.markTransportReady();
   });
 
-  it('persists the exact initial choice preface before delivery and rejects it for non-choice starts', async () => {
+  it('persists exact initial prefaces for choice and direct text prompts', async () => {
     const choiceDefinition = prefacedChoiceDefinition();
     const fixture = flowDbFixture();
     const engine = new FlowEngine(
@@ -108,10 +108,11 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       prefaceText: '  Exact operator text.\n'
     }), expect.anything());
 
-    const invalidFixture = flowDbFixture();
-    const invalidEngine = new FlowEngine(
-      new MockTransportAdapter(),
-      invalidFixture.db as never,
+    const directFixture = flowDbFixture();
+    const directTransport = new IdempotencyCapturingTransport();
+    const directEngine = new FlowEngine(
+      directTransport,
+      directFixture.db as never,
       undefined,
       undefined,
       'runtime-1',
@@ -119,12 +120,329 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       undefined,
       identityAddresses
     );
-    await expect(invalidEngine.startFlow({
+    await directEngine.startFlow({
       definition,
       message: privateMessage('/start'),
-      initialPromptPreface: 'Not valid for a text step.'
-    })).rejects.toThrow('requires a choice start step');
-    expect(invalidFixture.db.flowSession.create).not.toHaveBeenCalled();
+      initialPromptPreface: '  Direct operator text.\n'
+    });
+
+    const directState = directFixture.row?.stateJson as FlowState;
+    const directKey = directState.promptDelivery?.deliveryKey;
+    expect(directTransport.sentMessages.map((message) => (
+      message.payload as { text: string }
+    ).text)).toEqual([
+      '  Direct operator text.\n',
+      expect.stringContaining('First prompt')
+    ]);
+    expect(directTransport.idempotencyKeys).toEqual([
+      `${directKey}:preface`,
+      `${directKey}:prompt`
+    ]);
+    expect(directTransport.sendOptions).toEqual([
+      expect.objectContaining({ requiredRemoteChatId: 'owner@c.us' }),
+      expect.objectContaining({ requiredRemoteChatId: 'owner@c.us' })
+    ]);
+    expect(directState).toMatchObject({
+      initialPromptDelivery: {
+        deliveryKey: directKey,
+        stepId: 'first',
+        status: 'delivered'
+      },
+      promptDelivery: {
+        deliveryKey: directKey,
+        prefaceText: '  Direct operator text.\n',
+        prefaceDeliveredAt: expect.any(String),
+        prefaceMessageId: expect.any(String),
+        status: 'delivered'
+      }
+    });
+  });
+
+  it('rejects a non-choice preface with private fallback before creating a session', async () => {
+    const fixture = flowDbFixture();
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+
+    await expect(engine.startFlow({
+      definition,
+      message: privateMessage('/start'),
+      initialPromptPreface: 'Direct preface',
+      privateDeliveryFallback: {
+        chatId: 'origin@g.us',
+        mentionedWids: ['owner@c.us']
+      }
+    })).rejects.toThrow('cannot use a private delivery fallback');
+    expect(fixture.db.flowSession.create).not.toHaveBeenCalled();
+  });
+
+  it('resumes a direct prompt after restart without resending its acknowledged preface', async () => {
+    const fixture = flowDbFixture();
+    const firstTransport = new IdempotencyCapturingTransport();
+    firstTransport.failOnSendNumber(2);
+    const firstEngine = new FlowEngine(
+      firstTransport,
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+
+    await expect(firstEngine.startFlow({
+      definition,
+      message: privateMessage('/start'),
+      initialPromptPreface: 'Declined suggestion notice'
+    })).rejects.toThrow('transport is not ready');
+
+    const interruptedState = fixture.row?.stateJson as FlowState;
+    const deliveryKey = interruptedState.promptDelivery?.deliveryKey;
+    expect(firstTransport.idempotencyKeys).toEqual([
+      `${deliveryKey}:preface`,
+      `${deliveryKey}:prompt`
+    ]);
+    expect(interruptedState).toMatchObject({
+      initialPromptDelivery: { deliveryKey, status: 'pending' },
+      promptDelivery: {
+        deliveryKey,
+        status: 'dispatching',
+        prefaceDeliveredAt: expect.any(String)
+      }
+    });
+
+    const recoveryTransport = new IdempotencyCapturingTransport();
+    const recoveryEngine = new FlowEngine(
+      recoveryTransport,
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    recoveryEngine.register(definition);
+
+    await expect(recoveryEngine.ensureInitialPromptDelivered('flow-session-1'))
+      .resolves.toBe(true);
+    expect(recoveryTransport.idempotencyKeys).toEqual([`${deliveryKey}:prompt`]);
+    expect(recoveryTransport.sentMessages).toHaveLength(1);
+    expect(fixture.row?.stateJson).toMatchObject({
+      initialPromptDelivery: { deliveryKey, status: 'delivered' },
+      promptDelivery: { deliveryKey, status: 'delivered' }
+    });
+  });
+
+  it('retries an ambiguously acknowledged direct preface with the same durable key', async () => {
+    const fixture = flowDbFixture();
+    const originalUpdateMany = fixture.db.flowSession.updateMany.getMockImplementation()!;
+    let rejectPrefaceReceipt = true;
+    fixture.db.flowSession.updateMany.mockImplementation(async (args: any) => {
+      const delivery = (args.data.stateJson as FlowState | undefined)?.promptDelivery;
+      if (delivery?.prefaceDeliveredAt && rejectPrefaceReceipt) {
+        rejectPrefaceReceipt = false;
+        return { count: 0 };
+      }
+      return originalUpdateMany(args);
+    });
+    const transport = new IdempotencyCapturingTransport();
+    const firstEngine = new FlowEngine(
+      transport,
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+
+    await expect(firstEngine.startFlow({
+      definition,
+      message: privateMessage('/start'),
+      initialPromptPreface: 'Retry-safe notice'
+    })).rejects.toThrow('preface delivery could not be durably acknowledged');
+    const deliveryKey = (fixture.row?.stateJson as FlowState).promptDelivery?.deliveryKey;
+
+    const recoveryEngine = new FlowEngine(
+      transport,
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    recoveryEngine.register(definition);
+    await expect(recoveryEngine.ensureInitialPromptDelivered('flow-session-1'))
+      .resolves.toBe(true);
+
+    expect(transport.idempotencyKeys).toEqual([
+      `${deliveryKey}:preface`,
+      `${deliveryKey}:preface`,
+      `${deliveryKey}:prompt`
+    ]);
+    expect(fixture.row?.stateJson).toMatchObject({
+      initialPromptDelivery: { deliveryKey, status: 'delivered' },
+      promptDelivery: {
+        deliveryKey,
+        status: 'delivered',
+        prefaceDeliveredAt: expect.any(String)
+      }
+    });
+  });
+
+  it('retains delivered initial-prompt evidence across advancement and completion', async () => {
+    const fixture = flowDbFixture();
+    const engine = new FlowEngine(
+      new IdempotencyCapturingTransport(),
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+
+    await engine.startFlow({
+      definition,
+      message: privateMessage('/start'),
+      initialPromptPreface: 'Initial notice'
+    });
+    const initialEvidence = (fixture.row?.stateJson as FlowState).initialPromptDelivery;
+    expect(initialEvidence).toMatchObject({ status: 'delivered', stepId: 'first' });
+
+    await engine.handleFlowInput(privateMessage('first answer'), 'first answer');
+    expect(fixture.row).toMatchObject({
+      status: FlowSessionStatus.ACTIVE,
+      stateJson: {
+        currentStepId: 'second',
+        initialPromptDelivery: initialEvidence
+      }
+    });
+
+    await engine.handleFlowInput(privateMessage('second answer'), 'second answer');
+    expect(fixture.row).toMatchObject({
+      status: FlowSessionStatus.COMPLETED,
+      stateJson: { initialPromptDelivery: initialEvidence }
+    });
+    await expect(engine.ensureInitialPromptDelivered('flow-session-1'))
+      .resolves.toBe(true);
+  });
+
+  it('returns delivered initial evidence for inactive sessions and rejects inactive pending evidence', async () => {
+    const deliveredState = initialDeliveryState('delivered');
+    const deliveredSession = flowSession(deliveredState);
+    deliveredSession.status = FlowSessionStatus.COMPLETED;
+    const deliveredEngine = new FlowEngine(
+      new MockTransportAdapter(),
+      flowDbFixture(deliveredSession).db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    await expect(deliveredEngine.ensureInitialPromptDelivered('flow-session-1'))
+      .resolves.toBe(true);
+
+    const pendingSession = flowSession(initialDeliveryState('pending'));
+    pendingSession.status = FlowSessionStatus.CANCELLED;
+    const pendingEngine = new FlowEngine(
+      new MockTransportAdapter(),
+      flowDbFixture(pendingSession).db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    await expect(pendingEngine.ensureInitialPromptDelivered('flow-session-1'))
+      .resolves.toBe(false);
+  });
+
+  it('deduplicates an inactive identity flow from durable initial delivery evidence', async () => {
+    const duplicateSession = {
+      ...flowSession(initialDeliveryState('delivered')),
+      status: FlowSessionStatus.COMPLETED,
+      externalIdempotencyKey: 'completed-identity-flow'
+    };
+    const fixture = flowDbFixture(duplicateSession);
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+
+    await expect(engine.startFlowForIdentity({
+      definition,
+      actorIdentityId: 'identity:owner@c.us',
+      externalIdempotencyKey: 'completed-identity-flow',
+      origin: { chatId: 'origin@g.us', context: 'group' }
+    })).resolves.toEqual({
+      flowSessionId: 'flow-session-1',
+      deduplicated: true
+    });
+    expect(fixture.db.flowSession.create).not.toHaveBeenCalled();
+  });
+
+  it('preserves initial evidence when a custom resolver returns replacement error state', async () => {
+    const resolverDefinition: FlowDefinition = {
+      ...definition,
+      steps: {
+        first: {
+          ...definition.steps.first!,
+          resolveInput: () => ({
+            status: 'error',
+            state: {
+              currentStepId: 'first',
+              history: [],
+              data: { custom: true }
+            },
+            reply: 'Try again'
+          })
+        },
+        second: definition.steps.second!
+      }
+    };
+    const fixture = flowDbFixture();
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+
+    await engine.startFlow({ definition: resolverDefinition, message: privateMessage('/start') });
+    const evidence = (fixture.row?.stateJson as FlowState).initialPromptDelivery;
+    await engine.handleFlowInput(privateMessage('bad input'), 'bad input');
+
+    expect(fixture.row?.stateJson).toMatchObject({
+      data: { custom: true },
+      initialPromptDelivery: evidence
+    });
   });
 
   it('preserves a durable initial prompt failure and completes the exact duplicate through the barrier', async () => {
@@ -226,7 +544,7 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       promptDelivery: { status: 'dispatching' }
     });
 
-    await expect(engine.ensureSessionStepPromptDelivered('flow-session-1'))
+    await expect(engine.ensureInitialPromptDelivered('flow-session-1'))
       .resolves.toBe(true);
     expect(promptChoice).toHaveBeenCalledTimes(2);
     expect(fixture.row?.stateJson).toMatchObject({
@@ -1024,6 +1342,9 @@ describe('FlowEngine durable definition resolvers', () => {
 
 class IdempotencyCapturingTransport extends MockTransportAdapter {
   readonly idempotencyKeys: Array<string | undefined> = [];
+  readonly sendOptions: Array<SendTextOptions | undefined> = [];
+  private readonly failingSendNumbers = new Set<number>();
+  private sendNumber = 0;
 
   constructor(private failuresRemaining = 0) {
     super();
@@ -1033,14 +1354,24 @@ class IdempotencyCapturingTransport extends MockTransportAdapter {
     this.failuresRemaining += 1;
   }
 
+  failOnSendNumber(sendNumber: number): void {
+    this.failingSendNumbers.add(sendNumber);
+  }
+
   override async sendText(
     chatId: string,
     text: string,
     options?: SendTextOptions
   ): Promise<OutboundSendResult> {
+    this.sendNumber += 1;
     this.idempotencyKeys.push(options?.idempotencyKey);
-    if (this.failuresRemaining > 0) {
-      this.failuresRemaining -= 1;
+    this.sendOptions.push(options);
+    const failsByCountdown = this.failuresRemaining > 0;
+    const failsByNumber = this.failingSendNumbers.delete(this.sendNumber);
+    if (failsByCountdown || failsByNumber) {
+      if (failsByCountdown) {
+        this.failuresRemaining -= 1;
+      }
       throw new Error('transport is not ready');
     }
     return super.sendText(chatId, text, options);
@@ -1140,7 +1471,7 @@ function flowDbFixture(
           || row.id !== where.id
           || row.status !== where.status
           || (where.stateJson?.equals !== undefined
-            && JSON.stringify(row.stateJson) !== JSON.stringify(where.stateJson.equals))
+            && !jsonValuesEqual(row.stateJson, where.stateJson.equals))
         ) {
           return { count: 0 };
         }
@@ -1169,7 +1500,7 @@ function flowSession(state: FlowState) {
     id: 'flow-session-1',
     runtimeBindingId: 'runtime-1',
     flowType: definition.flowType,
-    status: FlowSessionStatus.ACTIVE,
+    status: FlowSessionStatus.ACTIVE as FlowSessionStatus,
     chatId: 'owner@c.us',
     originChatId: 'owner@c.us',
     originContext: ChatContext.PRIVATE,
@@ -1181,6 +1512,28 @@ function flowSession(state: FlowState) {
     expiresAt: new Date(Date.now() + 10 * 60_000),
     createdAt: new Date('2026-08-03T00:00:00.000Z'),
     updatedAt: new Date('2026-08-03T00:00:00.000Z')
+  };
+}
+
+function initialDeliveryState(status: 'pending' | 'delivered'): FlowState {
+  const deliveryKey = 'flow-step:initial-evidence';
+  const updatedAt = '2026-08-05T10:00:00.000Z';
+  return {
+    currentStepId: 'first',
+    history: [],
+    data: {},
+    initialPromptDelivery: {
+      deliveryKey,
+      stepId: 'first',
+      status,
+      updatedAt
+    },
+    promptDelivery: {
+      deliveryKey,
+      stepId: 'first',
+      status,
+      updatedAt
+    }
   };
 }
 
@@ -1261,7 +1614,7 @@ function lockedChoiceFixture() {
           where.id !== session.id
           || where.status !== session.status
           || (where.stateJson?.equals !== undefined
-            && JSON.stringify(where.stateJson.equals) !== JSON.stringify(session.stateJson))
+            && !jsonValuesEqual(where.stateJson.equals, session.stateJson))
         ) {
           return { count: 0 };
         }
@@ -1307,4 +1660,22 @@ function privateMessage(body: string): NormalizedMessage {
     mentions: [],
     context: 'private'
   };
+}
+
+function jsonValuesEqual(left: unknown, right: unknown): boolean {
+  return JSON.stringify(canonicalJsonValue(left)) === JSON.stringify(canonicalJsonValue(right));
+}
+
+function canonicalJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalJsonValue);
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, item]) => [key, canonicalJsonValue(item)])
+    );
+  }
+  return value;
 }
