@@ -442,6 +442,7 @@ export class IdentityAccessService {
     sourceKind: typeof KnownAccessSourceKind.OWNER | typeof KnownAccessSourceKind.SUBOWNER;
     sourceId?: string | undefined;
   }): Promise<void> {
+    this.assertAccessRuntimeBindingConfigured();
     const identity = await this.identityAddresses.ensureIdentity(input.wid);
     await this.rememberBotAdminForIdentity({
       identityId: identity.id,
@@ -602,10 +603,7 @@ export class IdentityAccessService {
   }
 
   private async ensureAccessRuntimeBinding(): Promise<void> {
-    const bindingId = this.runtimeBindingId.trim();
-    if (!bindingId) {
-      throw new Error('Cannot remember access record without RUNTIME_BINDING_ID.');
-    }
+    const bindingId = this.assertAccessRuntimeBindingConfigured();
 
     const sessionId = this.whatsAppSessionId.trim();
     const accountId = this.whatsAppAccountId.trim();
@@ -628,6 +626,14 @@ export class IdentityAccessService {
     throw new Error(
       `Cannot remember access record for runtime binding "${bindingId}" because WHATSAPP_SESSION_ID is not configured and the runtime binding does not exist.`
     );
+  }
+
+  private assertAccessRuntimeBindingConfigured(): string {
+    const bindingId = this.runtimeBindingId.trim();
+    if (!bindingId) {
+      throw new Error('Cannot remember access record without RUNTIME_BINDING_ID.');
+    }
+    return bindingId;
   }
 
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {

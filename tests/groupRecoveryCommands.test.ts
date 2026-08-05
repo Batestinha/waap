@@ -375,7 +375,12 @@ function recoveryDb() {
     ['identity-admin', identity('identity-admin', 'admin@c.us')]
   ]);
   const identitiesByWid = new Map([...identities.values()].map((row) => [row.wid, row]));
-  const identityAliases = new Map<string, { id: string; identityId: string; wid: string }>();
+  const identityAliases = new Map<string, { id: string; identityId: string; wid: string }>(
+    [...identities.values()].map((row) => [
+      row.wid,
+      { id: `alias-${row.id}`, identityId: row.id, wid: row.wid }
+    ])
+  );
 
   const db = {
     $executeRaw: vi.fn(async () => 1),
@@ -514,6 +519,7 @@ function identity(id: string, wid: string) {
   return {
     id,
     wid,
+    aliases: [{ wid }],
     displayName: 'Admin',
     firstSeenAt: new Date('2026-06-10T00:00:00.000Z'),
     lastSeenAt: new Date('2026-06-10T00:00:00.000Z')

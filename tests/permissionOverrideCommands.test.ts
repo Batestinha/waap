@@ -456,8 +456,10 @@ describe('permission override mutation commands', () => {
       unchangedCount: 1,
       changed: true
     });
-    // One atomic reconciliation plus the authoritative audit-actor lookup.
-    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    // One atomic reconciliation plus the authoritative audit-actor lookup and
+    // service-owned identity touch. Provider-less callers may use only an
+    // already-persisted principal, so lookup and mutation remain separate.
+    expect(db.$transaction).toHaveBeenCalledTimes(3);
     expect(db.permissionOverride.createMany).toHaveBeenCalledWith({
       data: [{
         identityId: 'identity-owner',
@@ -569,8 +571,10 @@ describe('permission override mutation commands', () => {
       previousActionClearedCount: 2,
       changed: true
     });
-    // One atomic reconciliation plus the authoritative audit-actor lookup.
-    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    // One atomic reconciliation plus the authoritative audit-actor lookup and
+    // service-owned identity touch. Provider-less callers may use only an
+    // already-persisted principal, so lookup and mutation remain separate.
+    expect(db.$transaction).toHaveBeenCalledTimes(3);
     await expect(db.permissionOverride.findMany({
       where: { permissionId: 'permission-plugin-previous', scopeId: 'scope-1' }
     })).resolves.toEqual([]);

@@ -224,6 +224,7 @@ function migrationState() {
     pluginDataMigrations: [
       {
         id: 'migration-old',
+        whatsAppAccountId: 'profile-1',
         pluginId: 'official.events',
         toDataVersion: '1'
       }

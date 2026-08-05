@@ -20,6 +20,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { logger as defaultLogger } from '../../logging/logger';
 import type { BotPlugin, PluginLifecycleContext } from '../types';
+import type { PluginRuntimeSource } from './pluginRuntimeLoader';
 import type { PluginIdentityConfigMutationResult } from '../runtime/pluginRuntimeContext';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import { satisfiesSemverRange } from '../semver';
@@ -105,6 +106,8 @@ export interface PluginManagerOptions {
   whatsAppAccountId?: string | undefined;
   runtimeBindingId?: string | undefined;
   pluginDatabaseDir?: string | undefined;
+  runtimePluginSources?: readonly PluginRuntimeSource[] | undefined;
+  runSourceBackedDataMigrations?: boolean | undefined;
 }
 
 export type PluginConfigMutationResult =
@@ -168,6 +171,8 @@ export type PluginTrustResult =
   | { kind: 'updated'; pluginId: string; trustLevel: PluginTrustLevel };
 
 export class PluginManager {
+  private readonly manifests: PluginManifest[];
+  private readonly runtimePluginSources: Map<string, PluginRuntimeSource>;
   private readonly identityAddresses: IdentityAddressService;
   private readonly policy: PluginLoadPolicy;
   private readonly packageSource: PluginPackageSourceService;
@@ -178,10 +183,14 @@ export class PluginManager {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly manifests: PluginManifest[] = PLUGIN_MANIFESTS,
+    manifests: PluginManifest[] = PLUGIN_MANIFESTS,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly options: PluginManagerOptions = {}
   ) {
+    this.manifests = manifests;
+    this.runtimePluginSources = new Map(
+      (options.runtimePluginSources ?? []).map((source) => [source.plugin.manifest.pluginId, source])
+    );
     this.identityAddresses = new IdentityAddressService(db);
     this.policy = {
       allowLocalDev: options.allowLocalDev ?? false,
@@ -234,6 +243,34 @@ export class PluginManager {
       await this.syncSourceBackedInstallation(manifest);
     }
     await this.syncInstalledDefinitions();
+  }
+
+  /**
+   * Prepare source-backed account databases before plugin services can open them.
+   *
+   * Schema preparation intentionally does not claim the lifecycle ledger target:
+   * the authoritative APPLIED row is written only after migrateData succeeds. Both
+   * phases use the same account/plugin lock, so startup, lifecycle work, and
+   * different deployed data versions cannot mutate the same SQLite database
+   * concurrently.
+   */
+  async prepareSourceBackedDatabases(): Promise<void> {
+    for (const source of this.runtimePluginSources.values()) {
+      if ((source.plugin.manifest.databases ?? []).length === 0) {
+        continue;
+      }
+      const manifest = source.plugin.manifest;
+      await this.withPluginDataMigrationLock(manifest.pluginId, async () => {
+        await migratePluginDatabases({
+          rootDir: this.pluginDatabaseDir,
+          whatsAppAccountId: this.whatsAppAccountId,
+          pluginId: manifest.pluginId,
+          declarations: manifest.databases ?? [],
+          packageDir: source.packageDir,
+          logger: defaultLogger.child({ pluginId: manifest.pluginId })
+        });
+      });
+    }
   }
 
   listManifests(): PluginManifest[] {
@@ -1052,7 +1089,6 @@ export class PluginManager {
     const previous = await this.activeInstallation(prepared.packageManifest.pluginId);
     const runtimePlugin = await this.loadPreparedRuntimePlugin(prepared);
     if (runtimePlugin) {
-      await this.migrateDeclaredDatabases(runtimePlugin, prepared);
       await this.runLifecycleHooks(runtimePlugin, prepared, previous);
       this.rememberManifest(runtimePlugin.manifest);
     }
@@ -1127,16 +1163,29 @@ export class PluginManager {
     prepared: PreparedPluginPackage,
     previous: PluginInstallation | undefined
   ): Promise<void> {
-    const context = this.lifecycleContext(plugin, prepared, previous);
-    try {
-      if (previous) {
-        await plugin.lifecycle?.onUpdate?.(context);
-      } else {
-        await plugin.lifecycle?.onInstall?.(context);
+    const pluginId = prepared.packageManifest.pluginId;
+    const outcome = await this.withPluginDataMigrationLock(pluginId, async (ledger) => {
+      const fromDataVersion = await this.latestAppliedDataVersion(pluginId, ledger);
+      await this.migrateDeclaredDatabases(plugin, prepared);
+      const context = this.lifecycleContext(plugin, prepared, previous, fromDataVersion);
+      try {
+        if (previous) {
+          await plugin.lifecycle?.onUpdate?.(context);
+        } else {
+          await plugin.lifecycle?.onInstall?.(context);
+        }
+        return await this.runDataMigrationLocked(
+          ledger,
+          prepared,
+          fromDataVersion,
+          async () => plugin.lifecycle?.migrateData?.(context)
+        );
+      } finally {
+        context.databases?.closeAll();
       }
-      await this.runDataMigration(plugin, prepared, previous, context);
-    } finally {
-      context.databases?.closeAll();
+    });
+    if (outcome.status === 'failed') {
+      throw outcome.error;
     }
   }
 
@@ -1156,55 +1205,83 @@ export class PluginManager {
   }
 
   private async runDataMigration(
-    plugin: BotPlugin,
     prepared: PreparedPluginPackage,
-    previous: PluginInstallation | undefined,
-    context: PluginLifecycleContext
+    migrateData: (fromDataVersion: string | undefined) => Promise<void | undefined>
   ): Promise<void> {
     const toDataVersion = prepared.packageManifest.dataVersion;
-    if (!toDataVersion || previous?.dataVersion === toDataVersion) {
+    if (!toDataVersion) {
       return;
     }
-    const existing = await this.db.pluginDataMigration.findUnique({
+    const pluginId = prepared.packageManifest.pluginId;
+    const outcome = await this.withPluginDataMigrationLock(pluginId, async (ledger) => {
+      const fromDataVersion = await this.latestAppliedDataVersion(pluginId, ledger);
+      return await this.runDataMigrationLocked(
+        ledger,
+        prepared,
+        fromDataVersion,
+        async () => migrateData(fromDataVersion)
+      );
+    });
+    if (outcome.status === 'failed') {
+      throw outcome.error;
+    }
+  }
+
+  private async runDataMigrationLocked(
+    ledger: PrismaClient,
+    prepared: PreparedPluginPackage,
+    fromDataVersion: string | undefined,
+    migrateData: () => Promise<void | undefined>
+  ): Promise<{ status: 'applied' } | { status: 'failed'; error: unknown }> {
+    const toDataVersion = prepared.packageManifest.dataVersion;
+    if (!toDataVersion) {
+      return { status: 'applied' };
+    }
+    const pluginId = prepared.packageManifest.pluginId;
+    const existing = await ledger.pluginDataMigration.findUnique({
       where: {
-        pluginId_toDataVersion: {
-          pluginId: prepared.packageManifest.pluginId,
+        whatsAppAccountId_pluginId_toDataVersion: {
+          whatsAppAccountId: this.whatsAppAccountId,
+          pluginId,
           toDataVersion
         }
       }
     });
     if (existing?.status === PluginMigrationStatus.APPLIED) {
-      return;
+      return { status: 'applied' };
     }
-    await this.db.pluginDataMigration.upsert({
+    await ledger.pluginDataMigration.upsert({
       where: {
-        pluginId_toDataVersion: {
-          pluginId: prepared.packageManifest.pluginId,
+        whatsAppAccountId_pluginId_toDataVersion: {
+          whatsAppAccountId: this.whatsAppAccountId,
+          pluginId,
           toDataVersion
-        }
+        },
       },
       create: {
-        pluginId: prepared.packageManifest.pluginId,
-        fromDataVersion: previous?.dataVersion ?? null,
+        whatsAppAccountId: this.whatsAppAccountId,
+        pluginId,
+        fromDataVersion: fromDataVersion ?? null,
         toDataVersion,
         status: PluginMigrationStatus.RUNNING,
         startedAt: new Date()
       },
       update: {
-        fromDataVersion: previous?.dataVersion ?? null,
+        fromDataVersion: fromDataVersion ?? null,
         status: PluginMigrationStatus.RUNNING,
         error: null,
         startedAt: new Date()
       }
     });
     try {
-      await plugin.lifecycle?.migrateData?.(context);
-      await this.db.pluginDataMigration.update({
+      await migrateData();
+      await ledger.pluginDataMigration.update({
         where: {
-          pluginId_toDataVersion: {
-            pluginId: prepared.packageManifest.pluginId,
+          whatsAppAccountId_pluginId_toDataVersion: {
+            whatsAppAccountId: this.whatsAppAccountId,
+            pluginId,
             toDataVersion
-          }
+          },
         },
         data: {
           status: PluginMigrationStatus.APPLIED,
@@ -1212,34 +1289,50 @@ export class PluginManager {
           appliedAt: new Date()
         }
       });
+      return { status: 'applied' };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      await this.db.pluginDataMigration.update({
+      await ledger.pluginDataMigration.update({
         where: {
-          pluginId_toDataVersion: {
-            pluginId: prepared.packageManifest.pluginId,
+          whatsAppAccountId_pluginId_toDataVersion: {
+            whatsAppAccountId: this.whatsAppAccountId,
+            pluginId,
             toDataVersion
-          }
+          },
         },
         data: {
           status: PluginMigrationStatus.FAILED,
           error: reason
         }
       });
-      throw error;
+      return { status: 'failed', error };
     }
+  }
+
+  private async withPluginDataMigrationLock<T>(
+    pluginId: string,
+    operation: (ledger: PrismaClient) => Promise<T>
+  ): Promise<T> {
+    const lockKey = `plugin-data-migration:${this.whatsAppAccountId}:${pluginId}`;
+    return await this.db.$transaction(async (ledger) => {
+      await ledger.$executeRaw(
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 8357291::bigint))`
+      );
+      return await operation(ledger as PrismaClient);
+    }, { maxWait: 10_000, timeout: 120_000 });
   }
 
   private lifecycleContext(
     plugin: BotPlugin,
     prepared: PreparedPluginPackage,
-    previous: PluginInstallation | undefined
+    previous: PluginInstallation | undefined,
+    fromDataVersion: string | undefined
   ): PluginLifecycleContext {
     return {
       pluginId: prepared.packageManifest.pluginId,
       ...(previous?.version ? { fromVersion: previous.version } : {}),
       toVersion: prepared.packageManifest.version,
-      ...(previous?.dataVersion ? { fromDataVersion: previous.dataVersion } : {}),
+      ...(fromDataVersion ? { fromDataVersion } : {}),
       ...(prepared.packageManifest.dataVersion ? { toDataVersion: prepared.packageManifest.dataVersion } : {}),
       logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId }),
       pluginDataStore: new PrismaPluginDataStore(prepared.packageManifest.pluginId, this.db),
@@ -1262,6 +1355,22 @@ export class PluginManager {
         }
       } : {})
     };
+  }
+
+  private async latestAppliedDataVersion(
+    pluginId: string,
+    db: PrismaClient = this.db
+  ): Promise<string | undefined> {
+    const applied = await db.pluginDataMigration.findMany({
+      where: {
+        whatsAppAccountId: this.whatsAppAccountId,
+        pluginId,
+        status: PluginMigrationStatus.APPLIED
+      }
+    });
+    return applied
+      .sort((left, right) => (right.appliedAt?.getTime() ?? 0) - (left.appliedAt?.getTime() ?? 0))[0]
+      ?.toDataVersion;
   }
 
   private async markPreviousInstallationsRemoved(pluginId: string): Promise<void> {
@@ -1515,6 +1624,7 @@ export class PluginManager {
     const packageManifest = await packageManifestForBundledSync(manifest, existing);
     if (existing) {
       if (existing.sourceKind === 'BUNDLED' || isOfficialCatalogDirectoryInstallation(existing)) {
+        const dataVersion = await this.syncedSourceBackedDataVersion(manifest, packageManifest, existing);
         await this.db.pluginInstallation.update({
           where: { id: existing.id },
           data: {
@@ -1524,12 +1634,13 @@ export class PluginManager {
             packageManifestJson: toJsonInput(packageManifest),
             compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: packageManifest.coreApiRange, compatible: true }),
             dependencyJson: toJsonInput(packageManifest.dependencies),
-            dataVersion: packageManifest.dataVersion ?? null
+            dataVersion
           }
         });
       }
       return;
     }
+    const dataVersion = await this.syncedSourceBackedDataVersion(manifest, packageManifest, undefined);
     await this.db.pluginInstallation.create({
       data: {
         pluginId: manifest.pluginId,
@@ -1547,7 +1658,70 @@ export class PluginManager {
         packageManifestJson: toJsonInput(packageManifest),
         compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: packageManifest.coreApiRange, compatible: true }),
         dependencyJson: toJsonInput(packageManifest.dependencies),
-        dataVersion: packageManifest.dataVersion ?? null
+        dataVersion
+      }
+    });
+  }
+
+  private async syncedSourceBackedDataVersion(
+    manifest: PluginManifest,
+    packageManifest: PluginPackageManifest,
+    existing: PluginInstallation | undefined
+  ): Promise<string | null> {
+    const toDataVersion = packageManifest.dataVersion;
+    if (!toDataVersion) {
+      return null;
+    }
+    if (!this.options.runSourceBackedDataMigrations) {
+      return existing?.dataVersion ?? null;
+    }
+    await this.runSourceBackedDataMigration(manifest, packageManifest, existing);
+    return toDataVersion;
+  }
+
+  private async runSourceBackedDataMigration(
+    manifest: PluginManifest,
+    packageManifest: PluginPackageManifest,
+    existing: PluginInstallation | undefined
+  ): Promise<void> {
+    const toDataVersion = packageManifest.dataVersion;
+    if (!toDataVersion) {
+      return;
+    }
+    const applied = await this.db.pluginDataMigration.findUnique({
+      where: {
+        whatsAppAccountId_pluginId_toDataVersion: {
+          whatsAppAccountId: this.whatsAppAccountId,
+          pluginId: manifest.pluginId,
+          toDataVersion
+        }
+      }
+    });
+    if (applied?.status === PluginMigrationStatus.APPLIED) {
+      return;
+    }
+    const source = this.runtimePluginSources.get(manifest.pluginId);
+    if (!source) {
+      throw new Error(
+        `Source-backed plugin ${manifest.pluginId}@${manifest.version} requires data migration ${toDataVersion}, but its runtime lifecycle source is unavailable.`
+      );
+    }
+    assertRuntimeManifestMatchesPackage(source.plugin.manifest, packageManifest);
+    const prepared: PreparedPluginPackage = {
+      packageDir: source.packageDir,
+      packageManifest,
+      checksumSha256: manifest.package?.checksumSha256 ?? existing?.checksumSha256 ?? `source-backed:${manifest.pluginId}`,
+      sourceKind: existing?.sourceKind ?? 'BUNDLED',
+      sourceUri: existing?.sourceUri ?? source.packageDir,
+      trustLevel: existing?.trustLevel ?? 'OFFICIAL'
+    };
+    await this.runDataMigration(prepared, async (fromDataVersion) => {
+      await this.migrateDeclaredDatabases(source.plugin, prepared);
+      const context = this.lifecycleContext(source.plugin, prepared, existing, fromDataVersion);
+      try {
+        await source.plugin.lifecycle?.migrateData?.(context);
+      } finally {
+        context.databases?.closeAll();
       }
     });
   }

@@ -520,7 +520,7 @@ export class OperatorConsoleAccountRuntimeService {
         id: true,
         displayName: true,
         wid: true,
-        account: { select: { id: true, displayName: true, wid: true, phoneNumber: true } }
+        account: { select: { id: true, identityId: true, displayName: true, wid: true, phoneNumber: true } }
       }
     });
     if (!session) {
@@ -531,7 +531,7 @@ export class OperatorConsoleAccountRuntimeService {
     }
 
     const account = session.account;
-    if (!account) {
+    if (!account?.identityId) {
       throw new Error(
         `WhatsApp session ${whatsAppSessionId} is not attached to a provider-verified WhatsApp account. Relink the session before creating a runtime.`
       );

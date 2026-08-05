@@ -94,7 +94,6 @@ import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/plug
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createRedisPluginEphemeralStoreFactory, type PluginEphemeralStore } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { migrateRuntimePluginDatabases } from '../../platform/pluginRuntime/runtime/pluginStartupMigrations';
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import type { PluginGroupDismantleSource } from '../../platform/pluginRuntime/types';
@@ -250,14 +249,20 @@ async function main(): Promise<void> {
     bundledPlugins: [...BUNDLED_PLUGIN_SOURCES, ...officialCatalogPlugins],
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
-  await migrateRuntimePluginDatabases({
-    rootDir: config.PLUGIN_DATABASE_DIR,
-    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
-    plugins: pluginRuntime.pluginRecords,
-    logger
-  });
   const loadedPlugins = pluginRuntime.plugins;
   const loadedPluginManifests = loadedPlugins.map((plugin) => plugin.manifest);
+  const pluginManager = new PluginManager(
+    prisma,
+    loadedPluginManifests,
+    new PrismaAuditLogger(prisma),
+    {
+      ...pluginManagerOptionsFromConfig(config),
+      runtimeBindingId: config.RUNTIME_BINDING_ID,
+      runtimePluginSources: pluginRuntime.pluginRecords,
+      runSourceBackedDataMigrations: true
+    }
+  );
+  await pluginManager.prepareSourceBackedDatabases();
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
@@ -268,7 +273,7 @@ async function main(): Promise<void> {
     i18n,
     identityAddresses
   );
-  const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n);
+  const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n, identityAddresses);
   const subownerManager = new SubownerManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const accountManager = new AccountManager(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
@@ -306,12 +311,6 @@ async function main(): Promise<void> {
   const scopeManager = new ScopeManager(prisma, config.WHATSAPP_ACCOUNT_ID);
   const auditService = new AuditService();
   const opsService = new OpsService(prisma, config.WHATSAPP_ACCOUNT_ID);
-  const pluginManager = new PluginManager(
-    prisma,
-    loadedPluginManifests,
-    new PrismaAuditLogger(prisma),
-    { ...pluginManagerOptionsFromConfig(config), runtimeBindingId: config.RUNTIME_BINDING_ID }
-  );
   const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const explainPluginPermission = async (
     input: Parameters<NonNullable<PluginRuntimeContext['explainPermission']>>[0]
@@ -1123,11 +1122,11 @@ async function main(): Promise<void> {
       ...(!cleanWhatsAppAccountDisplayName(account.displayName, match.phoneNumber, match.accountWid) && readyDisplayName ? { displayName: readyDisplayName } : {}),
       lastReadyAt: now
     };
-    await Promise.all([
+    await prisma.$transaction([
       prisma.whatsAppAccount.update({
         where: { id: account.id },
         data: accountReadyUpdate
-      }).catch(() => undefined),
+      }),
       prisma.whatsAppSession.update({
         where: { id: config.WHATSAPP_SESSION_ID },
         data: {
@@ -1137,7 +1136,7 @@ async function main(): Promise<void> {
           readyAt: now,
           lastError: null
         }
-      }).catch(() => undefined),
+      }),
       prisma.whatsAppProviderLink.upsert({
         where: {
           whatsAppAccountId_providerId: {
@@ -1162,7 +1161,7 @@ async function main(): Promise<void> {
           lastReadyAt: now,
           lastError: null
         }
-      }).catch(() => undefined)
+      })
     ]);
     return match.accountWid;
   };

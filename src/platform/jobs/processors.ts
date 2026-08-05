@@ -19,7 +19,6 @@ import { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispa
 import { PluginServiceRegistry } from '../pluginRuntime/runtime/pluginServiceRegistry';
 import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
-import { migrateRuntimePluginDatabases } from '../pluginRuntime/runtime/pluginStartupMigrations';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
 import { FlowEngine } from '../../adminBot/flows/flowEngine';
 import { GroupManager } from '../governance/groups/groupManager';
@@ -59,9 +58,15 @@ async function main(): Promise<void> {
     }
   );
 
-  const ownerManager = new OwnerManager(config);
-  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
+  const ownerManager = new OwnerManager(
+    config,
+    prisma,
+    new PrismaAuditLogger(prisma),
+    i18n,
+    identityAddresses
+  );
+  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   await migrateOfficialPluginIds(prisma, {
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
@@ -74,12 +79,6 @@ async function main(): Promise<void> {
     bundledPlugins: [...BUNDLED_PLUGIN_SOURCES, ...officialCatalogPlugins],
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
-  await migrateRuntimePluginDatabases({
-    rootDir: config.PLUGIN_DATABASE_DIR,
-    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
-    plugins: pluginRuntime.pluginRecords,
-    logger
-  });
   for (const plugin of pluginRuntime.plugins) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), plugin.manifest.messageNamespace, plugin.manifest.defaultMessages);
   }
@@ -87,8 +86,14 @@ async function main(): Promise<void> {
     prisma,
     pluginRuntime.plugins.map((plugin) => plugin.manifest),
     new PrismaAuditLogger(prisma),
-    { ...pluginManagerOptionsFromConfig(config), runtimeBindingId: config.RUNTIME_BINDING_ID }
+    {
+      ...pluginManagerOptionsFromConfig(config),
+      runtimeBindingId: config.RUNTIME_BINDING_ID,
+      runtimePluginSources: pluginRuntime.pluginRecords,
+      runSourceBackedDataMigrations: true
+    }
   );
+  await pluginManager.prepareSourceBackedDatabases();
   const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const explainPluginPermission = async (
     input: Parameters<NonNullable<PluginServiceRegistrationContext['explainPermission']>>[0]

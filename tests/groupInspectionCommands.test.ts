@@ -312,24 +312,25 @@ describe('group inspection commands', () => {
 
   it('disables community inheritance by removing inherited-only links and preserving direct links', async () => {
     const observedAt = new Date('2026-06-10T04:00:00.000Z');
+    const actorIdentity = persistedIdentity('actor-1', 'admin@c.us', observedAt);
     const updateMany = vi.fn(async () => ({ count: 1 }));
     const deleteMany = vi.fn(async () => ({ count: 2 }));
     const db = {
       $executeRaw: vi.fn(async () => 1),
       waIdentity: {
-        findUnique: vi.fn(async () => null),
+        findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string } }) =>
+          where.id === actorIdentity.id || where.wid === actorIdentity.wid ? actorIdentity : null
+        ),
         findFirst: vi.fn(async () => null),
-        create: vi.fn(async () => ({
-          id: 'actor-1',
-          wid: 'admin@c.us',
-          displayName: null,
-          firstSeenAt: observedAt,
-          lastSeenAt: observedAt
-        })),
-        update: vi.fn()
+        create: vi.fn(),
+        update: vi.fn(async () => actorIdentity)
       },
       waIdentityAlias: {
-        findUnique: vi.fn(async () => null),
+        findUnique: vi.fn(async ({ where }: { where: { wid: string } }) =>
+          where.wid === actorIdentity.wid
+            ? { id: 'actor-alias-1', identityId: actorIdentity.id, wid: actorIdentity.wid }
+            : null
+        ),
         findFirst: vi.fn(async () => null),
         upsert: vi.fn(async () => ({})),
         create: vi.fn(async () => ({})),
@@ -1233,23 +1234,24 @@ describe('group inspection commands', () => {
   it('updates already-enrolled child modes when community inheritance is enabled', async () => {
     const communityChatId = '120363111111111111@g.us';
     const observedAt = new Date('2026-06-10T04:00:00.000Z');
+    const actorIdentity = persistedIdentity('actor-1', 'admin@c.us', observedAt);
     const audit = { record: vi.fn(async () => undefined) };
     const db = {
       $executeRaw: vi.fn(async () => 1),
       waIdentity: {
-        findUnique: vi.fn(async () => null),
+        findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string } }) =>
+          where.id === actorIdentity.id || where.wid === actorIdentity.wid ? actorIdentity : null
+        ),
         findFirst: vi.fn(async () => null),
-        create: vi.fn(async () => ({
-          id: 'actor-1',
-          wid: 'admin@c.us',
-          displayName: null,
-          firstSeenAt: observedAt,
-          lastSeenAt: observedAt
-        })),
-        update: vi.fn()
+        create: vi.fn(),
+        update: vi.fn(async () => actorIdentity)
       },
       waIdentityAlias: {
-        findUnique: vi.fn(async () => null),
+        findUnique: vi.fn(async ({ where }: { where: { wid: string } }) =>
+          where.wid === actorIdentity.wid
+            ? { id: 'actor-alias-1', identityId: actorIdentity.id, wid: actorIdentity.wid }
+            : null
+        ),
         findFirst: vi.fn(async () => null),
         upsert: vi.fn(async () => ({})),
         create: vi.fn(async () => ({})),
@@ -1737,6 +1739,17 @@ function groupSummary(input: Partial<GroupInspectionSummary>): GroupInspectionSu
     updatedAt: input.updatedAt ?? new Date('2026-06-10T01:00:00.000Z'),
     ...(input.communityMetadata ? { communityMetadata: input.communityMetadata } : {}),
     ...(input.latestCapability ? { latestCapability: input.latestCapability } : {})
+  };
+}
+
+function persistedIdentity(id: string, wid: string, observedAt: Date) {
+  return {
+    id,
+    wid,
+    aliases: [{ wid }],
+    displayName: null,
+    firstSeenAt: observedAt,
+    lastSeenAt: observedAt
   };
 }
 

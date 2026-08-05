@@ -416,6 +416,7 @@ async function migratePluginDataMigrations(
   for (const row of rows) {
     const existing = await db.pluginDataMigration.findFirst({
       where: {
+        whatsAppAccountId: row.whatsAppAccountId,
         pluginId: rename.newPluginId,
         toDataVersion: row.toDataVersion
       }

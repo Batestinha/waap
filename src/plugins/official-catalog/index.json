@@ -1496,7 +1496,7 @@
       ],
       "versions": [
         {
-          "version": "0.10.0",
+          "version": "0.10.1",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -1580,7 +1580,7 @@
               "migrations": "migrations/gallery"
             }
           ],
-          "dataVersion": "9",
+          "dataVersion": "10",
           "cancellation": {
             "workflows": [
               {

@@ -158,13 +158,21 @@ export function createPluginDb(): TestPluginDb {
       })
     },
     pluginDataMigration: {
-      findUnique: vi.fn(async ({ where }: { where: { pluginId_toDataVersion: { pluginId: string; toDataVersion: string } } }) => {
-        const key = where.pluginId_toDataVersion;
-        return state.pluginDataMigrations.find((row) => row.pluginId === key.pluginId && row.toDataVersion === key.toDataVersion) ?? null;
+      findUnique: vi.fn(async ({ where }: { where: { whatsAppAccountId_pluginId_toDataVersion: { whatsAppAccountId: string; pluginId: string; toDataVersion: string } } }) => {
+        const key = where.whatsAppAccountId_pluginId_toDataVersion;
+        return state.pluginDataMigrations.find((row) =>
+          row.whatsAppAccountId === key.whatsAppAccountId &&
+          row.pluginId === key.pluginId &&
+          row.toDataVersion === key.toDataVersion
+        ) ?? null;
       }),
-      upsert: vi.fn(async ({ where, create, update }: { where: { pluginId_toDataVersion: { pluginId: string; toDataVersion: string } }; create: any; update: any }) => {
-        const key = where.pluginId_toDataVersion;
-        const row = state.pluginDataMigrations.find((candidate) => candidate.pluginId === key.pluginId && candidate.toDataVersion === key.toDataVersion);
+      upsert: vi.fn(async ({ where, create, update }: { where: { whatsAppAccountId_pluginId_toDataVersion: { whatsAppAccountId: string; pluginId: string; toDataVersion: string } }; create: any; update: any }) => {
+        const key = where.whatsAppAccountId_pluginId_toDataVersion;
+        const row = state.pluginDataMigrations.find((candidate) =>
+          candidate.whatsAppAccountId === key.whatsAppAccountId &&
+          candidate.pluginId === key.pluginId &&
+          candidate.toDataVersion === key.toDataVersion
+        );
         if (row) {
           Object.assign(row, update);
           return row;
@@ -179,11 +187,15 @@ export function createPluginDb(): TestPluginDb {
       findFirst: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
         state.pluginDataMigrations.find((row) => matchesWhere(row, where ?? {})) ?? null
       ),
-      update: vi.fn(async ({ where, data }: { where: { id?: string; pluginId_toDataVersion?: { pluginId: string; toDataVersion: string } }; data: any }) => {
-        const key = where.pluginId_toDataVersion;
+      update: vi.fn(async ({ where, data }: { where: { id?: string; whatsAppAccountId_pluginId_toDataVersion?: { whatsAppAccountId: string; pluginId: string; toDataVersion: string } }; data: any }) => {
+        const key = where.whatsAppAccountId_pluginId_toDataVersion;
         const row = where.id
           ? state.pluginDataMigrations.find((candidate) => candidate.id === where.id)
-          : state.pluginDataMigrations.find((candidate) => candidate.pluginId === key?.pluginId && candidate.toDataVersion === key?.toDataVersion);
+          : state.pluginDataMigrations.find((candidate) =>
+            candidate.whatsAppAccountId === key?.whatsAppAccountId &&
+            candidate.pluginId === key?.pluginId &&
+            candidate.toDataVersion === key?.toDataVersion
+          );
         if (!row) {
           throw new Error('missing migration');
         }
@@ -235,6 +247,11 @@ export function createPluginDb(): TestPluginDb {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id, parentScopeId: null }))
     }
   } as unknown as PrismaClient;
+
+  Object.assign(db, {
+    $executeRaw: vi.fn(async () => 1),
+    $transaction: vi.fn(async (operation: (client: PrismaClient) => Promise<unknown>) => operation(db))
+  });
 
   return { ...state, db };
 }

@@ -1073,11 +1073,20 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('creates a stopped bot with a linked account after a WhatsApp account links', async () => {
-    const db = fakeDb();
+    const db = fakeDb({
+      whatsAppAccounts: [{
+        id: 'wa-15551234567-c-us',
+        identityId: 'identity-15551234567',
+        displayName: null,
+        wid: '15551234567@c.us',
+        phoneNumber: '15551234567'
+      }]
+    });
     db.state.whatsAppSessions.push({
       id: 'account-a',
       displayName: 'Support WA',
       wid: '15551234567@c.us',
+      whatsAppAccountId: 'wa-15551234567-c-us',
       state: 'READY',
       readyAt: new Date('2026-07-01T11:00:00Z'),
       localAuthPath: '/app/data/wwebjs_auth/sessions/account-a'
@@ -1144,6 +1153,7 @@ describe('operator console container runtime catalog', () => {
     const db = fakeDb({
       whatsAppAccounts: [{
         id: 'wa-account-a',
+        identityId: 'identity-15551234567',
         displayName: null,
         wid: '15551234567@c.us',
         phoneNumber: '15551234567'
@@ -1179,11 +1189,20 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('skips host ports with a responding stale runtime when creating a linked-session bot', async () => {
-    const db = fakeDb();
+    const db = fakeDb({
+      whatsAppAccounts: [{
+        id: 'wa-15551234567-c-us',
+        identityId: 'identity-15551234567',
+        displayName: null,
+        wid: '15551234567@c.us',
+        phoneNumber: '15551234567'
+      }]
+    });
     db.state.whatsAppSessions.push({
       id: 'account-a',
       displayName: 'Support WA',
       wid: '15551234567@c.us',
+      whatsAppAccountId: 'wa-15551234567-c-us',
       state: 'READY',
       readyAt: new Date('2026-07-01T11:00:00Z'),
       localAuthPath: '/app/data/wwebjs_auth/sessions/account-a'
@@ -1211,6 +1230,37 @@ describe('operator console container runtime catalog', () => {
       appBaseUrl: 'http://host.docker.internal:3201'
     })]);
     expect(probes).toContainEqual({ host: 'host.docker.internal', port: 3200 });
+  });
+
+  it('rejects a linked session whose account lacks provider-verified identity evidence', async () => {
+    const db = fakeDb({
+      whatsAppAccounts: [{
+        id: 'wa-account-a',
+        identityId: null,
+        displayName: 'Support WA',
+        wid: '15551234567@c.us',
+        phoneNumber: '15551234567'
+      }]
+    });
+    db.state.whatsAppSessions.push({
+      id: 'account-a',
+      displayName: 'Support WA',
+      wid: '15551234567@c.us',
+      whatsAppAccountId: 'wa-account-a',
+      state: 'READY',
+      readyAt: new Date('2026-07-01T11:00:00Z'),
+      localAuthPath: '/app/data/wwebjs_auth/sessions/account-a'
+    });
+    const { accountRuntimes } = fixtureInstances({
+      envText: 'WHATSAPP_ACCOUNT_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      db,
+      healthResponding: async () => false
+    });
+
+    await expect(accountRuntimes.createBotForLinkedSession('account-a')).rejects.toThrow(
+      'not attached to a provider-verified WhatsApp account'
+    );
+    expect(db.state.runtimeBindings).toEqual([]);
   });
 
   it('rejects runtime bindings for missing reusable accounts', async () => {
@@ -1459,6 +1509,7 @@ function fakeDb(seed: {
   runtimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   whatsAppAccounts?: Array<{
     id: string;
+    identityId?: string | null | undefined;
     displayName: string | null;
     wid?: string | null | undefined;
     phoneNumber?: string | null | undefined;
@@ -1514,6 +1565,7 @@ function fakeDb(seed: {
     }>;
     whatsAppAccounts: Array<{
       id: string;
+      identityId?: string | null | undefined;
       displayName: string | null;
       wid?: string | null | undefined;
       phoneNumber?: string | null | undefined;
@@ -1652,9 +1704,7 @@ function fakeDb(seed: {
         }
         const account = session.whatsAppAccountId
           ? state.whatsAppAccounts.find((row) => row.id === session.whatsAppAccountId) ?? null
-          : session.wid
-            ? state.whatsAppAccounts.find((row) => row.wid === session.wid) ?? null
-            : null;
+          : null;
         return {
           id: session.id,
           displayName: session.displayName,
@@ -1680,9 +1730,7 @@ function fakeDb(seed: {
       findMany: async () => state.whatsAppSessions.map((session) => ({
         account: session.whatsAppAccountId
           ? state.whatsAppAccounts.find((row) => row.id === session.whatsAppAccountId) ?? null
-          : session.wid
-            ? state.whatsAppAccounts.find((row) => row.wid === session.wid) ?? null
-            : null,
+          : null,
         id: session.id,
         displayName: session.displayName,
         wid: session.wid ?? null,

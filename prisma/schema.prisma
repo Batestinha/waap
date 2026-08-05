@@ -896,6 +896,7 @@ model PluginDataRecord {
 
 model PluginDataMigration {
   id              String                @id @default(cuid())
+  whatsAppAccountId String
   pluginId        String
   fromDataVersion String?
   toDataVersion   String
@@ -904,8 +905,8 @@ model PluginDataMigration {
   startedAt       DateTime?
   appliedAt       DateTime?
 
-  @@unique([pluginId, toDataVersion])
-  @@index([pluginId, status])
+  @@unique([whatsAppAccountId, pluginId, toDataVersion])
+  @@index([whatsAppAccountId, pluginId, status])
 }
 
 model LanguagePackInstallation {

@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import type { PluginLifecycleContext, BotPlugin } from '../src/platform/pluginRuntime/types';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
@@ -203,6 +204,164 @@ describe('PluginManager', () => {
         })
       })
     });
+  });
+
+  it('does not advance source-backed data metadata from read-only definition sync', async () => {
+    const store = createPluginDb();
+    const plugin = sourceBackedMigrationPlugin('example.read-only-migration', vi.fn());
+    store.pluginInstallations.push(sourceBackedInstallation(plugin, '7'));
+    const manager = new PluginManager(store.db, [plugin.manifest], undefined, {
+      whatsAppAccountId: 'account-a'
+    });
+
+    await expect(manager.syncDefinitions()).resolves.toBeUndefined();
+
+    expect(store.pluginInstallations[0]?.dataVersion).toBe('7');
+    expect(store.pluginDataMigrations).toEqual([]);
+  });
+
+  it('uses the account-scoped APPLIED ledger even when installation metadata already equals the target', async () => {
+    const store = createPluginDb();
+    const migrateData = vi.fn(async (_context: PluginLifecycleContext) => undefined);
+    const plugin = sourceBackedMigrationPlugin('example.account-migration', migrateData);
+    store.pluginInstallations.push(sourceBackedInstallation(plugin, '8'));
+    store.pluginDataMigrations.push({
+      id: 'legacy-unscoped-migration',
+      whatsAppAccountId: '__legacy_unscoped__',
+      pluginId: plugin.manifest.pluginId,
+      fromDataVersion: '7',
+      toDataVersion: '8',
+      status: 'APPLIED',
+      error: null,
+      startedAt: new Date('2026-08-01T00:00:00.000Z'),
+      appliedAt: new Date('2026-08-01T00:00:01.000Z')
+    });
+    const runtimePluginSources = [{ plugin, packageDir: process.cwd() }];
+    const accountA = new PluginManager(store.db, [plugin.manifest], undefined, {
+      whatsAppAccountId: 'account-a',
+      runtimePluginSources,
+      runSourceBackedDataMigrations: true
+    });
+    const accountB = new PluginManager(store.db, [plugin.manifest], undefined, {
+      whatsAppAccountId: 'account-b',
+      runtimePluginSources,
+      runSourceBackedDataMigrations: true
+    });
+
+    await accountA.syncDefinitions();
+    await accountA.syncDefinitions();
+    await accountB.syncDefinitions();
+
+    expect(migrateData).toHaveBeenCalledTimes(2);
+    expect(store.pluginDataMigrations).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        whatsAppAccountId: 'account-a',
+        pluginId: plugin.manifest.pluginId,
+        toDataVersion: '8',
+        status: 'APPLIED'
+      }),
+      expect.objectContaining({
+        whatsAppAccountId: 'account-b',
+        pluginId: plugin.manifest.pluginId,
+        toDataVersion: '8',
+        status: 'APPLIED'
+      })
+    ]));
+  });
+
+  it('retries failed source-backed migrations and advances installation dataVersion only after success', async () => {
+    const store = createPluginDb();
+    const migrateData = vi.fn()
+      .mockRejectedValueOnce(new Error('identity finalization failed'))
+      .mockResolvedValueOnce(undefined);
+    const plugin = sourceBackedMigrationPlugin('example.retry-migration', migrateData);
+    store.pluginInstallations.push(sourceBackedInstallation(plugin, '7'));
+    const manager = new PluginManager(store.db, [plugin.manifest], undefined, {
+      whatsAppAccountId: 'account-a',
+      runtimePluginSources: [{ plugin, packageDir: process.cwd() }],
+      runSourceBackedDataMigrations: true
+    });
+
+    await expect(manager.syncDefinitions()).rejects.toThrow('identity finalization failed');
+    expect(store.pluginInstallations[0]?.dataVersion).toBe('7');
+    expect(store.pluginDataMigrations).toContainEqual(expect.objectContaining({
+      whatsAppAccountId: 'account-a',
+      toDataVersion: '8',
+      status: 'FAILED',
+      error: 'identity finalization failed'
+    }));
+
+    await expect(manager.syncDefinitions()).resolves.toBeUndefined();
+    expect(migrateData).toHaveBeenCalledTimes(2);
+    expect(store.pluginInstallations[0]?.dataVersion).toBe('8');
+    expect(store.pluginDataMigrations).toContainEqual(expect.objectContaining({
+      whatsAppAccountId: 'account-a',
+      toDataVersion: '8',
+      status: 'APPLIED',
+      error: null
+    }));
+  });
+
+  it('serializes concurrent source-backed migrations and rechecks APPLIED under the account lock', async () => {
+    const store = createPluginDb();
+    const migrateData = vi.fn(async (_context: PluginLifecycleContext) => undefined);
+    const plugin = sourceBackedMigrationPlugin('example.concurrent-migration', migrateData);
+    store.pluginInstallations.push(sourceBackedInstallation(plugin, '7'));
+    const runtimePluginSources = [{ plugin, packageDir: process.cwd() }];
+    const managerOptions = {
+      whatsAppAccountId: 'account-a',
+      runtimePluginSources,
+      runSourceBackedDataMigrations: true
+    };
+    const botRuntimeManager = new PluginManager(store.db, [plugin.manifest], undefined, managerOptions);
+    const workerManager = new PluginManager(store.db, [plugin.manifest], undefined, managerOptions);
+
+    let transactionsStarted = 0;
+    let releaseTransactionStartBarrier: (() => void) | undefined;
+    const bothTransactionsStarted = new Promise<void>((resolve) => {
+      releaseTransactionStartBarrier = resolve;
+    });
+    let transactionTail = Promise.resolve();
+    const transactionMock = store.db.$transaction as unknown as {
+      mockImplementation: (
+        implementation: (operation: (client: PrismaClient) => Promise<unknown>) => Promise<unknown>
+      ) => void;
+    };
+    transactionMock.mockImplementation(async (operation) => {
+      const previousTransaction = transactionTail;
+      let releaseTransaction: (() => void) | undefined;
+      transactionTail = new Promise<void>((resolve) => {
+        releaseTransaction = resolve;
+      });
+      transactionsStarted += 1;
+      if (transactionsStarted === 2) {
+        releaseTransactionStartBarrier?.();
+      }
+      await bothTransactionsStarted;
+      await previousTransaction;
+      try {
+        return await operation(store.db);
+      } finally {
+        releaseTransaction?.();
+      }
+    });
+
+    await Promise.all([
+      botRuntimeManager.syncDefinitions(),
+      workerManager.syncDefinitions()
+    ]);
+
+    expect(transactionsStarted).toBe(2);
+    expect(migrateData).toHaveBeenCalledTimes(1);
+    expect(store.pluginDataMigrations).toEqual([
+      expect.objectContaining({
+        whatsAppAccountId: 'account-a',
+        pluginId: plugin.manifest.pluginId,
+        toDataVersion: '8',
+        status: 'APPLIED'
+      })
+    ]);
+    expect(store.pluginInstallations[0]?.dataVersion).toBe('8');
   });
 
   it('syncs top-level config enabled with plugin instance enablement', async () => {
@@ -869,6 +1028,53 @@ describe('PluginManager', () => {
     await expect(manager.resolveConfig('example.plugin', 'a')).rejects.toThrow('Scope tree cycle detected at a');
   });
 });
+
+function sourceBackedMigrationPlugin(
+  pluginId: string,
+  migrateData: (context: PluginLifecycleContext) => Promise<void>
+): BotPlugin {
+  return {
+    manifest: validatePluginManifest({
+      ...TEST_PLUGIN_MANIFESTS[0]!,
+      pluginId,
+      version: '0.8.0',
+      dataVersion: '8',
+      messageNamespace: pluginId,
+      descriptionKey: `${pluginId}.description`,
+      defaultMessages: {
+        [`${pluginId}.description`]: `${pluginId} description.`
+      }
+    }),
+    lifecycle: { migrateData }
+  };
+}
+
+function sourceBackedInstallation(plugin: BotPlugin, dataVersion: string): Record<string, unknown> {
+  return {
+    id: `installation-${plugin.manifest.pluginId}`,
+    pluginId: plugin.manifest.pluginId,
+    version: '0.7.0',
+    status: 'INSTALLED',
+    sourceKind: 'BUNDLED',
+    sourceUri: null,
+    installedPath: null,
+    packageName: null,
+    checksumSha256: null,
+    signatureJson: null,
+    signerKeyId: null,
+    trustLevel: 'OFFICIAL',
+    manifestJson: {},
+    packageManifestJson: {},
+    compatibilityJson: {},
+    dependencyJson: [],
+    dataVersion,
+    installedAt: new Date('2026-08-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-08-01T00:00:00.000Z'),
+    removedAt: null,
+    lastVerifiedAt: null,
+    lastError: null
+  };
+}
 
 function createDb(input: {
   scopes: Record<string, string | null>;

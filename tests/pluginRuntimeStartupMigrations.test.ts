@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { PrismaClient } from '@prisma/client';
 import type { BotPlugin } from '../src/platform/pluginRuntime/types';
-import { migrateRuntimePluginDatabases } from '../src/platform/pluginRuntime/runtime/pluginStartupMigrations';
+import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import {
   createPluginDatabaseRegistry,
   pluginDatabaseFilePath
@@ -33,16 +34,24 @@ describe('runtime plugin startup migrations', () => {
     mkdirSync(path.dirname(filePath), { recursive: true });
     writeFileSync(filePath, '');
 
-    await migrateRuntimePluginDatabases({
-      rootDir,
+    const lockQueries: unknown[] = [];
+    const db = {
+      $executeRaw: async (query: unknown) => {
+        lockQueries.push(query);
+        return 1;
+      },
+      $transaction: async (operation: (client: PrismaClient) => Promise<unknown>) => operation(db as PrismaClient)
+    } as unknown as PrismaClient;
+    const manager = new PluginManager(db, [plugin.manifest], undefined, {
       whatsAppAccountId: 'profile-1',
-      plugins: [{ plugin, packageDir }]
+      pluginDatabaseDir: rootDir,
+      runtimePluginSources: [{ plugin, packageDir }]
     });
-    await migrateRuntimePluginDatabases({
-      rootDir,
-      whatsAppAccountId: 'profile-1',
-      plugins: [{ plugin, packageDir }]
-    });
+
+    await manager.prepareSourceBackedDatabases();
+    await manager.prepareSourceBackedDatabases();
+
+    expect(lockQueries).toHaveLength(2);
 
     const registry = createPluginDatabaseRegistry({
       rootDir,

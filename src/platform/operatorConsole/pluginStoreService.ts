@@ -26,7 +26,10 @@ import {
   type PluginPackageManifest
 } from '../pluginRuntime/manager/pluginPackageManifest';
 import type { PluginOperatorConsoleMetadata } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
-import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
+import {
+  PluginRuntimeLoader,
+  type LoadedPluginRecord
+} from '../pluginRuntime/manager/pluginRuntimeLoader';
 import { installedOfficialCatalogPluginSources } from '../pluginRuntime/manager/officialCatalogRuntime';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import {
@@ -116,6 +119,7 @@ interface RegistryLoadResult {
 
 interface RuntimeCatalog {
   manifests: PluginManifest[];
+  pluginSources: LoadedPluginRecord[];
   skipped: Array<{ pluginId: string; reason: string }>;
 }
 
@@ -386,7 +390,8 @@ export class PluginStoreService {
       this.audit,
       {
         ...pluginManagerOptionsFromConfig(this.configForContext(context)),
-        registryIndexPaths: await this.enabledRegistryUrls()
+        registryIndexPaths: await this.enabledRegistryUrls(),
+        runtimePluginSources: runtime.pluginSources
       }
     );
   }
@@ -562,6 +567,7 @@ export class PluginStoreService {
     }).loadPlugins();
     return {
       manifests: runtime.plugins.map((plugin) => plugin.manifest),
+      pluginSources: runtime.pluginRecords,
       skipped: runtime.skipped
     };
   }

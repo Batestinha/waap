@@ -297,7 +297,7 @@ The package lifecycle persists in `PluginInstallation`; scope enablement/config 
 
 Dependencies are installed in registry order when resolvable. Enabling a plugin requires non-optional dependencies to be installed, compatible, trusted enough to load, and enabled in the effective scope lineage.
 
-Plugin-owned durable data belongs in `PluginDataRecord`, a namespaced key/value area used by lifecycle migration hooks. Third-party plugins do not need Prisma schema changes for their own data migrations.
+Plugin-owned durable data belongs in `PluginDataRecord`, a namespaced key/value area used by lifecycle migration hooks. Third-party plugins do not need Prisma schema changes for their own data migrations. `PluginDataMigration` records successful target versions per WhatsApp account; its `APPLIED` row is authoritative, while `PluginInstallation.dataVersion` is synchronized only after the account migration succeeds and is never used to suppress missing or failed work. The plugin manager exclusively owns startup schema and lifecycle migrations and serializes both with one account-and-plugin advisory lock.
 
 Plugin package env controls:
 
