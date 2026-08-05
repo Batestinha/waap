@@ -1345,7 +1345,7 @@ export class PluginManager {
           logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId })
         })
       } : {}),
-      ...(prepared.trustLevel === 'OFFICIAL' ? {
+      ...(isFirstPartyLifecyclePackage(prepared, previous) ? {
         resolvePersistedIdentityId: async (wid: string) => {
           const identity = await this.identityAddresses.findByWid(wid);
           if (!identity) {
@@ -2236,6 +2236,21 @@ function isOfficialCatalogDirectoryInstallation(installation: PluginInstallation
     return false;
   }
   return [installation.sourceUri, installation.installedPath]
+    .filter((value): value is string => Boolean(value))
+    .some((value) => value.includes('/src/plugins/official-catalog/'));
+}
+
+function isFirstPartyLifecyclePackage(
+  prepared: PreparedPluginPackage,
+  previous?: PluginInstallation | undefined
+): boolean {
+  if (prepared.trustLevel === 'OFFICIAL' || prepared.sourceKind === 'BUNDLED') {
+    return true;
+  }
+  if (previous && isOfficialCatalogDirectoryInstallation(previous)) {
+    return true;
+  }
+  return [prepared.sourceUri, prepared.packageDir]
     .filter((value): value is string => Boolean(value))
     .some((value) => value.includes('/src/plugins/official-catalog/'));
 }

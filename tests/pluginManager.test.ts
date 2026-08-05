@@ -302,6 +302,36 @@ describe('PluginManager', () => {
     }));
   });
 
+  it('grants persisted-identity migration access to repository-controlled official catalog sources', async () => {
+    const store = createPluginDb();
+    const migrateData = vi.fn(async (context: PluginLifecycleContext) => {
+      expect(context.resolvePersistedIdentityId).toBeTypeOf('function');
+    });
+    const plugin = sourceBackedMigrationPlugin('official.catalog-identity-migration', migrateData);
+    store.pluginInstallations.push({
+      ...sourceBackedInstallation(plugin, '7'),
+      sourceKind: 'DIRECTORY',
+      sourceUri: '/app/src/plugins/official-catalog/catalog-identity-migration',
+      installedPath: '/app/src/plugins/official-catalog/catalog-identity-migration',
+      trustLevel: 'VERIFIED'
+    });
+    const manager = new PluginManager(store.db, [plugin.manifest], undefined, {
+      whatsAppAccountId: 'account-a',
+      runtimePluginSources: [{ plugin, packageDir: process.cwd() }],
+      runSourceBackedDataMigrations: true
+    });
+
+    await expect(manager.syncDefinitions()).resolves.toBeUndefined();
+
+    expect(migrateData).toHaveBeenCalledOnce();
+    expect(store.pluginDataMigrations).toContainEqual(expect.objectContaining({
+      whatsAppAccountId: 'account-a',
+      pluginId: plugin.manifest.pluginId,
+      toDataVersion: '8',
+      status: 'APPLIED'
+    }));
+  });
+
   it('serializes concurrent source-backed migrations and rechecks APPLIED under the account lock', async () => {
     const store = createPluginDb();
     const migrateData = vi.fn(async (_context: PluginLifecycleContext) => undefined);
