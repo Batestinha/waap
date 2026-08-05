@@ -9,7 +9,7 @@ import { formatUserLabel } from '../../identity/userLabel';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import { I18nService } from '../../i18n';
 import { ensureWhatsAppSession, ensureRuntimeBinding } from '../../tenancy/accountTenant';
-import { ensureWhatsAppAccountForWid } from '../../whatsapp/accountService';
+import { ensureWhatsAppAccountForResolvedIdentity } from '../../whatsapp/accountService';
 
 const SESSION_MINUTES = 5;
 const NEW_OWNER_REQUEST_COOLDOWN_MINUTES = 15;
@@ -55,16 +55,15 @@ interface OwnerOnboardingPromptLock {
 export const OWNER_ONBOARDING_DECISION_PURPOSE = 'owner.onboarding';
 
 export class OwnerManager {
-  private readonly identityAddresses: IdentityAddressService;
   private readonly access: IdentityAccessService;
 
   constructor(
     private readonly config: AppConfig,
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
-    private readonly i18n: I18nService = new I18nService()
+    private readonly i18n: I18nService = new I18nService(),
+    private readonly identityAddresses: IdentityAddressService = new IdentityAddressService(db)
   ) {
-    this.identityAddresses = new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   }
 
@@ -79,9 +78,9 @@ export class OwnerManager {
     }
 
     await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.WHATSAPP_ACCOUNT_ID);
-    const botIdentity = await this.identityAddresses.ensureIdentity(botWid);
+    const botIdentityAddress = await this.identityAddresses.resolveStableIdentity(botWid);
     await this.access.rememberBotAdminForIdentity({
-      identityId: botIdentity.id,
+      identityId: botIdentityAddress.identityId,
       sourceKind: KnownAccessSourceKind.OWNER
     });
     const now = new Date();
@@ -92,17 +91,16 @@ export class OwnerManager {
     }
 
     const session = existing ?? await this.db.whatsAppSession.findUniqueOrThrow({ where: { id: this.config.WHATSAPP_SESSION_ID } });
-    const account = await ensureWhatsAppAccountForWid(
+    const account = await ensureWhatsAppAccountForResolvedIdentity(
       this.db,
-      this.identityAddresses,
-      botWid,
+      botIdentityAddress,
       session.displayName ?? undefined
     );
 
     if (session.wid && session.wid !== botWid) {
       const previousWid = session.wid;
       const previousIdentity = await this.identityAddresses.findByWid(previousWid);
-      const sameIdentityRebind = previousIdentity?.id === botIdentity.id;
+      const sameIdentityRebind = previousIdentity?.id === botIdentityAddress.identityId;
       if (!sameIdentityRebind) {
         throw new Error(
           `WhatsApp session is bound to ${previousWid}, but current WhatsApp session is ${botWid}. Refusing to start.`

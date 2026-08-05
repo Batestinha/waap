@@ -750,24 +750,31 @@ export class OperatorConsoleWhatsAppWebSessionService {
         identityStatus: 'unknown'
       };
     }
-    const match = await this.identityAddresses.matchConfiguredAccount(account, observedWid);
-    if (!match.ok) {
-      return {
-        expectedAccountWid: match.expected,
-        expectedAccountPhoneNumber: account.phoneNumber,
-        observedWid: match.actual,
-        identityStatus: 'mismatched'
-      };
-    }
-    const existingIdentityAccount = await this.db.whatsAppAccount.findUnique({
-      where: { identityId: match.identityId },
-      select: { id: true }
-    });
-    if (existingIdentityAccount && existingIdentityAccount.id !== account.id) {
+    if (!account.identityId) {
       return {
         expectedAccountWid: account.wid,
         expectedAccountPhoneNumber: account.phoneNumber,
-        observedWid: match.accountWid,
+        observedWid,
+        identityStatus: 'unknown'
+      };
+    }
+    const [expectedIdentity, observedIdentity] = await Promise.all([
+      this.identityAddresses.resolveStableIdentityById(account.identityId, 'web'),
+      this.identityAddresses.findByWid(observedWid)
+    ]);
+    if (!observedIdentity) {
+      return {
+        expectedAccountWid: expectedIdentity.addressBookWid,
+        expectedAccountPhoneNumber: account.phoneNumber,
+        observedWid,
+        identityStatus: 'unknown'
+      };
+    }
+    if (observedIdentity.id !== account.identityId) {
+      return {
+        expectedAccountWid: expectedIdentity.addressBookWid,
+        expectedAccountPhoneNumber: account.phoneNumber,
+        observedWid,
         identityStatus: 'mismatched'
       };
     }
@@ -775,9 +782,6 @@ export class OperatorConsoleWhatsAppWebSessionService {
     await this.db.whatsAppAccount.update({
       where: { id: account.id },
       data: {
-        identity: { connect: { id: match.identityId } },
-        wid: match.accountWid,
-        ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {}),
         lastReadyAt: now
       }
     });
@@ -794,22 +798,22 @@ export class OperatorConsoleWhatsAppWebSessionService {
         providerId: 'web',
         role: 'operator-console-browser',
         status: WhatsAppProviderLinkStatus.LINKED,
-        linkedWid: match.accountWid,
+        linkedWid: expectedIdentity.addressBookWid,
         lastReadyAt: now
       },
       update: {
         whatsAppSessionId,
         role: 'operator-console-browser',
         status: WhatsAppProviderLinkStatus.LINKED,
-        linkedWid: match.accountWid,
+        linkedWid: expectedIdentity.addressBookWid,
         lastReadyAt: now,
         lastError: null
       }
     }).catch(() => undefined);
     return {
-      expectedAccountWid: match.accountWid,
-      expectedAccountPhoneNumber: match.phoneNumber,
-      observedWid: match.accountWid,
+      expectedAccountWid: expectedIdentity.addressBookWid,
+      expectedAccountPhoneNumber: expectedIdentity.phoneNumber ?? account.phoneNumber,
+      observedWid,
       identityStatus: 'matched'
     };
   }

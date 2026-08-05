@@ -11,11 +11,15 @@ import { ensureLocalAuthPathWritable, runtimeUserChildEnvironment, runtimeUserCh
 import {
   cleanWhatsAppAccountDisplayName,
   ensureWhatsAppAccountForPhone,
-  ensureWhatsAppAccountForWid,
+  ensureWhatsAppAccountForResolvedIdentity,
   formattedPhoneNumber,
   normalizePhoneNumber
 } from '../whatsapp/accountService';
 import { IdentityAddressService } from '../identity/identityAddressService';
+import {
+  sessionLinkerReadyIdentitySchema,
+  type SessionLinkerReadyIdentity
+} from '../../runtime/sessionLinker/readyIdentity';
 import type {
   TransportProviderRuntimeId,
   TransportProviderStatus,
@@ -59,6 +63,7 @@ type LinkerChildMessage = {
 } | {
   type: 'ready';
   botWid: string;
+  identity: SessionLinkerReadyIdentity;
   providerId?: TransportProviderRuntimeId | undefined;
   displayName?: string | undefined;
 } | {
@@ -146,7 +151,7 @@ export class OperatorConsoleWhatsAppLinkService {
   private readonly pendingPairingCodeRequests = new Map<string, PendingPairingCodeRequest>();
   private readonly identityAddresses: Pick<
     IdentityAddressService,
-    'findByWid' | 'matchConfiguredAccount' | 'resolveStableIdentity' | 'resolveStableIdentityReference'
+    'findByWid'
   >;
 
   constructor(
@@ -155,7 +160,7 @@ export class OperatorConsoleWhatsAppLinkService {
     private readonly db: PrismaClient = prisma,
     identityAddresses?: Pick<
       IdentityAddressService,
-      'findByWid' | 'matchConfiguredAccount' | 'resolveStableIdentity' | 'resolveStableIdentityReference'
+      'findByWid'
     > | undefined
   ) {
     this.identityAddresses = identityAddresses ?? new IdentityAddressService(db);
@@ -170,7 +175,6 @@ export class OperatorConsoleWhatsAppLinkService {
     const account = input.phoneNumber
       ? await ensureWhatsAppAccountForPhone(
         this.db,
-        this.identityAddresses,
         input.phoneNumber,
         input.displayName
       )
@@ -514,10 +518,7 @@ export class OperatorConsoleWhatsAppLinkService {
     if (featureProvider && !account) {
       throw new Error('Secondary provider linking requires a WhatsApp account. Link a primary provider first.');
     }
-    const accountIdentityReference = account?.wid ?? session.wid;
-    const accountPhoneNumber = account?.phoneNumber ?? (accountIdentityReference
-      ? (await this.identityAddresses.resolveStableIdentity(accountIdentityReference)).phoneNumber
-      : undefined);
+    const accountPhoneNumber = account?.phoneNumber ?? undefined;
     if (input.resetAuth && featureProvider) {
       throw new Error('Fresh auth replacement is available only when relinking the primary provider.');
     }
@@ -539,6 +540,7 @@ export class OperatorConsoleWhatsAppLinkService {
     });
     const child = this.spawnLinker(sessionId, 'link', {
       providerId,
+      ...(account?.id ? { whatsAppAccountId: account.id } : {}),
       resetAuthOnStart: input.resetAuth && !featureProvider,
       ...(accountPhoneNumber ? { pairingPhoneNumber: accountPhoneNumber } : {})
     });
@@ -659,6 +661,7 @@ export class OperatorConsoleWhatsAppLinkService {
 
   private spawnLinker(sessionId: string, mode: 'link' | 'unlink', options: {
     providerId?: TransportProviderRuntimeId | undefined;
+    whatsAppAccountId?: string | undefined;
     resetAuthOnStart?: boolean | undefined;
     pairingPhoneNumber?: string | null | undefined;
   } = {}): ChildProcess {
@@ -692,6 +695,7 @@ export class OperatorConsoleWhatsAppLinkService {
         ...(options.resetAuthOnStart ? { WA_WHATSMEOW_RESET_AUTH_ON_START: 'true' } : {}),
         WA_PAIRING_CODE_INTERVAL_MS: String(PAIRING_CODE_INTERVAL_MS),
         SESSION_LINKER_MODE: mode,
+        SESSION_LINKER_WHATSAPP_ACCOUNT_ID: options.whatsAppAccountId ?? '',
         ...(options.providerId ? { SESSION_LINKER_PROVIDER_ID: options.providerId } : {})
       }
     });
@@ -763,18 +767,19 @@ export class OperatorConsoleWhatsAppLinkService {
             }
           });
           const providerId = message.providerId ?? managed.providerId ?? managed.primaryProviderId;
-          let normalizedBotWid: string;
+          let readyIdentity: SessionLinkerReadyIdentity;
           try {
-            normalizedBotWid = (
-              await this.identityAddresses.resolveStableIdentity(message.botWid, 'web')
-            ).addressBookWid;
+            readyIdentity = sessionLinkerReadyIdentitySchema.parse(message.identity);
           } catch (error) {
             await this.failSession(
               managed,
-              `Authoritative identity resolution failed for ${message.botWid}: ${errorMessage(error)}`
+              `Authenticated provider-ready identity evidence was invalid for ${message.botWid}: ${errorMessage(error)}`
             );
             return;
           }
+          const normalizedBotWid = readyIdentity.match.ok
+            ? readyIdentity.match.accountWid
+            : readyIdentity.match.actual;
           const accountId = session?.account?.id ?? session?.whatsAppAccountId ?? managed.whatsAppAccountId;
           const account = session?.account ?? (accountId
             ? await this.db.whatsAppAccount.findUnique({
@@ -783,7 +788,14 @@ export class OperatorConsoleWhatsAppLinkService {
             })
             : null);
           if (account) {
-            const match = await this.identityAddresses.matchConfiguredAccount(account, message.botWid);
+            if (readyIdentity.accountId !== account.id) {
+              await this.failSession(
+                managed,
+                `Provider-ready identity evidence targeted account ${readyIdentity.accountId ?? 'none'}, not selected account ${account.id}.`
+              );
+              return;
+            }
+            const match = readyIdentity.match;
             if (!match.ok) {
               await this.rejectMismatchedReady(managed, account, match.expected, match.actual);
               return;
@@ -828,6 +840,13 @@ export class OperatorConsoleWhatsAppLinkService {
               clearPairingCode: true
             });
           } else {
+            if (readyIdentity.accountId !== null || !readyIdentity.match.ok) {
+              await this.failSession(
+                managed,
+                'Provider-ready identity evidence did not match the unbound session.'
+              );
+              return;
+            }
             if (
               session?.wid &&
               !isMockWid(session.wid) &&
@@ -840,10 +859,15 @@ export class OperatorConsoleWhatsAppLinkService {
               await this.failSession(managed, 'Secondary provider ready cannot create a WhatsApp account. Link a primary provider first.');
               return;
             }
-            const account = await ensureWhatsAppAccountForWid(
+            const account = await ensureWhatsAppAccountForResolvedIdentity(
               this.db,
-              this.identityAddresses,
-              message.botWid,
+              {
+                identityId: readyIdentity.match.identityId,
+                addressBookWid: readyIdentity.match.accountWid,
+                ...(readyIdentity.match.phoneNumber
+                  ? { phoneNumber: readyIdentity.match.phoneNumber }
+                  : {})
+              },
               message.displayName ?? session?.displayName
             );
             if (account?.id) {
@@ -1201,7 +1225,7 @@ export class OperatorConsoleWhatsAppLinkService {
         whatsAppAccountId: session.whatsAppAccountId,
         providerId,
         primaryProviderId,
-        linkedWid: (await this.identityAddresses.resolveStableIdentity(session.wid, 'web')).addressBookWid,
+        linkedWid: session.wid,
         lastReadyAt: session.readyAt ?? new Date()
       });
       return true;

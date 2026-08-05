@@ -47,26 +47,18 @@ describe('IdentityAddressService delivery authority', () => {
     expect(second.dedupeKey).toBe(first.dedupeKey);
   });
 
-  it('falls back to the original private WID when no aliases are known', async () => {
+  it('does not create an unknown private principal without provider evidence', async () => {
     const resolver = new IdentityAddressService(recipientDb({ identities: [], aliases: [] }));
 
-    await expect(resolver.resolve('unknown@lid')).resolves.toEqual({
-      originalWid: 'unknown@lid',
-      deliveryChatId: 'unknown@lid',
-      canonicalWid: 'unknown@lid',
-      mentionWid: 'unknown@lid',
-      addressBookWid: 'unknown@lid',
-      lidWid: 'unknown@lid',
-      phoneWids: [],
-      lidWids: ['unknown@lid'],
-      aliases: ['unknown@lid'],
-      dedupeKey: 'identity:identity-1',
-      identityId: 'identity-1'
-    });
+    await expect(resolver.resolveStableIdentity('unknown@lid')).rejects.toThrow(
+      'provider evidence is unavailable'
+    );
+    await expect(resolver.findByWid('unknown@lid')).resolves.toBeNull();
   });
 
   it('projects phone-only addresses by provider while never overriding a known LID', async () => {
     const phoneOnly = new IdentityAddressService(recipientDb({ identities: [], aliases: [] }));
+    phoneOnly.bindSource({ getContactAliases: vi.fn(async (wid) => [wid]) });
 
     await expect(phoneOnly.resolve('351962326736@c.us', 'web')).resolves.toMatchObject({
       deliveryChatId: '351962326736@c.us',
@@ -113,6 +105,28 @@ describe('IdentityAddressService delivery authority', () => {
     );
     await expect(resolver.findByWid('351962326736@c.us')).resolves.toMatchObject({ id: 'phone-principal' });
     await expect(resolver.findByWid('75570285142027@lid')).resolves.toMatchObject({ id: 'lid-principal' });
+  });
+
+  it('compares a configured phone to provider evidence without manufacturing an expected-phone principal', async () => {
+    const db = recipientDb({ identities: [], aliases: [] });
+    const createIdentity = vi.spyOn(db.waIdentity, 'create');
+    const resolver = new IdentityAddressService(db);
+    resolver.bindSource({
+      getContactAliases: vi.fn(async () => ['118000720031768@lid', '351999000111@c.us'])
+    });
+
+    await expect(resolver.matchConfiguredAccount({
+      identityId: null,
+      wid: null,
+      phoneNumber: '351222333444'
+    }, '118000720031768@lid')).resolves.toEqual({
+      ok: false,
+      expected: '351222333444@c.us',
+      actual: '351999000111@c.us'
+    });
+
+    expect(createIdentity).toHaveBeenCalledTimes(1);
+    await expect(resolver.findByWid('351222333444@c.us')).resolves.toBeNull();
   });
 
   it('fails closed when alias discovery fails for an unknown private address', async () => {

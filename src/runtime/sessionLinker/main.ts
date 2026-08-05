@@ -6,6 +6,11 @@ import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode, Tra
 import { linkerTargetIsReady, startSessionLinkerTransport } from './targetProvider';
 import { stopSessionLinkerTransport } from './transportShutdown';
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
+import { prisma } from '../../platform/db/prisma';
+import {
+  resolveSessionLinkerReadyIdentity,
+  type SessionLinkerReadyIdentity
+} from './readyIdentity';
 
 type ParentMessage = {
   type: 'requestPairingCode';
@@ -40,6 +45,7 @@ type ChildMessage = {
 } | {
   type: 'ready';
   botWid: string;
+  identity: SessionLinkerReadyIdentity;
   providerId?: TransportProviderRuntimeId | undefined;
   displayName?: string | undefined;
 } | {
@@ -66,6 +72,7 @@ let activePairingCodeRequestId: string | undefined;
 let pairingCodeIntervalMs = 180000;
 const mode = process.env.SESSION_LINKER_MODE === 'unlink' ? 'unlink' : 'link';
 const targetProviderId = normalizeProviderId(process.env.SESSION_LINKER_PROVIDER_ID);
+const targetAccountId = process.env.SESSION_LINKER_WHATSAPP_ACCOUNT_ID?.trim() || undefined;
 const TRANSPORT_STOP_TIMEOUT_MS = 5000;
 
 async function main(): Promise<void> {
@@ -120,7 +127,15 @@ async function main(): Promise<void> {
           process.exit(0);
           return;
         }
-        send({ type: 'ready', botWid, ...readyInfoPayload(info) });
+        const providerId = info?.providerId ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
+        const identity = await resolveSessionLinkerReadyIdentity({
+          db: prisma,
+          identityAddresses,
+          ...(targetAccountId ? { accountId: targetAccountId } : {}),
+          observedWid: botWid,
+          providerId
+        });
+        send({ type: 'ready', botWid, identity, ...readyInfoPayload(info) });
         if (!linkerTargetIsReady(targetProviderId, info?.providerId)) {
           return;
         }

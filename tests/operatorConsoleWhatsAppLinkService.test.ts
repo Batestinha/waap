@@ -119,7 +119,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     );
   });
 
-  it('derives the relink phone from an existing account WID', async () => {
+  it('does not rederive a relink phone from a stored WID without provider evidence', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture({
       wid: '351912345678@c.us',
@@ -132,18 +132,12 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await service.startSessionLink('session-a', { whatsAppAccountId: 'account-a', resetAuth: true });
+    await expect(service.startSessionLink(
+      'session-a',
+      { whatsAppAccountId: 'account-a', resetAuth: true }
+    )).rejects.toThrow('requires a known WhatsApp account phone number');
 
-    expect(vi.mocked(fork)).toHaveBeenCalledWith(
-      expect.any(String),
-      [],
-      expect.objectContaining({
-        env: expect.objectContaining({
-          WA_PAIRING_PHONE_NUMBER: '351912345678',
-          WA_WHATSMEOW_RESET_AUTH_ON_START: 'true'
-        })
-      })
-    );
+    expect(vi.mocked(fork)).not.toHaveBeenCalled();
   });
 
   it('refuses a fresh auth reset for an account that has never been linked', async () => {
@@ -604,7 +598,15 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     await service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' });
-    child.emit('message', { type: 'ready', botWid: '351999000111@s.whatsapp.net' });
+    child.emit('message', {
+      type: 'ready',
+      botWid: '351999000111@s.whatsapp.net',
+      identity: readyIdentityMismatch(
+        'account-a',
+        '351222333444@c.us',
+        '351999000111@c.us'
+      )
+    });
     await flushPromises();
 
     expect(child.send).toHaveBeenCalledWith({ type: 'clearAuth', providerId: 'web' });
@@ -640,7 +642,12 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     await service.startSessionLink('session-a', { primaryProviderId: 'whatsmeow' });
-    child.emit('message', { type: 'ready', botWid: '351912345678@s.whatsapp.net', displayName: 'Magnelson' });
+    child.emit('message', {
+      type: 'ready',
+      botWid: '351912345678@s.whatsapp.net',
+      identity: readyIdentityMatch(null, 'identity-1', '351912345678@c.us', '351912345678'),
+      displayName: 'Magnelson'
+    });
     await flushPromises();
 
     const derivedAccount = [...db.accounts.values()].find((account) => account.wid === '351912345678@c.us');
@@ -683,7 +690,11 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     );
 
     await service.startSessionLink('session-a');
-    child.emit('message', { type: 'ready', botWid: '118000720031768@lid' });
+    child.emit('message', {
+      type: 'ready',
+      botWid: '118000720031768@lid',
+      identity: readyIdentityMatch(null, 'identity-a', '351111111111@c.us', '351111111111')
+    });
     await flushPromises();
 
     expect(db.rows.get('session-a')).toMatchObject({
@@ -723,7 +734,18 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     );
 
     await service.startSessionLink('session-a');
-    child.emit('message', { type: 'ready', botWid: '118000720031768@lid' });
+    if (label === 'unresolved') {
+      child.emit('message', {
+        type: 'error',
+        message: 'Authoritative identity resolution failed for 118000720031768@lid.'
+      });
+    } else {
+      child.emit('message', {
+        type: 'ready',
+        botWid: '118000720031768@lid',
+        identity: readyIdentityMatch(null, 'identity-b', '118000720031768@lid', null)
+      });
+    }
     await flushPromises();
 
     expect(db.rows.get('session-a')).toMatchObject({
@@ -757,14 +779,18 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     );
 
     await service.startSessionLink('session-a');
-    child.emit('message', { type: 'ready', botWid: '351111111111@c.us' });
+    child.emit('message', {
+      type: 'ready',
+      botWid: '351111111111@c.us',
+      identity: readyIdentityMatch(null, 'identity-a', '351111111111@c.us', '351111111111')
+    });
     await flushPromises();
 
     expect(db.rows.get('session-a')).toMatchObject({
       state: WhatsAppSessionState.READY,
       wid: '351111111111@c.us'
     });
-    expect(identityAddresses.resolveStableIdentity).toHaveBeenCalledWith('351111111111@c.us', 'web');
+    expect(identityAddresses.resolveStableIdentity).not.toHaveBeenCalled();
   });
 
   it('stores a provider display name for an existing placeholder-named account on ready', async () => {
@@ -804,6 +830,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     child.emit('message', {
       type: 'ready',
       botWid: '351222333444@s.whatsapp.net',
+      identity: readyIdentityMatch('account-a', 'identity-1', '351222333444@c.us', '351222333444'),
       displayName: 'Magnelson'
     });
     await flushPromises();
@@ -855,6 +882,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       type: 'ready',
       providerId: 'whatsmeow',
       botWid: '351222333444@s.whatsapp.net',
+      identity: readyIdentityMatch('account-a', 'identity-1', '351222333444@c.us', '351222333444'),
       displayName: 'Magnelson'
     });
     await flushPromises();
@@ -876,6 +904,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       type: 'ready',
       providerId: 'web',
       botWid: '351222333444@s.whatsapp.net',
+      identity: readyIdentityMatch('account-a', 'identity-1', '351222333444@c.us', '351222333444'),
       displayName: 'Magnelson'
     });
     await flushPromises();
@@ -1480,7 +1509,11 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     await service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' });
-    child.emit('message', { type: 'ready', botWid: '351111111111@s.whatsapp.net' });
+    child.emit('message', {
+      type: 'ready',
+      botWid: '351111111111@s.whatsapp.net',
+      identity: readyIdentityMatch('account-a', 'identity-1', '351111111111@c.us', '351111111111')
+    });
     await flushPromises();
     expect(db.providerLinks.get('account-a:web')).toMatchObject({
       status: WhatsAppProviderLinkStatus.LINKED,
@@ -1858,6 +1891,34 @@ function linkerChild() {
   child.exitCode = null;
   child.signalCode = null;
   return child;
+}
+
+function readyIdentityMatch(
+  accountId: string | null,
+  identityId: string,
+  accountWid: string,
+  phoneNumber: string | null
+) {
+  return {
+    accountId,
+    match: {
+      ok: true as const,
+      identityId,
+      accountWid,
+      phoneNumber
+    }
+  };
+}
+
+function readyIdentityMismatch(accountId: string, expected: string, actual: string) {
+  return {
+    accountId,
+    match: {
+      ok: false as const,
+      expected,
+      actual
+    }
+  };
 }
 
 function linkDbFixture(options: {

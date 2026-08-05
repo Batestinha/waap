@@ -64,7 +64,6 @@ import { setOperatorConsoleBootServiceEnabled } from './bootService';
 import { BotSettingsService, OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY } from '../settings';
 import {
   ensureWhatsAppAccountForPhone,
-  ensureWhatsAppAccountForWid,
   formattedPhoneNumber,
   normalizePhoneNumber
 } from '../whatsapp/accountService';
@@ -74,7 +73,6 @@ import {
   isPrimaryEligibleTransportProviderId,
   normalizeTransportProviderId
 } from '../transport/providerRegistry';
-import { IdentityAddressService } from '../identity/identityAddressService';
 
 const START_ON_OPERATOR_CONSOLE_BOOT_KEY = 'START_ON_OPERATOR_CONSOLE_BOOT';
 const SHARED_INFRA_COMPOSE_MODE = 'external';
@@ -101,10 +99,6 @@ interface OperatorConsoleAccountRuntimeServiceDeps {
   db?: PrismaClient | undefined;
   healthResponding?: typeof isAppHealthResponding | undefined;
   spawnProcess?: typeof spawn | undefined;
-  identityAddresses?: Pick<
-    IdentityAddressService,
-    'resolveStableIdentity' | 'resolveStableIdentityReference'
-  > | undefined;
 }
 
 interface HealthProbeTarget {
@@ -131,10 +125,6 @@ export class OperatorConsoleAccountRuntimeService {
   private readonly settings: BotSettingsService;
   private readonly healthResponding: typeof isAppHealthResponding;
   private readonly spawnProcess: typeof spawn;
-  private readonly identityAddresses: Pick<
-    IdentityAddressService,
-    'resolveStableIdentity' | 'resolveStableIdentityReference'
-  >;
   private sessionLinkActive: (whatsAppSessionId: string) => boolean = () => false;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleAccountRuntimeServiceDeps = {}) {
@@ -143,7 +133,6 @@ export class OperatorConsoleAccountRuntimeService {
     this.settings = new BotSettingsService(this.db);
     this.healthResponding = deps.healthResponding ?? isAppHealthResponding;
     this.spawnProcess = deps.spawnProcess ?? spawn;
-    this.identityAddresses = deps.identityAddresses ?? new IdentityAddressService(this.db);
   }
 
   setSessionLinkActiveChecker(checker: (whatsAppSessionId: string) => boolean): void {
@@ -186,7 +175,6 @@ export class OperatorConsoleAccountRuntimeService {
     const displayName = optionalDisplayName(body.displayName);
     const account = await ensureWhatsAppAccountForPhone(
       this.db,
-      this.identityAddresses,
       phoneNumber,
       displayName
     );
@@ -542,14 +530,11 @@ export class OperatorConsoleAccountRuntimeService {
       throw new Error(`WhatsApp session ${whatsAppSessionId} is not linked yet.`);
     }
 
-    const account = session.account ?? await ensureWhatsAppAccountForWid(
-      this.db,
-      this.identityAddresses,
-      session.wid,
-      session.displayName
-    );
+    const account = session.account;
     if (!account) {
-      throw new Error(`WhatsApp session ${whatsAppSessionId} is not attached to a WhatsApp account.`);
+      throw new Error(
+        `WhatsApp session ${whatsAppSessionId} is not attached to a provider-verified WhatsApp account. Relink the session before creating a runtime.`
+      );
     }
 
     const existing = await this.db.runtimeBinding.findUnique({ where: { whatsAppAccountId: account.id } });

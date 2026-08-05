@@ -261,19 +261,25 @@ export class IdentityAddressService {
         actual: actual.canonicalWid
       };
     }
-    const expectedWids = normalizedAliases([
-      account.wid,
-      identityAddressFromPhone(account.phoneNumber)
-    ]);
-    for (const expectedWid of expectedWids) {
-      const expected = await this.resolveStableIdentity(expectedWid);
-      if (expected.identityId !== actual.identityId) {
-        return {
-          ok: false,
-          expected: expected.canonicalWid,
-          actual: actual.canonicalWid
-        };
-      }
+    const configuredPhoneWid = identityAddressFromPhone(account.phoneNumber);
+    const configuredPhoneNumber = identityPhoneNumber(configuredPhoneWid);
+    if (configuredPhoneNumber && configuredPhoneNumber !== actual.phoneNumber) {
+      return {
+        ok: false,
+        expected: configuredPhoneWid ?? configuredPhoneNumber,
+        actual: actual.canonicalWid
+      };
+    }
+    const configuredWids = normalizedAliases([account.wid]);
+    if (
+      configuredWids.length > 0 &&
+      !configuredWids.some((expectedWid) => actual.aliases.includes(expectedWid))
+    ) {
+      return {
+        ok: false,
+        expected: normalizeDeviceWid(account.wid ?? '') || account.wid || 'unknown',
+        actual: actual.canonicalWid
+      };
     }
     return {
       ok: true,
@@ -324,7 +330,9 @@ export class IdentityAddressService {
   }
 
   private async discoverAliases(wid: string): Promise<string[]> {
-    if (!this.source) return [wid];
+    if (!this.source) {
+      throw new Error(`Authoritative WhatsApp provider evidence is unavailable for ${wid}.`);
+    }
     try {
       return normalizedAliases([wid, ...await this.source.getContactAliases(wid)]);
     } catch (error) {

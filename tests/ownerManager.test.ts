@@ -3,6 +3,8 @@ import { OtpPurpose, OwnerOtpSessionStatus, PollSelectionRule, type PrismaClient
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditLog';
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
+import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
+import { I18nService } from '../src/platform/i18n';
 import { MockTransportAdapter } from './support/transportTypes';
 
 const NOW = new Date('2026-06-09T12:00:00.000Z');
@@ -791,7 +793,8 @@ function createOwnerManagerFixture() {
       auditRecords.push(input);
     }
   };
-  const manager = new OwnerManager(testConfig(), db as PrismaClient, audit);
+  const identityAddresses = providerBackedIdentityService(db as PrismaClient);
+  const manager = new OwnerManager(testConfig(), db as PrismaClient, audit, new I18nService(), identityAddresses);
 
   return { manager, identities, identityAliases, sessions, blocks, subowners, accessRecords, auditRecords, addSubowner, ensureIdentity };
 }
@@ -1025,7 +1028,14 @@ function createBotReadyFixture(input: {
       auditRecords.push(record);
     }
   };
-  const manager = new OwnerManager({ ...testConfig(), ...input.config }, db as PrismaClient, audit);
+  const identityAddresses = providerBackedIdentityService(db as PrismaClient);
+  const manager = new OwnerManager(
+    { ...testConfig(), ...input.config },
+    db as PrismaClient,
+    audit,
+    new I18nService(),
+    identityAddresses
+  );
 
   return {
     manager,
@@ -1038,6 +1048,14 @@ function createBotReadyFixture(input: {
     accessRecords,
     auditRecords
   };
+}
+
+function providerBackedIdentityService(db: PrismaClient): IdentityAddressService {
+  const identityAddresses = new IdentityAddressService(db);
+  identityAddresses.bindSource({
+    getContactAliases: async (wid) => [wid]
+  });
+  return identityAddresses;
 }
 
 function testConfig(): AppConfig {
