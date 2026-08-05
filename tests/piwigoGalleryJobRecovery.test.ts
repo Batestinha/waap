@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,6 +41,7 @@ import {
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { identityAddressResolution } from './identityAddressTestDouble';
 
+const PHOTO_SHA256 = createHash('sha256').update('photo').digest('hex');
 const NOW = new Date('2026-08-03T12:00:00.000Z');
 
 describe('Piwigo gallery worker recovery', () => {
@@ -187,10 +189,13 @@ describe('Piwigo gallery worker recovery', () => {
 
   it('keeps announcements pending until the ordered completion phase acknowledges the claim', async () => {
     saveAlbumAnnouncement(db, albumAnnouncement());
-    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-      expect(new URLSearchParams(String(init?.body)).get('image_id')).toBe('10');
-      expect(new URLSearchParams(String(init?.body)).has('download_token')).toBe(false);
-      expect(new URLSearchParams(String(init?.body)).has('file_id')).toBe(false);
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toContain('wabp.piwigo.media.downloadForAnnouncement');
+      const body = new URLSearchParams(String(init?.body));
+      expect(body.get('image_id')).toBe('10');
+      expect(body.get('expected_sha256')).toBe(PHOTO_SHA256);
+      expect(body.has('download_token')).toBe(false);
+      expect(body.has('file_id')).toBe(false);
       expect(getAlbumAnnouncement(db, 'scope-1', 'announcement-1')).toMatchObject({
         status: 'pending',
         files: [expect.objectContaining({
@@ -204,7 +209,8 @@ describe('Piwigo gallery worker recovery', () => {
         result: {
           filename: 'photo.jpg',
           mime_type: 'image/jpeg',
-          content_base64: Buffer.from('photo').toString('base64')
+          content_base64: Buffer.from('photo').toString('base64'),
+          sha256: PHOTO_SHA256
         }
       }));
     }));
@@ -272,6 +278,38 @@ describe('Piwigo gallery worker recovery', () => {
     });
     expect(acknowledged).not.toHaveProperty('claimId');
     expect(acknowledged).not.toHaveProperty('claimExpiresAt');
+  });
+
+  it('fails a legacy pending announcement without a digest before downloading media', async () => {
+    saveAlbumAnnouncement(db, albumAnnouncement());
+    db.run(
+      'UPDATE gallery_album_announcement_files SET sha256 = NULL WHERE announcement_id = ?',
+      'announcement-1'
+    );
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { hooks } = createHooks(databases, {
+      enabled: true,
+      newAlbumAnnouncementsEnabled: true,
+      announcementGroupWid: 'announcements@g.us'
+    });
+
+    const actions = await hookActions(hooks.onPluginJob?.(job(
+      PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
+      { announcementId: 'announcement-1' },
+      { groupWid: 'announcements@g.us' }
+    )));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getAlbumAnnouncement(db, 'scope-1', 'announcement-1')).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('SHA-256')
+    });
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'piwigo-gallery.announce.failed',
+      metadataJson: expect.objectContaining({ reason: expect.stringContaining('SHA-256') })
+    }));
   });
 
   it('durably retries transient Piwigo downloads with unique jobs and fails after the bound', async () => {
@@ -479,7 +517,8 @@ describe('Piwigo gallery worker recovery', () => {
       result: {
         filename: 'photo.jpg',
         mime_type: 'image/jpeg',
-        content_base64: Buffer.from('photo').toString('base64')
+        content_base64: Buffer.from('photo').toString('base64'),
+        sha256: PHOTO_SHA256
       }
     }))));
     const { hooks } = createHooks(databases, {
@@ -1087,7 +1126,7 @@ function albumAnnouncement() {
     observedAt: '2026-08-03T10:00:00.000Z',
     announceAt: '2026-08-03T11:00:00.000Z',
     status: 'pending' as const,
-    files: [{ imageId: 10, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+    files: [{ imageId: 10, sha256: PHOTO_SHA256, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
   };
 }
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,6 +27,7 @@ import {
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
 import {
   galleryDatabase,
+  getAlbumAnnouncement,
   getAlbumAnnouncementByDedupeKey,
   getLinkRequestForIdentity,
   getRegistrationOtp,
@@ -499,7 +501,7 @@ describe('Piwigo plugin external actions', () => {
       siteLabel: 'topomare.de',
       userDisplayName: 'Diogo',
       observedAt: '2026-07-07T09:30:00.000Z',
-      files: [{ imageId: 100, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
     };
 
     const result = await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, payload);
@@ -542,7 +544,7 @@ describe('Piwigo plugin external actions', () => {
       downloadRetryCount: 2,
       downloadNextRetryAt: '2026-07-07T12:00:00.000Z',
       albumName: 'Praia',
-      files: [{ imageId: 100 }]
+      files: [{ imageId: 100, sha256: sha256ForImage(100) }]
     });
   });
 
@@ -566,7 +568,12 @@ describe('Piwigo plugin external actions', () => {
       siteLabel: 'topomare.de',
       userDisplayName: 'Piwigo Administrator',
       observedAt: '2026-07-07T10:00:00.000Z',
-      files: [{ imageId: 901, filename: 'webui-photo.jpg', mimeType: 'image/jpeg' }]
+      files: [{
+        imageId: 901,
+        sha256: sha256ForImage(901),
+        filename: 'webui-photo.jpg',
+        mimeType: 'image/jpeg'
+      }]
     })).resolves.toMatchObject({
       accepted: true,
       duplicate: false,
@@ -577,7 +584,12 @@ describe('Piwigo plugin external actions', () => {
       albumId: '73',
       albumName: 'WebUI Summer Upload',
       userDisplayName: 'Piwigo Administrator',
-      files: [{ imageId: 901, filename: 'webui-photo.jpg', mimeType: 'image/jpeg' }]
+      files: [{
+        imageId: 901,
+        sha256: sha256ForImage(901),
+        filename: 'webui-photo.jpg',
+        mimeType: 'image/jpeg'
+      }]
     });
     expect(harness.queue.add).toHaveBeenCalledTimes(1);
   });
@@ -605,17 +617,23 @@ describe('Piwigo plugin external actions', () => {
       ...base,
       eventId: 'upload-1',
       observedAt: '2026-07-07T09:30:00.000Z',
-      files: [{ imageId: 100, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
     })).resolves.toMatchObject({
       accepted: true,
       duplicate: false,
       announceAt: '2026-07-07T11:30:00.000Z'
     });
+    const retrying = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')!;
+    saveAlbumAnnouncement(harness.database, {
+      ...retrying,
+      downloadNextRetryAt: '2026-07-07T10:30:00.000Z',
+      downloadLastError: 'temporary gateway failure'
+    }, retrying.version);
     await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
       ...base,
       eventId: 'upload-2',
       observedAt: '2026-07-07T10:00:00.000Z',
-      files: [{ imageId: 101, filename: 'video.mp4', mimeType: 'video/mp4' }]
+      files: [{ imageId: 101, sha256: sha256ForImage(101), filename: 'video.mp4', mimeType: 'video/mp4' }]
     })).resolves.toMatchObject({
       accepted: true,
       duplicate: true,
@@ -626,9 +644,10 @@ describe('Piwigo plugin external actions', () => {
       dedupeKey: 'album:42',
       observedAt: '2026-07-07T09:30:00.000Z',
       announceAt: '2026-07-07T12:00:00.000Z',
+      downloadNextRetryAt: '2026-07-07T10:30:00.000Z',
       files: [
-        { imageId: 100, filename: 'photo.jpg' },
-        { imageId: 101, filename: 'video.mp4' }
+        { imageId: 100, sha256: sha256ForImage(100), filename: 'photo.jpg' },
+        { imageId: 101, sha256: sha256ForImage(101), filename: 'video.mp4' }
       ]
     });
     expect(harness.queue.add).toHaveBeenCalledTimes(2);
@@ -665,7 +684,7 @@ describe('Piwigo plugin external actions', () => {
       ...base,
       eventId: 'upload-claimed-1',
       observedAt: '2026-07-07T10:00:00.000Z',
-      files: [{ imageId: 100, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
     });
     const pending = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')!;
     saveAlbumAnnouncement(harness.database, {
@@ -677,7 +696,7 @@ describe('Piwigo plugin external actions', () => {
       ...base,
       eventId: 'upload-claimed-2',
       observedAt: '2026-07-07T10:01:00.000Z',
-      files: [{ imageId: 101, filename: 'video.mp4', mimeType: 'video/mp4' }]
+      files: [{ imageId: 101, sha256: sha256ForImage(101), filename: 'video.mp4', mimeType: 'video/mp4' }]
     };
 
     await expect(harness.actions.execute(
@@ -687,15 +706,14 @@ describe('Piwigo plugin external actions', () => {
     expect(getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')).toMatchObject({
       claimId: 'active-claim',
       announceAt: '2026-07-07T12:00:00.000Z',
-      files: [{ imageId: 100 }]
+      files: [{ imageId: 100, sha256: sha256ForImage(100) }]
     });
     expect(harness.queue.add).toHaveBeenCalledTimes(1);
 
     const claimed = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')!;
     saveAlbumAnnouncement(harness.database, {
       ...claimed,
-      claimId: undefined,
-      claimExpiresAt: undefined
+      claimExpiresAt: '2026-07-07T09:59:00.000Z'
     }, claimed.version);
     await expect(harness.actions.execute(
       PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
@@ -707,8 +725,12 @@ describe('Piwigo plugin external actions', () => {
     });
     expect(getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')).toMatchObject({
       announceAt: '2026-07-07T12:01:00.000Z',
-      files: [{ imageId: 100 }, { imageId: 101 }]
+      files: [
+        { imageId: 100, sha256: sha256ForImage(100) },
+        { imageId: 101, sha256: sha256ForImage(101) }
+      ]
     });
+    expect(getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')?.claimId).toBeUndefined();
     expect(harness.queue.add).toHaveBeenCalledTimes(2);
   });
 
@@ -733,7 +755,12 @@ describe('Piwigo plugin external actions', () => {
       PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
       {
         ...base,
-        files: [{ downloadToken: 'one-time-token', filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+        files: [{
+          downloadToken: 'one-time-token',
+          sha256: sha256ForImage(100),
+          filename: 'photo.jpg',
+          mimeType: 'image/jpeg'
+        }]
       }
     )).rejects.toMatchObject({ statusCode: 400 });
     await expect(harness.actions.execute(
@@ -741,10 +768,52 @@ describe('Piwigo plugin external actions', () => {
       {
         ...base,
         eventId: 'upload-file-only',
-        files: [{ fileId: 'mutable-file-ref', filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+        files: [{
+          fileId: 'mutable-file-ref',
+          sha256: sha256ForImage(100),
+          filename: 'photo.jpg',
+          mimeType: 'image/jpeg'
+        }]
+      }
+    )).rejects.toMatchObject({ statusCode: 400 });
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      {
+        ...base,
+        eventId: 'upload-missing-digest',
+        files: [{ imageId: 100, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
       }
     )).rejects.toMatchObject({ statusCode: 400 });
     expect(harness.queue.add).not.toHaveBeenCalled();
+  });
+
+  it('rejects a changed digest for an already observed immutable image ID', async () => {
+    const harness = await createHarness({
+      config: {
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'announcements@g.us'
+      }
+    });
+    const base = {
+      scopeId: 'scope-1',
+      albumId: 42,
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo'
+    };
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
+      ...base,
+      eventId: 'upload-digest-original',
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+    });
+
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
+      ...base,
+      eventId: 'upload-digest-conflict',
+      files: [{ imageId: 100, sha256: 'f'.repeat(64), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+    })).rejects.toMatchObject({ statusCode: 409 });
+    expect(harness.queue.add).toHaveBeenCalledTimes(1);
   });
 
   it('rejects upload observations without an album ID', async () => {
@@ -762,12 +831,12 @@ describe('Piwigo plugin external actions', () => {
       albumName: 'Unscoped album identity',
       siteLabel: 'topomare.de',
       userDisplayName: 'Piwigo Administrator',
-      files: [{ imageId: 100, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
     })).rejects.toMatchObject({ statusCode: 400 });
     expect(harness.queue.add).not.toHaveBeenCalled();
   });
 
-  it('does not reopen an album after its lifetime announcement becomes terminal', async () => {
+  it('returns stable acceptance when an exact callback retries after its album becomes terminal', async () => {
     const harness = await createHarness({
       config: {
         enabled: true,
@@ -783,11 +852,15 @@ describe('Piwigo plugin external actions', () => {
       userDisplayName: 'Diogo'
     };
 
-    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
+    const payload = {
       ...base,
       eventId: 'webui:scope-1:album-42:image-100',
-      files: [{ imageId: 100, filename: 'first.jpg', mimeType: 'image/jpeg' }]
-    });
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'first.jpg', mimeType: 'image/jpeg' }]
+    };
+    const first = await harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      payload
+    ) as { announcementId: string; announceAt: string };
     const pending = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')!;
     saveAlbumAnnouncement(harness.database, {
       ...pending,
@@ -795,17 +868,299 @@ describe('Piwigo plugin external actions', () => {
       announcedAt: '2026-07-07T12:00:00.000Z'
     }, pending.version);
 
-    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
-      ...base,
-      eventId: 'webui:scope-1:album-42:image-101',
-      files: [{ imageId: 101, filename: 'late.jpg', mimeType: 'image/jpeg' }]
-    })).resolves.toMatchObject({ accepted: false, duplicate: true });
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      payload
+    )).resolves.toMatchObject({
+      accepted: true,
+      duplicate: true,
+      announcementId: first.announcementId,
+      announceAt: first.announceAt
+    });
 
     expect(getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')).toMatchObject({
       status: 'announced',
-      files: [{ imageId: 100, filename: 'first.jpg' }]
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'first.jpg' }]
     });
     expect(harness.queue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an exact pending retry accepted after announcements are disabled', async () => {
+    const config = {
+      enabled: true,
+      newAlbumAnnouncementsEnabled: true,
+      announcementGroupWid: 'announcements@g.us'
+    };
+    const harness = await createHarness({ config });
+    const payload = {
+      eventId: 'upload-config-retry',
+      scopeId: 'scope-1',
+      albumId: 42,
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo',
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'first.jpg', mimeType: 'image/jpeg' }]
+    };
+    const first = await harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      payload
+    ) as { announcementId: string; announceAt: string };
+    config.newAlbumAnnouncementsEnabled = false;
+
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      payload
+    )).resolves.toMatchObject({
+      accepted: true,
+      duplicate: true,
+      announcementId: first.announcementId,
+      announceAt: first.announceAt
+    });
+    expect(harness.queue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates a late follow-up after an active base claim completes without the new image', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-07T10:00:00.000Z'));
+    const harness = await createHarness({
+      config: {
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'announcements@g.us',
+        newAlbumAnnouncementDelayMinutes: 120
+      }
+    });
+    const base = {
+      scopeId: 'scope-1',
+      albumId: 42,
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo'
+    };
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
+      ...base,
+      eventId: 'upload-base',
+      observedAt: '2026-07-07T10:00:00.000Z',
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'first.jpg', mimeType: 'image/jpeg' }]
+    });
+    const pending = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')!;
+    saveAlbumAnnouncement(harness.database, {
+      ...pending,
+      claimId: 'active-claim',
+      claimExpiresAt: '2026-07-07T10:15:00.000Z'
+    }, pending.version);
+    const latePayload = {
+      ...base,
+      eventId: 'upload-late',
+      observedAt: '2026-07-07T10:01:00.000Z',
+      files: [{ imageId: 101, sha256: sha256ForImage(101), filename: 'late.jpg', mimeType: 'image/jpeg' }]
+    };
+
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      latePayload
+    )).rejects.toMatchObject({ statusCode: 425 });
+
+    const claimed = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')!;
+    saveAlbumAnnouncement(harness.database, {
+      ...claimed,
+      status: 'announced',
+      announcedAt: '2026-07-07T10:02:00.000Z',
+      claimId: undefined,
+      claimExpiresAt: undefined
+    }, claimed.version);
+    vi.setSystemTime(new Date('2026-07-07T10:02:00.000Z'));
+    const result = await harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      latePayload
+    ) as { accepted: boolean; duplicate: boolean; announcementId: string; announceAt: string };
+
+    expect(result).toMatchObject({
+      accepted: true,
+      duplicate: false,
+      announceAt: '2026-07-07T12:02:00.000Z'
+    });
+    const expectedFollowupDedupeKey = `album-followup:${createHash('sha256')
+      .update(JSON.stringify(['scope-1', pending.id]))
+      .digest('hex')}`;
+    expect(getAlbumAnnouncement(harness.database, 'scope-1', result.announcementId)).toMatchObject({
+      dedupeKey: expectedFollowupDedupeKey,
+      albumId: '42',
+      status: 'pending',
+      files: [{ imageId: 101, sha256: sha256ForImage(101), filename: 'late.jpg' }]
+    });
+    expect(getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')).toMatchObject({
+      status: 'announced',
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'first.jpg' }]
+    });
+    expect(harness.queue.add).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns stable acceptance and re-enqueues recovery for an exact follow-up retry', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-07T10:00:00.000Z'));
+    const harness = await createHarness({
+      config: {
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'announcements@g.us',
+        newAlbumAnnouncementDelayMinutes: 30
+      }
+    });
+    const base = {
+      scopeId: 'scope-1',
+      albumId: 42,
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo'
+    };
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
+      ...base,
+      eventId: 'upload-base',
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'first.jpg', mimeType: 'image/jpeg' }]
+    });
+    const pending = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')!;
+    saveAlbumAnnouncement(harness.database, {
+      ...pending,
+      status: 'announced',
+      announcedAt: '2026-07-07T10:01:00.000Z'
+    }, pending.version);
+    const latePayload = {
+      ...base,
+      eventId: 'upload-late',
+      observedAt: '2026-07-07T10:01:00.000Z',
+      files: [
+        { imageId: 100, sha256: sha256ForImage(100), filename: 'first.jpg', mimeType: 'image/jpeg' },
+        { imageId: 101, sha256: sha256ForImage(101), filename: 'late.jpg', mimeType: 'image/jpeg' }
+      ]
+    };
+    const first = await harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      latePayload
+    ) as { announcementId: string; announceAt: string };
+    const duplicate = await harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      latePayload
+    );
+
+    expect(duplicate).toMatchObject({
+      accepted: true,
+      duplicate: true,
+      announcementId: first.announcementId,
+      announceAt: first.announceAt
+    });
+    expect(getAlbumAnnouncement(harness.database, 'scope-1', first.announcementId)).toMatchObject({
+      status: 'pending',
+      files: [{ imageId: 101, sha256: sha256ForImage(101), filename: 'late.jpg' }]
+    });
+    expect(harness.queue.add).toHaveBeenCalledTimes(3);
+    const queueCalls = harness.queue.add.mock.calls as unknown as Array<[
+      string,
+      unknown,
+      { jobId?: string | undefined }
+    ]>;
+    expect(queueCalls[2]?.[2].jobId).toContain('callback-recovery');
+  });
+
+  it('coalesces pre-completion omissions into one catch-up and rejects later album additions', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-07T10:00:00.000Z'));
+    const harness = await createHarness({
+      config: {
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'announcements@g.us',
+        newAlbumAnnouncementDelayMinutes: 30
+      }
+    });
+    const base = {
+      scopeId: 'scope-1',
+      albumId: 42,
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo'
+    };
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
+      ...base,
+      eventId: 'upload-base',
+      observedAt: '2026-07-07T10:00:00.000Z',
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'first.jpg', mimeType: 'image/jpeg' }]
+    });
+    const pending = getAlbumAnnouncementByDedupeKey(harness.database, 'scope-1', 'album:42')!;
+    saveAlbumAnnouncement(harness.database, {
+      ...pending,
+      status: 'announced',
+      announcedAt: '2026-07-07T10:05:00.000Z'
+    }, pending.version);
+
+    vi.setSystemTime(new Date('2026-07-07T10:05:00.000Z'));
+    const first = await harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      {
+        ...base,
+        eventId: 'upload-omitted-1',
+        observedAt: '2026-07-07T10:01:00.000Z',
+        files: [{ imageId: 101, sha256: sha256ForImage(101), filename: 'second.jpg', mimeType: 'image/jpeg' }]
+      }
+    ) as { accepted: boolean; duplicate: boolean; announcementId: string };
+    vi.setSystemTime(new Date('2026-07-07T10:06:00.000Z'));
+    const second = await harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      {
+        ...base,
+        eventId: 'upload-omitted-2',
+        observedAt: '2026-07-07T10:02:00.000Z',
+        files: [{ imageId: 102, sha256: sha256ForImage(102), filename: 'third.jpg', mimeType: 'image/jpeg' }]
+      }
+    ) as { accepted: boolean; duplicate: boolean; announcementId: string };
+
+    expect(first).toMatchObject({ accepted: true, duplicate: false });
+    expect(second).toMatchObject({ accepted: true, duplicate: true, announcementId: first.announcementId });
+    expect(getAlbumAnnouncement(harness.database, 'scope-1', first.announcementId)).toMatchObject({
+      announcementGroupWid: 'announcements@g.us',
+      announceAt: '2026-07-07T10:36:00.000Z',
+      files: [
+        { imageId: 101, sha256: sha256ForImage(101) },
+        { imageId: 102, sha256: sha256ForImage(102) }
+      ]
+    });
+
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      {
+        ...base,
+        eventId: 'upload-genuinely-later',
+        observedAt: '2026-07-07T10:05:00.001Z',
+        files: [{ imageId: 103, sha256: sha256ForImage(103), filename: 'later.jpg', mimeType: 'image/jpeg' }]
+      }
+    )).resolves.toMatchObject({
+      accepted: false,
+      duplicate: true,
+      announcementId: pending.id,
+      reason: expect.stringContaining('after')
+    });
+    expect(getAlbumAnnouncement(harness.database, 'scope-1', first.announcementId)?.files).toHaveLength(2);
+    const catchUp = getAlbumAnnouncement(harness.database, 'scope-1', first.announcementId)!;
+    saveAlbumAnnouncement(harness.database, {
+      ...catchUp,
+      status: 'announced',
+      announcedAt: '2026-07-07T10:07:00.000Z'
+    }, catchUp.version);
+    await expect(harness.actions.execute(
+      PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
+      {
+        ...base,
+        eventId: 'upload-after-catch-up',
+        observedAt: '2026-07-07T10:04:00.000Z',
+        files: [{ imageId: 104, sha256: sha256ForImage(104), filename: 'fourth.jpg', mimeType: 'image/jpeg' }]
+      }
+    )).resolves.toMatchObject({
+      accepted: false,
+      duplicate: true,
+      announcementId: first.announcementId,
+      reason: expect.stringContaining('catch-up')
+    });
+    expect(harness.queue.add).toHaveBeenCalledTimes(3);
   });
 
   it('uses the scoped community announcement group and rejects groups outside the scope', async () => {
@@ -826,7 +1181,7 @@ describe('Piwigo plugin external actions', () => {
       albumName: 'Praia',
       siteLabel: 'topomare.de',
       userDisplayName: 'Diogo',
-      files: [{ imageId: 100, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+      files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
     };
     await expect(accepted.actions.execute(
       PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved,
@@ -993,4 +1348,8 @@ function eligibleScope(
 function defaultTranslator(key: string, params: Record<string, unknown> = {}): string {
   const template = piwigoGalleryMessages[key] ?? key;
   return template.replace(/\{([^}]+)\}/g, (_, name: string) => String(params[name] ?? ''));
+}
+
+function sha256ForImage(imageId: number): string {
+  return createHash('sha256').update(`image:${imageId}`).digest('hex');
 }

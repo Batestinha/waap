@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PiwigoApiError,
@@ -99,6 +100,59 @@ describe('PiwigoGalleryClient response validation', () => {
       method: 'wabp.piwigo.media.acceptedTypes',
       httpStatus: 413,
       ambiguousOutcome: false
+    });
+  });
+
+  it('binds announcement downloads to the expected digest and verifies returned bytes locally', async () => {
+    const content = Buffer.from('immutable announcement media');
+    const sha256 = createHash('sha256').update(content).digest('hex');
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(new URL(url).searchParams.get('method')).toBe('wabp.piwigo.media.downloadForAnnouncement');
+      const body = new URLSearchParams(String(init?.body));
+      expect(body.get('image_id')).toBe('42');
+      expect(body.get('expected_sha256')).toBe(sha256);
+      return jsonResponse({
+        stat: 'ok',
+        result: {
+          filename: 'photo.jpg',
+          mime_type: 'image/jpeg',
+          content_base64: content.toString('base64'),
+          sha256
+        }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(client().downloadForAnnouncement({
+      imageId: 42,
+      expectedSha256: sha256
+    })).resolves.toEqual({
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      buffer: content
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects announcement bytes that do not match the persisted digest', async () => {
+    const expectedSha256 = createHash('sha256').update('expected').digest('hex');
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      stat: 'ok',
+      result: {
+        filename: 'photo.jpg',
+        mime_type: 'image/jpeg',
+        content_base64: Buffer.from('substituted').toString('base64'),
+        sha256: expectedSha256
+      }
+    })));
+
+    await expect(client().downloadForAnnouncement({
+      imageId: 42,
+      expectedSha256
+    })).rejects.toMatchObject({
+      name: 'PiwigoApiError',
+      method: 'wabp.piwigo.media.downloadForAnnouncement',
+      message: expect.stringContaining('SHA-256')
     });
   });
 

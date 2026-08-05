@@ -124,15 +124,32 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
         id, dedupe_key, scope_id, album_id, album_name, site_label,
         user_display_name, observed_at, announce_at, status, error,
         announced_at, claim_id, claim_expires_at, version
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, 1)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, ?, 1)`,
       'announcement-v1', 'event-v1:album-1', 'scope-1', 'album-1', 'Album',
-      'gallery.example', 'Actor', '2026-08-03T10:00:00.000Z', '2026-08-03T11:00:00.000Z'
+      'gallery.example', 'Actor', '2026-08-03T10:00:00.000Z', '2026-08-03T11:00:00.000Z',
+      'announcement-worker-v1', '2026-08-03T12:00:00.000Z'
     );
     v1.run(
       `INSERT INTO gallery_album_announcement_files (
         announcement_id, position, image_id, file_id, download_token, filename, mime_type
       ) VALUES (?, 0, 42, NULL, NULL, ?, ?)`,
       'announcement-v1', 'uploaded.jpg', 'image/jpeg'
+    );
+    v1.run(
+      `INSERT INTO gallery_album_announcements (
+        id, dedupe_key, scope_id, album_id, album_name, site_label,
+        user_display_name, observed_at, announce_at, status, error,
+        announced_at, claim_id, claim_expires_at, version
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'announced', NULL, ?, NULL, NULL, 1)`,
+      'announcement-terminal-v1', 'event-v1:album-terminal', 'scope-1', 'album-terminal',
+      'Terminal album', 'gallery.example', 'Actor', '2026-08-02T10:00:00.000Z',
+      '2026-08-02T11:00:00.000Z', '2026-08-02T11:01:00.000Z'
+    );
+    v1.run(
+      `INSERT INTO gallery_album_announcement_files (
+        announcement_id, position, image_id, file_id, download_token, filename, mime_type
+      ) VALUES (?, 0, 41, NULL, NULL, ?, ?)`,
+      'announcement-terminal-v1', 'terminal.jpg', 'image/jpeg'
     );
     v1.run(
       `INSERT INTO gallery_link_requests (
@@ -207,6 +224,10 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
       'SELECT name FROM _plugin_database_migrations WHERE name = ?',
       '009_canonical_link_request_identity.sql'
     )).toEqual({ name: '009_canonical_link_request_identity.sql' });
+    expect(upgraded.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '010_announcement_file_sha256.sql'
+    )).toEqual({ name: '010_announcement_file_sha256.sql' });
     expect(upgraded.get(
       `SELECT status, group_wid, chat_id, collection_chat_id, actor_identity_id,
               deadline_generation, version, error
@@ -314,13 +335,32 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
         WHERE type = 'index' AND name = 'gallery_active_private_batch_identity_idx'`
     )?.sql).toContain("WHERE collection_chat_id NOT LIKE '%@g.us'");
     expect(getAlbumAnnouncement(upgraded, 'scope-1', 'announcement-v1')).toMatchObject({
-      status: 'pending',
+      status: 'failed',
+      error: 'Album announcement media predates immutable SHA-256 capture.',
+      downloadLastError: 'Album announcement media predates immutable SHA-256 capture.',
       downloadRetryCount: 0,
       files: [{ position: 0, imageId: 42, deliveryStatus: 'pending' }]
     });
+    expect(getAlbumAnnouncement(upgraded, 'scope-1', 'announcement-v1')).not.toHaveProperty('claimId');
+    expect(getAlbumAnnouncement(upgraded, 'scope-1', 'announcement-v1')).not.toHaveProperty('claimExpiresAt');
+    expect(getAlbumAnnouncement(upgraded, 'scope-1', 'announcement-v1')).not.toHaveProperty('downloadNextRetryAt');
     expect(getAlbumAnnouncement(upgraded, 'scope-1', 'announcement-v1')).not.toHaveProperty(
       'announcementGroupWid'
     );
+    expect(getAlbumAnnouncement(upgraded, 'scope-1', 'announcement-terminal-v1')).toMatchObject({
+      status: 'announced',
+      announcedAt: '2026-08-02T11:01:00.000Z',
+      files: [{ position: 0, imageId: 41, deliveryStatus: 'pending' }]
+    });
+    expect(upgraded.all<{ name: string }>(
+      'PRAGMA table_info(gallery_album_announcement_files)'
+    ).map((column) => column.name)).toContain('sha256');
+    expect(upgraded.all<{ announcement_id: string; sha256: string | null }>(
+      'SELECT announcement_id, sha256 FROM gallery_album_announcement_files ORDER BY announcement_id'
+    )).toEqual([
+      { announcement_id: 'announcement-terminal-v1', sha256: null },
+      { announcement_id: 'announcement-v1', sha256: null }
+    ]);
     expect(upgraded.get<{
       upload_retry_count: number;
       upload_next_retry_at: string | null;

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1822,25 +1823,28 @@ describe('Piwigo gallery scoped contract', () => {
       announceAt: '2026-07-06T14:00:00.000Z',
       status: 'pending',
       files: [
-        { imageId: 1, filename: 'first.jpg', mimeType: 'image/jpeg' },
-        { imageId: 2, filename: 'first.mp4', mimeType: 'video/mp4' },
-        { imageId: 3, filename: 'second.jpg', mimeType: 'image/jpeg' },
-        { imageId: 4, filename: 'second.mp4', mimeType: 'video/mp4' },
-        { imageId: 5, filename: 'third.mp4', mimeType: 'video/mp4' },
-        { imageId: 6, filename: 'third.jpg', mimeType: 'image/jpeg' }
+        { imageId: 1, sha256: sha256Text('media-1'), filename: 'first.jpg', mimeType: 'image/jpeg' },
+        { imageId: 2, sha256: sha256Text('media-2'), filename: 'first.mp4', mimeType: 'video/mp4' },
+        { imageId: 3, sha256: sha256Text('media-3'), filename: 'second.jpg', mimeType: 'image/jpeg' },
+        { imageId: 4, sha256: sha256Text('media-4'), filename: 'second.mp4', mimeType: 'video/mp4' },
+        { imageId: 5, sha256: sha256Text('media-5'), filename: 'third.mp4', mimeType: 'video/mp4' },
+        { imageId: 6, sha256: sha256Text('media-6'), filename: 'third.jpg', mimeType: 'image/jpeg' }
       ]
     });
     const downloadedImageIds: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
-      if (method === 'wabp.piwigo.media.downloadForBot') {
+      if (method === 'wabp.piwigo.media.downloadForAnnouncement') {
         const imageId = requestBodyParam(init, 'image_id') ?? '';
         downloadedImageIds.push(imageId);
         const ext = imageId === '2' || imageId === '4' ? 'mp4' : 'jpg';
+        const content = `media-${imageId}`;
+        expect(requestBodyParam(init, 'expected_sha256')).toBe(sha256Text(content));
         return piwigoOk({
           filename: `media-${imageId}.${ext}`,
           mime_type: ext === 'mp4' ? 'video/mp4' : 'image/jpeg',
-          content_base64: Buffer.from(`media-${imageId}`).toString('base64')
+          content_base64: Buffer.from(content).toString('base64'),
+          sha256: sha256Text(content)
         });
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
@@ -2494,4 +2498,8 @@ function requestBodyParam(init: RequestInit | undefined, name: string): string |
     return typeof value === 'string' ? value : null;
   }
   return null;
+}
+
+function sha256Text(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
 }

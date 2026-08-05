@@ -605,7 +605,7 @@ function albumAnnouncement(overrides: Record<string, unknown> = {}) {
     albumName: 'Summer album',
     siteLabel: 'gallery.example',
     userDisplayName: 'Diogo Batista',
-    files: [{ imageId: 42, filename: 'photo.jpg', mimeType: 'image/jpeg' }],
+    files: [{ imageId: 42, sha256: 'a'.repeat(64), filename: 'photo.jpg', mimeType: 'image/jpeg' }],
     observedAt: '2026-08-03T11:00:00.000Z',
     announceAt: '2026-08-03T12:00:00.000Z',
     status: 'pending' as const,

@@ -438,7 +438,7 @@ describe('official.piwigo-gallery SQLite store', () => {
       albumName: 'Album',
       siteLabel: 'gallery.example',
       userDisplayName: 'Actor',
-      files: [{ imageId: 1, filename: 'photo.jpg', mimeType: 'image/jpeg' }],
+      files: [{ imageId: 1, sha256: 'a'.repeat(64), filename: 'photo.jpg', mimeType: 'image/jpeg' }],
       observedAt: '2026-08-02T12:00:00.000Z',
       announceAt: '2026-08-02T13:00:00.000Z',
       status: 'pending'
@@ -475,11 +475,42 @@ describe('official.piwigo-gallery SQLite store', () => {
       albumName: 'Album',
       siteLabel: 'gallery.example',
       userDisplayName: 'Actor',
-      files: [{ fileId: 'file-1', filename: 'photo.jpg', mimeType: 'image/jpeg' }],
+      files: [{ fileId: 'file-1', sha256: 'a'.repeat(64), filename: 'photo.jpg', mimeType: 'image/jpeg' }],
       observedAt: '2026-08-02T12:00:00.000Z',
       announceAt: '2026-08-02T13:00:00.000Z',
       status: 'pending'
     })).toThrow('positive immutable Piwigo image ID');
+  });
+
+  it('requires and persists a lowercase SHA-256 digest for announcement files', async () => {
+    const { db } = await isolatedStore();
+    const base = {
+      id: 'announcement-digest',
+      dedupeKey: 'event:digest',
+      scopeId: 'scope-1',
+      albumName: 'Album',
+      siteLabel: 'gallery.example',
+      userDisplayName: 'Actor',
+      observedAt: '2026-08-02T12:00:00.000Z',
+      announceAt: '2026-08-02T13:00:00.000Z',
+      status: 'pending' as const
+    };
+    expect(() => saveAlbumAnnouncement(db, {
+      ...base,
+      files: [{ imageId: 1, filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+    })).toThrow('lowercase SHA-256 digest');
+    expect(() => saveAlbumAnnouncement(db, {
+      ...base,
+      files: [{ imageId: 1, sha256: 'A'.repeat(64), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+    })).toThrow('lowercase SHA-256 digest');
+
+    saveAlbumAnnouncement(db, {
+      ...base,
+      files: [{ imageId: 1, sha256: 'a'.repeat(64), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
+    });
+    expect(getAlbumAnnouncement(db, 'scope-1', base.id)).toMatchObject({
+      files: [{ imageId: 1, sha256: 'a'.repeat(64) }]
+    });
   });
 
   it('renews announcement leases and persists each media delivery transition', async () => {
@@ -491,7 +522,7 @@ describe('official.piwigo-gallery SQLite store', () => {
       albumName: 'Album',
       siteLabel: 'gallery.example',
       userDisplayName: 'Actor',
-      files: [{ imageId: 1, filename: 'photo.jpg', mimeType: 'image/jpeg' }],
+      files: [{ imageId: 1, sha256: 'a'.repeat(64), filename: 'photo.jpg', mimeType: 'image/jpeg' }],
       observedAt: '2026-08-02T12:00:00.000Z',
       announceAt: '2026-08-02T13:00:00.000Z',
       status: 'pending'
@@ -618,10 +649,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     expect(getActiveBatch(db, 'scope-1', 'target@g.us', 'identity-1')).toBeUndefined();
     expect(getDraft(db, 'scope-1', 'legacy-flow')).toBeUndefined();
     expect(getLinkRequestForIdentity(db, 'identity-actor')).toBeUndefined();
-    expect(getAlbumAnnouncement(db, 'scope-1', 'legacy-announcement')).toMatchObject({
-      status: 'pending',
-      files: [{ imageId: 50 }]
-    });
+    expect(getAlbumAnnouncement(db, 'scope-1', 'legacy-announcement')).toBeUndefined();
     expect(getRegistrationOtp(db, 'legacy-otp')).toBeUndefined();
     expect(db.all<{ record_key: string }>(
       'SELECT record_key FROM gallery_legacy_imports ORDER BY record_key'
