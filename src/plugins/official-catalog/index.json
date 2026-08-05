@@ -965,7 +965,7 @@
       ],
       "versions": [
         {
-          "version": "0.7.0",
+          "version": "0.8.0",
           "coreApiRange": ">=0.2.0",
           "dataVersion": "8",
           "source": {
@@ -1283,6 +1283,8 @@
               "enabled",
               "timezone",
               "subgroupSuggestionConversion.policy",
+              "subgroupSuggestionConversion.preFlowNotice.enabled",
+              "subgroupSuggestionConversion.preFlowNotice.template",
               "eventProfiles",
               "calendars",
               "adoption",
@@ -1370,6 +1372,50 @@
                 "confirmation": {
                   "required": true,
                   "message": "Automatically converting subgroup suggestions starts a fresh blank event-creation flow and then rejects the native WhatsApp suggestion. The suggested group title is discarded."
+                },
+                "relatedCommandIds": [
+                  "/event new",
+                  "/event edit",
+                  "/event status"
+                ]
+              },
+              {
+                "id": "plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.enabled",
+                "path": "subgroupSuggestionConversion.preFlowNotice.enabled",
+                "label": "Suggestion refusal notice",
+                "description": "Send a private explanation to the suggestion creator immediately before the fresh event-creation flow prompt.",
+                "section": "Community Events",
+                "order": 40,
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "widget": "toggle",
+                  "helpText": "Send a private explanation to the suggestion creator immediately before the fresh event-creation flow prompt."
+                },
+                "relatedCommandIds": [
+                  "/event new",
+                  "/event edit",
+                  "/event status"
+                ]
+              },
+              {
+                "id": "plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template",
+                "path": "subgroupSuggestionConversion.preFlowNotice.template",
+                "label": "Suggestion refusal notice text",
+                "description": "Private text sent before event setup after an eligible native subgroup suggestion is refused. Suggested titles and other suggestion metadata are not available as template variables.",
+                "section": "Community Events",
+                "order": 50,
+                "schema": {
+                  "type": "string",
+                  "max": 1000,
+                  "required": true
+                },
+                "ui": {
+                  "widget": "text",
+                  "placeholder": "Event groups are created through guided event setup, so this community group suggestion will be declined. Let’s create the event now.",
+                  "multiline": true,
+                  "helpText": "Private text sent before event setup after an eligible native subgroup suggestion is refused. Suggested titles and other suggestion metadata are not available as template variables."
                 },
                 "relatedCommandIds": [
                   "/event new",

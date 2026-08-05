@@ -159,8 +159,18 @@ describe('operator console container runtime catalog', () => {
     });
     const { service } = fixture({ db });
     const controlId = 'plugin.official.community-events.subgroupSuggestionConversion.policy';
+    const noticeEnabledControlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.enabled';
+    const noticeTemplateControlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template';
 
     const initial = await service.controlValue(controlId, { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const initialNoticeEnabled = await service.controlValue(noticeEnabledControlId, {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1'
+    });
+    const initialNoticeTemplate = await service.controlValue(noticeTemplateControlId, {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1'
+    });
     await expect(service.patchControl(controlId, {
       ...SELECTED_RUNTIME,
       scopeId: 'scope-1',
@@ -190,12 +200,41 @@ describe('operator console container runtime catalog', () => {
       }
     });
     expect(updated).toMatchObject({ effectiveValue: 'auto_convert', source: 'db' });
+    expect(initialNoticeEnabled).toMatchObject({
+      effectiveValue: true,
+      source: 'default',
+      descriptor: { ui: { widget: 'toggle' } }
+    });
+    expect(initialNoticeTemplate).toMatchObject({
+      effectiveValue: expect.stringContaining('guided event setup'),
+      source: 'default',
+      descriptor: {
+        schema: { type: 'string', max: 1000, required: true },
+        ui: { widget: 'text', multiline: true }
+      }
+    });
+    await service.patchControl(noticeEnabledControlId, {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: false
+    });
+    await service.patchControl(noticeTemplateControlId, {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: 'I will guide you through event setup now.'
+    });
     expect(db.state.pluginInstances[0]).toMatchObject({
       pluginId: 'official.community-events',
       scopeId: 'scope-1',
       enabled: false,
       configJson: expect.objectContaining({
-        subgroupSuggestionConversion: { policy: 'auto_convert' }
+        subgroupSuggestionConversion: {
+          policy: 'auto_convert',
+          preFlowNotice: {
+            enabled: false,
+            template: 'I will guide you through event setup now.'
+          }
+        }
       })
     });
     expect(db.state.pluginInstances[0]?.configJson).not.toHaveProperty('suggestedTitle');

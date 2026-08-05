@@ -29,9 +29,11 @@ import { cancelEventLifecycle } from '../../../../src/plugins/official/community
 import { sendEventCalendarHint } from '../../../../src/plugins/official/community-events/calendarHint';
 import { eventsCalendarSubscriptionUrl } from '../../../../src/plugins/official/community-events/calendarSubscription';
 import {
+  DEFAULT_EVENT_SUBGROUP_SUGGESTION_PRE_FLOW_NOTICE_TEMPLATE,
   EVENT_SYSTEM_TEMPLATE_TOKENS,
   eventProfilePermission,
   localizeDefaultEventProfiles,
+  localizeSubgroupSuggestionPreFlowNotice,
   parseEventsConfig
 } from '../../../../src/plugins/official/community-events/config';
 import {
@@ -100,10 +102,34 @@ const eventFlowTestT = (key: string, params?: Record<string, unknown>) => {
 
 describe('official.community-events', () => {
   it('defaults subgroup suggestion conversion off and accepts only the explicit current policy shape', () => {
-    expect(parseEventsConfig({}).subgroupSuggestionConversion).toEqual({ policy: 'off' });
+    expect(parseEventsConfig({}).subgroupSuggestionConversion).toEqual({
+      policy: 'off',
+      preFlowNotice: {
+        enabled: true,
+        template: DEFAULT_EVENT_SUBGROUP_SUGGESTION_PRE_FLOW_NOTICE_TEMPLATE
+      }
+    });
     expect(parseEventsConfig({
       subgroupSuggestionConversion: { policy: 'auto_convert' }
-    }).subgroupSuggestionConversion).toEqual({ policy: 'auto_convert' });
+    }).subgroupSuggestionConversion).toEqual({
+      policy: 'auto_convert',
+      preFlowNotice: {
+        enabled: true,
+        template: DEFAULT_EVENT_SUBGROUP_SUGGESTION_PRE_FLOW_NOTICE_TEMPLATE
+      }
+    });
+    expect(parseEventsConfig({
+      subgroupSuggestionConversion: {
+        policy: 'auto_convert',
+        preFlowNotice: {
+          enabled: false,
+          template: 'Use the event setup flow instead.'
+        }
+      }
+    }).subgroupSuggestionConversion.preFlowNotice).toEqual({
+      enabled: false,
+      template: 'Use the event setup flow instead.'
+    });
 
     expect(() => parseEventsConfig({
       subgroupSuggestionConversion: { policy: 'enabled' }
@@ -117,16 +143,26 @@ describe('official.community-events', () => {
         suggestedTitle: 'Never use this as event prefill'
       }
     })).toThrow(/unrecognized/i);
+    expect(() => parseEventsConfig({
+      subgroupSuggestionConversion: {
+        policy: 'auto_convert',
+        preFlowNotice: {
+          enabled: true,
+          template: 'Suggested group: {suggestedTitle}'
+        }
+      }
+    })).toThrow(/suggested subgroup titles/i);
   });
 
-  it('ships localized subgroup suggestion policy text without title prefill tokens', () => {
+  it('ships and resolves localized subgroup suggestion text without title prefill tokens', () => {
     const ptCatalog = JSON.parse(readFileSync(
       path.resolve('language-packs/pt-PT/official.community-events.json'),
       'utf8'
     )) as Record<string, string>;
     const keys = [
       'official.community-events.subgroupSuggestionConversion.policy.off',
-      'official.community-events.subgroupSuggestionConversion.policy.auto_convert'
+      'official.community-events.subgroupSuggestionConversion.policy.auto_convert',
+      'official.community-events.subgroupSuggestionConversion.preFlowNotice.template'
     ];
 
     for (const key of keys) {
@@ -134,6 +170,19 @@ describe('official.community-events', () => {
       expect(eventsManifest.defaultMessages[key], key).not.toMatch(/\{(?:suggested)?title\}/i);
       expect(ptCatalog[key], key).toBeTruthy();
     }
+
+    const notice = parseEventsConfig({}).subgroupSuggestionConversion.preFlowNotice;
+    expect(localizeSubgroupSuggestionPreFlowNotice(notice, (key) => ptCatalog[key] ?? key)).toEqual({
+      enabled: true,
+      template: ptCatalog['official.community-events.subgroupSuggestionConversion.preFlowNotice.template']
+    });
+    expect(localizeSubgroupSuggestionPreFlowNotice({
+      enabled: true,
+      template: 'A custom operator-authored notice.'
+    }, () => 'must not replace authored text')).toEqual({
+      enabled: true,
+      template: 'A custom operator-authored notice.'
+    });
   });
 
   it('validates its manifest and renders the default climbing profile', () => {
