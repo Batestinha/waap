@@ -7,6 +7,8 @@ import type { StableIdentityAddressResolution } from '../../identity/identityAdd
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { BotJobQueue } from '../../jobs/queue';
 import type {
+  CommunityGroupSuggestion,
+  CommunityGroupSuggestionRejectionResult,
   CreatedGroup,
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
@@ -127,6 +129,17 @@ export interface PluginEventDispatcherDeps {
   resolveStableIdentityById?: NonNullable<PluginRuntimeContext['resolveStableIdentityById']> | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
+  resolveCommunitySuggestionTarget?: NonNullable<
+    PluginRuntimeContext['resolveCommunitySuggestionTarget']
+  > | undefined;
+  listCommunityGroupSuggestions?: ((
+    communityJid: string,
+    joinedSubgroupHintJid: string
+  ) => Promise<CommunityGroupSuggestion[]>) | undefined;
+  rejectCommunityGroupSuggestion?: ((
+    suggestion: CommunityGroupSuggestion,
+    joinedSubgroupHintJid: string
+  ) => Promise<CommunityGroupSuggestionRejectionResult>) | undefined;
   communityParentGroupWidForGroup?: NonNullable<PluginRuntimeContext['communityParentGroupWidForGroup']> | undefined;
   isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
@@ -715,6 +728,15 @@ export class PluginEventDispatcher {
         : {}),
       ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
       ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
+      ...(this.deps.resolveCommunitySuggestionTarget
+        ? { resolveCommunitySuggestionTarget: this.deps.resolveCommunitySuggestionTarget }
+        : {}),
+      ...(this.deps.listCommunityGroupSuggestions
+        ? { listCommunityGroupSuggestions: this.deps.listCommunityGroupSuggestions }
+        : {}),
+      ...(this.deps.rejectCommunityGroupSuggestion
+        ? { rejectCommunityGroupSuggestion: this.deps.rejectCommunityGroupSuggestion }
+        : {}),
       ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),
       ...(this.deps.isCommunityChildGroup ? { isCommunityChildGroup: this.deps.isCommunityChildGroup } : {}),
       ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),

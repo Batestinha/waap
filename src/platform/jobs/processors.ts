@@ -229,6 +229,7 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     queue,
     i18n,
+    flowEngine,
     dataStoreFactory: (pluginId) => new PrismaPluginDataStore(pluginId, prisma, {
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
     }),
@@ -246,6 +247,12 @@ async function main(): Promise<void> {
     pollVoteReadbackFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
     communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+    resolveCommunitySuggestionTarget:
+      pluginCommunityOperations.resolveCommunitySuggestionTarget,
+    listCommunityGroupSuggestions: (communityJid, joinedSubgroupHintJid) =>
+      transport.listCommunityGroupSuggestions(communityJid, joinedSubgroupHintJid),
+    rejectCommunityGroupSuggestion: (suggestion, joinedSubgroupHintJid) =>
+      transport.rejectCommunityGroupSuggestion(suggestion, joinedSubgroupHintJid),
     communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
     isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
     ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,

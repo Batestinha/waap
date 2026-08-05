@@ -788,6 +788,12 @@ async function main(): Promise<void> {
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
     communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+    resolveCommunitySuggestionTarget:
+      pluginCommunityOperations.resolveCommunitySuggestionTarget,
+    listCommunityGroupSuggestions: (communityJid, joinedSubgroupHintJid) =>
+      transport.listCommunityGroupSuggestions(communityJid, joinedSubgroupHintJid),
+    rejectCommunityGroupSuggestion: (suggestion, joinedSubgroupHintJid) =>
+      transport.rejectCommunityGroupSuggestion(suggestion, joinedSubgroupHintJid),
     communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
     isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
     ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,

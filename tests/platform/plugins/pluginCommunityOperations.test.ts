@@ -18,6 +18,265 @@ function createPluginCommunityOperations(
 }
 
 describe('PluginCommunityOperations', () => {
+  it('resolves one exact scoped community and a live joined subgroup suggestion hint', async () => {
+    const getGroupMetadataSnapshot = vi.fn(async (chatId: string) => {
+      if (chatId === 'current-child@g.us') {
+        return {
+          chatId,
+          linkedParent: 'community@g.us',
+          isCommunity: false,
+          metadataKeys: ['linkedParent', 'isCommunity'],
+          source: 'test'
+        };
+      }
+      if (chatId === 'community@g.us') {
+        return {
+          chatId,
+          isCommunity: true,
+          metadataKeys: ['isCommunity'],
+          source: 'test'
+        };
+      }
+      return {
+        chatId,
+        linkedParent: 'other-community@g.us',
+        isCommunity: false,
+        metadataKeys: ['linkedParent', 'isCommunity'],
+        source: 'test'
+      };
+    });
+    const findMany = vi.fn()
+      .mockResolvedValueOnce([{ chatId: 'community@g.us' }])
+      .mockResolvedValueOnce([
+        { chatId: 'stale-child@g.us' },
+        { chatId: 'current-child@g.us' }
+      ]);
+    const getGroupCapabilities = vi.fn(async () => capabilities());
+    const ops = createPluginCommunityOperations({
+      db: {
+        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        groupRegistry: { findMany }
+      } as never,
+      whatsAppAccountId: 'profile-1',
+      runtimeBindingId: 'runtime-1',
+      config: {} as never,
+      runtimeConfig: {} as never,
+      groups: {} as never,
+      transport: { getGroupMetadataSnapshot, getGroupCapabilities } as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.resolveCommunitySuggestionTarget({ scopeId: 'scope-1' }))
+      .resolves.toEqual({
+        communityJid: 'community@g.us',
+        joinedSubgroupHintJid: 'current-child@g.us'
+      });
+    expect(findMany).toHaveBeenNthCalledWith(1, {
+      where: {
+        runtimeBindingId: 'runtime-1',
+        enrollmentStatus: 'ENROLLED',
+        communityPolicy: { is: { enabled: true } },
+        scopes: { some: { scopeId: 'scope-1', directlyAttached: true } }
+      },
+      orderBy: { chatId: 'asc' },
+      select: { chatId: true }
+    });
+    expect(findMany).toHaveBeenNthCalledWith(2, {
+      where: {
+        runtimeBindingId: 'runtime-1',
+        enrollmentStatus: 'ENROLLED',
+        communityMetadata: { is: { linkedParentChatId: 'community@g.us' } }
+      },
+      orderBy: [{ displayName: 'asc' }, { chatId: 'asc' }],
+      select: { chatId: true }
+    });
+    expect(getGroupMetadataSnapshot).toHaveBeenNthCalledWith(1, 'community@g.us');
+    expect(getGroupMetadataSnapshot).toHaveBeenNthCalledWith(2, 'stale-child@g.us');
+    expect(getGroupMetadataSnapshot).toHaveBeenNthCalledWith(3, 'current-child@g.us');
+    expect(getGroupCapabilities).toHaveBeenNthCalledWith(1, 'community@g.us');
+    expect(getGroupCapabilities).toHaveBeenNthCalledWith(2, 'stale-child@g.us');
+    expect(getGroupCapabilities).toHaveBeenNthCalledWith(3, 'current-child@g.us');
+  });
+
+  it('fails closed when a scope has more than one directly attached enabled community', async () => {
+    const getGroupCapabilities = vi.fn();
+    const ops = createPluginCommunityOperations({
+      db: {
+        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        groupRegistry: {
+          findMany: vi.fn(async () => [
+            { chatId: 'community-a@g.us' },
+            { chatId: 'community-b@g.us' }
+          ])
+        }
+      } as never,
+      whatsAppAccountId: 'profile-1',
+      runtimeBindingId: 'runtime-1',
+      config: {} as never,
+      runtimeConfig: {} as never,
+      groups: {} as never,
+      transport: {
+        getGroupCapabilities,
+        getGroupMetadataSnapshot: vi.fn()
+      } as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.resolveCommunitySuggestionTarget({ scopeId: 'scope-1' }))
+      .rejects.toThrow(/exactly one directly attached enabled community; found 2/i);
+    expect(getGroupCapabilities).not.toHaveBeenCalled();
+  });
+
+  it('requires the bot to be a live administrator of the exact parent', async () => {
+    const findMany = vi.fn(async () => [{ chatId: 'community@g.us' }]);
+    const ops = createPluginCommunityOperations({
+      db: {
+        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        groupRegistry: { findMany }
+      } as never,
+      whatsAppAccountId: 'profile-1',
+      runtimeBindingId: 'runtime-1',
+      config: {} as never,
+      runtimeConfig: {} as never,
+      groups: {} as never,
+      transport: {
+        getGroupCapabilities: vi.fn(async () => ({
+          ...capabilities(),
+          botIsAdmin: false
+        })),
+        getGroupMetadataSnapshot: vi.fn(async () => ({
+          chatId: 'community@g.us',
+          isCommunity: true,
+          metadataKeys: ['isCommunity'],
+          source: 'test'
+        }))
+      } as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.resolveCommunitySuggestionTarget({ scopeId: 'scope-1' }))
+      .rejects.toThrow(/bot is not an administrator/i);
+    expect(findMany).toHaveBeenCalledOnce();
+  });
+
+  it('resolves an already-started rejection debt against its exact runtime-owned parent', async () => {
+    const findFirst = vi.fn(async () => ({ chatId: 'previous-community@g.us' }));
+    const findMany = vi.fn(async () => [{ chatId: 'joined-child@g.us' }]);
+    const ops = createPluginCommunityOperations({
+      db: {
+        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        groupRegistry: { findFirst, findMany }
+      } as never,
+      whatsAppAccountId: 'profile-1',
+      runtimeBindingId: 'runtime-1',
+      config: {} as never,
+      runtimeConfig: {} as never,
+      groups: {} as never,
+      transport: {
+        getGroupCapabilities: vi.fn(async () => capabilities()),
+        getGroupMetadataSnapshot: vi.fn(async (chatId: string) => {
+          if (chatId === 'previous-community@g.us') {
+            return {
+              chatId,
+              isCommunity: true,
+              metadataKeys: ['isCommunity'],
+              source: 'test'
+            };
+          }
+          return {
+            chatId,
+            linkedParent: 'previous-community@g.us',
+            isCommunity: false,
+            metadataKeys: ['linkedParent', 'isCommunity'],
+            source: 'test'
+          };
+        })
+      } as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.resolveCommunitySuggestionTarget({
+      scopeId: 'scope-1',
+      communityJid: 'previous-community@g.us'
+    })).resolves.toEqual({
+      communityJid: 'previous-community@g.us',
+      joinedSubgroupHintJid: 'joined-child@g.us'
+    });
+    expect(findFirst).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'runtime-1',
+        chatId: 'previous-community@g.us'
+      },
+      select: { chatId: true }
+    });
+  });
+
+  it('rejects an exact debt parent that is not owned by this runtime', async () => {
+    const getGroupCapabilities = vi.fn();
+    const ops = createPluginCommunityOperations({
+      db: {
+        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        groupRegistry: { findFirst: vi.fn(async () => null) }
+      } as never,
+      whatsAppAccountId: 'profile-1',
+      runtimeBindingId: 'runtime-1',
+      config: {} as never,
+      runtimeConfig: {} as never,
+      groups: {} as never,
+      transport: {
+        getGroupCapabilities,
+        getGroupMetadataSnapshot: vi.fn()
+      } as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.resolveCommunitySuggestionTarget({
+      scopeId: 'scope-1',
+      communityJid: 'foreign-community@g.us'
+    })).rejects.toThrow(/does not belong to this WhatsApp runtime/i);
+    expect(getGroupCapabilities).not.toHaveBeenCalled();
+  });
+
+  it('does not manufacture a target without a live exact child hint', async () => {
+    const findMany = vi.fn()
+      .mockResolvedValueOnce([{ chatId: 'community@g.us' }])
+      .mockResolvedValueOnce([{ chatId: 'stale-child@g.us' }]);
+    const ops = createPluginCommunityOperations({
+      db: {
+        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        groupRegistry: { findMany }
+      } as never,
+      whatsAppAccountId: 'profile-1',
+      runtimeBindingId: 'runtime-1',
+      config: {} as never,
+      runtimeConfig: {} as never,
+      groups: {} as never,
+      transport: {
+        getGroupCapabilities: vi.fn(async () => capabilities()),
+        getGroupMetadataSnapshot: vi.fn(async (chatId: string) => {
+          if (chatId === 'community@g.us') {
+            return {
+              chatId,
+              isCommunity: true,
+              metadataKeys: ['isCommunity'],
+              source: 'test'
+            };
+          }
+          return {
+            chatId,
+            linkedParent: 'other-community@g.us',
+            metadataKeys: ['linkedParent'],
+            source: 'test'
+          };
+        })
+      } as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.resolveCommunitySuggestionTarget({ scopeId: 'scope-1' }))
+      .rejects.toThrow(/no verified live joined subgroup query hint/i);
+  });
+
   it('creates managed community subgroups with enforced parent and child defaults', async () => {
     const calls: string[] = [];
     const transport = {

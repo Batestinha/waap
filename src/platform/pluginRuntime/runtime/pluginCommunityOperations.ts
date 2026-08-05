@@ -65,6 +65,16 @@ export interface ManagedCommunitySubgroupProvisioningContext {
   linkedChildRegistered: boolean;
 }
 
+export interface CommunitySuggestionTargetInput {
+  scopeId: string;
+  communityJid?: string | undefined;
+}
+
+export interface CommunitySuggestionTarget {
+  communityJid: string;
+  joinedSubgroupHintJid: string;
+}
+
 export class ManagedCommunitySubgroupProvisioningError extends Error {
   readonly code = 'managed_community_subgroup_provisioning_failed';
 
@@ -94,6 +104,7 @@ export function isManagedCommunitySubgroupProvisioningError(
 export interface PluginCommunityOperations {
   communityGroupWidForScope(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope(scopeId: string): Promise<string | undefined>;
+  resolveCommunitySuggestionTarget(input: CommunitySuggestionTargetInput): Promise<CommunitySuggestionTarget>;
   communityParentGroupWidForGroup(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup(groupWid: string): Promise<boolean>;
   ensureChatArchivePolicyForScope(scopeId: string): Promise<ChatArchivePolicy>;
@@ -187,6 +198,118 @@ export function createPluginCommunityOperations(
     return group?.chatId;
   };
 
+  const resolveCommunitySuggestionTarget = async (
+    input: CommunitySuggestionTargetInput
+  ): Promise<CommunitySuggestionTarget> => {
+    const scopeId = requireExactValue(input.scopeId, 'scopeId');
+    const scope = await deps.db.scope.findFirst({
+      where: {
+        id: scopeId,
+        whatsAppAccountId: deps.whatsAppAccountId
+      },
+      select: { id: true }
+    });
+    if (!scope) {
+      throw new Error(`Scope ${scopeId} does not belong to this WhatsApp account.`);
+    }
+
+    const requestedCommunityJid = input.communityJid === undefined
+      ? undefined
+      : requireExactGroupJid(input.communityJid, 'communityJid');
+    let communityJid: string;
+    if (requestedCommunityJid) {
+      const exactParent = await deps.db.groupRegistry.findFirst({
+        where: {
+          runtimeBindingId,
+          chatId: requestedCommunityJid
+        },
+        select: { chatId: true }
+      });
+      if (!exactParent) {
+        throw new Error(
+          `Community ${requestedCommunityJid} does not belong to this WhatsApp runtime.`
+        );
+      }
+      communityJid = requireExactGroupJid(exactParent.chatId, 'resolved communityJid');
+    } else {
+      const parents = await deps.db.groupRegistry.findMany({
+        where: {
+          runtimeBindingId,
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityPolicy: {
+            is: {
+              enabled: true
+            }
+          },
+          scopes: {
+            some: {
+              scopeId,
+              directlyAttached: true
+            }
+          }
+        },
+        orderBy: { chatId: 'asc' },
+        select: { chatId: true }
+      });
+      if (parents.length !== 1 || !parents[0]) {
+        throw new Error(
+          `Scope ${scopeId} must have exactly one directly attached enabled community; found ${parents.length}.`
+        );
+      }
+      communityJid = requireExactGroupJid(parents[0].chatId, 'resolved communityJid');
+    }
+
+    const [parentMetadata, parentCapabilities] = await Promise.all([
+      deps.transport.getGroupMetadataSnapshot(communityJid),
+      deps.transport.getGroupCapabilities(communityJid)
+    ]);
+    if (parentMetadata.chatId !== communityJid || parentMetadata.isCommunity !== true) {
+      throw new Error(`Group ${communityJid} is not a live exact community parent.`);
+    }
+    if (!parentCapabilities.botIsAdmin) {
+      throw new Error(`The bot is not an administrator of community ${communityJid}.`);
+    }
+
+    const candidates = await deps.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        communityMetadata: {
+          is: {
+            linkedParentChatId: communityJid
+          }
+        }
+      },
+      orderBy: [
+        { displayName: 'asc' },
+        { chatId: 'asc' }
+      ],
+      select: { chatId: true }
+    });
+    for (const candidate of candidates) {
+      const candidateJid = requireExactGroupJid(
+        candidate.chatId,
+        'resolved joinedSubgroupHintJid'
+      );
+      const [metadata, capabilities] = await Promise.all([
+        deps.transport.getGroupMetadataSnapshot(candidateJid).catch(() => undefined),
+        deps.transport.getGroupCapabilities(candidateJid).catch(() => undefined)
+      ]);
+      if (
+        metadata?.chatId === candidateJid
+        && metadata.linkedParent === communityJid
+        && metadata.isCommunity !== true
+        && capabilities?.botIsMember === true
+      ) {
+        return {
+          communityJid,
+          joinedSubgroupHintJid: candidateJid
+        };
+      }
+    }
+    throw new Error(`Community ${communityJid} has no verified live joined subgroup query hint.`);
+  };
+
   const ensureChatArchivePolicyForScope = async (scopeId: string): Promise<ChatArchivePolicy> => {
     const current = await deps.runtimeConfig.chatArchivePolicy(deps.config);
     const scopeIds = uniqueStrings([...(current.scopeIds ?? []), scopeId]);
@@ -224,6 +347,10 @@ export function createPluginCommunityOperations(
         select: { chatId: true }
       });
       return announcementGroup?.chatId ?? communityGroupWid;
+    },
+
+    resolveCommunitySuggestionTarget(input) {
+      return resolveCommunitySuggestionTarget(input);
     },
 
     async communityParentGroupWidForGroup(groupWid) {
@@ -992,6 +1119,28 @@ function snapshotManagedCommunitySubgroupProvisioningContext(
 
 function subgroupStageError(stage: string, error: unknown): Error {
   return new Error(`Managed community subgroup failed while ${stage}: ${errorMessage(error)}`);
+}
+
+function requireExactValue(value: string, label: string): string {
+  if (typeof value !== 'string' || value.length === 0 || value !== value.trim()) {
+    throw new Error(`${label} must be an exact non-empty value.`);
+  }
+  return value;
+}
+
+function requireExactGroupJid(value: string, label: string): string {
+  const jid = requireExactValue(value, label);
+  const parts = jid.split('@');
+  if (
+    parts.length !== 2
+    || !parts[0]
+    || parts[0].includes(':')
+    || parts[1] !== 'g.us'
+    || /\s/.test(jid)
+  ) {
+    throw new Error(`${label} must be an exact non-device WhatsApp group JID.`);
+  }
+  return jid;
 }
 
 function errorMessage(error: unknown): string {

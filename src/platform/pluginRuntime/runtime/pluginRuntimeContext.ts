@@ -17,6 +17,8 @@ import type { BotJobQueue } from '../../jobs/queue';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type {
+  CommunityGroupSuggestion,
+  CommunityGroupSuggestionRejectionResult,
   CreatedGroup,
   GroupCapabilities,
   GroupParticipant,
@@ -31,6 +33,10 @@ import type { PluginDataStore } from '../manager/pluginDataStore';
 import type { PluginEphemeralStore } from './pluginEphemeralStore';
 import type { PluginMediaStore } from './pluginMediaStore';
 import type { PluginDatabaseRegistry } from './pluginDatabase';
+import type {
+  CommunitySuggestionTarget,
+  CommunitySuggestionTargetInput
+} from './pluginCommunityOperations';
 import type {
   PluginCommandExecutionInput,
   PluginCommandExecutionResult
@@ -131,6 +137,17 @@ export interface PluginRuntimeContext {
   pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  resolveCommunitySuggestionTarget?(
+    input: CommunitySuggestionTargetInput
+  ): Promise<CommunitySuggestionTarget>;
+  listCommunityGroupSuggestions?(
+    communityJid: string,
+    joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestion[]>;
+  rejectCommunityGroupSuggestion?(
+    suggestion: CommunityGroupSuggestion,
+    joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestionRejectionResult>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
