@@ -110,17 +110,17 @@ describe('community-events creation flow starter', () => {
       usedPrivateDeliveryFallback: false
     });
     expect(fixture.startFlowForIdentity).not.toHaveBeenCalled();
-    expect(fixture.ensureDefinitionForSession).toHaveBeenCalledWith('existing-flow');
-    expect(fixture.ensureSessionStepPromptDelivered).toHaveBeenCalledWith('existing-flow');
+    expect(fixture.ensureDefinitionForSession).not.toHaveBeenCalled();
+    expect(fixture.ensureInitialPromptDelivered).toHaveBeenCalledWith('existing-flow');
   });
 
-  it('keeps a duplicate automatic trigger pending until its exact step prompt is delivered', async () => {
+  it('keeps a duplicate automatic trigger pending until its durable initial prompt is delivered', async () => {
     const fixture = createFixture({
       inspectResult: {
         kind: 'duplicate',
         session: sessionSnapshot('existing-flow')
       },
-      promptDelivered: false
+      initialPromptDelivered: false
     });
 
     await expect(fixture.starter.startAutomatic({
@@ -134,17 +134,17 @@ describe('community-events creation flow starter', () => {
       reason: 'flow_recovery_unavailable',
       flowSessionId: 'existing-flow'
     });
-    expect(fixture.ensureSessionStepPromptDelivered).toHaveBeenCalledWith('existing-flow');
+    expect(fixture.ensureInitialPromptDelivered).toHaveBeenCalledWith('existing-flow');
   });
 
-  it('also waits for exact prompt delivery when session creation loses an idempotency race', async () => {
+  it('also waits for durable initial delivery when session creation loses an idempotency race', async () => {
     const startFlowForIdentity = vi.fn(async () => ({
       flowSessionId: 'raced-flow',
       deduplicated: true
     }));
     const fixture = createFixture({
       startFlowForIdentity,
-      promptDelivered: false
+      initialPromptDelivered: false
     });
 
     await expect(fixture.starter.startAutomatic({
@@ -158,11 +158,11 @@ describe('community-events creation flow starter', () => {
       reason: 'flow_recovery_unavailable',
       flowSessionId: 'raced-flow'
     });
-    expect(fixture.ensureDefinitionForSession).toHaveBeenCalledWith('raced-flow');
-    expect(fixture.ensureSessionStepPromptDelivered).toHaveBeenCalledWith('raced-flow');
+    expect(fixture.ensureDefinitionForSession).not.toHaveBeenCalled();
+    expect(fixture.ensureInitialPromptDelivered).toHaveBeenCalledWith('raced-flow');
   });
 
-  it('keeps an automatic trigger pending when its duplicate definition cannot be recovered', async () => {
+  it('accepts exact delivered duplicates without requiring a recoverable definition', async () => {
     const fixture = createFixture({
       inspectResult: {
         kind: 'duplicate',
@@ -177,14 +177,17 @@ describe('community-events creation flow starter', () => {
       externalIdempotencyKey: 'scope-member:transition-1',
       origin: { chatId: 'announce@g.us', context: 'group' }
     })).resolves.toEqual({
-      kind: 'unavailable',
-      reason: 'flow_recovery_unavailable',
-      flowSessionId: 'existing-flow'
+      kind: 'started',
+      flowSessionId: 'existing-flow',
+      deduplicated: true,
+      usedPrivateDeliveryFallback: false
     });
     expect(fixture.startFlowForIdentity).not.toHaveBeenCalled();
+    expect(fixture.ensureDefinitionForSession).not.toHaveBeenCalled();
+    expect(fixture.ensureInitialPromptDelivered).toHaveBeenCalledWith('existing-flow');
   });
 
-  it('does not treat an inactive duplicate session as a successfully started flow', async () => {
+  it('accepts an inactive duplicate only when its durable initial delivery is proven', async () => {
     const fixture = createFixture({
       inspectResult: {
         kind: 'duplicate',
@@ -201,11 +204,13 @@ describe('community-events creation flow starter', () => {
       externalIdempotencyKey: 'scope-member:transition-completed',
       origin: { chatId: 'announce@g.us', context: 'group' }
     })).resolves.toEqual({
-      kind: 'unavailable',
-      reason: 'flow_recovery_unavailable',
-      flowSessionId: 'completed-flow'
+      kind: 'started',
+      flowSessionId: 'completed-flow',
+      deduplicated: true,
+      usedPrivateDeliveryFallback: false
     });
     expect(fixture.ensureDefinitionForSession).not.toHaveBeenCalled();
+    expect(fixture.ensureInitialPromptDelivered).toHaveBeenCalledWith('completed-flow');
   });
 
   it('defers an automatic trigger when an unrelated private flow is active', async () => {
@@ -259,6 +264,11 @@ describe('community-events creation flow starter', () => {
 
     expect(fixture.startFlowForIdentity.mock.calls[0]?.[0]).toMatchObject({
       initialPromptPreface: 'This suggestion will be refused; create the event here instead.'
+    });
+    const prefacedDefinition = fixture.startFlowForIdentity.mock.calls[0]?.[0].definition;
+    expect(prefacedDefinition.initialStepId).toBe('q-climbing-place');
+    expect(prefacedDefinition.steps[prefacedDefinition.initialStepId]).toMatchObject({
+      kind: 'text'
     });
     expect(fixture.startFlowForIdentity.mock.calls[1]?.[0]).not.toHaveProperty(
       'initialPromptPreface'
@@ -340,7 +350,7 @@ function createFixture(options: {
   startFlowForIdentity?: ReturnType<typeof vi.fn> | undefined;
   inspectResult?: Record<string, unknown> | undefined;
   recoveredDefinition?: Record<string, unknown> | undefined;
-  promptDelivered?: boolean | undefined;
+  initialPromptDelivered?: boolean | undefined;
   config?: Record<string, unknown> | undefined;
 } = {}) {
   const dataStore = options.dataStore ?? new MemoryPluginDataStore();
@@ -362,14 +372,14 @@ function createFixture(options: {
     && Object.prototype.hasOwnProperty.call(options, 'recoveredDefinition')
     ? undefined
     : options.recoveredDefinition ?? { flowType: 'official.community-events.create.recovered' });
-  const ensureSessionStepPromptDelivered = vi.fn(async () => options.promptDelivered ?? true);
+  const ensureInitialPromptDelivered = vi.fn(async () => options.initialPromptDelivered ?? true);
   const registerCompletionHandlers = vi.fn();
   const starter = new EventCreationFlowStarter({
     flowEngine: {
       inspectIdentityFlowStart,
       startFlowForIdentity,
       ensureDefinitionForSession,
-      ensureSessionStepPromptDelivered
+      ensureInitialPromptDelivered
     } as never,
     dataStore,
     i18n,
@@ -387,7 +397,7 @@ function createFixture(options: {
     inspectIdentityFlowStart,
     startFlowForIdentity,
     ensureDefinitionForSession,
-    ensureSessionStepPromptDelivered,
+    ensureInitialPromptDelivered,
     registerCompletionHandlers
   };
 }

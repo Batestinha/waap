@@ -108,6 +108,64 @@ describe('official.community-events subgroup suggestion conversion', () => {
     });
   });
 
+  it('rejects the exact suggestion after recovering a completed duplicate whose delivered start was not ledgered', async () => {
+    const suggestion = exactSuggestion();
+    const harness = runtimeHarness(registry, [suggestion]);
+    const startAutomatic = vi.fn<(
+      input: AutomaticEventCreationStartInput
+    ) => Promise<{
+      kind: 'started';
+      flowSessionId: string;
+      usedPrivateDeliveryFallback: boolean;
+      deduplicated?: boolean;
+    }>>()
+      .mockRejectedValueOnce(new Error(
+        'process exited after initial prompt delivery but before conversion ledger update'
+      ))
+      .mockResolvedValueOnce({
+        kind: 'started',
+        flowSessionId: 'completed-flow',
+        usedPrivateDeliveryFallback: false,
+        deduplicated: true
+      });
+
+    const interrupted = await reconcileEventSuggestionsForScope(harness.context, {
+      scopeId: 'scope-1',
+      now: new Date('2026-08-05T10:00:00.000Z'),
+      starter: { startAutomatic }
+    });
+
+    expect(interrupted).toMatchObject({ flowsStarted: 0, rejected: 0, failed: 1 });
+    expect(harness.reject).not.toHaveBeenCalled();
+    expect(getEventSuggestionConversion(eventsDatabase(registry), conversionKey())).toMatchObject({
+      status: 'observed',
+      creatorIdentityId: 'identity-creator'
+    });
+
+    const recovered = await reconcileEventSuggestionsForScope(harness.context, {
+      scopeId: 'scope-1',
+      now: new Date('2026-08-05T10:01:00.000Z'),
+      starter: { startAutomatic }
+    });
+
+    expect(recovered).toMatchObject({ flowsStarted: 1, rejected: 1, failed: 0 });
+    expect(startAutomatic).toHaveBeenCalledTimes(2);
+    expect(startAutomatic.mock.calls[1]?.[0]).toMatchObject({
+      externalIdempotencyKey:
+        'official.community-events:suggestion:scope-1:community@g.us:suggested@g.us:creator@lid',
+      includeSuggestionRefusalNotice: true
+    });
+    expect(harness.reject).toHaveBeenCalledOnce();
+    expect(harness.reject).toHaveBeenCalledWith(suggestion, 'joined-child@g.us');
+    expect(startAutomatic.mock.invocationCallOrder[1]).toBeLessThan(
+      harness.reject.mock.invocationCallOrder[0]!
+    );
+    expect(getEventSuggestionConversion(eventsDatabase(registry), conversionKey())).toMatchObject({
+      status: 'completed',
+      flowSessionId: 'completed-flow'
+    });
+  });
+
   it('settles an uncertain rejection by authoritative absence without duplicating the flow', async () => {
     const suggestion = exactSuggestion();
     const harness = runtimeHarness(registry, [suggestion]);
