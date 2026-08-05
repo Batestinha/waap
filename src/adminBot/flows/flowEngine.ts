@@ -80,6 +80,8 @@ export interface FlowStepPromptRecoveryInput {
   transport?: TransportAdapter | undefined;
 }
 
+type RegisteredFlowPromptLockBarrier = 'current' | 'consumed' | 'blocked';
+
 export interface FlowLookupContext {
   actor?: MessageActor | undefined;
   t?: TranslateFn | undefined;
@@ -774,7 +776,31 @@ export class FlowEngine {
     if (!promptSubjectBelongsToRuntime(lock.subjectType, this.runtimeBindingId)) {
       return false;
     }
-    const registrations = this.promptHandlers.get(lock.purpose) ?? [];
+    let registrations = this.promptHandlers.get(lock.purpose) ?? [];
+    if (
+      recovering
+      && registrations.length > 0
+      && registrations.some((registration) => !registration.options.recoverLocked)
+    ) {
+      return false;
+    }
+    const recoveryFlowType = this.registeredFlowStepPurposeOwners.get(lock.purpose);
+    const owningFlowType = await this.flowPromptLockOwnerFlowType(lock);
+    const deliveryBarrier = owningFlowType
+      ? await this.ensureRegisteredFlowPromptLockDelivery(lock, owningFlowType)
+      : undefined;
+    if (deliveryBarrier === 'blocked') {
+      return false;
+    }
+    if (
+      owningFlowType
+      && lock.flowSessionId
+      && !await this.ensureDefinitionForSession(lock.flowSessionId)
+    ) {
+      return false;
+    }
+
+    registrations = this.promptHandlers.get(lock.purpose) ?? [];
     if (
       recovering
       && registrations.length > 0
@@ -783,9 +809,25 @@ export class FlowEngine {
       return false;
     }
 
-    let handled = await this.advanceFlowFromPromptLock(lock, transport);
+    let handled = deliveryBarrier === 'consumed'
+      ? true
+      : await this.advanceFlowFromPromptLock(lock, transport);
     let handledByRegistration = false;
-    const owningFlowType = this.registeredFlowStepPurposeOwners.get(lock.purpose);
+
+    if (
+      owningFlowType
+      && !await this.registeredFlowPromptLockWasConsumed(lock, owningFlowType)
+    ) {
+      return false;
+    }
+
+    registrations = this.promptHandlers.get(lock.purpose) ?? [];
+    if (
+      recovering
+      && registrations.some((registration) => !registration.options.recoverLocked)
+    ) {
+      return false;
+    }
 
     for (const registration of registrations) {
       try {
@@ -796,8 +838,8 @@ export class FlowEngine {
         }
       } catch (error) {
         if (registration.options.recoverLocked) {
-          if (owningFlowType) {
-            this.scheduleRegisteredFlowRecovery(owningFlowType, false);
+          if (recoveryFlowType) {
+            this.scheduleRegisteredFlowRecovery(recoveryFlowType, false);
           } else {
             this.schedulePromptLockRetry(lock, transport, registration.options.retryDelaysMs);
           }
@@ -823,8 +865,8 @@ export class FlowEngine {
     if (recoveryRegistration) {
       const persisted = await this.getLockedPromptLock(lock.flowPromptId).catch(() => lock);
       if (persisted) {
-        if (owningFlowType) {
-          this.scheduleRegisteredFlowRecovery(owningFlowType, false);
+        if (recoveryFlowType) {
+          this.scheduleRegisteredFlowRecovery(recoveryFlowType, false);
         } else {
           this.schedulePromptLockRetry(
             persisted,
@@ -1527,6 +1569,146 @@ export class FlowEngine {
     const resolution = recordStepAndAdvance(definition, state, step, values);
     await this.applyFlowResolution(session, definition, resolution);
     return true;
+  }
+
+  private async ensureRegisteredFlowPromptLockDelivery(
+    lock: FlowPromptLock,
+    owningFlowType: string
+  ): Promise<RegisteredFlowPromptLockBarrier> {
+    if (!lock.flowSessionId || !lock.stepId) {
+      return 'blocked';
+    }
+    const prompt = await this.db.flowPrompt.findUnique({
+      where: { id: lock.flowPromptId },
+      select: {
+        flowSessionId: true,
+        stepId: true,
+        purpose: true,
+        subjectType: true,
+        subjectId: true,
+        status: true,
+        deliveryKey: true,
+        deliveryCompletedAt: true
+      }
+    });
+    const deliveryKey = prompt?.deliveryKey?.trim();
+    if (
+      !prompt
+      || prompt.status !== FlowPromptStatus.LOCKED
+      || !prompt.deliveryCompletedAt
+      || !deliveryKey
+      || prompt.flowSessionId !== lock.flowSessionId
+      || prompt.stepId !== lock.stepId
+      || prompt.purpose !== lock.purpose
+      || (prompt.subjectType ?? undefined) !== lock.subjectType
+      || (prompt.subjectId ?? undefined) !== lock.subjectId
+    ) {
+      return 'blocked';
+    }
+
+    let session = await this.db.flowSession.findUnique({
+      where: { id: lock.flowSessionId }
+    });
+    if (
+      !session
+      || session.runtimeBindingId !== this.runtimeBindingId
+      || session.flowType !== owningFlowType
+    ) {
+      return 'blocked';
+    }
+
+    let state = parseFlowState(session.stateJson);
+    let currentDelivery = currentStepPromptDelivery(state);
+    if (
+      state.currentStepId === lock.stepId
+      && currentDelivery?.deliveryKey === deliveryKey
+    ) {
+      if (!await this.ensureSessionStepPromptDelivered(session.id)) {
+        return 'blocked';
+      }
+      if (!await this.ensureInitialPromptDelivered(session.id)) {
+        return 'blocked';
+      }
+      session = await this.db.flowSession.findUnique({
+        where: { id: lock.flowSessionId }
+      });
+      if (
+        !session
+        || session.runtimeBindingId !== this.runtimeBindingId
+        || session.flowType !== owningFlowType
+      ) {
+        return 'blocked';
+      }
+      state = parseFlowState(session.stateJson);
+      currentDelivery = currentStepPromptDelivery(state);
+    }
+
+    if (
+      session.status === FlowSessionStatus.ACTIVE
+      && state.currentStepId === lock.stepId
+      && currentDelivery?.deliveryKey === deliveryKey
+      && currentDelivery.status === 'delivered'
+      && initialPromptDeliveryAcknowledgesStep(state, deliveryKey, lock.stepId)
+    ) {
+      return 'current';
+    }
+    return flowStateConsumedPromptLock(state, lock.stepId, deliveryKey)
+      ? 'consumed'
+      : 'blocked';
+  }
+
+  private async flowPromptLockOwnerFlowType(lock: FlowPromptLock): Promise<string | undefined> {
+    if (!lock.flowSessionId || !lock.stepId) {
+      return undefined;
+    }
+    const registered = this.registeredFlowStepPurposeOwners.get(lock.purpose);
+    if (registered) {
+      return registered;
+    }
+    const session = await this.db.flowSession.findUnique({
+      where: { id: lock.flowSessionId },
+      select: { runtimeBindingId: true, flowType: true }
+    });
+    if (
+      !session
+      || session.runtimeBindingId !== this.runtimeBindingId
+      || lock.purpose !== flowStepPromptPurpose(session.flowType, lock.stepId)
+    ) {
+      return undefined;
+    }
+    return session.flowType;
+  }
+
+  private async registeredFlowPromptLockWasConsumed(
+    lock: FlowPromptLock,
+    owningFlowType: string
+  ): Promise<boolean> {
+    if (!lock.flowSessionId || !lock.stepId) {
+      return false;
+    }
+    const prompt = await this.db.flowPrompt.findUnique({
+      where: { id: lock.flowPromptId },
+      select: { deliveryKey: true }
+    });
+    const deliveryKey = prompt?.deliveryKey?.trim();
+    if (!deliveryKey) {
+      return false;
+    }
+    const session = await this.db.flowSession.findUnique({
+      where: { id: lock.flowSessionId }
+    });
+    if (
+      !session
+      || session.runtimeBindingId !== this.runtimeBindingId
+      || session.flowType !== owningFlowType
+    ) {
+      return false;
+    }
+    return flowStateConsumedPromptLock(
+      parseFlowState(session.stateJson),
+      lock.stepId,
+      deliveryKey
+    );
   }
 
   private async flowStepPromptLockWasConsumed(lock: FlowPromptLock): Promise<boolean> {
@@ -2691,6 +2873,38 @@ function currentStepPromptDelivery(state: FlowState): FlowStepPromptDelivery | u
   return state.promptDelivery?.stepId === state.currentStepId
     ? state.promptDelivery
     : undefined;
+}
+
+function initialPromptDeliveryAcknowledgesStep(
+  state: FlowState,
+  deliveryKey: string,
+  stepId: string
+): boolean {
+  const initial = state.initialPromptDelivery;
+  if (!initial || initial.status !== 'delivered') {
+    return false;
+  }
+  if (initial.deliveryKey === deliveryKey) {
+    return initial.stepId === stepId;
+  }
+  // A different delivery key is valid only after the original step has
+  // already been consumed. This covers later steps and explicit loops without
+  // accepting a mismatched key for an unadvanced initial prompt.
+  return state.history.length > 0;
+}
+
+function flowStateConsumedPromptLock(
+  state: FlowState,
+  stepId: string,
+  deliveryKey: string
+): boolean {
+  if (!initialPromptDeliveryAcknowledgesStep(state, deliveryKey, stepId)) {
+    return false;
+  }
+  if (currentStepPromptDelivery(state)?.deliveryKey === deliveryKey) {
+    return false;
+  }
+  return state.history.includes(stepId);
 }
 
 function parseFlowStepPromptDelivery(value: unknown): FlowStepPromptDelivery | undefined {

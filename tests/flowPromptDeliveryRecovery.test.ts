@@ -1013,6 +1013,129 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     }));
   });
 
+  it('waits for exact choice delivery and fallback routing before consuming a fast lock', async () => {
+    const locked = lockedChoiceFixture({
+      deliveryStatus: 'dispatching',
+      initialStatus: 'pending'
+    });
+    const transport = new IdempotencyCapturingTransport();
+    const engine = new FlowEngine(
+      transport,
+      locked.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    engine.register(locked.definition);
+
+    const handler = vi.fn(async () => {
+      expect(locked.session.chatId).toBe('origin@g.us');
+      expect(locked.session.stateJson).toMatchObject({
+        currentStepId: 'second',
+        history: ['choice'],
+        initialPromptDelivery: {
+          deliveryKey: locked.deliveryKey,
+          status: 'delivered'
+        }
+      });
+      return true;
+    });
+    engine.registerPromptHandler(locked.lock.purpose, handler);
+
+    let finishInFlightDelivery!: () => void;
+    const inFlightDelivery = new Promise<{ status: 'delivered' }>((resolve) => {
+      finishInFlightDelivery = () => {
+        const state = locked.session.stateJson as FlowState;
+        Object.assign(locked.session, {
+          chatId: 'origin@g.us',
+          conversationChatId: 'origin@g.us',
+          conversationContext: ChatContext.GROUP
+        });
+        locked.session.stateJson = {
+          ...state,
+          initialPromptDelivery: {
+            ...state.initialPromptDelivery!,
+            status: 'delivered',
+            updatedAt: new Date().toISOString()
+          },
+          promptDelivery: {
+            ...state.promptDelivery!,
+            status: 'delivered',
+            updatedAt: new Date().toISOString()
+          }
+        };
+        inFlightDeliveries.delete(locked.session.id);
+        resolve({ status: 'delivered' });
+      };
+    });
+    const inFlightDeliveries = (engine as unknown as {
+      sessionStepPromptDeliveries: Map<string, Promise<{ status: 'delivered' }>>;
+    }).sessionStepPromptDeliveries;
+    inFlightDeliveries.set(locked.session.id, inFlightDelivery);
+
+    let dispatchSettled = false;
+    const dispatch = engine.dispatchPromptLock(locked.lock).finally(() => {
+      dispatchSettled = true;
+    });
+    await vi.waitFor(() => {
+      expect(locked.db.flowSession.findUnique).toHaveBeenCalled();
+      expect(dispatchSettled).toBe(false);
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    finishInFlightDelivery();
+
+    await expect(dispatch).resolves.toBe(true);
+    expect(handler).toHaveBeenCalledOnce();
+    expect(locked.prompt.status).toBe(FlowPromptStatus.CANCELLED);
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      chatId: 'origin@g.us',
+      payload: expect.objectContaining({ text: expect.stringContaining('Second prompt') })
+    }));
+  });
+
+  it('dispatches an exact consumed lock without advancing a newer loop of the same step', async () => {
+    const locked = lockedChoiceFixture();
+    const newerDeliveryKey = 'flow-step:locked-choice-loop-2';
+    locked.session.stateJson = {
+      ...(locked.session.stateJson as FlowState),
+      currentStepId: 'choice',
+      history: ['choice'],
+      promptDelivery: {
+        deliveryKey: newerDeliveryKey,
+        stepId: 'choice',
+        status: 'delivered',
+        updatedAt: '2026-08-03T10:00:00.000Z'
+      }
+    };
+    const engine = new FlowEngine(
+      new IdempotencyCapturingTransport(),
+      locked.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    const handler = vi.fn(() => true);
+    engine.register(locked.definition);
+    engine.registerPromptHandler(locked.lock.purpose, handler);
+
+    await expect(engine.dispatchPromptLock(locked.lock)).resolves.toBe(true);
+
+    expect(handler).toHaveBeenCalledOnce();
+    expect(locked.session.stateJson).toMatchObject({
+      currentStepId: 'choice',
+      history: ['choice'],
+      promptDelivery: { deliveryKey: newerDeliveryKey, status: 'delivered' }
+    });
+    expect(locked.prompt.status).toBe(FlowPromptStatus.CANCELLED);
+  });
+
   it('does not inspect or advance a flow session owned by another runtime', async () => {
     const initialState: FlowState = { currentStepId: 'first', history: [], data: {} };
     const fixture = flowDbFixture(flowSession(initialState));
@@ -1197,7 +1320,11 @@ describe('FlowEngine durable definition resolvers', () => {
     const locked = lockedChoiceFixture();
     const transport = new IdempotencyCapturingTransport();
     const engine = resolverEngine(locked.db, transport);
-    const resolve = vi.fn(async () => locked.definition);
+    const handler = vi.fn(() => true);
+    const resolve = vi.fn(async () => {
+      engine.registerPromptHandler(locked.prompt.purpose, handler);
+      return locked.definition;
+    });
     engine.registerDefinitionResolver({
       ownerId: 'test-owner',
       flowTypePrefix: 'test.prompt-delivery-recovery.',
@@ -1219,6 +1346,7 @@ describe('FlowEngine durable definition resolvers', () => {
     await expect(engine.dispatchPromptLock(lock)).resolves.toBe(true);
 
     expect(resolve).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledOnce();
     expect(locked.session.stateJson).toMatchObject({
       currentStepId: 'second',
       history: ['choice']
@@ -1555,7 +1683,10 @@ function prefacedChoiceDefinition(): FlowDefinition {
   };
 }
 
-function lockedChoiceFixture() {
+function lockedChoiceFixture(options: {
+  deliveryStatus?: 'dispatching' | 'delivered' | undefined;
+  initialStatus?: 'pending' | 'delivered' | undefined;
+} = {}) {
   const lockedDefinition: FlowDefinition = {
     ...definition,
     initialStepId: 'choice',
@@ -1570,7 +1701,27 @@ function lockedChoiceFixture() {
       second: definition.steps.second!
     }
   };
-  const session = flowSession({ currentStepId: 'choice', history: [], data: {} });
+  const deliveryKey = 'flow-step:locked-choice';
+  const updatedAt = '2026-08-03T09:58:00.000Z';
+  const deliveryStatus = options.deliveryStatus ?? 'delivered';
+  const initialStatus = options.initialStatus ?? 'delivered';
+  const session = flowSession({
+    currentStepId: 'choice',
+    history: [],
+    data: {},
+    initialPromptDelivery: {
+      deliveryKey,
+      stepId: 'choice',
+      status: initialStatus,
+      updatedAt
+    },
+    promptDelivery: {
+      deliveryKey,
+      stepId: 'choice',
+      status: deliveryStatus,
+      updatedAt
+    }
+  });
   const prompt = {
     id: 'locked-choice-prompt',
     flowSessionId: session.id,
@@ -1594,7 +1745,21 @@ function lockedChoiceFixture() {
     lockedByIdentityId: 'identity:owner@c.us',
     lockedByWid: 'owner@c.us',
     lockedAt: new Date('2026-08-03T09:59:00.000Z'),
+    deliveryKey,
+    deliveryCompletedAt: new Date('2026-08-03T09:58:30.000Z'),
     createdAt: new Date('2026-08-03T09:58:00.000Z')
+  };
+  const lock: FlowPromptLock = {
+    flowPromptId: prompt.id,
+    purpose: prompt.purpose,
+    flowSessionId: session.id,
+    stepId: 'choice',
+    subjectType: prompt.subjectType,
+    subjectId: session.id,
+    voterIdentityId: 'identity:owner@c.us',
+    voterWid: 'owner@c.us',
+    selectedOptions: [{ id: 'option-1', label: 'One', number: 1 }],
+    selectionRule: PollSelectionRule.SINGLE
   };
   const db = {
     flowSession: {
@@ -1627,6 +1792,9 @@ function lockedChoiceFixture() {
       createMany: vi.fn(async () => ({ count: 0 }))
     },
     flowPrompt: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
+        where.id === prompt.id ? prompt : null
+      )),
       findMany: vi.fn(async ({ where }: { where: { purpose: string; status: FlowPromptStatus } }) => (
         prompt.purpose === where.purpose && prompt.status === where.status ? [prompt] : []
       )),
@@ -1642,7 +1810,7 @@ function lockedChoiceFixture() {
       })
     }
   };
-  return { db, definition: lockedDefinition, prompt, session };
+  return { db, definition: lockedDefinition, deliveryKey, lock, prompt, session };
 }
 
 function privateMessage(body: string): NormalizedMessage {

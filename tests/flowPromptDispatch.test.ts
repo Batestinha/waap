@@ -311,6 +311,7 @@ function flowDefinition(flowType: string): FlowDefinition {
 }
 
 function persistedFlowPrompt(purpose: string) {
+  const deliveryKey = 'flow-step:ordinary-confirm';
   return {
     id: 'ordinary-flow-lock-1',
     purpose,
@@ -331,6 +332,8 @@ function persistedFlowPrompt(purpose: string) {
     lockedByIdentityId: 'identity:owner@c.us',
     lockedByWid: 'owner@c.us',
     lockedAt: new Date('2026-08-03T09:00:00.000Z'),
+    deliveryKey,
+    deliveryCompletedAt: new Date('2026-08-03T08:59:30.000Z'),
     createdAt: new Date('2026-08-03T08:59:00.000Z')
   };
 }
@@ -346,7 +349,13 @@ function flowDispatchDatabase(persistedPrompt: ReturnType<typeof persistedFlowPr
     stateJson: {
       currentStepId: 'confirm',
       history: ['confirm'],
-      data: { confirm: ['yes'] }
+      data: { confirm: ['yes'] },
+      initialPromptDelivery: {
+        deliveryKey: persistedPrompt.deliveryKey,
+        stepId: 'confirm',
+        status: 'delivered',
+        updatedAt: '2026-08-03T08:59:30.000Z'
+      }
     },
     expiresAt: new Date('2026-08-03T09:10:00.000Z')
   };
