@@ -12,7 +12,7 @@
   "official.community-events.permissionDenied": "Nao tens permissao para criar este tipo de evento.",
   "official.community-events.subgroupSuggestionConversion.policy.off": "Desativada",
   "official.community-events.subgroupSuggestionConversion.policy.auto_convert": "Converter automaticamente",
-  "official.community-events.subgroupSuggestionConversion.preFlowNotice.template": "Os grupos de eventos sao criados atraves da configuracao guiada, por isso esta sugestao de grupo da comunidade sera recusada. Vamos criar o evento agora.",
+  "official.community-events.subgroupSuggestionConversion.preFlowNotice.template": "Os grupos de eventos são criados através da configuração guiada, por isso esta sugestão de grupo da comunidade será recusada. Vamos criar o evento agora.",
   "official.community-events.location.select": "Qual destes resultados corresponde ao local do evento “{displayPlace}”?\nPesquisa: “{searchQuery}”. A pesquisa serve apenas para obter coordenadas; nao altera o local do evento.",
   "official.community-events.location.freeText": "Refinar pesquisa",
   "official.community-events.location.noResults": "Nao encontrei nenhum resultado para “{searchQuery}”. O local do evento continua a ser “{displayPlace}”. Responde com uma pesquisa mais especifica, /cancel ou /stop.",
