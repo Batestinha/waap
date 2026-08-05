@@ -1589,7 +1589,7 @@
       ],
       "versions": [
         {
-          "version": "0.10.1",
+          "version": "0.11.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
