@@ -1,6 +1,10 @@
 import { ChatContext, FlowPromptStatus, FlowSessionStatus, PollSelectionRule } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FlowEngine, type FlowPromptLock } from '../src/adminBot/flows/flowEngine';
+import {
+  FlowEngine,
+  type FlowPromptLock,
+  type FlowSessionSnapshot
+} from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
 import { parseRuntimeBoundPromptSubjectType, runtimeBoundPromptSubjectType } from '../src/adminBot/flows/runtimeBoundPrompt';
 import type {
@@ -530,6 +534,298 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
   });
 });
 
+describe('FlowEngine durable definition resolvers', () => {
+  it('enforces exclusive, exact resolver prefix ownership', () => {
+    const engine = resolverEngine(flowDbFixture().db);
+    const resolve = vi.fn(async () => undefined);
+
+    engine.registerDefinitionResolver({
+      ownerId: 'owner-a',
+      flowTypePrefix: 'test.dynamic.',
+      resolve
+    });
+
+    expect(() => engine.registerDefinitionResolver({
+      ownerId: 'owner-a',
+      flowTypePrefix: 'test.dynamic.child.',
+      resolve
+    })).toThrow(/overlaps/);
+    expect(() => engine.registerDefinitionResolver({
+      ownerId: 'owner-b',
+      flowTypePrefix: 'test.',
+      resolve
+    })).toThrow(/overlaps/);
+    expect(() => engine.registerDefinitionResolver({
+      ownerId: 'owner-b',
+      flowTypePrefix: 'test.dynamic.',
+      resolve
+    })).toThrow(/overlaps/);
+    expect(() => engine.registerDefinitionResolver({
+      ownerId: ' owner-b',
+      flowTypePrefix: 'test.sibling.',
+      resolve
+    })).toThrow(/trimmed/);
+    expect(() => engine.registerDefinitionResolver({
+      ownerId: 'owner-b',
+      flowTypePrefix: 'test.sibling. ',
+      resolve
+    })).toThrow(/trimmed/);
+    expect(() => engine.registerDefinitionResolver({
+      ownerId: 'owner-b',
+      flowTypePrefix: 'test.sibling.',
+      resolve
+    })).not.toThrow();
+  });
+
+  it('single-flights a flow type across session lookups', async () => {
+    const fixture = flowDbFixture(flowSession({ currentStepId: 'first', history: [], data: {} }));
+    const engine = resolverEngine(fixture.db);
+    let release: ((value: FlowDefinition | undefined) => void) | undefined;
+    const pending = new Promise<FlowDefinition | undefined>((resolve) => {
+      release = resolve;
+    });
+    const resolve = vi.fn(() => pending);
+    engine.registerDefinitionResolver({
+      ownerId: 'test-owner',
+      flowTypePrefix: 'test.prompt-delivery-recovery.',
+      resolve
+    });
+
+    const first = engine.ensureDefinitionForSession('flow-session-1');
+    const second = engine.ensureDefinitionForSession('flow-session-1');
+    await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(1));
+    release?.(definition);
+
+    await expect(Promise.all([first, second])).resolves.toEqual([definition, definition]);
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects mismatched definitions without caching the failed resolution', async () => {
+    const fixture = flowDbFixture(flowSession({ currentStepId: 'first', history: [], data: {} }));
+    const engine = resolverEngine(fixture.db);
+    const resolve = vi.fn()
+      .mockResolvedValueOnce({ ...definition, flowType: 'test.wrong-flow-type' })
+      .mockResolvedValueOnce(definition);
+    engine.registerDefinitionResolver({
+      ownerId: 'test-owner',
+      flowTypePrefix: 'test.prompt-delivery-recovery.',
+      resolve
+    });
+
+    await expect(engine.ensureDefinitionForSession('flow-session-1'))
+      .rejects.toThrow(/persisted flow type/);
+    await expect(engine.ensureDefinitionForSession('flow-session-1')).resolves.toBe(definition);
+    expect(resolve).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not cache an unresolved definition lookup', async () => {
+    const fixture = flowDbFixture(flowSession({ currentStepId: 'first', history: [], data: {} }));
+    const engine = resolverEngine(fixture.db);
+    const resolve = vi.fn()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(definition);
+    engine.registerDefinitionResolver({
+      ownerId: 'test-owner',
+      flowTypePrefix: 'test.prompt-delivery-recovery.',
+      resolve
+    });
+
+    await expect(engine.ensureDefinitionForSession('flow-session-1')).resolves.toBeUndefined();
+    await expect(engine.ensureDefinitionForSession('flow-session-1')).resolves.toBe(definition);
+    expect(resolve).toHaveBeenCalledTimes(2);
+  });
+
+  it('resolves a missing definition before consuming live input', async () => {
+    const fixture = flowDbFixture(flowSession({ currentStepId: 'first', history: [], data: {} }));
+    const transport = new IdempotencyCapturingTransport();
+    const engine = resolverEngine(fixture.db, transport);
+    const resolve = vi.fn(async () => definition);
+    engine.registerDefinitionResolver({
+      ownerId: 'test-owner',
+      flowTypePrefix: 'test.prompt-delivery-recovery.',
+      resolve
+    });
+
+    await engine.handleFlowInput(privateMessage('answer'), 'answer');
+
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(fixture.row?.stateJson).toMatchObject({
+      currentStepId: 'second',
+      history: ['first'],
+      promptDelivery: { stepId: 'second', status: 'delivered' }
+    });
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      payload: expect.objectContaining({ text: expect.stringContaining('Second prompt') })
+    }));
+  });
+
+  it('expires a session before attempting dynamic definition resolution', async () => {
+    const expired = flowSession({ currentStepId: 'first', history: [], data: {} });
+    expired.expiresAt = new Date(Date.now() - 1);
+    const fixture = flowDbFixture(expired);
+    const engine = resolverEngine(fixture.db);
+    const resolve = vi.fn(async () => {
+      throw new Error('resolver unavailable');
+    });
+    engine.registerDefinitionResolver({
+      ownerId: 'test-owner',
+      flowTypePrefix: 'test.prompt-delivery-recovery.',
+      resolve
+    });
+
+    await expect(engine.handleFlowInput(privateMessage('answer'), 'answer')).resolves.toBeUndefined();
+
+    expect(resolve).not.toHaveBeenCalled();
+    expect(fixture.row?.status).toBe(FlowSessionStatus.EXPIRED);
+  });
+
+  it('resolves a missing definition while dispatching a durable prompt lock', async () => {
+    const locked = lockedChoiceFixture();
+    const transport = new IdempotencyCapturingTransport();
+    const engine = resolverEngine(locked.db, transport);
+    const resolve = vi.fn(async () => locked.definition);
+    engine.registerDefinitionResolver({
+      ownerId: 'test-owner',
+      flowTypePrefix: 'test.prompt-delivery-recovery.',
+      resolve
+    });
+    const lock: FlowPromptLock = {
+      flowPromptId: locked.prompt.id,
+      purpose: locked.prompt.purpose,
+      flowSessionId: locked.session.id,
+      stepId: 'choice',
+      subjectType: locked.prompt.subjectType,
+      subjectId: locked.session.id,
+      voterIdentityId: 'identity:owner@c.us',
+      voterWid: 'owner@c.us',
+      selectedOptions: [{ id: 'option-1', label: 'One', number: 1 }],
+      selectionRule: PollSelectionRule.SINGLE
+    };
+
+    await expect(engine.dispatchPromptLock(lock)).resolves.toBe(true);
+
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(locked.session.stateJson).toMatchObject({
+      currentStepId: 'second',
+      history: ['choice']
+    });
+    expect(locked.prompt.status).toBe(FlowPromptStatus.CANCELLED);
+  });
+
+  it('proactively resolves active definitions once transport becomes ready', async () => {
+    const deliveryKey = 'flow-step:resolver-recovery';
+    const fixture = flowDbFixture(flowSession({
+      currentStepId: 'first',
+      history: [],
+      data: {},
+      promptDelivery: {
+        deliveryKey,
+        stepId: 'first',
+        status: 'pending',
+        updatedAt: '2026-08-03T00:00:00.000Z'
+      }
+    }));
+    const transport = new IdempotencyCapturingTransport();
+    const engine = resolverEngine(fixture.db, transport);
+    const resolve = vi.fn(async () => definition);
+    engine.registerDefinitionResolver({
+      ownerId: 'test-owner',
+      flowTypePrefix: 'test.prompt-delivery-recovery.',
+      resolve
+    });
+
+    expect(resolve).not.toHaveBeenCalled();
+    engine.markTransportReady();
+
+    await vi.waitFor(() => {
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(transport.idempotencyKeys).toEqual([deliveryKey]);
+    });
+  });
+
+  it('proactively resolves active definitions when a resolver registers after readiness', async () => {
+    const fixture = flowDbFixture(flowSession({
+      currentStepId: 'first',
+      history: [],
+      data: {},
+      promptDelivery: {
+        deliveryKey: 'flow-step:late-resolver',
+        stepId: 'first',
+        status: 'pending',
+        updatedAt: '2026-08-03T00:00:00.000Z'
+      }
+    }));
+    const engine = resolverEngine(fixture.db);
+    const resolve = vi.fn(async () => definition);
+    engine.markTransportReady();
+
+    engine.registerDefinitionResolver({
+      ownerId: 'test-owner',
+      flowTypePrefix: 'test.prompt-delivery-recovery.',
+      resolve
+    });
+
+    await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(1));
+  });
+
+  it('paginates transport-ready definition recovery beyond its first batch', async () => {
+    const rows = Array.from({ length: 101 }, (_, index) => ({
+      ...flowSession({ currentStepId: 'first', history: [], data: {} }),
+      id: `flow-session-${String(index).padStart(3, '0')}`,
+      flowType: `test.dynamic.${String(index).padStart(3, '0')}`
+    }));
+    const findMany = vi.fn(async (input: {
+      where: { OR?: unknown };
+      cursor?: { id: string };
+      skip?: number;
+      take?: number;
+    }) => {
+      if (!input.where.OR) {
+        return [];
+      }
+      const cursorIndex = input.cursor
+        ? rows.findIndex((row) => row.id === input.cursor?.id) + (input.skip ?? 0)
+        : 0;
+      return rows.slice(cursorIndex, cursorIndex + (input.take ?? rows.length));
+    });
+    const db = { flowSession: { findMany } };
+    const engine = resolverEngine(db);
+    const resolve = vi.fn(async (session: FlowSessionSnapshot) => ({
+      ...definition,
+      flowType: session.flowType
+    }));
+    engine.registerDefinitionResolver({
+      ownerId: 'test-owner',
+      flowTypePrefix: 'test.dynamic.',
+      resolve
+    });
+
+    engine.markTransportReady();
+
+    await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(101));
+    const definitionScans = findMany.mock.calls.filter(([input]) => Boolean(input.where.OR));
+    expect(definitionScans).toHaveLength(2);
+    expect(definitionScans[1]?.[0]).toMatchObject({
+      cursor: { id: 'flow-session-099' },
+      skip: 1
+    });
+  });
+
+  it('does not resolve a session owned by another runtime', async () => {
+    const fixture = flowDbFixture(flowSession({ currentStepId: 'first', history: [], data: {} }));
+    const engine = resolverEngine(fixture.db, new MockTransportAdapter(), 'runtime-2');
+    const resolve = vi.fn(async () => definition);
+    engine.registerDefinitionResolver({
+      ownerId: 'test-owner',
+      flowTypePrefix: 'test.prompt-delivery-recovery.',
+      resolve
+    });
+
+    await expect(engine.ensureDefinitionForSession('flow-session-1')).resolves.toBeUndefined();
+    expect(resolve).not.toHaveBeenCalled();
+  });
+});
+
 class IdempotencyCapturingTransport extends MockTransportAdapter {
   readonly idempotencyKeys: Array<string | undefined> = [];
 
@@ -553,6 +849,23 @@ class IdempotencyCapturingTransport extends MockTransportAdapter {
     }
     return super.sendText(chatId, text, options);
   }
+}
+
+function resolverEngine(
+  db: unknown,
+  transport: MockTransportAdapter = new MockTransportAdapter(),
+  runtimeBindingId = 'runtime-1'
+): FlowEngine {
+  return new FlowEngine(
+    transport,
+    db as never,
+    undefined,
+    undefined,
+    runtimeBindingId,
+    undefined,
+    undefined,
+    identityAddresses
+  );
 }
 
 function flowDbFixture(

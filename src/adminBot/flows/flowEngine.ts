@@ -111,6 +111,17 @@ export interface FlowSessionSnapshot {
   expiresAt: Date;
 }
 
+/**
+ * Owns durable flow definitions whose exact flow types share a namespace.
+ * Prefixes are exclusive so a persisted session can never be claimed by two
+ * independent definition factories.
+ */
+export interface FlowDefinitionResolverRegistration {
+  ownerId: string;
+  flowTypePrefix: string;
+  resolve(session: FlowSessionSnapshot): Promise<FlowDefinition | undefined>;
+}
+
 export type FlowSessionExpirationResult =
   | { status: 'expired'; flowSessionId: string }
   | { status: 'deferred'; flowSessionId: string; expiresAt: Date }
@@ -188,6 +199,13 @@ interface FlowSessionStartInput extends FlowStartOptions {
 
 export class FlowEngine {
   private readonly definitions = new Map<string, FlowDefinition>();
+  private readonly definitionResolvers: FlowDefinitionResolverRegistration[] = [];
+  private readonly definitionResolutions = new Map<string, Promise<FlowDefinition | undefined>>();
+  private activeDefinitionRecovery: Promise<void> | undefined;
+  private definitionRecoveryScheduled = false;
+  private definitionRecoveryRerunRequested = false;
+  private definitionRecoveryAttempt = 0;
+  private definitionRecoveryTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly promptHandlers = new Map<string, Array<{
     handler: FlowPromptLockHandler;
     options: FlowPromptLockHandlerOptions;
@@ -256,6 +274,44 @@ export class FlowEngine {
     }
   }
 
+  registerDefinitionResolver(registration: FlowDefinitionResolverRegistration): void {
+    const ownerId = requireExactDefinitionResolverField('ownerId', registration.ownerId);
+    const flowTypePrefix = requireExactDefinitionResolverField(
+      'flowTypePrefix',
+      registration.flowTypePrefix
+    );
+    const overlap = this.definitionResolvers.find((existing) => (
+      flowTypePrefix.startsWith(existing.flowTypePrefix)
+      || existing.flowTypePrefix.startsWith(flowTypePrefix)
+    ));
+    if (overlap) {
+      throw new Error(
+        `Flow definition resolver prefix "${flowTypePrefix}" owned by "${ownerId}" overlaps `
+        + `prefix "${overlap.flowTypePrefix}" owned by "${overlap.ownerId}".`
+      );
+    }
+    this.definitionResolvers.push({
+      ownerId,
+      flowTypePrefix,
+      resolve: registration.resolve
+    });
+    this.scheduleActiveDefinitionRecovery(true);
+  }
+
+  async ensureDefinitionForSession(flowSessionId: string): Promise<FlowDefinition | undefined> {
+    const normalizedSessionId = flowSessionId.trim();
+    if (!normalizedSessionId) {
+      throw new Error('A flow session id is required to resolve its definition.');
+    }
+    const session = await this.db.flowSession.findUnique({
+      where: { id: normalizedSessionId }
+    });
+    if (!session || session.runtimeBindingId !== this.runtimeBindingId) {
+      return undefined;
+    }
+    return this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
+  }
+
   /**
    * Opens the recovery delivery gate after the runtime transport reports
    * readiness. Definitions and handlers may be registered earlier; their
@@ -268,6 +324,7 @@ export class FlowEngine {
     this.transportReady = true;
     this.transportReadyResolver?.();
     this.transportReadyResolver = undefined;
+    this.scheduleActiveDefinitionRecovery(true);
     for (const flowType of this.definitions.keys()) {
       this.scheduleRegisteredFlowRecovery(flowType, true);
     }
@@ -354,7 +411,13 @@ export class FlowEngine {
         result.skipped += 1;
         continue;
       }
-      const rawDefinition = this.definitions.get(session.flowType);
+      let rawDefinition: FlowDefinition | undefined;
+      try {
+        rawDefinition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
+      } catch {
+        result.failed += 1;
+        continue;
+      }
       if (
         rawDefinition
         && (delivery.status === 'preparing' || delivery.status === 'preparation-failed')
@@ -1094,16 +1157,17 @@ export class FlowEngine {
       return;
     }
 
-    const rawDefinition = this.definitions.get(session.flowType);
+    const registeredDefinition = this.definitions.get(session.flowType);
     if (session.expiresAt < new Date()) {
       await this.expireSession(session, message.chatId, await this.tForSession(session, {
         message,
         actor: context?.actor,
-        definition: rawDefinition,
+        definition: registeredDefinition,
         fallback: context?.t
       }));
       return;
     }
+    const rawDefinition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
     if (!rawDefinition) {
       const t = await this.tForSession(session, {
         message,
@@ -1203,13 +1267,14 @@ export class FlowEngine {
     ) {
       return false;
     }
-    const rawDefinition = this.definitions.get(session.flowType);
+    const registeredDefinition = this.definitions.get(session.flowType);
     if (session.expiresAt < new Date()) {
       await this.expireSession(session, session.chatId, await this.tForSession(session, {
-        definition: rawDefinition
+        definition: registeredDefinition
       }));
       return true;
     }
+    const rawDefinition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
 
     if (!rawDefinition) {
       const t = await this.tForSession(session);
@@ -1363,6 +1428,105 @@ export class FlowEngine {
     this.scheduleRegisteredFlowRecovery(flowType, true);
   }
 
+  private scheduleActiveDefinitionRecovery(immediate: boolean): void {
+    if (!this.transportReady || this.definitionResolvers.length === 0) {
+      return;
+    }
+    if (this.definitionRecoveryScheduled) {
+      if (!immediate || !this.definitionRecoveryTimer) {
+        return;
+      }
+      clearTimeout(this.definitionRecoveryTimer);
+      this.definitionRecoveryTimer = undefined;
+      this.definitionRecoveryScheduled = false;
+    }
+    if (this.activeDefinitionRecovery) {
+      this.definitionRecoveryRerunRequested = true;
+      return;
+    }
+    this.definitionRecoveryScheduled = true;
+    const run = () => {
+      this.definitionRecoveryScheduled = false;
+      this.definitionRecoveryTimer = undefined;
+      void this.runActiveDefinitionRecovery();
+    };
+    if (immediate) {
+      queueMicrotask(run);
+      return;
+    }
+    const delayMs = DEFINITION_RECOVERY_RETRY_DELAYS_MS[
+      Math.min(
+        Math.max(0, this.definitionRecoveryAttempt - 1),
+        DEFINITION_RECOVERY_RETRY_DELAYS_MS.length - 1
+      )
+    ]!;
+    this.definitionRecoveryTimer = setTimeout(run, delayMs);
+    this.definitionRecoveryTimer.unref?.();
+  }
+
+  private runActiveDefinitionRecovery(): Promise<void> {
+    if (this.activeDefinitionRecovery) {
+      this.definitionRecoveryRerunRequested = true;
+      return this.activeDefinitionRecovery;
+    }
+    const recovery = this.recoverActiveDefinitionsOnce().then((retry) => {
+      if (retry) {
+        this.definitionRecoveryAttempt += 1;
+      } else {
+        this.definitionRecoveryAttempt = 0;
+      }
+      return retry;
+    }).catch(() => {
+      this.definitionRecoveryAttempt += 1;
+      return true;
+    }).then((retry) => {
+      if (this.activeDefinitionRecovery === recovery) {
+        this.activeDefinitionRecovery = undefined;
+      }
+      if (this.definitionRecoveryRerunRequested) {
+        this.definitionRecoveryRerunRequested = false;
+        this.scheduleActiveDefinitionRecovery(true);
+      } else if (retry) {
+        this.scheduleActiveDefinitionRecovery(false);
+      }
+    });
+    this.activeDefinitionRecovery = recovery;
+    return recovery;
+  }
+
+  private async recoverActiveDefinitionsOnce(): Promise<boolean> {
+    const prefixes = this.definitionResolvers.map((registration) => registration.flowTypePrefix);
+    if (prefixes.length === 0) {
+      return false;
+    }
+    let cursor: string | undefined;
+    let retry = false;
+    do {
+      const sessions = await this.db.flowSession.findMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          status: FlowSessionStatus.ACTIVE,
+          OR: prefixes.map((prefix) => ({ flowType: { startsWith: prefix } }))
+        },
+        orderBy: { id: 'asc' },
+        take: DEFAULT_ACTIVE_DEFINITION_RECOVERY_LIMIT,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {})
+      });
+      for (const session of sessions) {
+        try {
+          await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
+        } catch {
+          retry = true;
+        }
+      }
+      cursor = sessions.at(-1)?.id;
+      if (sessions.length < DEFAULT_ACTIVE_DEFINITION_RECOVERY_LIMIT) {
+        break;
+      }
+    } while (cursor);
+    return retry;
+  }
+
   private scheduleRegisteredFlowRecovery(flowType: string, immediate: boolean): void {
     if (!this.transportReady || this.scheduledRegisteredFlowRecoveries.has(flowType)) {
       return;
@@ -1429,6 +1593,48 @@ export class FlowEngine {
         this.registeredFlowRecoveryAttempts.delete(flowType);
       }
     }
+  }
+
+  private resolveDefinitionForSnapshot(
+    session: FlowSessionSnapshot
+  ): Promise<FlowDefinition | undefined> {
+    const registered = this.definitions.get(session.flowType);
+    if (registered) {
+      return Promise.resolve(registered);
+    }
+    const resolver = this.definitionResolvers.find((registration) => (
+      session.flowType.startsWith(registration.flowTypePrefix)
+    ));
+    if (!resolver) {
+      return Promise.resolve(undefined);
+    }
+    const inFlight = this.definitionResolutions.get(session.flowType);
+    if (inFlight) {
+      return inFlight;
+    }
+    const resolution = Promise.resolve().then(() => resolver.resolve(session)).then((definition) => {
+      if (!definition) {
+        return undefined;
+      }
+      if (definition.flowType !== session.flowType) {
+        throw new Error(
+          `Flow definition resolver "${resolver.ownerId}" returned flow type `
+          + `"${definition.flowType}" for persisted flow type "${session.flowType}".`
+        );
+      }
+      const concurrentlyRegistered = this.definitions.get(session.flowType);
+      if (concurrentlyRegistered) {
+        return concurrentlyRegistered;
+      }
+      this.register(definition);
+      return definition;
+    }).finally(() => {
+      if (this.definitionResolutions.get(session.flowType) === resolution) {
+        this.definitionResolutions.delete(session.flowType);
+      }
+    });
+    this.definitionResolutions.set(session.flowType, resolution);
+    return resolution;
   }
 
   private async definitionForSession(
@@ -1816,7 +2022,9 @@ export class FlowEngine {
 
 const DEFAULT_PROMPT_LOCK_RETRY_DELAYS_MS = [1_000, 10_000, 60_000] as const;
 const REGISTERED_FLOW_RECOVERY_RETRY_DELAYS_MS = [1_000, 5_000, 15_000, 60_000] as const;
+const DEFINITION_RECOVERY_RETRY_DELAYS_MS = [1_000, 5_000, 15_000, 60_000] as const;
 const DEFAULT_ACTIVE_PROMPT_RECOVERY_LIMIT = 100;
+const DEFAULT_ACTIVE_DEFINITION_RECOVERY_LIMIT = 100;
 
 type StepPromptDeliveryResult = {
   status: 'delivered' | 'already-delivered' | 'skipped';
@@ -1851,6 +2059,13 @@ function normalizePromptRecoveryLimit(input: number | undefined): number {
     return DEFAULT_ACTIVE_PROMPT_RECOVERY_LIMIT;
   }
   return Math.min(input!, 1_000);
+}
+
+function requireExactDefinitionResolverField(field: string, value: string): string {
+  if (!value || value !== value.trim()) {
+    throw new Error(`Flow definition resolver ${field} must be a non-empty, trimmed string.`);
+  }
+  return value;
 }
 
 export function resolveFlowStepInput(
