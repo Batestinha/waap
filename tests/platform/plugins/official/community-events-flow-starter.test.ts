@@ -111,6 +111,55 @@ describe('community-events creation flow starter', () => {
     });
     expect(fixture.startFlowForIdentity).not.toHaveBeenCalled();
     expect(fixture.ensureDefinitionForSession).toHaveBeenCalledWith('existing-flow');
+    expect(fixture.ensureSessionStepPromptDelivered).toHaveBeenCalledWith('existing-flow');
+  });
+
+  it('keeps a duplicate automatic trigger pending until its exact step prompt is delivered', async () => {
+    const fixture = createFixture({
+      inspectResult: {
+        kind: 'duplicate',
+        session: sessionSnapshot('existing-flow')
+      },
+      promptDelivered: false
+    });
+
+    await expect(fixture.starter.startAutomatic({
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-creator',
+      externalIdempotencyKey: 'scope-member:transition-1',
+      origin: { chatId: 'announce@g.us', context: 'group' },
+      includeSuggestionRefusalNotice: true
+    })).resolves.toEqual({
+      kind: 'unavailable',
+      reason: 'flow_recovery_unavailable',
+      flowSessionId: 'existing-flow'
+    });
+    expect(fixture.ensureSessionStepPromptDelivered).toHaveBeenCalledWith('existing-flow');
+  });
+
+  it('also waits for exact prompt delivery when session creation loses an idempotency race', async () => {
+    const startFlowForIdentity = vi.fn(async () => ({
+      flowSessionId: 'raced-flow',
+      deduplicated: true
+    }));
+    const fixture = createFixture({
+      startFlowForIdentity,
+      promptDelivered: false
+    });
+
+    await expect(fixture.starter.startAutomatic({
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-creator',
+      externalIdempotencyKey: 'scope-member:raced-transition',
+      origin: { chatId: 'announce@g.us', context: 'group' },
+      includeSuggestionRefusalNotice: true
+    })).resolves.toEqual({
+      kind: 'unavailable',
+      reason: 'flow_recovery_unavailable',
+      flowSessionId: 'raced-flow'
+    });
+    expect(fixture.ensureDefinitionForSession).toHaveBeenCalledWith('raced-flow');
+    expect(fixture.ensureSessionStepPromptDelivered).toHaveBeenCalledWith('raced-flow');
   });
 
   it('keeps an automatic trigger pending when its duplicate definition cannot be recovered', async () => {
@@ -177,6 +226,43 @@ describe('community-events creation flow starter', () => {
       flowSessionId: 'unrelated-flow'
     });
     expect(fixture.startFlowForIdentity).not.toHaveBeenCalled();
+  });
+
+  it('freezes the configured refusal notice only for opted-in suggestion starts', async () => {
+    const fixture = createFixture({
+      config: {
+        enabled: true,
+        timezone: 'Europe/Lisbon',
+        subgroupSuggestionConversion: {
+          policy: 'auto_convert',
+          preFlowNotice: {
+            enabled: true,
+            template: 'This suggestion will be refused; create the event here instead.'
+          }
+        }
+      }
+    });
+
+    await fixture.starter.startAutomatic({
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-creator',
+      externalIdempotencyKey: 'suggestion:with-notice',
+      origin: { chatId: 'announce@g.us', context: 'group' },
+      includeSuggestionRefusalNotice: true
+    });
+    await fixture.starter.startAutomatic({
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-creator',
+      externalIdempotencyKey: 'automatic:without-notice',
+      origin: { chatId: 'announce@g.us', context: 'group' }
+    });
+
+    expect(fixture.startFlowForIdentity.mock.calls[0]?.[0]).toMatchObject({
+      initialPromptPreface: 'This suggestion will be refused; create the event here instead.'
+    });
+    expect(fixture.startFlowForIdentity.mock.calls[1]?.[0]).not.toHaveProperty(
+      'initialPromptPreface'
+    );
   });
 
   it('reconstructs an exact event definition and completion handlers from a durable draft', async () => {
@@ -254,6 +340,8 @@ function createFixture(options: {
   startFlowForIdentity?: ReturnType<typeof vi.fn> | undefined;
   inspectResult?: Record<string, unknown> | undefined;
   recoveredDefinition?: Record<string, unknown> | undefined;
+  promptDelivered?: boolean | undefined;
+  config?: Record<string, unknown> | undefined;
 } = {}) {
   const dataStore = options.dataStore ?? new MemoryPluginDataStore();
   const i18n = new I18nService();
@@ -274,16 +362,18 @@ function createFixture(options: {
     && Object.prototype.hasOwnProperty.call(options, 'recoveredDefinition')
     ? undefined
     : options.recoveredDefinition ?? { flowType: 'official.community-events.create.recovered' });
+  const ensureSessionStepPromptDelivered = vi.fn(async () => options.promptDelivered ?? true);
   const registerCompletionHandlers = vi.fn();
   const starter = new EventCreationFlowStarter({
     flowEngine: {
       inspectIdentityFlowStart,
       startFlowForIdentity,
-      ensureDefinitionForSession
+      ensureDefinitionForSession,
+      ensureSessionStepPromptDelivered
     } as never,
     dataStore,
     i18n,
-    configFor: vi.fn(async () => ({ enabled: true, timezone: 'Europe/Lisbon' })),
+    configFor: vi.fn(async () => options.config ?? ({ enabled: true, timezone: 'Europe/Lisbon' })),
     enabledFor: vi.fn(async () => true),
     resolveStableIdentityById: vi.fn(async () => actor),
     communityAnnouncementGroupWidForScope: vi.fn(async () => 'announce@g.us'),
@@ -297,6 +387,7 @@ function createFixture(options: {
     inspectIdentityFlowStart,
     startFlowForIdentity,
     ensureDefinitionForSession,
+    ensureSessionStepPromptDelivered,
     registerCompletionHandlers
   };
 }

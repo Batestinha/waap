@@ -70,7 +70,8 @@ describe('official.community-events subgroup suggestion conversion', () => {
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey:
         'official.community-events:suggestion:scope-1:community@g.us:suggested@g.us:creator@lid',
-      origin: { chatId: 'community@g.us', context: 'group' }
+      origin: { chatId: 'community@g.us', context: 'group' },
+      includeSuggestionRefusalNotice: true
     });
     expect(startAutomatic.mock.calls[0]?.[0]).not.toHaveProperty('prefill');
     expect(startAutomatic.mock.calls[0]?.[0]).not.toHaveProperty('title');
