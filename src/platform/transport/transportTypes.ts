@@ -295,6 +295,17 @@ export interface CommunityLinkedGroup extends KnownGroup {
   isGeneralSubgroup?: boolean | undefined;
 }
 
+export interface CommunityGroupSuggestion {
+  communityJid: string;
+  childGroupJid: string;
+  creatorJid: string;
+  creatorPnJid?: string | undefined;
+}
+
+export interface CommunityGroupSuggestionRejectionResult {
+  status: 'rejected' | 'already-absent';
+}
+
 export interface CreatedGroupParticipantResult {
   statusCode?: number | undefined;
   message?: string | undefined;
@@ -842,6 +853,14 @@ export interface TransportAdapter {
   getContactAliases(wid: string): Promise<string[]>;
   getKnownGroups(): Promise<KnownGroup[]>;
   getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]>;
+  listCommunityGroupSuggestions(
+    communityJid: string,
+    joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestion[]>;
+  rejectCommunityGroupSuggestion(
+    suggestion: CommunityGroupSuggestion,
+    joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestionRejectionResult>;
   getKnownContacts(): Promise<KnownContact[]>;
   isKnownContact(wid: string): Promise<boolean>;
   saveContactToAddressBook(wid: string, displayName: string): Promise<void>;

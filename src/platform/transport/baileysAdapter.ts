@@ -33,6 +33,8 @@ import type {
   ChatMessageFetchOptions,
   ChatHistoryPreparationOptions,
   ChatHistoryPreparationResult,
+  CommunityGroupSuggestion,
+  CommunityGroupSuggestionRejectionResult,
   CommunityLinkedGroup,
   CreateCommunityOptions,
   CreatedCommunity,
@@ -61,6 +63,10 @@ import type {
   TransportStatusSnapshot
 } from './transportTypes';
 import { quotedMessageIdFromQuotePolicy } from './transportTypes';
+import {
+  listBaileysCommunityGroupSuggestions,
+  rejectBaileysCommunityGroupSuggestion
+} from './baileysCommunitySuggestions';
 
 type BaileysModule = typeof import('@whiskeysockets/baileys');
 type BaileysSocketConfig = Parameters<BaileysModule['makeWASocket']>[0];
@@ -420,6 +426,22 @@ export class BaileysAdapter implements TransportAdapter {
       displayName: group.subject || group.id || '',
       ...(typeof group.size === 'number' ? { participantCount: group.size } : {})
     })).filter((group) => group.chatId);
+  }
+
+  async listCommunityGroupSuggestions(
+    communityJid: string,
+    joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestion[]> {
+    const socket = await this.requireReadySocket();
+    return listBaileysCommunityGroupSuggestions(socket, communityJid, joinedSubgroupHintJid);
+  }
+
+  async rejectCommunityGroupSuggestion(
+    suggestion: CommunityGroupSuggestion,
+    joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestionRejectionResult> {
+    const socket = await this.requireReadySocket();
+    return rejectBaileysCommunityGroupSuggestion(socket, suggestion, joinedSubgroupHintJid);
   }
 
   async getKnownContacts(): Promise<KnownContact[]> {

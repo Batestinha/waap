@@ -57,6 +57,8 @@ import type {
   ChatHistoryPreparationResult,
   ChatMessageFetchOptions,
   CommunityLinkedGroup,
+  CommunityGroupSuggestion,
+  CommunityGroupSuggestionRejectionResult,
   CreateCommunityOptions,
   CreateGroupOptions,
   CreatedCommunity,
@@ -931,6 +933,20 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       ...(group.isDefaultSubgroup !== undefined ? { isDefaultSubgroup: group.isDefaultSubgroup } : {}),
       ...(group.isGeneralSubgroup !== undefined ? { isGeneralSubgroup: group.isGeneralSubgroup } : {})
     }));
+  }
+
+  listCommunityGroupSuggestions(
+    _communityJid: string,
+    _joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestion[]> {
+    return Promise.reject(new Error('listCommunityGroupSuggestions is owned by baileys.'));
+  }
+
+  rejectCommunityGroupSuggestion(
+    _suggestion: CommunityGroupSuggestion,
+    _joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestionRejectionResult> {
+    return Promise.reject(new Error('rejectCommunityGroupSuggestion is owned by baileys.'));
   }
 
   async getKnownContacts(): Promise<KnownContact[]> {

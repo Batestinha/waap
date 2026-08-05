@@ -7,6 +7,8 @@ import type {
   AddParticipantsWithHistoryResult,
   ChatHistoryPreparationResult,
   ChatMessageFetchOptions,
+  CommunityGroupSuggestion,
+  CommunityGroupSuggestionRejectionResult,
   CommunityLinkedGroup,
   CreateCommunityOptions,
   CreatedCommunity,
@@ -352,6 +354,25 @@ export class MockTransportAdapter implements TransportAdapter {
           ...(snapshot?.isCommunityAnnounce !== undefined ? { isDefaultSubgroup: snapshot.isCommunityAnnounce } : {})
         };
       });
+  }
+
+  async listCommunityGroupSuggestions(
+    _communityJid: string,
+    _joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestion[]> {
+    return [];
+  }
+
+  async rejectCommunityGroupSuggestion(
+    suggestion: CommunityGroupSuggestion,
+    _joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestionRejectionResult> {
+    this.sent.push({
+      chatId: suggestion.communityJid,
+      kind: 'rejectCommunityGroupSuggestion',
+      payload: suggestion
+    });
+    return { status: 'rejected' };
   }
 
   async getKnownContacts(): Promise<KnownContact[]> {

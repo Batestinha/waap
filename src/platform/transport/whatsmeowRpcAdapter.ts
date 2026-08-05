@@ -27,6 +27,8 @@ import type {
   ChatHistoryPreparationResult,
   ChatHistorySyncSeedMessage,
   CommunityLinkedGroup,
+  CommunityGroupSuggestion,
+  CommunityGroupSuggestionRejectionResult,
   CreateCommunityOptions,
   CreatedCommunity,
   CreatedGroup,
@@ -753,6 +755,20 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
     return this.request<CommunityLinkedGroup[]>('GET', `/v1/communities/${encodeURIComponent(parentCommunityJid)}/linked-groups`);
+  }
+
+  listCommunityGroupSuggestions(
+    _communityJid: string,
+    _joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestion[]> {
+    return this.unsupported('listCommunityGroupSuggestions (owned by baileys)');
+  }
+
+  rejectCommunityGroupSuggestion(
+    _suggestion: CommunityGroupSuggestion,
+    _joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestionRejectionResult> {
+    return this.unsupported('rejectCommunityGroupSuggestion (owned by baileys)');
   }
 
   async getKnownContacts(): Promise<KnownContact[]> {

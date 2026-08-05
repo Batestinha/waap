@@ -25,6 +25,47 @@ describe('BaileysAdapter', () => {
     expect(socket.communityUnlinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
   });
 
+  it('owns community suggestion enumeration and idempotent rejection readback', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+    };
+    socket.query = vi.fn(async (request: { attrs: { id: string } }) => ({
+      tag: 'iq',
+      attrs: { id: request.attrs.id, type: 'result' },
+      content: [{
+        tag: 'result',
+        attrs: {},
+        content: Buffer.from(JSON.stringify({
+          data: {
+            xwa2_group_query_by_id: {
+              __typename: 'XWA2CommunityGroup',
+              id: 'community@g.us',
+              sub_group_suggestions: { edges: [] }
+            }
+          }
+        }))
+      }]
+    }));
+
+    await expect(adapter.listCommunityGroupSuggestions('community@g.us', 'joined@g.us')).resolves.toEqual([]);
+    await expect(adapter.rejectCommunityGroupSuggestion({
+      communityJid: 'community@g.us',
+      childGroupJid: 'child@g.us',
+      creatorJid: 'creator@lid'
+    }, 'joined@g.us')).resolves.toEqual({ status: 'already-absent' });
+
+    expect(socket.query).toHaveBeenCalledTimes(2);
+    expect(socket.query.mock.calls.every(([request]) => request.attrs.xmlns === 'w:mex')).toBe(true);
+  });
+
   it('waits for a registered lazy socket to become ready before linking once', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({

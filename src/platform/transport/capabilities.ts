@@ -36,6 +36,8 @@ export const TRANSPORT_METHOD_NAMES = [
   'getContactAliases',
   'getKnownGroups',
   'getCommunityLinkedGroups',
+  'listCommunityGroupSuggestions',
+  'rejectCommunityGroupSuggestion',
   'getKnownContacts',
   'getKnownChats',
   'isKnownContact',
@@ -132,6 +134,8 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'getCurrentBotWid',
   'setAccountDisplayName',
   'getKnownGroups',
+  'listCommunityGroupSuggestions',
+  'rejectCommunityGroupSuggestion',
   'getKnownContacts',
   'isKnownContact',
   'createGroup',
@@ -356,6 +360,8 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET = new Set<TransportMetho
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES);
 
 export const BAILEYS_OWNED_TRANSPORT_METHOD_NAMES = [
+  'listCommunityGroupSuggestions',
+  'rejectCommunityGroupSuggestion',
   'linkCommunityGroup',
   'unlinkCommunityGroup'
 ] as const satisfies readonly TransportMethodName[];

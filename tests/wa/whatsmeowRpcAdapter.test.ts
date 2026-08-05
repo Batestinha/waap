@@ -642,6 +642,24 @@ describe('WhatsmeowRpcAdapter', () => {
     }
   );
 
+  it('refuses Baileys-owned community suggestion reads and mutations without daemon fallback', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const suggestion = {
+      communityJid: 'community@g.us',
+      childGroupJid: 'child@g.us',
+      creatorJid: 'creator@lid'
+    };
+
+    await expect(adapter.listCommunityGroupSuggestions(suggestion.communityJid, 'joined@g.us')).rejects.toThrow(
+      'listCommunityGroupSuggestions (owned by baileys)'
+    );
+    await expect(adapter.rejectCommunityGroupSuggestion(suggestion, 'joined@g.us')).rejects.toThrow(
+      'rejectCommunityGroupSuggestion (owned by baileys)'
+    );
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('sends documents with base64 file data and WhatsApp-safe MIME type through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'doc-1',
