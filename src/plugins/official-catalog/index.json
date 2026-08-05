@@ -1403,7 +1403,7 @@
                 "id": "plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template",
                 "path": "subgroupSuggestionConversion.preFlowNotice.template",
                 "label": "Suggestion refusal notice text",
-                "description": "Private text sent before event setup after an eligible native subgroup suggestion is refused. Suggested titles and other suggestion metadata are not available as template variables.",
+                "description": "Private text sent when an eligible native subgroup suggestion is detected, immediately before event setup. The exact suggestion is rejected only after initial flow delivery succeeds; suggested titles and other suggestion metadata are not available as template variables.",
                 "section": "Community Events",
                 "order": 50,
                 "schema": {
@@ -1415,7 +1415,7 @@
                   "widget": "text",
                   "placeholder": "Event groups are created through guided event setup, so this community group suggestion will be declined. Let’s create the event now.",
                   "multiline": true,
-                  "helpText": "Private text sent before event setup after an eligible native subgroup suggestion is refused. Suggested titles and other suggestion metadata are not available as template variables."
+                  "helpText": "Private text sent when an eligible native subgroup suggestion is detected, immediately before event setup. The exact suggestion is rejected only after initial flow delivery succeeds; suggested titles and other suggestion metadata are not available as template variables."
                 },
                 "relatedCommandIds": [
                   "/event new",
