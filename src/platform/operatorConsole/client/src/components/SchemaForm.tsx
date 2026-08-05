@@ -88,11 +88,15 @@ function ControlField(props: {
     if (!descriptor.configurable || saving) {
       return;
     }
-    if (descriptor.dangerous && !window.confirm(descriptor.confirmation?.message ?? `Apply ${descriptor.label}?`)) {
-      const currentBaseline = controlDraft(props.control);
-      baselineDraft.current = currentBaseline;
-      setDraft(currentBaseline);
-      return;
+    let confirmed = false;
+    if (descriptor.dangerous) {
+      if (!window.confirm(descriptor.confirmation?.message ?? `Apply ${descriptor.label}?`)) {
+        const currentBaseline = controlDraft(props.control);
+        baselineDraft.current = currentBaseline;
+        setDraft(currentBaseline);
+        return;
+      }
+      confirmed = true;
     }
     if (props.control.redacted && typeof value === 'string' && !value.trim()) {
       return;
@@ -103,6 +107,7 @@ function ControlField(props: {
         method: 'PATCH',
         bodyJson: {
           value: parseControlValue(value, descriptor.schema),
+          ...(confirmed ? { confirm: true } : {}),
           ...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {}),
           ...(props.scopeId ? { scopeId: props.scopeId } : {})
         }

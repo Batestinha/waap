@@ -68,6 +68,21 @@ describe('operator console container runtime catalog', () => {
     expect(db.state.botSetting?.valueJson).toBe(true);
   });
 
+  it('reports only actual persisted control changes across repeated set and clear patches', async () => {
+    const { service } = fixture({ db: fakeDb() });
+
+    const firstSet = await service.patchControlWithResult('botSetting.languagePack.translateOnSync', { value: true });
+    const repeatedSet = await service.patchControlWithResult('botSetting.languagePack.translateOnSync', { value: true });
+    const firstClear = await service.patchControlWithResult('botSetting.languagePack.translateOnSync', { clear: true });
+    const repeatedClear = await service.patchControlWithResult('botSetting.languagePack.translateOnSync', { clear: true });
+
+    expect(firstSet.changed).toBe(true);
+    expect(repeatedSet.changed).toBe(false);
+    expect(firstClear.changed).toBe(true);
+    expect(firstClear.auditContext).toEqual({ clear: true });
+    expect(repeatedClear.changed).toBe(false);
+  });
+
   it('reads and patches plugin scope config controls for a selected scope', async () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
@@ -146,10 +161,16 @@ describe('operator console container runtime catalog', () => {
     const controlId = 'plugin.official.community-events.subgroupSuggestionConversion.policy';
 
     const initial = await service.controlValue(controlId, { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
-    const updated = await service.patchControl(controlId, {
+    await expect(service.patchControl(controlId, {
       ...SELECTED_RUNTIME,
       scopeId: 'scope-1',
       value: 'auto_convert'
+    })).rejects.toMatchObject({ statusCode: 409 });
+    const updated = await service.patchControl(controlId, {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: 'auto_convert',
+      confirm: true
     });
 
     expect(initial).toMatchObject({
@@ -182,7 +203,8 @@ describe('operator console container runtime catalog', () => {
     await expect(service.patchControl(controlId, {
       ...SELECTED_RUNTIME,
       scopeId: 'scope-1',
-      value: 'legacy_enabled'
+      value: 'legacy_enabled',
+      confirm: true
     })).rejects.toThrow(/one of: off, auto_convert/i);
   });
 

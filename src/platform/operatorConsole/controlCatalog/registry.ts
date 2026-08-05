@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { ConfigRestartRequirement, PluginInstallationStatus, Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { DEFAULT_BOT_ENV_FILE, normalizeComposeInfraMode, readEnvMap, readEnvText, selectedBotEnvFile, writeEnvFile } from '../envFile';
@@ -29,6 +30,7 @@ import type {
   ActionDescriptor,
   CatalogResponse,
   ControlDescriptor,
+  ControlPatchMutationResult,
   ControlReadContext,
   ControlValueOption,
   ControlValueResponse,
@@ -38,6 +40,7 @@ import type {
 const controlPatchSchema = z.object({
   value: z.unknown().optional(),
   clear: z.boolean().optional(),
+  confirm: z.boolean().optional(),
   runtimeBindingId: z.string().min(1).optional(),
   scopeId: z.string().min(1).optional()
 });
@@ -137,12 +140,20 @@ export class ControlCatalogService {
   }
 
   async patchControl(id: string, body: unknown): Promise<ControlValueResponse> {
+    return (await this.patchControlWithResult(id, body)).control;
+  }
+
+  async patchControlWithResult(id: string, body: unknown): Promise<ControlPatchMutationResult> {
     const descriptor = await this.getControlDescriptor(id);
     if (!descriptor.configurable) {
       throw httpError(400, `Control ${id} is not configurable.`);
     }
     const patch = controlPatchSchema.parse(body) satisfies PatchControlInput;
+    if (descriptor.dangerous && patch.confirm !== true) {
+      throw httpError(409, `Confirmation required for ${id}.`);
+    }
     const value = patch.clear ? undefined : validateValue(descriptor, patch.value);
+    const before = await this.controlMutationState(descriptor, patch);
     switch (descriptor.storage.kind) {
       case 'compose-env':
         await this.patchComposeEnv(descriptor, value);
@@ -163,7 +174,94 @@ export class ControlCatalogService {
       default:
         throw httpError(400, `Control ${id} is read-only or not directly patchable.`);
     }
-    return this.readDescriptor(descriptor, { runtimeBindingId: patch.runtimeBindingId, scopeId: patch.scopeId });
+    const [control, after] = await Promise.all([
+      this.readDescriptor(descriptor, { runtimeBindingId: patch.runtimeBindingId, scopeId: patch.scopeId }),
+      this.controlMutationState(descriptor, patch)
+    ]);
+    return {
+      control,
+      changed: !isDeepStrictEqual(before, after),
+      auditContext: controlAuditContext(descriptor, patch)
+    };
+  }
+
+  private async controlMutationState(
+    descriptor: ControlDescriptor,
+    context: PatchControlInput
+  ): Promise<unknown> {
+    switch (descriptor.storage.kind) {
+      case 'compose-env': {
+        const envMap = readEnvMap(
+          this.envPath(selectedBotEnvFile(process.env)),
+          this.config.exampleEnvPath
+        );
+        return mutationState(envMap, descriptor.storage.key);
+      }
+      case 'runtime-binding-config': {
+        const runtime = await this.runtimeControlContext(context);
+        const row = await this.db.runtimeBindingConfig.findUnique({
+          where: { runtimeBindingId: runtime.runtimeBindingId },
+          select: { configJson: true }
+        });
+        return mutationState(isRecord(row?.configJson) ? row.configJson : {}, descriptor.storage.key);
+      }
+      case 'runtime-setting': {
+        const runtime = await this.runtimeControlContext(context);
+        const row = await this.findRuntimeSetting(descriptor.storage.key, runtime.whatsAppAccountId);
+        const configured = isRecord(row?.valueJson) ? row.valueJson : {};
+        return descriptor.storage.path
+          ? mutationStateAtPath(configured, descriptor.storage.path)
+          : { configured: Boolean(row), value: cloneMutationValue(configured) };
+      }
+      case 'bot-setting': {
+        const row = await this.db.botSetting.findUnique({ where: { key: descriptor.storage.key } });
+        const value = descriptor.sensitivity.sensitive && row
+          ? await new BotSettingsService(this.db).getSecret(descriptor.storage.key, this.appConfig)
+          : row?.valueJson;
+        if (descriptor.storage.key === OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY) {
+          const hostState = this.getBootServiceState({
+            repoRoot: this.config.repoRoot,
+            envFile: selectedBotEnvFile(process.env)
+          });
+          return {
+            configured: Boolean(row),
+            value: cloneMutationValue(value),
+            hostEnabled: hostState.enabled
+          };
+        }
+        return { configured: Boolean(row), value: cloneMutationValue(value) };
+      }
+      case 'plugin-scope-config': {
+        const runtime = await this.runtimeControlContext(context);
+        const scopeId = context.scopeId;
+        if (!scopeId) {
+          throw httpError(400, `Control ${descriptor.id} requires scopeId.`);
+        }
+        await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
+        const row = await this.db.pluginInstance.findUnique({
+          where: {
+            pluginId_scopeId: {
+              pluginId: descriptor.storage.pluginId,
+              scopeId
+            }
+          },
+          select: { configJson: true, enabled: true }
+        });
+        if (isTopLevelPluginEnablementControl(descriptor)) {
+          return {
+            configured: Boolean(row),
+            enabled: row?.enabled,
+            configJson: cloneMutationValue(row?.configJson)
+          };
+        }
+        return mutationStateAtPath(
+          isRecord(row?.configJson) ? row.configJson : {},
+          descriptor.storage.path
+        );
+      }
+      default:
+        return { configurable: false };
+    }
   }
 
   private async syncEventProfilePermissionActions(controlId: string, value: unknown): Promise<void> {
@@ -1006,6 +1104,51 @@ function cloneJsonRecord(value: unknown): Record<string, unknown> {
 
 function getPath(value: Record<string, unknown>, path: string): unknown {
   return path.split('.').reduce<unknown>((current, part) => isRecord(current) ? current[part] : undefined, value);
+}
+
+function mutationState(value: Record<string, unknown>, key: string): { configured: boolean; value: unknown } {
+  return {
+    configured: Object.hasOwn(value, key),
+    value: cloneMutationValue(value[key])
+  };
+}
+
+function controlAuditContext(
+  descriptor: ControlDescriptor,
+  patch: PatchControlInput
+): ControlPatchMutationResult['auditContext'] {
+  const runtimeScoped = descriptor.storage.kind === 'runtime-binding-config' ||
+    descriptor.storage.kind === 'runtime-setting' ||
+    descriptor.storage.kind === 'plugin-scope-config';
+  const scopeScoped = descriptor.storage.kind === 'plugin-scope-config';
+  return {
+    clear: patch.clear === true,
+    ...(runtimeScoped && patch.runtimeBindingId ? { runtimeBindingId: patch.runtimeBindingId } : {}),
+    ...(scopeScoped && patch.scopeId ? { scopeId: patch.scopeId } : {})
+  };
+}
+
+function mutationStateAtPath(value: Record<string, unknown>, path: string): { configured: boolean; value: unknown } {
+  const parts = path.split('.');
+  let cursor: unknown = value;
+  for (const part of parts.slice(0, -1)) {
+    if (!isRecord(cursor) || !Object.hasOwn(cursor, part)) {
+      return { configured: false, value: undefined };
+    }
+    cursor = cursor[part];
+  }
+  const leaf = parts.at(-1);
+  if (!leaf || !isRecord(cursor)) {
+    return { configured: false, value: undefined };
+  }
+  return mutationState(cursor, leaf);
+}
+
+function cloneMutationValue(value: unknown): unknown {
+  if (value === undefined || value === null || typeof value !== 'object') {
+    return value;
+  }
+  return JSON.parse(JSON.stringify(value)) as unknown;
 }
 
 function setPath(target: Record<string, unknown>, path: string, value: unknown): void {

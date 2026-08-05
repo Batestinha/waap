@@ -29,4 +29,50 @@ describe('operator-console authoritative synthetic actor identity', () => {
     });
     expect(db).not.toHaveProperty('waIdentity');
   });
+
+  it('persists descriptor control actions without storing submitted values', async () => {
+    const auditCreate = vi.fn(async () => ({}));
+    const db = { auditLog: { create: auditCreate } };
+    const identityAddresses = new IdentityAddressTestDouble([{
+      wid: 'operator-console@system',
+      identityId: 'operator-console-actor'
+    }]);
+    const operations = new OperatorConsoleOperationsService(
+      db as never,
+      {} as never,
+      process.cwd(),
+      { identityAddresses }
+    );
+
+    await operations.auditOperatorConsoleControlChange({
+      auditAction: 'operator_console.plugin_config.update',
+      controlId: 'plugin.example.secret',
+      plane: 'plugin-scope-config',
+      storageKind: 'plugin-scope-config',
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope-1',
+      clear: true,
+      sensitive: true
+    });
+
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: {
+        actorIdentityId: 'operator-console-actor',
+        scopeId: 'scope-1',
+        action: 'operator_console.plugin_config.update',
+        targetJson: {
+          controlId: 'plugin.example.secret',
+          plane: 'plugin-scope-config',
+          storageKind: 'plugin-scope-config',
+          runtimeBindingId: 'runtime-1',
+          scopeId: 'scope-1'
+        },
+        metadataJson: {
+          source: 'operator-console',
+          operation: 'clear',
+          sensitiveValueOmitted: true
+        }
+      }
+    });
+  });
 });

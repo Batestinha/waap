@@ -899,6 +899,80 @@ describe('operator console', () => {
     })).rejects.toThrow('Timezone must be a valid IANA timezone.');
   });
 
+  it('audits changed control PATCHes with descriptor metadata and omits submitted values', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() });
+    const auditOperatorConsoleControlChange = vi.fn(async () => undefined);
+    const control = {
+      descriptor: {
+        id: 'botSetting.privateCredential',
+        plane: 'db-bot-setting',
+        storage: { kind: 'bot-setting', key: 'privateCredential' },
+        auditAction: 'operator_console.bot_setting.update',
+        sensitivity: { sensitive: true, redact: 'configured-state' }
+      },
+      effectiveValue: { configured: true },
+      source: 'db',
+      restartRequirement: 'NO_RESTART',
+      redacted: true,
+      validationWarnings: []
+    };
+    const patchControlWithResult = vi.fn()
+      .mockResolvedValueOnce({
+        control,
+        changed: true,
+        auditContext: { clear: false, runtimeBindingId: 'runtime-1', scopeId: 'scope-1' }
+      })
+      .mockResolvedValueOnce({
+        control,
+        changed: false,
+        auditContext: { clear: false, runtimeBindingId: 'runtime-1', scopeId: 'scope-1' }
+      });
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      accountRuntimes: { launcherState: vi.fn() } as never,
+      operations: { auditOperatorConsoleControlChange } as never,
+      controlCatalog: { patchControlWithResult } as never
+    });
+    const headers = await authenticatedHeaders(server);
+    const payload = {
+      value: 'must-never-enter-audit-data',
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope-1'
+    };
+
+    const changed = await server.inject({
+      method: 'PATCH',
+      url: '/api/v1/operator-console/controls/botSetting.privateCredential',
+      headers,
+      payload
+    });
+    const repeated = await server.inject({
+      method: 'PATCH',
+      url: '/api/v1/operator-console/controls/botSetting.privateCredential',
+      headers,
+      payload
+    });
+    await server.close();
+
+    expect(changed.statusCode).toBe(200);
+    expect(repeated.statusCode).toBe(200);
+    expect(auditOperatorConsoleControlChange).toHaveBeenCalledOnce();
+    expect(auditOperatorConsoleControlChange).toHaveBeenCalledWith({
+      auditAction: 'operator_console.bot_setting.update',
+      controlId: 'botSetting.privateCredential',
+      plane: 'db-bot-setting',
+      storageKind: 'bot-setting',
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope-1',
+      clear: false,
+      sensitive: true
+    });
+    expect(JSON.stringify(auditOperatorConsoleControlChange.mock.calls)).not.toContain('must-never-enter-audit-data');
+  });
+
   it('applies the host boot service when the operator-console start-on-boot control is patched', async () => {
     const repoRoot = makeTempDir();
     vi.stubEnv('BOT_ENV_FILE', '.env');
@@ -3804,6 +3878,7 @@ describe('operator console', () => {
     expect(app).toContain('showSearch={options.length > 8}');
     expect(app).toContain('window.confirm');
     expect(app).toContain('descriptor.dangerous');
+    expect(app).toContain("...(confirmed ? { confirm: true } : {})");
     expect(app).not.toContain('window.location.reload');
   });
 

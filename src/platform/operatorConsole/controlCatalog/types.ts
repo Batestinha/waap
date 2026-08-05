@@ -185,6 +185,17 @@ export interface ControlReadContext {
 export interface PatchControlInput {
   value?: unknown;
   clear?: boolean | undefined;
+  confirm?: boolean | undefined;
   runtimeBindingId?: string | undefined;
   scopeId?: string | undefined;
+}
+
+export interface ControlPatchMutationResult {
+  control: ControlValueResponse;
+  changed: boolean;
+  auditContext: {
+    clear: boolean;
+    runtimeBindingId?: string | undefined;
+    scopeId?: string | undefined;
+  };
 }

@@ -3899,6 +3899,36 @@ export class OperatorConsoleOperationsService {
     await this.auditOperatorConsoleAction(actionId, body);
   }
 
+  async auditOperatorConsoleControlChange(input: {
+    auditAction: string;
+    controlId: string;
+    plane: string;
+    storageKind: string;
+    runtimeBindingId?: string | undefined;
+    scopeId?: string | undefined;
+    clear: boolean;
+    sensitive: boolean;
+  }): Promise<void> {
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    await new PrismaAuditLogger(this.db).record({
+      actorIdentityId,
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      action: input.auditAction,
+      targetJson: {
+        controlId: input.controlId,
+        plane: input.plane,
+        storageKind: input.storageKind,
+        runtimeBindingId: input.runtimeBindingId ?? null,
+        scopeId: input.scopeId ?? null
+      },
+      metadataJson: {
+        source: 'operator-console',
+        operation: input.clear ? 'clear' : 'set',
+        sensitiveValueOmitted: input.sensitive
+      }
+    });
+  }
+
   private async auditOperatorConsoleAction(
     actionId: string,
     body: unknown,

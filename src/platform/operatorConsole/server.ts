@@ -135,7 +135,23 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.patch('/api/v1/operator-console/controls/:id', async (request) => {
     const { id } = operatorConsoleControlParamsSchema.parse(request.params);
-    return catalog.patchControl(id, request.body ?? {});
+    const mutation = await catalog.patchControlWithResult(id, request.body ?? {});
+    const descriptor = mutation.control.descriptor;
+    if (mutation.changed && descriptor.auditAction) {
+      await deps.operations.auditOperatorConsoleControlChange({
+        auditAction: descriptor.auditAction,
+        controlId: descriptor.id,
+        plane: descriptor.plane,
+        storageKind: descriptor.storage.kind,
+        clear: mutation.auditContext.clear,
+        sensitive: descriptor.sensitivity.sensitive,
+        ...(mutation.auditContext.runtimeBindingId
+          ? { runtimeBindingId: mutation.auditContext.runtimeBindingId }
+          : {}),
+        ...(mutation.auditContext.scopeId ? { scopeId: mutation.auditContext.scopeId } : {})
+      });
+    }
+    return mutation.control;
   });
 
   server.get('/api/v1/auth/status', async () => deps.auth.authStatus());
