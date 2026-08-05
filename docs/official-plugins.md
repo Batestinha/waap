@@ -171,9 +171,9 @@ Events: `poll.vote`, `plugin.job`, `group.dismantled`
 
 Dangerous actions: none directly; poll publishing goes through the configured `official.doas` dependency, and event subgroup creation uses the shared `official.community-subgroups` creation policy.
 
-Jobs: `event.close`, `event.provisioningRecovery`, `event.cleanup`, `event.editRepair`, `event.weatherForecast`, `event.questionKeyRenameRecovery`
+Jobs: `event.close`, `event.provisioningRecovery`, `event.cleanup`, `event.editRepair`, `event.weatherForecast`, `event.questionKeyRenameRecovery`, `event.suggestionReconcile`
 
-Safety defaults: `enabled=false`, one built-in climbing profile, calendar export enabled, subgroup cleanup after the configured event-profile offset.
+Safety defaults: `enabled=false`, `subgroupSuggestionConversion.policy=off`, one built-in climbing profile, calendar export enabled, subgroup cleanup after the configured event-profile offset.
 
 Commands:
 
@@ -189,6 +189,10 @@ Dependencies: `official.doas`, `official.community-subgroups`, `official.geocode
 Notes: each event profile defines one canonical location: either fixed coordinates or a text/choice question whose answer is geocoded and confirmed by the event creator. That location is stored with the event and reused by calendars and event weather; event forecasts never fall back to the weather plugin’s default location. The `official.weather` scope controls are authoritative for every atmospheric and marine metric. Atmospheric forecast text is sent first, with enabled marine information in a separate chat bubble. Tide forecasts use `Tide times for {place}, {date}:` followed by localized high/low tide lines.
 
 `/event` is the command-family overview; it no longer creates an event. `/event new` starts creation, `/event edit` performs a structured edit, and `/event list` shows the scope's upcoming active events. Raw `/title` changes fail closed for an event-owned subgroup and direct the caller to `/event edit`, so event state cannot diverge from the WhatsApp subject or calendar.
+
+Operators may opt a managed community into native subgroup-suggestion conversion with `subgroupSuggestionConversion.policy=auto_convert`; the policy is off by default. A conversion is eligible only for the scope's exact managed community when the Baileys feature provider is available, the bot is a community administrator, a verified joined child group can supply the provider query context, and the authoritative creator identity resolves. The Community Events plugin and profile configuration must permit that identity to create an event through current effective-scope membership, an announcement target must be configured, and the identity must not already have another active private flow.
+
+An eligible suggestion starts a durable, fresh blank event-creation flow for its authoritative creator before the bot rejects that exact native suggestion. The suggested WhatsApp group title is untrusted: it is discarded, never persisted in the conversion ledger, and never used to prefill an event answer. If the flow cannot be started or safely deduplicated, the native suggestion is left pending; an uncertain rejection is reconciled from a later complete provider listing rather than guessed.
 
 Event creation remains future-only. Editing may move an event into the past after a dedicated confirmation that shows the exact managed-subgroup cleanup deadline. The deadline remains `startsAt + group.cleanupOffsetHoursAfterStart`: a past event still inside that window stays active until the configured deadline, while an already-expired deadline queues cleanup immediately. Confirming keeps the existing subgroup identity and calendar event, republishes only the event scope, and suppresses obsolete forecast delivery. The event becomes `completed/cleaned` only after normal cleanup succeeds; cleanup failures remain `active/cleanup_failed` and retry normally. Cleanup uses compare-and-swap claims so an old job cannot dismantle a subgroup after a concurrent edit has moved its deadline.
 

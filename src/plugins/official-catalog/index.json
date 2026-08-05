@@ -961,7 +961,7 @@
         "subgroups"
       ],
       "dataStored": [
-        "Plugin-owned SQLite event records, poll votes, event subgroup participants, and lifecycle logs."
+        "Plugin-owned SQLite event records, poll votes, event subgroup participants, lifecycle logs, and a durable subgroup-suggestion conversion ledger containing scoped group identifiers, authoritative creator identity references, flow-session references, and retry state."
       ],
       "versions": [
         {
