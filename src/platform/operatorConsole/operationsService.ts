@@ -1234,6 +1234,12 @@ export class OperatorConsoleOperationsService {
   async enablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
     const context = await this.resolveRuntimeContext(input);
     const result = await this.pluginStore.enable(input.pluginId, input.scopeId, context);
+    if (input.pluginId === EVENTS_PLUGIN_ID) {
+      return {
+        ...result,
+        eventJobRecovery: await this.recoverCommunityEventJobs(context.runtimeBindingId)
+      };
+    }
     if (input.pluginId !== SEND_GROUP_HISTORY_PLUGIN_ID) {
       return result;
     }
@@ -1275,22 +1281,23 @@ export class OperatorConsoleOperationsService {
     if (input.pluginId !== EVENTS_PLUGIN_ID) {
       return result;
     }
+    return {
+      ...result,
+      eventJobRecovery: await this.recoverCommunityEventJobs(context.runtimeBindingId)
+    };
+  }
+
+  async recoverCommunityEventJobs(runtimeBindingId: string): Promise<unknown> {
     try {
-      return {
-        ...result,
-        eventJobRecovery: await this.executeRuntimeBridgeActionForBinding(
-          'official.community-events.recoverJobs',
-          {},
-          context.runtimeBindingId
-        )
-      };
+      return await this.executeRuntimeBridgeActionForBinding(
+        'official.community-events.recoverJobs',
+        {},
+        runtimeBindingId
+      );
     } catch (error) {
       return {
-        ...result,
-        eventJobRecovery: {
-          ok: false,
-          warning: error instanceof Error ? error.message : String(error)
-        }
+        ok: false,
+        warning: error instanceof Error ? error.message : String(error)
       };
     }
   }

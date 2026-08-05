@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { I18nService } from '../../../../src/platform/i18n';
 import {
   EventCreationFlowStarter,
-  eventDraftKey
+  eventDraftKey,
+  registerEventCreationFlowDefinitionResolver,
+  type EventDraft
 } from '../../../../src/plugins/official/community-events/eventCreationFlowStarter';
 import { eventsManifest, EVENTS_PLUGIN_ID } from '../../../../src/plugins/official/community-events/manifest';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
@@ -56,8 +58,10 @@ describe('community-events creation flow starter', () => {
         expiresAt: new Date('2026-08-05T12:30:00.000Z')
       });
       expect(await dataStore.get(eventDraftKey('scope-1', 'flow-session-1'))).toMatchObject({
+        schemaVersion: 1,
         actorIdentityId: 'identity-creator',
-        prefill: { answers: {} }
+        prefill: { answers: {} },
+        initialData: { profile: 'climbing' }
       });
       firstPromptObserved = true;
       return { flowSessionId: 'flow-session-1' };
@@ -106,6 +110,53 @@ describe('community-events creation flow starter', () => {
       usedPrivateDeliveryFallback: false
     });
     expect(fixture.startFlowForIdentity).not.toHaveBeenCalled();
+    expect(fixture.ensureDefinitionForSession).toHaveBeenCalledWith('existing-flow');
+  });
+
+  it('keeps an automatic trigger pending when its duplicate definition cannot be recovered', async () => {
+    const fixture = createFixture({
+      inspectResult: {
+        kind: 'duplicate',
+        session: sessionSnapshot('existing-flow')
+      },
+      recoveredDefinition: undefined
+    });
+
+    await expect(fixture.starter.startAutomatic({
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-creator',
+      externalIdempotencyKey: 'scope-member:transition-1',
+      origin: { chatId: 'announce@g.us', context: 'group' }
+    })).resolves.toEqual({
+      kind: 'unavailable',
+      reason: 'flow_recovery_unavailable',
+      flowSessionId: 'existing-flow'
+    });
+    expect(fixture.startFlowForIdentity).not.toHaveBeenCalled();
+  });
+
+  it('does not treat an inactive duplicate session as a successfully started flow', async () => {
+    const fixture = createFixture({
+      inspectResult: {
+        kind: 'duplicate',
+        session: {
+          ...sessionSnapshot('completed-flow'),
+          status: FlowSessionStatus.COMPLETED
+        }
+      }
+    });
+
+    await expect(fixture.starter.startAutomatic({
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-creator',
+      externalIdempotencyKey: 'scope-member:transition-completed',
+      origin: { chatId: 'announce@g.us', context: 'group' }
+    })).resolves.toEqual({
+      kind: 'unavailable',
+      reason: 'flow_recovery_unavailable',
+      flowSessionId: 'completed-flow'
+    });
+    expect(fixture.ensureDefinitionForSession).not.toHaveBeenCalled();
   });
 
   it('defers an automatic trigger when an unrelated private flow is active', async () => {
@@ -127,12 +178,82 @@ describe('community-events creation flow starter', () => {
     });
     expect(fixture.startFlowForIdentity).not.toHaveBeenCalled();
   });
+
+  it('reconstructs an exact event definition and completion handlers from a durable draft', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    const startFlowForIdentity = vi.fn(async (input: any) => {
+      await input.onSessionCreated({
+        id: 'flow-session-recovered',
+        flowType: input.definition.flowType,
+        status: FlowSessionStatus.ACTIVE,
+        chatId: 'creator@c.us',
+        originChatId: input.origin.chatId,
+        conversationChatId: 'creator@c.us',
+        identityId: input.actorIdentityId,
+        scopeId: input.scopeId,
+        state: { currentStepId: input.definition.initialStepId, history: [], data: input.initialData },
+        expiresAt: new Date('2026-08-05T12:30:00.000Z')
+      });
+      return { flowSessionId: 'flow-session-recovered' };
+    });
+    const fixture = createFixture({ dataStore, startFlowForIdentity });
+    await fixture.starter.startAutomatic({
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-creator',
+      externalIdempotencyKey: 'scope-member:transition-recovered',
+      origin: { chatId: 'announce@g.us', context: 'group' }
+    });
+    const draft = await dataStore.get<EventDraft>(
+      eventDraftKey('scope-1', 'flow-session-recovered')
+    );
+    expect(draft).toBeDefined();
+
+    let registration: any;
+    const recoveringFlowEngine = {
+      registerDefinitionResolver: vi.fn((input: any) => {
+        registration = input;
+      })
+    };
+    const completionHandlers = vi.fn();
+    registerEventCreationFlowDefinitionResolver({
+      flowEngine: recoveringFlowEngine as never,
+      dataStore,
+      i18n: fixture.i18n
+    }, completionHandlers);
+
+    const recovered = await registration.resolve({
+      ...sessionSnapshot('flow-session-recovered'),
+      flowType: draft!.flowType
+    });
+    expect(recoveringFlowEngine.registerDefinitionResolver).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerId: EVENTS_PLUGIN_ID,
+        flowTypePrefix: 'official.community-events.create.'
+      })
+    );
+    expect(recovered).toMatchObject({
+      flowType: draft!.flowType,
+      initialStepId: 'q-climbing-place'
+    });
+    expect(completionHandlers).toHaveBeenCalledWith(
+      draft!.flowType,
+      draft!.profiles,
+      expect.any(Function)
+    );
+
+    await expect(registration.resolve({
+      ...sessionSnapshot('flow-session-recovered'),
+      flowType: draft!.flowType,
+      identityId: 'identity-other'
+    })).rejects.toThrow(/does not match its session/i);
+  });
 });
 
 function createFixture(options: {
   dataStore?: MemoryPluginDataStore | undefined;
   startFlowForIdentity?: ReturnType<typeof vi.fn> | undefined;
   inspectResult?: Record<string, unknown> | undefined;
+  recoveredDefinition?: Record<string, unknown> | undefined;
 } = {}) {
   const dataStore = options.dataStore ?? new MemoryPluginDataStore();
   const i18n = new I18nService();
@@ -149,11 +270,16 @@ function createFixture(options: {
     flowSessionId: 'flow-session-1'
   }));
   const explainPermission = vi.fn(async () => ({ allowed: true, reasons: [] }));
+  const ensureDefinitionForSession = vi.fn(async () => options.recoveredDefinition === undefined
+    && Object.prototype.hasOwnProperty.call(options, 'recoveredDefinition')
+    ? undefined
+    : options.recoveredDefinition ?? { flowType: 'official.community-events.create.recovered' });
   const registerCompletionHandlers = vi.fn();
   const starter = new EventCreationFlowStarter({
     flowEngine: {
       inspectIdentityFlowStart,
-      startFlowForIdentity
+      startFlowForIdentity,
+      ensureDefinitionForSession
     } as never,
     dataStore,
     i18n,
@@ -165,10 +291,12 @@ function createFixture(options: {
   }, registerCompletionHandlers);
   return {
     starter,
+    i18n,
     dataStore,
     explainPermission,
     inspectIdentityFlowStart,
     startFlowForIdentity,
+    ensureDefinitionForSession,
     registerCompletionHandlers
   };
 }
@@ -183,6 +311,6 @@ function sessionSnapshot(id: string) {
     identityId: 'identity-creator',
     scopeId: 'scope-1',
     state: { currentStepId: 'step', history: [], data: {} },
-    expiresAt: new Date('2026-08-05T12:30:00.000Z')
+    expiresAt: new Date(Date.now() + 30 * 60_000)
   };
 }

@@ -10,6 +10,7 @@ import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
 import { BotSettingsService, OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { eventProfilePermission, parseEventsConfig } from '../../../plugins/official/community-events/config';
+import { EVENTS_PLUGIN_ID } from '../../../plugins/official/community-events/manifest';
 import { BUNDLED_PLUGIN_SOURCES, getOfficialPluginManifest, getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
@@ -622,6 +623,7 @@ export class ControlCatalogService {
       throw httpError(400, `Unknown plugin: ${descriptor.storage.pluginId}`);
     }
     if (isTopLevelPluginEnablementControl(descriptor)) {
+      const enabled = value === undefined ? false : z.boolean().parse(value);
       await new PluginManager(
         this.db,
         [manifest],
@@ -630,7 +632,10 @@ export class ControlCatalogService {
           ...pluginManagerOptionsFromConfig(this.appConfigForRuntime(runtime)),
           runtimeBindingId: runtime.runtimeBindingId
         }
-      ).setEnabled(descriptor.storage.pluginId, scopeId, value === undefined ? false : z.boolean().parse(value));
+      ).setEnabled(descriptor.storage.pluginId, scopeId, enabled);
+      if (enabled && descriptor.storage.pluginId === EVENTS_PLUGIN_ID) {
+        await this.recoverCommunityEventJobs(runtime);
+      }
       return;
     }
     const existing = await this.db.pluginInstance.findUnique({
@@ -666,6 +671,17 @@ export class ControlCatalogService {
         configJson: parsed as Prisma.InputJsonObject
       }
     });
+    if (descriptor.storage.pluginId === EVENTS_PLUGIN_ID) {
+      await this.recoverCommunityEventJobs(runtime);
+    }
+  }
+
+  private async recoverCommunityEventJobs(runtime: RuntimeControlContext): Promise<void> {
+    await new OperatorConsoleOperationsService(
+      this.db,
+      this.appConfigForRuntime(runtime),
+      this.config.repoRoot
+    ).recoverCommunityEventJobs(runtime.runtimeBindingId);
   }
 
   private async assertScopeBelongsToInstance(scopeId: string, whatsAppAccountId: string): Promise<void> {

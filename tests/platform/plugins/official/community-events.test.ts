@@ -119,35 +119,21 @@ describe('official.community-events', () => {
     })).toThrow(/unrecognized/i);
   });
 
-  it('ships localized subgroup suggestion invitation labels, prompt, and status text without title prefill tokens', () => {
+  it('ships localized subgroup suggestion policy text without title prefill tokens', () => {
     const ptCatalog = JSON.parse(readFileSync(
       path.resolve('language-packs/pt-PT/official.community-events.json'),
       'utf8'
     )) as Record<string, string>;
     const keys = [
       'official.community-events.subgroupSuggestionConversion.policy.off',
-      'official.community-events.subgroupSuggestionConversion.policy.auto_convert',
-      'official.community-events.subgroupSuggestionConversion.status',
-      'official.community-events.subgroupSuggestionConversion.invitation.question',
-      'official.community-events.subgroupSuggestionConversion.invitation.accept',
-      'official.community-events.subgroupSuggestionConversion.invitation.decline',
-      'official.community-events.subgroupSuggestionConversion.invitation.sent',
-      'official.community-events.subgroupSuggestionConversion.started',
-      'official.community-events.subgroupSuggestionConversion.declined',
-      'official.community-events.subgroupSuggestionConversion.expired',
-      'official.community-events.subgroupSuggestionConversion.failed'
+      'official.community-events.subgroupSuggestionConversion.policy.auto_convert'
     ];
 
     for (const key of keys) {
       expect(eventsManifest.defaultMessages[key], key).toBeTruthy();
+      expect(eventsManifest.defaultMessages[key], key).not.toMatch(/\{(?:suggested)?title\}/i);
       expect(ptCatalog[key], key).toBeTruthy();
     }
-    expect(eventsManifest.defaultMessages[
-      'official.community-events.subgroupSuggestionConversion.invitation.question'
-    ]).toContain('will be discarded');
-    expect(eventsManifest.defaultMessages[
-      'official.community-events.subgroupSuggestionConversion.invitation.question'
-    ]).not.toMatch(/\{(?:suggested)?title\}/i);
   });
 
   it('validates its manifest and renders the default climbing profile', () => {

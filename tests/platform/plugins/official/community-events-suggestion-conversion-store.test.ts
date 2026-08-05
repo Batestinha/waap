@@ -19,6 +19,7 @@ import {
   claimEventSuggestionConversion,
   completeEventSuggestionConversion,
   getEventSuggestionConversion,
+  listEventSuggestionConversions,
   markEventSuggestionDisappeared,
   markEventSuggestionFlowStarted,
   markEventSuggestionRejectOutcomeUnknown,
@@ -56,7 +57,8 @@ describe('official.community-events suggestion conversion store', () => {
     const key = {
       scopeId: 'scope-1',
       communityJid: 'Community@G.US',
-      suggestedGroupJid: 'Suggested@G.US'
+      suggestedGroupJid: 'Suggested@G.US',
+      suggestionCreatorJid: 'Creator@LID'
     };
 
     const first = observeEventSuggestionConversion(db, {
@@ -72,11 +74,24 @@ describe('official.community-events suggestion conversion store', () => {
       scopeId: 'scope-1',
       communityJid: 'community@g.us',
       suggestedGroupJid: 'suggested@g.us',
+      suggestionCreatorJid: 'creator@lid',
       status: 'observed',
       firstSeenAt: '2026-08-05T10:00:00.000Z'
     });
     expect(duplicate).toEqual(first);
     expect(duplicate).not.toHaveProperty('title');
+
+    const otherCreator = observeEventSuggestionConversion(db, {
+      ...key,
+      suggestionCreatorJid: 'OtherCreator@LID',
+      observedAt: '2026-08-05T10:02:00.000Z'
+    });
+    expect(otherCreator).toMatchObject({
+      suggestedGroupJid: 'suggested@g.us',
+      suggestionCreatorJid: 'othercreator@lid',
+      firstSeenAt: '2026-08-05T10:02:00.000Z'
+    });
+    expect(listEventSuggestionConversions(db, 'scope-1')).toHaveLength(2);
   });
 
   it('serializes claims and releases expired leases', () => {
@@ -176,6 +191,7 @@ function suggestionKey() {
   return {
     scopeId: 'scope-1',
     communityJid: 'community@g.us',
-    suggestedGroupJid: 'suggested@g.us'
+    suggestedGroupJid: 'suggested@g.us',
+    suggestionCreatorJid: 'creator@lid'
   };
 }

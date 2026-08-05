@@ -2,11 +2,12 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
+import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 
 const tempDirs: string[] = [];
 const originalBotEnvFile = process.env.BOT_ENV_FILE;
@@ -15,6 +16,7 @@ type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleAcco
 
 describe('operator console container runtime catalog', () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
     if (originalBotEnvFile === undefined) {
       delete process.env.BOT_ENV_FILE;
@@ -129,6 +131,10 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('persists the strict Community Events subgroup suggestion conversion policy per scope', async () => {
+    const recoverJobs = vi.spyOn(
+      OperatorConsoleOperationsService.prototype,
+      'recoverCommunityEventJobs'
+    ).mockResolvedValue({ enqueued: 1 });
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
@@ -172,6 +178,7 @@ describe('operator console container runtime catalog', () => {
       })
     });
     expect(db.state.pluginInstances[0]?.configJson).not.toHaveProperty('suggestedTitle');
+    expect(recoverJobs).toHaveBeenCalledWith('docker-local');
     await expect(service.patchControl(controlId, {
       ...SELECTED_RUNTIME,
       scopeId: 'scope-1',
