@@ -23,6 +23,12 @@ export interface PluginRuntimeLoaderOptions {
 export interface PluginRuntimeSource {
   plugin: BotPlugin;
   packageDir: string;
+  /**
+   * Grants access to platform-only lifecycle services for code compiled into
+   * this repository. Installed packages never receive this marker from their
+   * manifest, trust label, install path, or a previous installation.
+   */
+  lifecycleAuthority?: 'platform' | undefined;
 }
 
 export interface LoadedPluginRecord extends PluginRuntimeSource {}

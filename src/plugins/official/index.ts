@@ -94,7 +94,8 @@ export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] =
 function officialPluginSource(plugin: BotPlugin, directory: string): PluginRuntimeSource {
   return {
     plugin,
-    packageDir: path.join(process.cwd(), 'src/plugins/official', directory)
+    packageDir: path.join(process.cwd(), 'src/plugins/official', directory),
+    lifecycleAuthority: 'platform'
   };
 }
 

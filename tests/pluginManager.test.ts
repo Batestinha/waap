@@ -317,6 +317,36 @@ describe('PluginManager', () => {
     });
     const manager = new PluginManager(store.db, [plugin.manifest], undefined, {
       whatsAppAccountId: 'account-a',
+      runtimePluginSources: [{ plugin, packageDir: process.cwd(), lifecycleAuthority: 'platform' }],
+      runSourceBackedDataMigrations: true
+    });
+
+    await expect(manager.syncDefinitions()).resolves.toBeUndefined();
+
+    expect(migrateData).toHaveBeenCalledOnce();
+    expect(store.pluginDataMigrations).toContainEqual(expect.objectContaining({
+      whatsAppAccountId: 'account-a',
+      pluginId: plugin.manifest.pluginId,
+      toDataVersion: '8',
+      status: 'APPLIED'
+    }));
+  });
+
+  it('does not infer lifecycle identity authority from an installation path or previous package', async () => {
+    const store = createPluginDb();
+    const migrateData = vi.fn(async (context: PluginLifecycleContext) => {
+      expect(context.resolvePersistedIdentityId).toBeUndefined();
+    });
+    const plugin = sourceBackedMigrationPlugin('official.path-spoof', migrateData);
+    store.pluginInstallations.push({
+      ...sourceBackedInstallation(plugin, '7'),
+      sourceKind: 'DIRECTORY',
+      sourceUri: '/tmp/untrusted/src/plugins/official-catalog/path-spoof',
+      installedPath: '/tmp/untrusted/src/plugins/official-catalog/path-spoof',
+      trustLevel: 'VERIFIED'
+    });
+    const manager = new PluginManager(store.db, [plugin.manifest], undefined, {
+      whatsAppAccountId: 'account-a',
       runtimePluginSources: [{ plugin, packageDir: process.cwd() }],
       runSourceBackedDataMigrations: true
     });

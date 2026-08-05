@@ -2,6 +2,7 @@ import {
   rm,
   stat
 } from 'node:fs/promises';
+import path from 'node:path';
 import {
   PluginInstallationStatus,
   PluginMigrationStatus,
@@ -1167,7 +1168,13 @@ export class PluginManager {
     const outcome = await this.withPluginDataMigrationLock(pluginId, async (ledger) => {
       const fromDataVersion = await this.latestAppliedDataVersion(pluginId, ledger);
       await this.migrateDeclaredDatabases(plugin, prepared);
-      const context = this.lifecycleContext(plugin, prepared, previous, fromDataVersion);
+      const context = this.lifecycleContext(
+        plugin,
+        prepared,
+        previous,
+        fromDataVersion,
+        isCurrentRepositoryOfficialCatalogPackage(prepared)
+      );
       try {
         if (previous) {
           await plugin.lifecycle?.onUpdate?.(context);
@@ -1326,7 +1333,8 @@ export class PluginManager {
     plugin: BotPlugin,
     prepared: PreparedPluginPackage,
     previous: PluginInstallation | undefined,
-    fromDataVersion: string | undefined
+    fromDataVersion: string | undefined,
+    hasPlatformLifecycleAuthority: boolean
   ): PluginLifecycleContext {
     return {
       pluginId: prepared.packageManifest.pluginId,
@@ -1345,7 +1353,7 @@ export class PluginManager {
           logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId })
         })
       } : {}),
-      ...(isFirstPartyLifecyclePackage(prepared, previous) ? {
+      ...(hasPlatformLifecycleAuthority ? {
         resolvePersistedIdentityId: async (wid: string) => {
           const identity = await this.identityAddresses.findByWid(wid);
           if (!identity) {
@@ -1717,7 +1725,13 @@ export class PluginManager {
     };
     await this.runDataMigration(prepared, async (fromDataVersion) => {
       await this.migrateDeclaredDatabases(source.plugin, prepared);
-      const context = this.lifecycleContext(source.plugin, prepared, existing, fromDataVersion);
+      const context = this.lifecycleContext(
+        source.plugin,
+        prepared,
+        existing,
+        fromDataVersion,
+        source.lifecycleAuthority === 'platform'
+      );
       try {
         await source.plugin.lifecycle?.migrateData?.(context);
       } finally {
@@ -2240,19 +2254,16 @@ function isOfficialCatalogDirectoryInstallation(installation: PluginInstallation
     .some((value) => value.includes('/src/plugins/official-catalog/'));
 }
 
-function isFirstPartyLifecyclePackage(
-  prepared: PreparedPluginPackage,
-  previous?: PluginInstallation | undefined
-): boolean {
-  if (prepared.trustLevel === 'OFFICIAL' || prepared.sourceKind === 'BUNDLED') {
-    return true;
+function isCurrentRepositoryOfficialCatalogPackage(prepared: PreparedPluginPackage): boolean {
+  if (prepared.sourceKind !== 'DIRECTORY' || !prepared.packageManifest.pluginId.startsWith('official.')) {
+    return false;
   }
-  if (previous && isOfficialCatalogDirectoryInstallation(previous)) {
-    return true;
+  const directory = prepared.packageManifest.pluginId.slice('official.'.length);
+  if (!directory || directory.includes('/') || directory.includes('\\')) {
+    return false;
   }
-  return [prepared.sourceUri, prepared.packageDir]
-    .filter((value): value is string => Boolean(value))
-    .some((value) => value.includes('/src/plugins/official-catalog/'));
+  const catalogRoot = path.resolve(process.cwd(), 'src/plugins/official-catalog');
+  return path.resolve(prepared.packageDir) === path.resolve(catalogRoot, directory);
 }
 
 function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unknown> {
