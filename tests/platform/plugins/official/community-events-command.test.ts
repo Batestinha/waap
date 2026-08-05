@@ -80,8 +80,10 @@ describe('official.community-events command flow startup', () => {
         managementMode: 'MANAGE'
       })
     } as never, undefined, false, i18nForEvents());
+    const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
     const flowEngine = {
-      startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
+      startFlow,
+      startFlowForIdentity: startFlow,
       registerPromptHandler: vi.fn(),
       getSessionSnapshot: vi.fn()
     };
@@ -150,8 +152,11 @@ describe('official.community-events command flow startup', () => {
 
     expect(result.response).toEqual({ kind: 'none' });
     expect(flowEngine.startFlow).toHaveBeenCalledWith(expect.objectContaining({
-      conversationChatId: 'creator@c.us',
-      conversationContext: 'private'
+      actorIdentityId: 'identity-creator',
+      origin: {
+        chatId: 'creator@c.us',
+        context: 'private'
+      }
     }));
   });
 
@@ -166,8 +171,10 @@ describe('official.community-events command flow startup', () => {
       })
     } as never, undefined, false, i18nForEvents());
     const dataStore = new MemoryPluginDataStore();
+    const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
     const flowEngine = {
-      startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
+      startFlow,
+      startFlowForIdentity: startFlow,
       registerPromptHandler: vi.fn(),
       getSessionSnapshot: vi.fn()
     };
@@ -232,8 +239,11 @@ describe('official.community-events command flow startup', () => {
     });
     expect(flowEngine.startFlow).toHaveBeenCalledWith(expect.objectContaining({
       scopeId: 'scope-1',
-      conversationChatId: '118000720031768@lid',
-      conversationContext: 'private',
+      actorIdentityId,
+      origin: {
+        chatId: 'group@g.us',
+        context: 'group'
+      },
       initialData: expect.objectContaining({
         profile: 'climbing'
       }),
@@ -244,12 +254,7 @@ describe('official.community-events command flow startup', () => {
         chatId: 'group@g.us',
         mentionedWids: ['351928338869@c.us'],
         quotedMessageId: 'msg-1'
-      },
-      message: expect.objectContaining({
-        chatId: 'group@g.us',
-        senderWid: '118000720031768@lid',
-        authorWid: '118000720031768@lid'
-      })
+      }
     }));
     expect(dataStore.values()[0]).toMatchObject({
       flowSessionId: 'flow-session-1',
@@ -391,8 +396,7 @@ describe('official.community-events command flow startup', () => {
       })
     } as never, undefined, false, i18nForEvents());
     const dataStore = new MemoryPluginDataStore();
-    const flowEngine = {
-      startFlow: vi.fn().mockResolvedValue({
+    const startFlow = eventFlowStartMock({
         flowSessionId: 'flow-session-1',
         privateDeliveryFallback: {
           chatId: 'group@g.us',
@@ -400,7 +404,10 @@ describe('official.community-events command flow startup', () => {
           quotedMessageId: 'message-1',
           reason: 'private refused'
         }
-      }),
+      });
+    const flowEngine = {
+      startFlow,
+      startFlowForIdentity: startFlow,
       registerPromptHandler: vi.fn(),
       getSessionSnapshot: vi.fn()
     };
@@ -479,8 +486,10 @@ describe('official.community-events command flow startup', () => {
             managementMode: 'MANAGE'
           })
         } as never, undefined, false, i18nForEvents());
+        const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
         const flowEngine = {
-          startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
+          startFlow,
+          startFlowForIdentity: startFlow,
           registerPromptHandler: vi.fn(),
           getSessionSnapshot: vi.fn(),
           promptChoice: vi.fn().mockResolvedValue({
@@ -2985,8 +2994,10 @@ async function createCreationHarness(
       managementMode: 'MANAGE'
     }))
   } as never, undefined, false, i18nForEvents());
+  const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
   const flowEngine = {
-    startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
+    startFlow,
+    startFlowForIdentity: startFlow,
     registerPromptHandler: vi.fn(),
     getSessionSnapshot: vi.fn(),
     cancelPromptBySubject: vi.fn().mockResolvedValue(1),
@@ -3241,8 +3252,10 @@ async function createCancellationHarness(rootDir: string, overrides: {
     })
   } as never, undefined, false, i18nForEvents());
   const dataStore = new MemoryPluginDataStore();
+  const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
   const flowEngine = {
-    startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
+    startFlow,
+    startFlowForIdentity: startFlow,
     registerPromptHandler: vi.fn(),
     getSessionSnapshot: vi.fn()
   };
@@ -3577,6 +3590,40 @@ function noResultsGeocodeOutput() {
     fetchedAt: '2026-07-27T10:00:00.000Z',
     results: []
   };
+}
+
+function eventFlowStartMock(result: {
+  flowSessionId: string;
+  privateDeliveryFallback?: {
+    chatId: string;
+    mentionedWids: string[];
+    quotedMessageId?: string | undefined;
+    reason: string;
+  } | undefined;
+}) {
+  return vi.fn(async (input: any) => {
+    await input.onSessionCreated?.({
+      id: result.flowSessionId,
+      flowType: input.definition.flowType,
+      status: 'ACTIVE',
+      chatId: input.actorIdentityId
+        ? 'creator@c.us'
+        : input.conversationChatId ?? input.message?.chatId ?? 'creator@c.us',
+      originChatId: input.origin?.chatId ?? input.message?.chatId,
+      conversationChatId: input.actorIdentityId
+        ? 'creator@c.us'
+        : input.conversationChatId ?? input.message?.chatId,
+      identityId: input.actorIdentityId ?? 'identity-creator',
+      scopeId: input.scopeId,
+      state: {
+        currentStepId: input.definition.initialStepId,
+        history: [],
+        data: input.initialData ?? {}
+      },
+      expiresAt: new Date('2026-08-05T12:30:00.000Z')
+    });
+    return result;
+  });
 }
 
 function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Partial<StoredEventRecord> = {}): string {

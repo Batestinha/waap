@@ -4,7 +4,7 @@ import { FlowEngine } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition } from '../src/adminBot/flows/flowTypes';
 import type { NormalizedMessage, OutboundSendResult, SendTextOptions } from '../src/platform/transport/transportTypes';
 import { MockTransportAdapter } from './support/transportTypes';
-import { IdentityAddressTestDouble } from './identityAddressTestDouble';
+import { IdentityAddressTestDouble, identityAddressResolution } from './identityAddressTestDouble';
 
 const privateDefinition: FlowDefinition = {
   flowType: 'test.private-continuation',
@@ -23,6 +23,93 @@ const privateDefinition: FlowDefinition = {
 };
 
 describe('FlowEngine private continuations', () => {
+  it('deduplicates authoritative identity flow starts durably by external key', async () => {
+    const fixture = createFixture();
+    const input = {
+      definition: privateDefinition,
+      actorIdentityId: 'identity:diogo@c.us',
+      externalIdempotencyKey: 'community-event:scope-1:join-1:identity-diogo',
+      origin: { chatId: 'cordas@g.us', context: 'group' as const },
+      scopeId: 'scope-topo-mar'
+    };
+
+    await expect(fixture.engine.startFlowForIdentity(input)).resolves.toEqual({
+      flowSessionId: 'flow-session-1'
+    });
+    await expect(fixture.engine.startFlowForIdentity(input)).resolves.toEqual({
+      flowSessionId: 'flow-session-1',
+      deduplicated: true
+    });
+
+    expect(fixture.create).toHaveBeenCalledOnce();
+    expect(fixture.transport.sentMessages).toHaveLength(1);
+    expect(fixture.createdSession()).toMatchObject({
+      identityId: 'identity:diogo@c.us',
+      externalIdempotencyKey: input.externalIdempotencyKey
+    });
+  });
+
+  it('rejects an unrelated authoritative start while another private flow is active', async () => {
+    const fixture = createFixture();
+
+    await fixture.engine.startFlowForIdentity({
+      definition: privateDefinition,
+      actorIdentityId: 'identity:diogo@c.us',
+      externalIdempotencyKey: 'community-event:first',
+      origin: { chatId: 'cordas@g.us', context: 'group' }
+    });
+
+    await expect(fixture.engine.startFlowForIdentity({
+      definition: { ...privateDefinition, flowType: 'test.unrelated-private-flow' },
+      actorIdentityId: 'identity:diogo@c.us',
+      externalIdempotencyKey: 'community-event:second',
+      origin: { chatId: 'other@g.us', context: 'group' }
+    })).rejects.toMatchObject({
+      code: 'ACTIVE_PRIVATE_FLOW_CONFLICT',
+      flowSessionId: 'flow-session-1'
+    });
+
+    expect(fixture.create).toHaveBeenCalledOnce();
+    expect(fixture.transport.sentMessages).toHaveLength(1);
+  });
+
+  it('uses authoritative identity-id delivery metadata without resolving aliases downstream', async () => {
+    const address = identityAddressResolution(
+      '351928338869@c.us',
+      ['351928338869@c.us', '118000720031768@lid'],
+      '118000720031768@lid',
+      'Diogo Batista',
+      'identity-diogo'
+    );
+    const resolveStableIdentity = vi.fn(async () => {
+      throw new Error('WID re-resolution is forbidden');
+    });
+    const resolveStableIdentityById = vi.fn(async () => address);
+    const identityAddresses = {
+      contactLookupAddresses: vi.fn(() => address.aliases),
+      findByWid: vi.fn(async () => null),
+      resolve: vi.fn(async () => address),
+      resolveStableIdentity,
+      resolveStableIdentityById
+    };
+    const fixture = createFixture(new MockTransportAdapter(), identityAddresses as never);
+
+    await fixture.engine.startFlowForIdentity({
+      definition: privateDefinition,
+      actorIdentityId: 'identity-diogo',
+      externalIdempotencyKey: 'community-event:identity-aliases',
+      origin: { chatId: 'cordas@g.us', context: 'group' }
+    });
+
+    expect(resolveStableIdentityById).toHaveBeenCalledWith('identity-diogo');
+    expect(resolveStableIdentity).not.toHaveBeenCalled();
+    expect(fixture.createdSession()).toMatchObject({
+      chatId: '118000720031768@lid',
+      conversationChatId: '118000720031768@lid',
+      identityId: 'identity-diogo'
+    });
+  });
+
   it('continues a group-originated flow in the recipient private conversation', async () => {
     const fixture = createFixture();
 
@@ -379,7 +466,12 @@ class PrivateRefusalTransport extends MockTransportAdapter {
   }
 }
 
-function createFixture(transport: MockTransportAdapter = new MockTransportAdapter()) {
+function createFixture(
+  transport: MockTransportAdapter = new MockTransportAdapter(),
+  identityAddresses = new IdentityAddressTestDouble([
+    { wid: 'diogo@c.us', aliases: ['diogo@c.us', 'diogo@lid'], deliveryChatId: 'diogo@c.us' }
+  ])
+) {
   let session: Record<string, any> | undefined;
   let createData: Record<string, any> | undefined;
   const findMany = vi.fn(async () => session?.status === FlowSessionStatus.ACTIVE ? [session] : []);
@@ -391,6 +483,16 @@ function createFixture(transport: MockTransportAdapter = new MockTransportAdapte
     return session;
   });
   const cancelPrompts = vi.fn(async () => ({ count: 0 }));
+  const findFirst = vi.fn(async ({ where }: { where: Record<string, any> }) => {
+    if (!session) return null;
+    if (where.runtimeBindingId && session.runtimeBindingId !== where.runtimeBindingId) return null;
+    if (where.externalIdempotencyKey && session.externalIdempotencyKey !== where.externalIdempotencyKey) return null;
+    if (where.identityId && session.identityId !== where.identityId) return null;
+    if (where.status && session.status !== where.status) return null;
+    if (where.conversationContext && session.conversationContext !== where.conversationContext) return null;
+    if (where.expiresAt?.gt && session.expiresAt <= where.expiresAt.gt) return null;
+    return session;
+  });
   const db = {
     flowSession: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -405,6 +507,7 @@ function createFixture(transport: MockTransportAdapter = new MockTransportAdapte
         return session;
       }),
       update,
+      findFirst,
       findMany,
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
         session?.id === where.id ? session : null
@@ -427,12 +530,12 @@ function createFixture(transport: MockTransportAdapter = new MockTransportAdapte
       'runtime-1',
       undefined,
       undefined,
-      new IdentityAddressTestDouble([
-        { wid: 'diogo@c.us', aliases: ['diogo@c.us', 'diogo@lid'], deliveryChatId: 'diogo@c.us' }
-      ])
+      identityAddresses
     ),
     transport,
     findMany,
+    findFirst,
+    create: db.flowSession.create,
     update,
     cancelPrompts,
     initialCreateData: () => createData,

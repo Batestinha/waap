@@ -120,6 +120,12 @@ export type FlowSessionExpirationResult =
 export interface FlowStartResult {
   flowSessionId: string;
   privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
+  deduplicated?: boolean | undefined;
+}
+
+export interface FlowStartOrigin {
+  chatId: string;
+  context: 'private' | 'group';
 }
 
 interface FlowStartOptions {
@@ -147,11 +153,37 @@ export interface FlowPrivateContinuationStartInput extends FlowStartOptions {
   recipientWid: string;
 }
 
+/**
+ * Starts a new private flow from an already-authoritative identity principal.
+ * The flow engine resolves only current delivery metadata for that identity;
+ * callers must not manufacture or re-derive WhatsApp addresses.
+ */
+export interface FlowIdentityStartInput extends FlowStartOptions {
+  actorIdentityId: string;
+  origin: FlowStartOrigin;
+  externalIdempotencyKey: string;
+}
+
+export type FlowIdentityStartInspection =
+  | { kind: 'available' }
+  | { kind: 'duplicate'; session: FlowSessionSnapshot }
+  | { kind: 'conflict'; session: FlowSessionSnapshot };
+
+export class ActivePrivateFlowConflictError extends Error {
+  readonly code = 'ACTIVE_PRIVATE_FLOW_CONFLICT';
+
+  constructor(readonly flowSessionId: string) {
+    super(`An active private flow already exists for identity (session ${flowSessionId}).`);
+    this.name = 'ActivePrivateFlowConflictError';
+  }
+}
+
 interface FlowSessionStartInput extends FlowStartOptions {
-  originMessage: NormalizedMessage;
+  origin: FlowStartOrigin;
   conversationChatId: string;
   conversationContext: 'private' | 'group';
   identityId: string;
+  externalIdempotencyKey?: string | undefined;
 }
 
 export class FlowEngine {
@@ -175,6 +207,10 @@ export class FlowEngine {
   });
   private readonly startingPromptFlowTypes = new Map<string, number>();
   private readonly startingPrivateContinuations = new Set<string>();
+  private readonly startingIdentityFlows = new Map<string, {
+    externalIdempotencyKey: string;
+    promise: Promise<FlowStartResult>;
+  }>();
   private readonly preparingPromptSessions = new Set<string>();
   private readonly dispatchingPromptSessions = new Set<string>();
   private readonly prompts: FlowPromptManager;
@@ -635,7 +671,10 @@ export class FlowEngine {
     return this.startFlowSession({
       definition: input.definition,
       ...(input.startStepId ? { startStepId: input.startStepId } : {}),
-      originMessage: input.message,
+      origin: {
+        chatId: input.message.chatId,
+        context: input.message.context
+      },
       conversationChatId,
       conversationContext: input.conversationContext ?? input.message.context,
       identityId: actorAddress.identityId,
@@ -648,13 +687,135 @@ export class FlowEngine {
     });
   }
 
+  async inspectIdentityFlowStart(input: {
+    actorIdentityId: string;
+    externalIdempotencyKey?: string | undefined;
+  }): Promise<FlowIdentityStartInspection> {
+    const actorIdentityId = requireIdentityId(input.actorIdentityId);
+    const externalIdempotencyKey = input.externalIdempotencyKey === undefined
+      ? undefined
+      : requireExternalFlowIdempotencyKey(input.externalIdempotencyKey);
+    if (externalIdempotencyKey) {
+      const duplicate = await this.findFlowByExternalIdempotencyKey(
+        actorIdentityId,
+        externalIdempotencyKey
+      );
+      if (duplicate) {
+        return { kind: 'duplicate', session: flowSessionSnapshot(duplicate) };
+      }
+    }
+    const active = await this.findActivePrivateFlow(actorIdentityId, { unexpiredOnly: true });
+    return active
+      ? { kind: 'conflict', session: flowSessionSnapshot(active) }
+      : { kind: 'available' };
+  }
+
+  async startFlowForIdentity(input: FlowIdentityStartInput): Promise<FlowStartResult> {
+    assertContext(input.definition, 'private');
+    const actorIdentityId = requireIdentityId(input.actorIdentityId);
+    const externalIdempotencyKey = requireExternalFlowIdempotencyKey(input.externalIdempotencyKey);
+    const inProgress = this.startingIdentityFlows.get(actorIdentityId);
+    if (inProgress) {
+      if (inProgress.externalIdempotencyKey !== externalIdempotencyKey) {
+        throw new Error('A private flow is already being started for this identity.');
+      }
+      await inProgress.promise.catch(() => undefined);
+      const duplicate = await this.findFlowByExternalIdempotencyKey(
+        actorIdentityId,
+        externalIdempotencyKey
+      );
+      if (duplicate) {
+        return { flowSessionId: duplicate.id, deduplicated: true };
+      }
+      return this.startFlowForIdentity(input);
+    }
+    if (this.startingPrivateContinuations.has(actorIdentityId)) {
+      throw new Error('A private flow is already being started for this identity.');
+    }
+
+    const promise = this.startIdentityFlow({
+      ...input,
+      actorIdentityId,
+      externalIdempotencyKey
+    });
+    this.startingIdentityFlows.set(actorIdentityId, { externalIdempotencyKey, promise });
+    try {
+      return await promise;
+    } finally {
+      const current = this.startingIdentityFlows.get(actorIdentityId);
+      if (current?.promise === promise) {
+        this.startingIdentityFlows.delete(actorIdentityId);
+      }
+    }
+  }
+
+  private async startIdentityFlow(
+    input: FlowIdentityStartInput & { actorIdentityId: string; externalIdempotencyKey: string }
+  ): Promise<FlowStartResult> {
+    const duplicate = await this.findFlowByExternalIdempotencyKey(
+      input.actorIdentityId,
+      input.externalIdempotencyKey
+    );
+    if (duplicate) {
+      return { flowSessionId: duplicate.id, deduplicated: true };
+    }
+
+    const actorAddress = await this.identityAddresses.resolveStableIdentityById(input.actorIdentityId);
+    if (actorAddress.identityId !== input.actorIdentityId) {
+      throw new Error(`Authoritative identity resolution mismatch for ${input.actorIdentityId}.`);
+    }
+    const recipientWid = normalizePrivateFlowRecipient(actorAddress.deliveryChatId);
+    const active = await this.findActivePrivateFlow(input.actorIdentityId);
+    if (active?.expiresAt && active.expiresAt <= new Date()) {
+      await this.expireSessionIfDue(active.id);
+    }
+    const currentActive = await this.findActivePrivateFlow(input.actorIdentityId, { unexpiredOnly: true });
+    if (currentActive) {
+      throw new ActivePrivateFlowConflictError(currentActive.id);
+    }
+
+    try {
+      return await this.startFlowSession({
+        definition: input.definition,
+        ...(input.startStepId ? { startStepId: input.startStepId } : {}),
+        origin: input.origin,
+        conversationChatId: recipientWid,
+        conversationContext: 'private',
+        identityId: input.actorIdentityId,
+        externalIdempotencyKey: input.externalIdempotencyKey,
+        ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+        ...(input.initialData ? { initialData: input.initialData } : {}),
+        ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
+        ...(input.privateDeliveryFallback ? { privateDeliveryFallback: input.privateDeliveryFallback } : {}),
+        ...(input.onSessionCreated ? { onSessionCreated: input.onSessionCreated } : {}),
+        ...(input.onSessionStartFailed ? { onSessionStartFailed: input.onSessionStartFailed } : {})
+      });
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) {
+        throw error;
+      }
+      const racedDuplicate = await this.findFlowByExternalIdempotencyKey(
+        input.actorIdentityId,
+        input.externalIdempotencyKey
+      );
+      if (racedDuplicate) {
+        return { flowSessionId: racedDuplicate.id, deduplicated: true };
+      }
+      const racedActive = await this.findActivePrivateFlow(input.actorIdentityId, { unexpiredOnly: true });
+      if (racedActive) {
+        throw new ActivePrivateFlowConflictError(racedActive.id);
+      }
+      throw error;
+    }
+  }
+
   async startPrivateContinuation(input: FlowPrivateContinuationStartInput): Promise<FlowStartResult> {
     assertContext(input.definition, 'private');
     const requestedRecipientWid = normalizePrivateFlowRecipient(input.recipientWid);
     const recipientAddress = await this.identityAddresses.resolveStableIdentity(requestedRecipientWid);
     const recipientWid = recipientAddress.deliveryChatId;
     const startKey = recipientAddress.identityId;
-    if (this.startingPrivateContinuations.has(startKey)) {
+    if (this.startingPrivateContinuations.has(startKey) || this.startingIdentityFlows.has(startKey)) {
       throw new Error('A private flow continuation is already being started for this recipient.');
     }
     this.startingPrivateContinuations.add(startKey);
@@ -679,7 +840,10 @@ export class FlowEngine {
       return await this.startFlowSession({
         definition: input.definition,
         ...(input.startStepId ? { startStepId: input.startStepId } : {}),
-        originMessage: input.originMessage,
+        origin: {
+          chatId: input.originMessage.chatId,
+          context: input.originMessage.context
+        },
         conversationChatId: recipientWid,
         conversationContext: 'private',
         identityId: recipientAddress.identityId,
@@ -693,6 +857,42 @@ export class FlowEngine {
     } finally {
       this.startingPrivateContinuations.delete(startKey);
     }
+  }
+
+  private findFlowByExternalIdempotencyKey(
+    actorIdentityId: string,
+    externalIdempotencyKey: string
+  ) {
+    return this.db.flowSession.findFirst({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        identityId: actorIdentityId,
+        externalIdempotencyKey
+      },
+      orderBy: [
+        { createdAt: 'desc' },
+        { id: 'desc' }
+      ]
+    });
+  }
+
+  private findActivePrivateFlow(
+    actorIdentityId: string,
+    options: { unexpiredOnly?: boolean | undefined } = {}
+  ) {
+    return this.db.flowSession.findFirst({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        status: FlowSessionStatus.ACTIVE,
+        conversationContext: ChatContext.PRIVATE,
+        identityId: actorIdentityId,
+        ...(options.unexpiredOnly ? { expiresAt: { gt: new Date() } } : {})
+      },
+      orderBy: [
+        { updatedAt: 'desc' },
+        { id: 'desc' }
+      ]
+    });
   }
 
   private async startFlowSession(input: FlowSessionStartInput): Promise<FlowStartResult> {
@@ -713,14 +913,17 @@ export class FlowEngine {
       runtimeBindingId: this.runtimeBindingId,
       flowType: input.definition.flowType,
       chatId: input.conversationChatId,
-      originChatId: input.originMessage.chatId,
-      originContext: input.originMessage.context === 'private' ? 'PRIVATE' : 'GROUP',
+      originChatId: input.origin.chatId,
+      originContext: input.origin.context === 'private' ? 'PRIVATE' : 'GROUP',
       conversationChatId: input.conversationChatId,
       conversationContext: input.conversationContext === 'private' ? 'PRIVATE' : 'GROUP',
       identityId: input.identityId,
       stateJson: state as unknown as Prisma.InputJsonValue,
       expiresAt: new Date(Date.now() + input.definition.timeoutMinutes * 60_000),
-      ...(input.scopeId ? { scopeId: input.scopeId } : {})
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.externalIdempotencyKey
+        ? { externalIdempotencyKey: input.externalIdempotencyKey }
+        : {})
     };
     this.beginPromptFlowStart(input.definition.flowType);
     let session: Awaited<ReturnType<PrismaClient['flowSession']['create']>>;
@@ -772,7 +975,10 @@ export class FlowEngine {
       try {
         await this.db.flowSession.update({
           where: { id: session.id },
-          data: { status: FlowSessionStatus.CANCELLED }
+          data: {
+            status: FlowSessionStatus.CANCELLED,
+            ...(input.externalIdempotencyKey ? { externalIdempotencyKey: null } : {})
+          }
         });
         await this.prompts.cancelByFlowSessionId(session.id);
         await input.onSessionStartFailed?.({
@@ -1981,6 +2187,52 @@ function normalizePrivateFlowRecipient(recipientWid: string): string {
     throw new Error('A private flow continuation requires a private recipient WID.');
   }
   return normalized;
+}
+
+function requireIdentityId(identityId: string): string {
+  const normalized = identityId.trim();
+  if (!normalized) {
+    throw new Error('An authoritative identity id is required to start a private flow.');
+  }
+  return normalized;
+}
+
+function requireExternalFlowIdempotencyKey(key: string): string {
+  const normalized = key.trim();
+  if (!normalized || normalized.length > 512) {
+    throw new Error('A non-empty external flow idempotency key of at most 512 characters is required.');
+  }
+  return normalized;
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
+function flowSessionSnapshot(session: {
+  id: string;
+  flowType: string;
+  status: FlowSessionStatus;
+  chatId: string;
+  originChatId: string | null;
+  conversationChatId: string | null;
+  identityId: string;
+  scopeId: string | null;
+  stateJson: unknown;
+  expiresAt: Date;
+}): FlowSessionSnapshot {
+  return {
+    id: session.id,
+    flowType: session.flowType,
+    status: session.status,
+    chatId: session.chatId,
+    ...(session.originChatId ? { originChatId: session.originChatId } : {}),
+    ...(session.conversationChatId ? { conversationChatId: session.conversationChatId } : {}),
+    identityId: session.identityId,
+    ...(session.scopeId ? { scopeId: session.scopeId } : {}),
+    state: parseFlowState(session.stateJson),
+    expiresAt: session.expiresAt
+  };
 }
 
 function uniqueFlowWids(values: Array<string | undefined | null>): string[] {

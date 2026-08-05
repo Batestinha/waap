@@ -1015,27 +1015,29 @@ model PermissionOverride {
 }
 
 model FlowSession {
-  id                  String            @id @default(cuid())
-  runtimeBindingId    String
-  flowType            String
-  chatId              String
-  originChatId        String?
-  originContext       ChatContext?
-  conversationChatId  String?
-  conversationContext ChatContext?
-  scopeId             String?
-  identityId          String
-  stateJson           Json              @default("{}")
-  status              FlowSessionStatus @default(ACTIVE)
-  expiresAt           DateTime
-  createdAt           DateTime          @default(now())
-  updatedAt           DateTime          @updatedAt
-  binding             RuntimeBinding    @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  identity            WaIdentity        @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope               Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
-  menuOptions         MenuOption[]
-  prompts             FlowPrompt[]
+  id                     String            @id @default(cuid())
+  runtimeBindingId       String
+  externalIdempotencyKey String?
+  flowType               String
+  chatId                 String
+  originChatId           String?
+  originContext          ChatContext?
+  conversationChatId     String?
+  conversationContext    ChatContext?
+  scopeId                String?
+  identityId             String
+  stateJson              Json              @default("{}")
+  status                 FlowSessionStatus @default(ACTIVE)
+  expiresAt              DateTime
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  binding                RuntimeBinding    @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  identity               WaIdentity        @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  scope                  Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  menuOptions            MenuOption[]
+  prompts                FlowPrompt[]
 
+  @@unique([runtimeBindingId, externalIdempotencyKey])
   @@index([runtimeBindingId, chatId, identityId, status])
   @@index([expiresAt])
 }
