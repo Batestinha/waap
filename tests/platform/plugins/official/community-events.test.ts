@@ -99,6 +99,57 @@ const eventFlowTestT = (key: string, params?: Record<string, unknown>) => {
 };
 
 describe('official.community-events', () => {
+  it('defaults subgroup suggestion conversion off and accepts only the explicit current policy shape', () => {
+    expect(parseEventsConfig({}).subgroupSuggestionConversion).toEqual({ policy: 'off' });
+    expect(parseEventsConfig({
+      subgroupSuggestionConversion: { policy: 'auto_convert' }
+    }).subgroupSuggestionConversion).toEqual({ policy: 'auto_convert' });
+
+    expect(() => parseEventsConfig({
+      subgroupSuggestionConversion: { policy: 'enabled' }
+    })).toThrow();
+    expect(() => parseEventsConfig({
+      subgroupSuggestionConversionPolicy: 'auto_convert'
+    })).toThrow(/unrecognized/i);
+    expect(() => parseEventsConfig({
+      subgroupSuggestionConversion: {
+        policy: 'auto_convert',
+        suggestedTitle: 'Never use this as event prefill'
+      }
+    })).toThrow(/unrecognized/i);
+  });
+
+  it('ships localized subgroup suggestion invitation labels, prompt, and status text without title prefill tokens', () => {
+    const ptCatalog = JSON.parse(readFileSync(
+      path.resolve('language-packs/pt-PT/official.community-events.json'),
+      'utf8'
+    )) as Record<string, string>;
+    const keys = [
+      'official.community-events.subgroupSuggestionConversion.policy.off',
+      'official.community-events.subgroupSuggestionConversion.policy.auto_convert',
+      'official.community-events.subgroupSuggestionConversion.status',
+      'official.community-events.subgroupSuggestionConversion.invitation.question',
+      'official.community-events.subgroupSuggestionConversion.invitation.accept',
+      'official.community-events.subgroupSuggestionConversion.invitation.decline',
+      'official.community-events.subgroupSuggestionConversion.invitation.sent',
+      'official.community-events.subgroupSuggestionConversion.started',
+      'official.community-events.subgroupSuggestionConversion.declined',
+      'official.community-events.subgroupSuggestionConversion.expired',
+      'official.community-events.subgroupSuggestionConversion.failed'
+    ];
+
+    for (const key of keys) {
+      expect(eventsManifest.defaultMessages[key], key).toBeTruthy();
+      expect(ptCatalog[key], key).toBeTruthy();
+    }
+    expect(eventsManifest.defaultMessages[
+      'official.community-events.subgroupSuggestionConversion.invitation.question'
+    ]).toContain('will be discarded');
+    expect(eventsManifest.defaultMessages[
+      'official.community-events.subgroupSuggestionConversion.invitation.question'
+    ]).not.toMatch(/\{(?:suggested)?title\}/i);
+  });
+
   it('validates its manifest and renders the default climbing profile', () => {
     expect(() => validatePluginManifest(eventsManifest)).not.toThrow();
     const config = parseEventsConfig({});

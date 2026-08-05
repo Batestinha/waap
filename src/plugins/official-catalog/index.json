@@ -965,7 +965,7 @@
       ],
       "versions": [
         {
-          "version": "0.6.0",
+          "version": "0.6.1",
           "coreApiRange": ">=0.2.0",
           "dataVersion": "8",
           "source": {
@@ -1281,6 +1281,7 @@
             "configPaths": [
               "enabled",
               "timezone",
+              "subgroupSuggestionConversion.policy",
               "eventProfiles",
               "calendars",
               "adoption",
@@ -1323,6 +1324,51 @@
                 "ui": {
                   "widget": "select",
                   "helpText": "IANA timezone used when combining event date and time answers."
+                },
+                "relatedCommandIds": [
+                  "/event new",
+                  "/event edit",
+                  "/event status"
+                ]
+              },
+              {
+                "id": "plugin.official.community-events.subgroupSuggestionConversion.policy",
+                "path": "subgroupSuggestionConversion.policy",
+                "label": "Subgroup suggestion conversion",
+                "description": "Choose whether eligible WhatsApp community subgroup suggestions are ignored or automatically converted into fresh event-creation invitations. Suggested group titles are discarded and never used as event prefill.",
+                "section": "Community Events",
+                "order": 30,
+                "schema": {
+                  "type": "enum",
+                  "enum": [
+                    {
+                      "value": "off",
+                      "label": "Off"
+                    },
+                    {
+                      "value": "auto_convert",
+                      "label": "Automatically convert"
+                    }
+                  ]
+                },
+                "ui": {
+                  "widget": "segmented",
+                  "options": [
+                    {
+                      "value": "off",
+                      "label": "Off"
+                    },
+                    {
+                      "value": "auto_convert",
+                      "label": "Automatically convert"
+                    }
+                  ],
+                  "helpText": "Choose whether eligible WhatsApp community subgroup suggestions are ignored or automatically converted into fresh event-creation invitations. Suggested group titles are discarded and never used as event prefill."
+                },
+                "dangerous": true,
+                "confirmation": {
+                  "required": true,
+                  "message": "Automatically converting subgroup suggestions rejects the native WhatsApp suggestion and starts a fresh event-creation invitation. The suggested group title is discarded."
                 },
                 "relatedCommandIds": [
                   "/event new",

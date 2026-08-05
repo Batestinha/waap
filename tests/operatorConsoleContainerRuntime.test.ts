@@ -128,6 +128,57 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('persists the strict Community Events subgroup suggestion conversion policy per scope', async () => {
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
+      pluginInstallations: [{
+        pluginId: 'official.community-events',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/community-events/wa-plugin.json'), 'utf8'))
+      }]
+    });
+    const { service } = fixture({ db });
+    const controlId = 'plugin.official.community-events.subgroupSuggestionConversion.policy';
+
+    const initial = await service.controlValue(controlId, { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const updated = await service.patchControl(controlId, {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: 'auto_convert'
+    });
+
+    expect(initial).toMatchObject({
+      effectiveValue: 'off',
+      source: 'default',
+      descriptor: {
+        dangerous: true,
+        confirmation: { required: true },
+        schema: {
+          type: 'enum',
+          enum: [
+            { value: 'off', label: 'Off' },
+            { value: 'auto_convert', label: 'Automatically convert' }
+          ]
+        },
+        ui: { widget: 'segmented' }
+      }
+    });
+    expect(updated).toMatchObject({ effectiveValue: 'auto_convert', source: 'db' });
+    expect(db.state.pluginInstances[0]).toMatchObject({
+      pluginId: 'official.community-events',
+      scopeId: 'scope-1',
+      enabled: false,
+      configJson: expect.objectContaining({
+        subgroupSuggestionConversion: { policy: 'auto_convert' }
+      })
+    });
+    expect(db.state.pluginInstances[0]?.configJson).not.toHaveProperty('suggestedTitle');
+    await expect(service.patchControl(controlId, {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: 'legacy_enabled'
+    })).rejects.toThrow(/one of: off, auto_convert/i);
+  });
+
   it('reads top-level plugin enabled controls from runtime enablement state', async () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
